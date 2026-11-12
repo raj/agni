@@ -40,8 +40,10 @@ pub enum TokenKind {
     LBrace,     // {
     RBrace,     // }
     Comma,      // ,
+    Colon,      // : (pour le typage explicite)
     Semicolon,  // ; ou ॥ (danda sanskrit)
     Arrow,      // ->
+
 
     Eof,
 }

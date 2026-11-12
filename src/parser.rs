@@ -88,7 +88,7 @@ impl Parser {
                 };
 
                 let mut p_type = Type::Purnanka;
-                if self.match_token(&TokenKind::Arrow) {
+                if self.match_token(&TokenKind::Colon) || self.match_token(&TokenKind::Arrow) {
                     p_type = self.parse_type()?;
                 }
 
@@ -175,7 +175,7 @@ impl Parser {
         };
 
         let mut ty = None;
-        if self.match_token(&TokenKind::Arrow) {
+        if self.match_token(&TokenKind::Colon) || self.match_token(&TokenKind::Arrow) {
             ty = Some(self.parse_type()?);
         }
 

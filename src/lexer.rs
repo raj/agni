@@ -182,6 +182,7 @@ impl<'a> Lexer<'a> {
                 '{' => TokenKind::LBrace,
                 '}' => TokenKind::RBrace,
                 ',' => TokenKind::Comma,
+                ':' => TokenKind::Colon,
                 ';' | '।' | '॥' => TokenKind::Semicolon, // Supporte le danda sanskrit
                 _ => {
                     return Err(format!(
