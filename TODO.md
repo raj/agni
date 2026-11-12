@@ -6,7 +6,7 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 
 ## 📌 Sommaire
 1. [Phase 1 : Frontend & Diagnostics (Erreurs & Lexing)](#phase-1--frontend--diagnostics)
-2. [Phase 2 : Système de Types & Analyse Sémantique](#phase-2--système-de-types--analyse-sémantique)
+2. [Phase 2 : Système de Types & Paradigme Hybride (Objet + Fonctionnel)](#phase-2--système-de-types--paradigme-hybride-objet--fonctionnel)
 3. [Phase 3 : Modèle de Mémoire & Runtime](#phase-3--modèle-de-mémoire--runtime)
 4. [Phase 4 : Concurrence Structurée & Contextes (Style Kotlin Coroutines)](#phase-4--concurrence-structurée--contextes)
 5. [Phase 5 : Backend LLVM & Optimisations Industrielles](#phase-5--backend-llvm--optimisations-industrielles)
@@ -35,9 +35,9 @@ L'expérience développeur commence par des messages d'erreur précis et compré
 
 ---
 
-## Phase 2 : Système de Types & Analyse Sémantique
+## Phase 2 : Système de Types & Paradigme Hybride (Objet + Fonctionnel)
 
-Passer d'une simple validation syntaxique à un vérificateur de types statique formel (*TypeChecker*).
+Passer d'une simple validation syntaxique à un vérificateur de types statique formel (*TypeChecker*), unissant les meilleures caractéristiques de l'Orienté Objet et du Fonctionnel.
 
 - [ ] **Types primitifs complets** :
   - [x] `पूर्णाङ्कः` / `purnanka` (Entier 64-bit).
@@ -45,16 +45,32 @@ Passer d'une simple validation syntaxique à un vérificateur de types statique 
   - [ ] Nombres flottants : `दशांशः` / `dashamsha` (`f32`, `f64`).
   - [ ] Booléens stricts : `सत्यम्` (`true`) / `मिथ्या` (`false`).
   - [ ] Caractères et chaînes sécurisées : `अक्षरम्` / `aksharam` (`char` Unicode 32-bit), `वाक्यम्` / `vakyam` (`String` UTF-8).
-- [ ] **Types composites & Algébriques** :
-  - [ ] Structures (`struct` avec champs nommés).
-  - [ ] Enums & Types sommes avec correspondance de motifs (`match` / `परीक्ष` / `pariksha`).
-  - [ ] Type Option / Résultat pour éliminer les pointeurs nuls (`अस्ति` / `asti` vs `शून्यम्` / `shunyam`).
-- [ ] **Inférence de types locale** :
-  - [ ] Déduire automatiquement le type des variables lors de `मान x = 42;`.
-- [ ] **Contrôle sémantique** :
-  - [ ] Détection des variables non initialisées.
-  - [ ] Détection du code mort et des retours manquants dans toutes les branches.
-  - [ ] Vérification de la portée des variables (*lexical scoping* & shadowing).
+
+- [ ] **Modélisation Orientée Objet (Structures & Traits/Dharma)** :
+  - [ ] **Structures de données (`रूपम्` / `Rūpam`)** : définition de types avec champs nommés et constructeurs.
+  - [ ] **Traits / Interfaces (`धर्मः` / `Dharmaḥ`)** : spécification de contrats de méthodes définissant le comportement d'un objet.
+  - [ ] **Implémentation de méthodes (`साधयति` / `Sādhayati`)** : attachement de méthodes aux structures (`Type sadhayati Dharma { ... }`).
+  - [ ] **Référence à l'instance courante (`इदम्` / `Idam` = `self`/`this`)** : accès direct aux champs via `इदम्.champ`.
+  - [ ] **Visibilité & Encapsulation** : `गुप्‍त` / `gupta` (privé) et `प्रकट` / `prakata` (public).
+
+- [ ] **Paradigme Fonctionnel (Immutabilité, Lambdas & HOF)** :
+  - [ ] **Fonctions de premier ordre & Fermetures (`विधिः` / `Vidhiḥ` ou `(x) => expr`)** : les fonctions peuvent être passées en paramètres et stockées dans des variables.
+  - [ ] **Immutabilité par défaut** : les variables déclarées avec `मान` sont immuables ; mot-clé explicite pour la mutabilité (`परिवर्त्य` / `parivartya`).
+  - [ ] **Fonctions d'ordre supérieur natives sur collections** :
+    - [ ] `परिवर्तय` / `parivartaya` : transformation élément par élément (`map`).
+    - [ ] `छानय` / `chanaya` : filtrage par prédicat (`filter`).
+    - [ ] `सङ्क्षिप` / `sankshipa` : accumulation / réduction (`reduce` / `fold`).
+  - [ ] **Filtrage par motif exhaustif (`परीक्ष` / `Parīkṣa` = `match`)** : déconstruction déclarative de données et structures.
+
+- [ ] **Types algébriques & Élimination des Nulls** :
+  - [ ] Enums avec données associées (`जाति` / `Jāti`).
+  - [ ] Type Option sécurisé : `अस्ति(valeur)` / `Asti` vs `शून्यम्` / `Shunyam` (éradication totale des `NullPointerException`).
+  - [ ] Type Résultat : `सफलम्(valeur)` / `Safalam` vs `दोषः(erreur)` / `Doshah` pour la gestion des erreurs typées.
+
+- [ ] **Inférence de types & Contrôle sémantique** :
+  - [ ] Inférence locale automatique du type des variables et lambdas.
+  - [ ] Détection des variables non initialisées et du code mort.
+  - [ ] Vérification de l'exhaustivité des motifs dans les blocs `परीक्ष`.
 
 ---
 
