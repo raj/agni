@@ -1,0 +1,84 @@
+mod ast;
+mod codegen;
+mod compiler;
+mod lexer;
+mod parser;
+mod token;
+
+use clap::{Parser as ClapParser, Subcommand};
+use compiler::{Compiler, CompilerOptions};
+use std::path::PathBuf;
+use std::process::exit;
+
+#[derive(ClapParser)]
+#[command(name = "agnic")]
+#[command(version = "0.1.0")]
+#[command(
+    about = "🔥 Compilateur natif Agni (अग्नि) basé sur le sanskrit et LLVM",
+    long_about = "Agni (अग्नि) est un langage de programmation inspiré de la structure formelle du sanskrit, compilé directement en binaire natif via LLVM."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Compile un fichier source .ag en exécutable machine natif
+    Compile {
+        /// Fichier source Agni (.ag)
+        file: PathBuf,
+
+        /// Nom du binaire natif de sortie
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+
+        /// Conserve le fichier LLVM IR intermédiaire (.ll)
+        #[arg(long)]
+        emit_llvm: bool,
+    },
+
+    /// Compile et exécute immédiatement un fichier Agni (.ag)
+    Run {
+        /// Fichier source Agni (.ag)
+        file: PathBuf,
+    },
+}
+
+fn main() {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Commands::Compile {
+            file,
+            output,
+            emit_llvm,
+        } => {
+            println!("🔥 Compilation d'Agni : {:?} ...", file);
+            match Compiler::compile(CompilerOptions {
+                input_file: file,
+                output_file: output,
+                emit_llvm,
+            }) {
+                Ok(out_path) => {
+                    println!("✨ Succès ! Binaire natif généré : {:?}", out_path);
+                }
+                Err(e) => {
+                    eprintln!("❌ Erreur : {}", e);
+                    exit(1);
+                }
+            }
+        }
+        Commands::Run { file } => {
+            match Compiler::run(&file) {
+                Ok(code) => {
+                    exit(code);
+                }
+                Err(e) => {
+                    eprintln!("❌ Erreur lors de l'exécution : {}", e);
+                    exit(1);
+                }
+            }
+        }
+    }
+}

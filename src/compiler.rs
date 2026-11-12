@@ -1,0 +1,135 @@
+use crate::codegen::CodeGen;
+use crate::lexer::Lexer;
+use crate::parser::Parser;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub struct CompilerOptions {
+    pub input_file: PathBuf,
+    pub output_file: Option<PathBuf>,
+    pub emit_llvm: bool,
+}
+
+pub struct Compiler;
+
+impl Compiler {
+    pub fn compile(options: CompilerOptions) -> Result<PathBuf, String> {
+        let source = fs::read_to_string(&options.input_file)
+            .map_err(|e| format!("Impossible de lire le fichier {:?}: {}", options.input_file, e))?;
+
+        // 1. Analyse lexicale
+        let mut lexer = Lexer::new(&source);
+        let tokens = lexer.tokenize()?;
+
+        // 2. Analyse syntaxique
+        let mut parser = Parser::new(tokens);
+        let ast = parser.parse_program()?;
+
+        // 3. Génération du code LLVM IR
+        let codegen = CodeGen::new();
+        let llvm_ir = codegen.generate(&ast)?;
+
+        // Détermination du nom de sortie
+        let stem = options
+            .input_file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("output");
+        let output_bin = options
+            .output_file
+            .unwrap_or_else(|| PathBuf::from(stem));
+
+        // Écriture du fichier .ll temporaire ou persistant
+        let ll_path = output_bin.with_extension("ll");
+        fs::write(&ll_path, &llvm_ir)
+            .map_err(|e| format!("Impossible d'écrire le fichier LLVM IR {:?}: {}", ll_path, e))?;
+
+        // 4. Compilation LLVM IR -> Fichier Objet (.o)
+        let llc_bin = find_llc()?;
+        let obj_path = output_bin.with_extension("o");
+
+        let llc_status = Command::new(&llc_bin)
+            .arg("-relocation-model=pic")
+            .arg("-filetype=obj")
+            .arg(&ll_path)
+            .arg("-o")
+            .arg(&obj_path)
+            .status()
+            .map_err(|e| format!("Erreur lors de l'appel à llc ({:?}): {}", llc_bin, e))?;
+
+        if !llc_status.success() {
+            return Err("Échec de la compilation avec llc".to_string());
+        }
+
+        // 5. Édition de liens native avec GCC (libc / runtime)
+        let gcc_status = Command::new("gcc")
+            .arg(&obj_path)
+            .arg("-o")
+            .arg(&output_bin)
+            .status()
+            .map_err(|e| format!("Erreur lors de l'appel à gcc: {}", e))?;
+
+        if !gcc_status.success() {
+            return Err("Échec de l'édition de liens avec gcc".to_string());
+        }
+
+        // Nettoyage des fichiers intermédiaires (sauf si --emit-llvm)
+        let _ = fs::remove_file(&obj_path);
+        if !options.emit_llvm {
+            let _ = fs::remove_file(&ll_path);
+        }
+
+        Ok(output_bin)
+    }
+
+    pub fn run(input_file: &Path) -> Result<i32, String> {
+        let temp_bin = std::env::temp_dir().join(format!(
+            "agni_run_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+
+        let compiled_bin = Self::compile(CompilerOptions {
+            input_file: input_file.to_path_buf(),
+            output_file: Some(temp_bin.clone()),
+            emit_llvm: false,
+        })?;
+
+        let status = Command::new(&compiled_bin)
+            .status()
+            .map_err(|e| format!("Erreur lors de l'exécution du binaire : {}", e))?;
+
+        let _ = fs::remove_file(&compiled_bin);
+
+        Ok(status.code().unwrap_or(0))
+    }
+}
+
+fn find_llc() -> Result<PathBuf, String> {
+    // 1. Chercher d'abord dans sysroot de rustc (qui embarque LLVM tools)
+    if let Ok(output) = Command::new("rustc").arg("--print").arg("sysroot").output() {
+        if output.status.success() {
+            let sysroot = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let rust_llc = Path::new(&sysroot)
+                .join("lib/rustlib/x86_64-unknown-linux-gnu/bin/llc");
+            if rust_llc.exists() {
+                return Ok(rust_llc);
+            }
+        }
+    }
+
+    // 2. Chercher dans le PATH
+    if let Ok(output) = Command::new("which").arg("llc").output() {
+        if output.status.success() {
+            let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Ok(PathBuf::from(p));
+            }
+        }
+    }
+
+    Err("Impossible de trouver le binaire 'llc'. Installez les outils LLVM (rustup component add llvm-tools ou apt install llvm)".to_string())
+}

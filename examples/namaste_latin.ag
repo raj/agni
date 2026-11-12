@@ -1,0 +1,19 @@
+// namaste_latin.ag - Version en translittération latine
+karyam mukhyam() -> purnanka {
+    mudraya("Namaste Jagat ! Agnih prajvalati.\n");
+
+    mana ka = 10;
+    mana kha = 25;
+    mana yogah = ka + kha;
+
+    mudraya("ka = %ld, kha = %ld\n", ka, kha);
+    mudraya("yogah (ka + kha) = %ld\n", yogah);
+
+    yadi (yogah > 30) {
+        mudraya("yogah 30 tah adhikah asti !\n");
+    } anyatha {
+        mudraya("yogah nyunah asti.\n");
+    }
+
+    pratigaccha 0;
+}
