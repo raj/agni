@@ -163,11 +163,14 @@ Une bibliothèque standard minimale et robuste écrite en Agni et en Rust/C.
 
 Un langage moderne ne peut réussir sans un écosystème d'outils de premier ordre.
 
-- [ ] **LSP (Language Server Protocol - `agni-lsp`)** :
-  - [ ] Autocomplétion intelligente des mots-clés sanskrits et latins.
-  - [ ] Affichage de la documentation au survol (*hover*).
-  - [ ] Saut à la définition (*Go to definition*).
-  - [ ] Diagnostics en temps réel dans VS Code, Neovim, Zed et Helix.
+- [ ] **LSP natif écrit 100% en Agni (`lsp/` - `agni-lsp`) [Projet Dogfooding]** :
+  - [x] Initialisation du sous-projet `lsp/` avec point d'entrée `mukhyam.ag`.
+  - [ ] Implémentation du protocole JSON-RPC 2.0 sur `stdin` / `stdout` en Agni.
+  - [ ] **Autocomplétion bilingue** : suggestion des mots-clés sanskrits (`कार्यम्`, `मान`, `यदि`) et latins (`karyam`, `mana`).
+  - [ ] **Documentation au survol (*Hover*)** : affichage des traductions, explications grammaticales et exemples de code.
+  - [ ] **Diagnostics en temps réel** : publication des erreurs de syntaxe dès la frappe (`textDocument/publishDiagnostics`).
+  - [ ] **Navigation dans le code** : saut à la définition (`Go to definition`) et recherche de symboles.
+  - [ ] Extension VS Code minimale (`editors/vscode-agni`) reliant l'éditeur au binaire `agni-lsp`.
 - [ ] **Grammaire Tree-sitter (`tree-sitter-agni`)** :
   - [ ] Coloration syntaxique officielle pour tous les éditeurs modernes.
 - [ ] **Formateur de code (`agnic fmt`)** :

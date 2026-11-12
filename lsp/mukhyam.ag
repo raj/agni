@@ -1,0 +1,15 @@
+// mukhyam.ag - Point d'entrée du serveur Agni LSP (भाषा-सेवक)
+// Écrit directement en Agni pour communiquer via JSON-RPC 2.0
+
+कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+    मुद्रय("Content-Length: 72\r\n\r\n{\"jsonrpc\":\"2.0\",\"result\":{\"capabilities\":{\"hoverProvider\":true}},\"id\":1}\n") ;
+
+    // TODO: Boucle d'écoute JSON-RPC sur stdin
+    // यावत् (सत्यम्) {
+    //     मान सन्देश = स्वीकुरु_सन्देशम्() ;
+    //     मान प्रत्युत्तर = संसाधय(सन्देश) ;
+    //     प्रेषय(प्रत्युत्तर) ;
+    // }
+
+    प्रतिगच्छ ० ;
+}
