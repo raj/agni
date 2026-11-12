@@ -6,7 +6,7 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 
 ## 📌 Sommaire
 1. [Phase 1 : Frontend & Diagnostics (Erreurs & Lexing)](#phase-1--frontend--diagnostics)
-2. [Phase 2 : Système de Types & Paradigme Hybride (Objet + Fonctionnel)](#phase-2--système-de-types--paradigme-hybride-objet--fonctionnel)
+2. [Phase 2 : Système de Types Statique Explicite & Paradigme Hybride](#phase-2--système-de-types-statique-explicite--paradigme-hybride)
 3. [Phase 3 : Modèle de Mémoire & Runtime](#phase-3--modèle-de-mémoire--runtime)
 4. [Phase 4 : Concurrence Structurée & Contextes (Style Kotlin Coroutines)](#phase-4--concurrence-structurée--contextes)
 5. [Phase 5 : Backend LLVM & Optimisations Industrielles](#phase-5--backend-llvm--optimisations-industrielles)
@@ -35,9 +35,21 @@ L'expérience développeur commence par des messages d'erreur précis et compré
 
 ---
 
-## Phase 2 : Système de Types & Paradigme Hybride (Objet + Fonctionnel)
+## Phase 2 : Système de Types Statique Explicite & Paradigme Hybride
 
-Passer d'une simple validation syntaxique à un vérificateur de types statique formel (*TypeChecker*), unissant les meilleures caractéristiques de l'Orienté Objet et du Fonctionnel.
+Agni adopte un **typage statique explicite et rigoureux** : toutes les signatures, structures et interfaces sont typées de façon déclarative et vérifiées avant l'émission de code LLVM, avec inférence locale optionnelle pour le confort de frappe.
+
+- [ ] **Typage Statique Explicite (Syntaxe & Notation avec `:`)** :
+  - [ ] **Variables typées explicitement** : support de la notation `মান नाम: प्रकार = मूल्यम् ;` (ex: `मान वयः: पूर्णाङ्कः = २५ ;` / `mana vayah: purnanka = 25;`).
+  - [ ] **Contrats de fonctions obligatoirement typés** : tous les paramètres et valeurs de retour de fonctions doivent spécifier leur type (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
+  - [ ] **Champs de structures strictement typés** : les membres de `रूपम्` doivent déclarer leur type sans ambiguïté.
+  - [ ] **Inférence locale de confort** : pour les variables locales simples, le type peut être omis si la valeur d'initialisation est sans équivoque (`मान x = १०;` infère `पूर्णाङ्कः`).
+
+- [ ] **Vérificateur de Types Statique (*TypeChecker Pass* & Typed AST)** :
+  - [ ] Construction d'un AST typé (*Typed AST*) entre l'étape de parsing et le codegen LLVM.
+  - [ ] Vérification stricte des types dans les opérations arithmétiques, comparaisons et retours de fonctions (rejet immédiat de toute incohérence à la compilation).
+  - [ ] Émission de messages d'erreurs de typage explicites et pédagogiques (ex: *« Incohérence de type à la ligne X : attendu 'पूर्णाङ्कः', trouvé 'वाक्यम्' »*).
+  - [ ] Exportation des informations de types vers `agni-lsp` pour l'affichage au survol (*hover*), l'autocomplétion contextuelle et le refactoring sécurisé.
 
 - [ ] **Types primitifs complets** :
   - [x] `पूर्णाङ्कः` / `purnanka` (Entier 64-bit).
