@@ -58,20 +58,24 @@ Passer d'une simple validation syntaxique à un vérificateur de types statique 
 
 ---
 
-## Phase 3 : Modèle de Mémoire & Runtime
+## Phase 3 : Modèle de Mémoire & Runtime (Style Goose : Data Stacks & Bump Pointer)
 
-Définir comment Agni alloue et libère la mémoire en production.
+Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par pointeur glissant (*pointer bump*) sur des piles de données gérées par le compilateur, avec libération instantanée par scope, sans Garbage Collector et sans la complexité des durées de vie manuelles de Rust.
 
-- [ ] **Choix et implémentation de la gestion mémoire** :
-  - *Option A (Système / Bas niveau)* : Modèle de possession et durée de vie (*Ownership / RAII* à la Rust/C++).
-  - *Option B (Compilée moderne)* : Comptage de références automatique (*ARC* avec libération déterministe à la Swift/Mojo).
-  - *Option C (Arenas & Allocateurs personnalisés)* : Idéal pour les moteurs de jeux et systèmes embarqués (à la Zig).
-- [ ] **Gestion des chaînes dynamiques** :
-  - [ ] Structure `AgniString` sur le tas (*heap*) avec taille, capacité et pointeur d'octets UTF-8.
-  - [ ] Opérations : concaténation, découpage (*slice*), longueur en caractères Unicode.
+- [ ] **Architecture des Piles de Données (*Data Stacks*)** :
+  - [ ] Réservation d'une zone contiguë de mémoire par thread / coroutine (*Data Stack*).
+  - [ ] **Allocation par incrément de pointeur (*Pointer Bump*)** : allouer un tableau, une chaîne ou une structure consiste en une simple addition sur le pointeur de pile (quelques cycles CPU, zéro appel système `malloc`).
+  - [ ] **Libération instantanée par Scope (`क्षेत्रम्` / `Kshetram`)** : à la sortie d'un bloc de portée, le pointeur de pile revient à sa valeur initiale, libérant instantanément tous les objets alloués en une seule instruction processeur (pas de destructeurs récursifs lents).
+- [ ] **Sécurité mémoire inférée sans annotations (Zéro Borrow Checker complexe)** :
+  - [ ] Analyse d'échappement statique (*Escape Analysis*) : le compilateur infère automatiquement l'objet racine de chaque référence.
+  - [ ] Promotion ou copie automatique vers la pile appelante lors d'un retour (`प्रतिगच्छ`) d'une structure ou chaîne, garantissant l'absence totale de pointeurs pendants (*dangling pointers*).
+  - [ ] Aucune annotation manuelle de durée de vie requise pour le développeur (aucun `'a`, aucun `Pin`, aucun `Arc<Mutex<...>>`).
+- [ ] **Structures de données plates et contiguës (*Inline / Flat Layout*)** :
+  - [ ] Organisation contiguë en mémoire des chaînes et tableaux imbriqués (évite les pointeurs dispersés, optimise le cache L1/L2 du processeur).
+  - [ ] Chaînes dynamiques UTF-8 et tableaux redimensionnables stables sur la pile de données.
 - [ ] **Gestion des erreurs d'exécution (Panics & Crashes)** :
   - [ ] Détection du débordement arithmétique (*integer overflow*) en mode Debug.
-  - [ ] Vérification des bornes de tableaux (*bounds checking*).
+  - [ ] Vérification automatique des bornes de tableaux (*bounds checking*).
   - [ ] Émission de Stack Traces lisibles avec symboles dé-manglés en cas de panic.
 
 ---
