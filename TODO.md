@@ -8,10 +8,11 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 1. [Phase 1 : Frontend & Diagnostics (Erreurs & Lexing)](#phase-1--frontend--diagnostics)
 2. [Phase 2 : Système de Types & Analyse Sémantique](#phase-2--système-de-types--analyse-sémantique)
 3. [Phase 3 : Modèle de Mémoire & Runtime](#phase-3--modèle-de-mémoire--runtime)
-4. [Phase 4 : Backend LLVM & Optimisations Industrielles](#phase-4--backend-llvm--optimisations-industrielles)
-5. [Phase 5 : Bibliothèque Standard (*Mūla* / मूल)](#phase-5--bibliothèque-standard-mūla--मूल)
-6. [Phase 6 : Outillage Développeur (LSP, Formatter, Gestionnaire de paquets)](#phase-6--outillage-développeur)
-7. [Phase 7 : Qualité, Fuzzing & CI/CD](#phase-7--qualité-fuzzing--cicd)
+4. [Phase 4 : Concurrence Structurée & Contextes (Style Kotlin Coroutines)](#phase-4--concurrence-structurée--contextes)
+5. [Phase 5 : Backend LLVM & Optimisations Industrielles](#phase-5--backend-llvm--optimisations-industrielles)
+6. [Phase 6 : Bibliothèque Standard (*Mūla* / मूल)](#phase-6--bibliothèque-standard-mūla--मूल)
+7. [Phase 7 : Outillage Développeur (LSP, Formatter, Gestionnaire de paquets)](#phase-7--outillage-développeur)
+8. [Phase 8 : Qualité, Fuzzing & CI/CD](#phase-8--qualité-fuzzing--cicd)
 
 ---
 
@@ -75,7 +76,32 @@ Définir comment Agni alloue et libère la mémoire en production.
 
 ---
 
-## Phase 4 : Backend LLVM & Optimisations Industrielles
+## Phase 4 : Concurrence Structurée & Contextes
+
+Modèle moderne de fibres et coroutines inspiré de Kotlin, permettant l'asynchronisme sans blocage et la composition de contextes.
+
+- [ ] **Modèle de Concurrence Structurée (`क्षेत्रम्` / `Kshetram` = Scope)** :
+  - [ ] Hiérarchie parent-enfant : un bloc `क्षेत्र` attend automatiquement que toutes ses sous-tâches soient terminées avant de sortir.
+  - [ ] Propagation automatique de l'annulation : si une coroutine échoue ou est annulée, tous ses enfants sont annulés en cascade.
+- [ ] **Contextes composables (`सन्दर्भः` / `Sandarbha` ou `प्रसङ्गः` / `Prasanga`)** :
+  - [ ] Composition de contextes via l'opérateur `+` : `नियोजक::गणना + नाम("tâche-1") + त्रुटिरक्षक(...)`.
+  - [ ] Éléments de contexte :
+    - [ ] **Ordonnanceurs (`नियोजकः` / `Niyojaka`)** : `नियोजक::गणना` (CPU / Default), `नियोजक::आदानप्रदान` (I/O bloquantes), `नियोजक::अप्रतिबद्ध` (Unconfined).
+    - [ ] **Nom de coroutine (`नाम` / `Nama`)** pour le débogage et traçage.
+    - [ ] **Gestionnaire d'exceptions (`त्रुटिरक्षक` / `Trutirakshaka`)**.
+- [ ] **Coroutines légères & Intégration LLVM Coroutines** :
+  - [ ] Utilisation des intrinsèques LLVM `@llvm.coro.*` pour transformer les fonctions suspendables (`विराम` / `virama`) en machines à états ultra-légères sans surcoût de thread OS.
+  - [ ] Primitives asynchrones :
+    - [ ] `असमकालिक { ... }` / `asamakalika` : lance une coroutine et retourne un handle (`कार्यम्` / `Job`).
+    - [ ] `प्रतीक्षस्व(job)` / `pratikshasva` : suspend la coroutine courante jusqu'à obtention du résultat (équivalent de `await`).
+    - [ ] `समर्पण()` / `samarpana` : cède volontairement le CPU à d'autres coroutines (`yield`).
+- [ ] **Communication par canaux (`नाडी` / `Nadi` = Channels CSP)** :
+  - [ ] Canaux typés à passage de messages sans mémoire partagée (`प्रेषय` = send, `स्वीकुरु` = receive).
+  - [ ] Canaux avec ou sans buffer (*rendez-vous channels*).
+
+---
+
+## Phase 5 : Backend LLVM & Optimisations Industrielles
 
 Exploiter toute la puissance du moteur LLVM pour générer du code machine de classe mondiale.
 
@@ -94,7 +120,7 @@ Exploiter toute la puissance du moteur LLVM pour générer du code machine de cl
 
 ---
 
-## Phase 5 : Bibliothèque Standard (*Mūla* / मूल)
+## Phase 6 : Bibliothèque Standard (*Mūla* / मूल)
 
 Une bibliothèque standard minimale et robuste écrite en Agni et en Rust/C.
 
@@ -113,7 +139,7 @@ Une bibliothèque standard minimale et robuste écrite en Agni et en Rust/C.
 
 ---
 
-## Phase 6 : Outillage Développeur (DX)
+## Phase 7 : Outillage Développeur (DX)
 
 Un langage moderne ne peut réussir sans un écosystème d'outils de premier ordre.
 
@@ -136,7 +162,7 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 
 ---
 
-## Phase 7 : Qualité, Fuzzing & CI/CD
+## Phase 8 : Qualité, Fuzzing & CI/CD
 
 - [ ] **Suite de tests automatisés** :
   - [ ] Tests de non-régression sur le compilateur (lexing, parsing, codegen).
