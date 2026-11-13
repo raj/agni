@@ -1,5 +1,9 @@
 use crate::ast::*;
 use crate::token::{Token, TokenKind};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 fn token_to_name(tok: &Token) -> Option<String> {
     match &tok.kind {
@@ -15,11 +19,31 @@ fn token_to_name(tok: &Token) -> Option<String> {
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    base_dir: Option<PathBuf>,
+    imported_files: Rc<RefCell<HashSet<PathBuf>>>,
+    import_stack: Vec<PathBuf>,
 }
 
 impl Parser {
+    #[allow(dead_code)]
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            base_dir: None,
+            imported_files: Rc::new(RefCell::new(HashSet::new())),
+            import_stack: Vec::new(),
+        }
+    }
+
+    pub fn with_base_dir(tokens: Vec<Token>, base_dir: PathBuf) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            base_dir: Some(base_dir),
+            imported_files: Rc::new(RefCell::new(HashSet::new())),
+            import_stack: Vec::new(),
+        }
     }
 
     fn peek(&self) -> &Token {
@@ -176,11 +200,60 @@ impl Parser {
         };
         self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après आयात")?;
 
-        let code = std::fs::read_to_string(&path_str)
-            .map_err(|e| format!("Impossible d'importer le module '{}': {}", path_str, e))?;
+        let raw_path = Path::new(&path_str);
+        let resolved_path = if raw_path.is_relative() {
+            let candidate = if let Some(ref base) = self.base_dir {
+                base.join(raw_path)
+            } else {
+                raw_path.to_path_buf()
+            };
+            if candidate.exists() {
+                candidate
+            } else if raw_path.exists() {
+                // Repli sur le répertoire racine du projet / CWD (notamment pour "std/...")
+                raw_path.to_path_buf()
+            } else {
+                candidate
+            }
+        } else {
+            raw_path.to_path_buf()
+        };
+
+        let canonical = match std::fs::canonicalize(&resolved_path) {
+            Ok(p) => p,
+            Err(_) => resolved_path.clone(),
+        };
+
+        // Détection d'import circulaire
+        if self.import_stack.contains(&canonical) {
+            return Err(format!(
+                "Import circulaire détecté : le fichier '{}' ({:?}) est déjà en cours d'analyse",
+                path_str, canonical
+            ));
+        }
+
+        // Déduplication : si le fichier a déjà été importé, ignorer sans erreur
+        if self.imported_files.borrow().contains(&canonical) {
+            return Ok(());
+        }
+        self.imported_files.borrow_mut().insert(canonical.clone());
+
+        let code = std::fs::read_to_string(&resolved_path)
+            .map_err(|e| format!("Impossible d'importer le module '{}' ({:?}): {}", path_str, resolved_path, e))?;
         let mut lexer = crate::lexer::Lexer::new(&code);
         let tokens = lexer.tokenize()?;
-        let mut sub_parser = Parser::new(tokens);
+
+        let sub_base = resolved_path.parent().map(|p| p.to_path_buf());
+        let mut sub_stack = self.import_stack.clone();
+        sub_stack.push(canonical);
+
+        let mut sub_parser = Parser {
+            tokens,
+            pos: 0,
+            base_dir: sub_base,
+            imported_files: Rc::clone(&self.imported_files),
+            import_stack: sub_stack,
+        };
         let imported_prog = sub_parser.parse_program()?;
 
         structs.extend(imported_prog.structs);
@@ -1021,5 +1094,64 @@ impl Parser {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_circular_import_detection() {
+        let temp_dir = std::env::temp_dir().join("agni_test_circ");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let a_path = temp_dir.join("a.ag");
+        let b_path = temp_dir.join("b.ag");
+
+        let _ = std::fs::write(&a_path, format!("आयात {:?} ;\nकार्यम् मुख्यम्() -> पूर्णाङ्कः {{ प्रतिगच्छ ० ; }}\n", b_path.to_str().unwrap()));
+        let _ = std::fs::write(&b_path, format!("आयात {:?} ;\n", a_path.to_str().unwrap()));
+
+        let code = std::fs::read_to_string(&a_path).unwrap();
+        let mut lexer = crate::lexer::Lexer::new(&code);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::with_base_dir(tokens, temp_dir.clone());
+        let res = parser.parse_program();
+
+        assert!(res.is_err(), "L'import circulaire aurait dû lever une erreur");
+        let err = res.err().unwrap();
+        assert!(err.contains("Import circulaire détecté"), "Message d'erreur inattendu : {}", err);
+
+        let _ = std::fs::remove_file(a_path);
+        let _ = std::fs::remove_file(b_path);
+        let _ = std::fs::remove_dir(temp_dir);
+    }
+
+    #[test]
+    fn test_duplicate_import_deduplication() {
+        let temp_dir = std::env::temp_dir().join("agni_test_dup");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let helper_path = temp_dir.join("helper.ag");
+        let main_path = temp_dir.join("main.ag");
+
+        let _ = std::fs::write(&helper_path, "कार्यम् सहाय्य() -> पूर्णाङ्कः { प्रतिगच्छ ४२ ; }\n");
+        let helper_str = helper_path.to_str().unwrap();
+        let _ = std::fs::write(
+            &main_path,
+            format!("आयात {:?} ;\nआयात {:?} ;\nकार्यम् मुख्यम्() -> पूर्णाङ्कः {{ प्रतिगच्छ सहाय्य() ; }}\n", helper_str, helper_str),
+        );
+
+        let code = std::fs::read_to_string(&main_path).unwrap();
+        let mut lexer = crate::lexer::Lexer::new(&code);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::with_base_dir(tokens, temp_dir.clone());
+        let prog = parser.parse_program().expect("Le double import identique aurait dû être dédupliqué");
+
+        // Vérifier qu'il n'y a qu'une seule fonction सहाय्य
+        let helper_count = prog.functions.iter().filter(|f| f.name == "सहाय्य").count();
+        assert_eq!(helper_count, 1, "La fonction 'सहाय्य' doit exister exactement une fois");
+
+        let _ = std::fs::remove_file(helper_path);
+        let _ = std::fs::remove_file(main_path);
+        let _ = std::fs::remove_dir(temp_dir);
     }
 }

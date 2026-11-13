@@ -9,12 +9,12 @@
 #include <sys/time.h>
 #include <sched.h>
 
-// Pile de données de 64 Mo gérée par le compilateur Agni (style Goose)
+// Pile de données de 64 Mo isolée par thread (style Goose Data Stack)
 #define AGNI_STACK_DEFAULT_CAP (64 * 1024 * 1024)
 
-static char* agni_data_stack = NULL;
-static uint64_t agni_data_stack_top = 0;
-static uint64_t agni_data_stack_cap = 0;
+static __thread char* agni_data_stack = NULL;
+static __thread uint64_t agni_data_stack_top = 0;
+static __thread uint64_t agni_data_stack_cap = 0;
 
 void agni_panic(const char* msg) {
     fprintf(stderr, "\n🔥 [अग्नि-प्रमाद / Agni Panic] : %s\n", msg);
@@ -168,11 +168,29 @@ typedef struct {
     int is_done;
 } agni_task_t;
 
+void* agni_env_alloc(uint64_t bytes) {
+    if (bytes == 0) bytes = 8;
+    void* ptr = malloc(bytes);
+    if (!ptr) agni_panic("Échec d'allocation d'environnement asynchrone");
+    return ptr;
+}
+
+void agni_env_free(void* ptr) {
+    if (ptr) free(ptr);
+}
+
 static void* agni_task_worker(void* raw_task) {
     agni_task_t* t = (agni_task_t*)raw_task;
     void* res = t->fn(t->arg);
     t->result = (int64_t)res;
     t->is_done = 1;
+    // Nettoyage de la pile de données thread-locale
+    if (agni_data_stack && agni_data_stack != MAP_FAILED) {
+        munmap(agni_data_stack, agni_data_stack_cap);
+        agni_data_stack = NULL;
+        agni_data_stack_top = 0;
+        agni_data_stack_cap = 0;
+    }
     return NULL;
 }
 
@@ -294,8 +312,15 @@ char* agni_sanchika_patha(const char* path) {
     if (!path) return "";
     FILE* f = fopen(path, "rb");
     if (!f) return "";
-    fseek(f, 0, SEEK_END);
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return "";
+    }
     long sz = ftell(f);
+    if (sz < 0) {
+        fclose(f);
+        return "";
+    }
     fseek(f, 0, SEEK_SET);
     char* buf = (char*)agni_stack_alloc(sz + 1);
     size_t read_bytes = fread(buf, 1, sz, f);

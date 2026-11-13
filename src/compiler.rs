@@ -26,7 +26,12 @@ impl Compiler {
         let tokens = lexer.tokenize()?;
 
         // 2. Analyse syntaxique
-        let mut parser = Parser::new(tokens);
+        let parent_dir = options
+            .input_file
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut parser = Parser::with_base_dir(tokens, parent_dir);
         let ast = parser.parse_program()?;
 
         // 3. Vérification sémantique & typage statique
@@ -126,7 +131,11 @@ impl Compiler {
         let mut lexer = Lexer::new(&source);
         let tokens = lexer.tokenize()?;
 
-        let mut parser = Parser::new(tokens);
+        let parent_dir = input_file
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut parser = Parser::with_base_dir(tokens, parent_dir);
         let ast = parser.parse_program()?;
 
         let typechecker = crate::typechecker::TypeChecker::new();

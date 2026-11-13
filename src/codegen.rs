@@ -30,6 +30,7 @@ pub struct CodeGen {
     enum_map: HashMap<String, EnumDef>,
     method_map: HashMap<(String, String), MethodInfo>,
     aux_functions: String,
+    scope_stack: Vec<String>,
 }
 
 impl CodeGen {
@@ -43,6 +44,7 @@ impl CodeGen {
             enum_map: HashMap::new(),
             method_map: HashMap::new(),
             aux_functions: String::new(),
+            scope_stack: Vec::new(),
         }
     }
 
@@ -172,7 +174,9 @@ impl CodeGen {
         full_ll.push_str("declare i64 @agni_vakya_dairghyam(i8*)\n");
         full_ll.push_str("declare i64 @agni_vakya_antarbhavati(i8*, i8*)\n");
         full_ll.push_str("declare i64 @agni_vakya_tulana(i8*, i8*)\n");
-        full_ll.push_str("declare i8* @agni_vakya_sankhya(i64)\n\n");
+        full_ll.push_str("declare i8* @agni_vakya_sankhya(i64)\n");
+        full_ll.push_str("declare i8* @agni_env_alloc(i64)\n");
+        full_ll.push_str("declare void @agni_env_free(i8*)\n\n");
 
         // Déclarations des types de structures
         for s in &program.structs {
@@ -270,6 +274,7 @@ impl CodeGen {
             param_strs.join(", ")
         ));
         out.push_str("entry:\n");
+        self.scope_stack.clear();
 
         let mut locals: HashMap<String, (String, Type)> = HashMap::new();
 
@@ -341,6 +346,7 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<(), String> {
         self.reg_counter = 0;
+        self.scope_stack.clear();
         let is_main = f.name == "main";
 
         let ret_ty = if is_main {
@@ -846,12 +852,21 @@ impl CodeGen {
                     } else {
                         "0".to_string()
                     };
+                    for mark in self.scope_stack.iter().rev() {
+                        out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
+                    }
                     out.push_str(&format!("  ret i32 {}\n", ret_val));
                 } else if let Some(e) = expr_opt {
                     let (v, _) = self.generate_expr(e, locals, fn_sigs, out)?;
                     let ty_str = self.llvm_field_type(ret_type);
+                    for mark in self.scope_stack.iter().rev() {
+                        out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
+                    }
                     out.push_str(&format!("  ret {} {}\n", ty_str, v));
                 } else {
+                    for mark in self.scope_stack.iter().rev() {
+                        out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
+                    }
                     out.push_str("  ret void\n");
                 }
                 Ok(true)
@@ -859,6 +874,7 @@ impl CodeGen {
             Statement::Scope(stmts) => {
                 let mark_reg = self.new_reg();
                 out.push_str(&format!("  {} = call i64 @agni_stack_save()\n", mark_reg));
+                self.scope_stack.push(mark_reg.clone());
 
                 let mut scope_locals = locals.clone();
                 let mut terminated = false;
@@ -869,6 +885,7 @@ impl CodeGen {
                     }
                 }
 
+                self.scope_stack.pop();
                 if !terminated {
                     out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark_reg));
                 }
@@ -1057,8 +1074,11 @@ impl CodeGen {
                 self.label_counter += 1;
 
                 let env_count = locals.len().max(1);
-                let env_alloca = self.new_reg();
-                out.push_str(&format!("  {} = alloca [{} x i64], align 8\n", env_alloca, env_count));
+                let env_bytes = env_count * 8;
+                let env_raw_ptr = self.new_reg();
+                out.push_str(&format!("  {} = call i8* @agni_env_alloc(i64 {})\n", env_raw_ptr, env_bytes));
+                let env_ptr_i64 = self.new_reg();
+                out.push_str(&format!("  {} = bitcast i8* {} to i64*\n", env_ptr_i64, env_raw_ptr));
 
                 let mut env_names: Vec<(String, Type)> = Vec::new();
                 for (idx, (name, (reg, ty))) in locals.iter().enumerate() {
@@ -1076,13 +1096,10 @@ impl CodeGen {
                         _ => loaded_val,
                     };
                     let slot_ptr = self.new_reg();
-                    out.push_str(&format!("  {} = getelementptr inbounds [{} x i64], [{} x i64]* {}, i32 0, i32 {}\n", slot_ptr, env_count, env_count, env_alloca, idx));
+                    out.push_str(&format!("  {} = getelementptr inbounds i64, i64* {}, i32 {}\n", slot_ptr, env_ptr_i64, idx));
                     out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", cast_val, slot_ptr));
                     env_names.push((name.clone(), ty.clone()));
                 }
-
-                let env_ptr_i8 = self.new_reg();
-                out.push_str(&format!("  {} = bitcast [{} x i64]* {} to i8*\n", env_ptr_i8, env_count, env_alloca));
 
                 let mut task_fn_str = format!("define i8* @{}(i8* %raw_arg) {{\nentry:\n", task_fn_name);
                 let env_cast = "%env_cast";
@@ -1127,6 +1144,9 @@ impl CodeGen {
                     async_locals.insert(name.clone(), (alloca_reg, ty.clone()));
                 }
 
+                // Libérer immédiatement l'environnement heap une fois déballé dans la pile locale du worker
+                task_fn_str.push_str("  call void @agni_env_free(i8* %raw_arg)\n");
+
                 for s in body {
                     self.generate_statement(s, &mut async_locals, false, &Type::Shunyam, fn_sigs, &mut task_fn_str)?;
                 }
@@ -1135,7 +1155,7 @@ impl CodeGen {
 
                 out.push_str(&format!(
                     "  call i8* @agni_task_spawn(i8* bitcast (i8* (i8*)* @{} to i8*), i8* {})\n",
-                    task_fn_name, env_ptr_i8
+                    task_fn_name, env_raw_ptr
                 ));
                 Ok(false)
             }
