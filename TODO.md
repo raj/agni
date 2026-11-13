@@ -29,7 +29,7 @@ L'expérience développeur commence par des messages d'erreur précis et compré
   - [ ] Support complet des ligatures et des consonnes conjointes sanskrites dans les identifiants.
 - [ ] **Grammaire & Parsing avancés** :
   - [x] Support complet des fonctions multi-arguments typées (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
-  - [ ] Structures / Enregistrements (`संरचना` / `sanrachana` ou `रूपम्` / `rupam`).
+  - [x] Structures / Enregistrements (`संरचना` / `sanrachana` ou `रूपम्` / `rupam`).
   - [ ] Tableaux statiques et dynamiques (`श्रेणी` / `shreni`).
   - [ ] Système de modules et d'imports (`आयात` / `aayaata` = `import`).
 
@@ -42,7 +42,7 @@ Agni adopte un **typage statique explicite et rigoureux** : toutes les signature
 - [ ] **Typage Statique Explicite (Syntaxe & Notation avec `:`)** :
   - [x] **Variables typées explicitement** : support de la notation `मान नाम: प्रकार = मूल्यम् ;` (ex: `मान वयः: पूर्णाङ्कः = २५ ;` / `mana vayah: purnanka = 25;`).
   - [x] **Contrats de fonctions typés** : les paramètres et valeurs de retour de fonctions peuvent spécifier leur type avec `:` et `->` (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
-  - [ ] **Champs de structures strictement typés** : les membres de `रूपम्` doivent déclarer leur type sans ambiguïté.
+  - [x] **Champs de structures strictement typés** : les membres de `रूपम्` doivent déclarer leur type sans ambiguïté.
   - [x] **Inférence locale de confort** : pour les variables locales simples, le type peut être omis si la valeur d'initialisation est sans équivoque (`मान x = १०;` infère `पूर्णाङ्कः`).
 
 - [ ] **Vérificateur de Types Statique (*TypeChecker Pass* & Typed AST)** :
@@ -59,10 +59,10 @@ Agni adopte un **typage statique explicite et rigoureux** : toutes les signature
   - [ ] Caractères et chaînes sécurisées : `अक्षरम्` / `aksharam` (`char` Unicode 32-bit), `वाक्यम्` / `vakyam` (`String` UTF-8).
 
 - [ ] **Modélisation Orientée Objet (Structures & Traits/Dharma)** :
-  - [ ] **Structures de données (`रूपम्` / `Rūpam`)** : définition de types avec champs nommés et constructeurs.
-  - [ ] **Traits / Interfaces (`धर्मः` / `Dharmaḥ`)** : spécification de contrats de méthodes définissant le comportement d'un objet.
-  - [ ] **Implémentation de méthodes (`साधयति` / `Sādhayati`)** : attachement de méthodes aux structures (`Type sadhayati Dharma { ... }`).
-  - [ ] **Référence à l'instance courante (`इदम्` / `Idam` = `self`/`this`)** : accès direct aux champs via `इदम्.champ`.
+  - [x] **Structures de données (`रूपम्` / `Rūpam`)** : définition de types avec champs nommés et constructeurs.
+  - [x] **Traits / Interfaces (`धर्मः` / `Dharmaḥ`)** : spécification de contrats de méthodes définissant le comportement d'un objet.
+  - [x] **Implémentation de méthodes (`साधयति` / `Sādhayati`)** : attachement de méthodes aux structures (`Type sadhayati Dharma { ... }`).
+  - [x] **Référence à l'instance courante (`इदम्` / `Idam` = `self`/`this`)** : accès direct aux champs via `इदम्.champ`.
   - [ ] **Visibilité & Encapsulation** : `गुप्‍त` / `gupta` (privé) et `प्रकट` / `prakata` (public).
 
 - [ ] **Paradigme Fonctionnel (Immutabilité, Lambdas & HOF)** :

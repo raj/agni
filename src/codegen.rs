@@ -7,11 +7,27 @@ pub struct FnSig {
     pub return_type: Type,
 }
 
+#[derive(Debug, Clone)]
+pub struct StructInfo {
+    pub _name: String,
+    pub fields: Vec<(String, Type)>,
+    pub field_indices: HashMap<String, usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MethodInfo {
+    pub mangled_name: String,
+    pub return_type: Type,
+    pub params: Vec<Param>,
+}
+
 pub struct CodeGen {
     strings: Vec<String>,
     string_map: HashMap<String, usize>,
     label_counter: usize,
     reg_counter: usize,
+    struct_map: HashMap<String, StructInfo>,
+    method_map: HashMap<(String, String), MethodInfo>,
 }
 
 impl CodeGen {
@@ -21,6 +37,8 @@ impl CodeGen {
             string_map: HashMap::new(),
             label_counter: 0,
             reg_counter: 0,
+            struct_map: HashMap::new(),
+            method_map: HashMap::new(),
         }
     }
 
@@ -45,7 +63,44 @@ impl CodeGen {
     }
 
     pub fn generate(mut self, program: &Program) -> Result<String, String> {
-        // Collecte des signatures de toutes les fonctions
+        // 1. Enregistrer toutes les structures
+        for s in &program.structs {
+            let mut fields = Vec::new();
+            let mut field_indices = HashMap::new();
+            for (idx, f) in s.fields.iter().enumerate() {
+                fields.push((f.name.clone(), f.ty.clone()));
+                field_indices.insert(f.name.clone(), idx);
+            }
+            self.struct_map.insert(
+                s.name.clone(),
+                StructInfo {
+                    _name: s.name.clone(),
+                    fields,
+                    field_indices,
+                },
+            );
+        }
+
+        // 2. Enregistrer toutes les méthodes des blocs d'implémentation
+        for impl_block in &program.impls {
+            for method in &impl_block.methods {
+                let mangled_name = format!(
+                    "agni_fn_{}_{}",
+                    sanitize_ident(&impl_block.struct_name),
+                    sanitize_ident(&method.name)
+                );
+                self.method_map.insert(
+                    (impl_block.struct_name.clone(), method.name.clone()),
+                    MethodInfo {
+                        mangled_name,
+                        return_type: method.return_type.clone(),
+                        params: method.params.clone(),
+                    },
+                );
+            }
+        }
+
+        // 3. Collecte des signatures de toutes les fonctions globales
         let mut fn_sigs: HashMap<String, FnSig> = HashMap::new();
         for function in &program.functions {
             fn_sigs.insert(
@@ -57,10 +112,16 @@ impl CodeGen {
             );
         }
 
-        // En-tête standard LLVM IR
         let mut fn_output = String::new();
 
-        // Génère d'abord toutes les fonctions pour collecter les chaînes littérales
+        // 4. Générer toutes les méthodes
+        for impl_block in &program.impls {
+            for method in &impl_block.methods {
+                self.generate_method(&impl_block.struct_name, method, &fn_sigs, &mut fn_output)?;
+            }
+        }
+
+        // 5. Générer toutes les fonctions globales
         for function in &program.functions {
             self.generate_function(function, &fn_sigs, &mut fn_output)?;
         }
@@ -73,6 +134,25 @@ impl CodeGen {
 
         // Déclarations externes libc (printf)
         full_ll.push_str("declare i32 @printf(i8*, ...)\n\n");
+
+        // Déclarations des types de structures
+        for s in &program.structs {
+            let s_info = &self.struct_map[&s.name];
+            let field_tys: Vec<String> = s_info
+                .fields
+                .iter()
+                .map(|(_, ty)| self.llvm_field_type(ty))
+                .collect();
+            let struct_ty_str = format!("%struct.{}", sanitize_ident(&s.name));
+            full_ll.push_str(&format!(
+                "{} = type {{ {} }}\n",
+                struct_ty_str,
+                field_tys.join(", ")
+            ));
+        }
+        if !program.structs.is_empty() {
+            full_ll.push('\n');
+        }
 
         // Émission des chaînes de caractères globales
         for (i, s) in self.strings.iter().enumerate() {
@@ -92,6 +172,111 @@ impl CodeGen {
         Ok(full_ll)
     }
 
+    fn llvm_field_type(&self, ty: &Type) -> String {
+        match ty {
+            Type::Purnanka => "i64".to_string(),
+            Type::Dashamsha => "double".to_string(),
+            Type::Satyam => "i1".to_string(),
+            Type::Vakya => "i8*".to_string(),
+            Type::Shunyam => "void".to_string(),
+            Type::Custom(name) => format!("%struct.{}*", sanitize_ident(name)),
+        }
+    }
+
+    fn generate_method(
+        &mut self,
+        struct_name: &str,
+        f: &Function,
+        fn_sigs: &HashMap<String, FnSig>,
+        out: &mut String,
+    ) -> Result<(), String> {
+        self.reg_counter = 0;
+
+        let ret_ty = self.llvm_field_type(&f.return_type);
+        let fn_name = format!(
+            "agni_fn_{}_{}",
+            sanitize_ident(struct_name),
+            sanitize_ident(&f.name)
+        );
+        let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
+
+        // Premier paramètre : pointeur sur l'instance courante (%arg.idam)
+        let mut param_strs = vec![format!("{}* %arg.idam", struct_ty_str)];
+        for p in &f.params {
+            let ty_str = self.llvm_field_type(&p.ty);
+            param_strs.push(format!("{} %arg.{}", ty_str, sanitize_ident(&p.name)));
+        }
+
+        out.push_str(&format!(
+            "define {} @{}({}) {{\n",
+            ret_ty,
+            fn_name,
+            param_strs.join(", ")
+        ));
+        out.push_str("entry:\n");
+
+        let mut locals: HashMap<String, (String, Type)> = HashMap::new();
+
+        // Enregistrer 'इदम्' et 'idam' comme pointeur direct sur l'objet
+        locals.insert(
+            "इदम्".to_string(),
+            (
+                "%arg.idam".to_string(),
+                Type::Custom(struct_name.to_string()),
+            ),
+        );
+        locals.insert(
+            "idam".to_string(),
+            (
+                "%arg.idam".to_string(),
+                Type::Custom(struct_name.to_string()),
+            ),
+        );
+
+        for p in &f.params {
+            let alloca_reg = self.new_reg();
+            let ty_str = self.llvm_field_type(&p.ty);
+            let align = llvm_align(&p.ty);
+            out.push_str(&format!(
+                "  {} = alloca {}, align {}\n",
+                alloca_reg, ty_str, align
+            ));
+            out.push_str(&format!(
+                "  store {} %arg.{}, {}* {}, align {}\n",
+                ty_str,
+                sanitize_ident(&p.name),
+                ty_str,
+                alloca_reg,
+                align
+            ));
+            locals.insert(p.name.clone(), (alloca_reg, p.ty.clone()));
+        }
+
+        let mut terminated = false;
+        for stmt in &f.body {
+            terminated = self.generate_statement(stmt, &mut locals, false, &f.return_type, fn_sigs, out)?;
+            if terminated {
+                break;
+            }
+        }
+
+        if !terminated {
+            match f.return_type {
+                Type::Purnanka => out.push_str("  ret i64 0\n"),
+                Type::Dashamsha => out.push_str("  ret double 0.0\n"),
+                Type::Satyam => out.push_str("  ret i1 0\n"),
+                Type::Vakya => out.push_str("  ret i8* null\n"),
+                Type::Shunyam => out.push_str("  ret void\n"),
+                Type::Custom(ref name) => {
+                    out.push_str(&format!("  ret %struct.{}* null\n", sanitize_ident(name)));
+                }
+            }
+        }
+
+        out.push_str("}\n\n");
+        Ok(())
+    }
+
     fn generate_function(
         &mut self,
         f: &Function,
@@ -101,37 +286,32 @@ impl CodeGen {
         self.reg_counter = 0;
         let is_main = f.name == "main";
 
-        // Types de retour
         let ret_ty = if is_main {
-            "i32"
+            "i32".to_string()
         } else {
-            llvm_type(&f.return_type)
+            self.llvm_field_type(&f.return_type)
         };
 
-        // Nom LLVM mangled si nécessaire
         let fn_name = if is_main {
             "main".to_string()
         } else {
             sanitize_symbol_name(&f.name)
         };
 
-        // Paramètres
         let mut param_strs = Vec::new();
         for p in &f.params {
-            let ty_str = llvm_type(&p.ty);
+            let ty_str = self.llvm_field_type(&p.ty);
             param_strs.push(format!("{} %arg.{}", ty_str, sanitize_ident(&p.name)));
         }
 
         out.push_str(&format!("define {} @{}({}) {{\n", ret_ty, fn_name, param_strs.join(", ")));
         out.push_str("entry:\n");
 
-        // Table des symboles pour les variables locales (nom -> (registre alloca, type))
         let mut locals: HashMap<String, (String, Type)> = HashMap::new();
 
-        // Allouer les paramètres
         for p in &f.params {
             let alloca_reg = self.new_reg();
-            let ty_str = llvm_type(&p.ty);
+            let ty_str = self.llvm_field_type(&p.ty);
             let align = llvm_align(&p.ty);
             out.push_str(&format!("  {} = alloca {}, align {}\n", alloca_reg, ty_str, align));
             out.push_str(&format!(
@@ -153,7 +333,6 @@ impl CodeGen {
             }
         }
 
-        // Si le bloc n'est pas terminé, ajoute un retour par défaut
         if !terminated {
             if is_main {
                 out.push_str("  ret i32 0\n");
@@ -164,12 +343,87 @@ impl CodeGen {
                     Type::Satyam => out.push_str("  ret i1 0\n"),
                     Type::Vakya => out.push_str("  ret i8* null\n"),
                     Type::Shunyam => out.push_str("  ret void\n"),
+                    Type::Custom(ref name) => {
+                        out.push_str(&format!("  ret %struct.{}* null\n", sanitize_ident(name)));
+                    }
                 }
             }
         }
 
         out.push_str("}\n\n");
         Ok(())
+    }
+
+    fn resolve_struct_pointer(
+        &mut self,
+        expr: &Expr,
+        locals: &HashMap<String, (String, Type)>,
+        fn_sigs: &HashMap<String, FnSig>,
+        out: &mut String,
+    ) -> Result<(String, String), String> {
+        match expr {
+            Expr::Variable(name) => {
+                let (reg, ty) = locals
+                    .get(name)
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                match ty {
+                    Type::Custom(s_name) => Ok((reg.clone(), s_name.clone())),
+                    other => Err(format!(
+                        "La variable '{}' n'est pas une structure ({:?})",
+                        name, other
+                    )),
+                }
+            }
+            Expr::Idam => {
+                let (reg, ty) = locals
+                    .get("इदम्")
+                    .or_else(|| locals.get("idam"))
+                    .ok_or_else(|| {
+                        "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
+                    })?;
+                match ty {
+                    Type::Custom(s_name) => Ok((reg.clone(), s_name.clone())),
+                    other => Err(format!("'इदम्' n'est pas une structure ({:?})", other)),
+                }
+            }
+            Expr::StructInit { name, .. } => {
+                let (ptr, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
+                Ok((ptr, name.clone()))
+            }
+            Expr::FieldAccess { object, field } => {
+                let (inner_ptr, inner_sname) =
+                    self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
+                let inner_info = self
+                    .struct_map
+                    .get(&inner_sname)
+                    .ok_or_else(|| format!("Structure inconnue '{}'", inner_sname))?
+                    .clone();
+                let idx = inner_info
+                    .field_indices
+                    .get(field)
+                    .ok_or_else(|| format!("Champ inconnu '{}' sur '{}'", field, inner_sname))?;
+                let field_ty = &inner_info.fields[*idx].1;
+                match field_ty {
+                    Type::Custom(nested_sname) => {
+                        let struct_ty_str = format!("%struct.{}", sanitize_ident(&inner_sname));
+                        let f_ptr = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                            f_ptr, struct_ty_str, struct_ty_str, inner_ptr, idx
+                        ));
+                        Ok((f_ptr, nested_sname.clone()))
+                    }
+                    other => Err(format!(
+                        "Le champ '{}' n'est pas une structure ({:?})",
+                        field, other
+                    )),
+                }
+            }
+            _ => Err(format!(
+                "Impossible de résoudre le pointeur d'objet pour {:?}",
+                expr
+            )),
+        }
     }
 
     fn generate_statement(
@@ -183,46 +437,216 @@ impl CodeGen {
     ) -> Result<bool, String> {
         match stmt {
             Statement::VarDecl { name, ty, init } => {
-                let (init_val, init_ty) = self.generate_expr(init, locals, fn_sigs, out)?;
-                let var_ty = ty.clone().unwrap_or(init_ty);
-                let ty_str = llvm_type(&var_ty);
-                let align = llvm_align(&var_ty);
+                if let Expr::StructInit { name: struct_name, fields } = init {
+                    let s_info = self
+                        .struct_map
+                        .get(struct_name)
+                        .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
+                        .clone();
+                    let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
+                    let alloca_reg = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = alloca {}, align 8\n",
+                        alloca_reg, struct_ty_str
+                    ));
 
-                let alloca_reg = self.new_reg();
-                out.push_str(&format!("  {} = alloca {}, align {}\n", alloca_reg, ty_str, align));
-                out.push_str(&format!(
-                    "  store {} {}, {}* {}, align {}\n",
-                    ty_str, init_val, ty_str, alloca_reg, align
-                ));
-                locals.insert(name.clone(), (alloca_reg, var_ty));
-                Ok(false)
+                    for (idx, (f_name, f_ty)) in s_info.fields.iter().enumerate() {
+                        let f_expr = fields.iter().find(|(n, _)| n == f_name).map(|(_, e)| e);
+                        let (val, _) = if let Some(e) = f_expr {
+                            self.generate_expr(e, locals, fn_sigs, out)?
+                        } else {
+                            ("0".to_string(), f_ty.clone())
+                        };
+                        let f_ptr = self.new_reg();
+                        let f_ty_str = self.llvm_field_type(f_ty);
+                        let align = llvm_align(f_ty);
+                        out.push_str(&format!(
+                            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                            f_ptr, struct_ty_str, struct_ty_str, alloca_reg, idx
+                        ));
+                        out.push_str(&format!(
+                            "  store {} {}, {}* {}, align {}\n",
+                            f_ty_str, val, f_ty_str, f_ptr, align
+                        ));
+                    }
+                    locals.insert(name.clone(), (alloca_reg, Type::Custom(struct_name.clone())));
+                    Ok(false)
+                } else {
+                    let (init_val, init_ty) = self.generate_expr(init, locals, fn_sigs, out)?;
+                    let var_ty = ty.clone().unwrap_or(init_ty);
+
+                    if let Type::Custom(ref struct_name) = var_ty {
+                        let s_info = self
+                            .struct_map
+                            .get(struct_name)
+                            .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
+                            .clone();
+                        let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
+                        let alloca_reg = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = alloca {}, align 8\n",
+                            alloca_reg, struct_ty_str
+                        ));
+
+                        let (src_ptr, _) = self.resolve_struct_pointer(init, locals, fn_sigs, out)?;
+                        for (idx, (_, f_ty)) in s_info.fields.iter().enumerate() {
+                            let f_ty_str = self.llvm_field_type(f_ty);
+                            let align = llvm_align(f_ty);
+                            let src_f_ptr = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                                src_f_ptr, struct_ty_str, struct_ty_str, src_ptr, idx
+                            ));
+                            let val_reg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = load {}, {}* {}, align {}\n",
+                                val_reg, f_ty_str, f_ty_str, src_f_ptr, align
+                            ));
+                            let dst_f_ptr = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                                dst_f_ptr, struct_ty_str, struct_ty_str, alloca_reg, idx
+                            ));
+                            out.push_str(&format!(
+                                "  store {} {}, {}* {}, align {}\n",
+                                f_ty_str, val_reg, f_ty_str, dst_f_ptr, align
+                            ));
+                        }
+                        locals.insert(name.clone(), (alloca_reg, var_ty));
+                        Ok(false)
+                    } else {
+                        let ty_str = self.llvm_field_type(&var_ty);
+                        let align = llvm_align(&var_ty);
+                        let alloca_reg = self.new_reg();
+                        out.push_str(&format!("  {} = alloca {}, align {}\n", alloca_reg, ty_str, align));
+                        out.push_str(&format!(
+                            "  store {} {}, {}* {}, align {}\n",
+                            ty_str, init_val, ty_str, alloca_reg, align
+                        ));
+                        locals.insert(name.clone(), (alloca_reg, var_ty));
+                        Ok(false)
+                    }
+                }
             }
             Statement::Assign { name, expr } => {
                 let (alloca_reg, var_ty) = locals
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+
+                if let Type::Custom(ref struct_name) = var_ty {
+                    let s_info = self
+                        .struct_map
+                        .get(struct_name)
+                        .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
+                        .clone();
+                    let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
+
+                    if let Expr::StructInit { name: s_name, fields } = expr {
+                        if s_name != struct_name {
+                            return Err(format!(
+                                "Type de structure incompatible : attendu '{}', trouvé '{}'",
+                                struct_name, s_name
+                            ));
+                        }
+                        for (idx, (f_name, f_ty)) in s_info.fields.iter().enumerate() {
+                            let f_expr = fields.iter().find(|(n, _)| n == f_name).map(|(_, e)| e);
+                            let (val, _) = if let Some(e) = f_expr {
+                                self.generate_expr(e, locals, fn_sigs, out)?
+                            } else {
+                                ("0".to_string(), f_ty.clone())
+                            };
+                            let f_ptr = self.new_reg();
+                            let f_ty_str = self.llvm_field_type(f_ty);
+                            let align = llvm_align(f_ty);
+                            out.push_str(&format!(
+                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                                f_ptr, struct_ty_str, struct_ty_str, alloca_reg, idx
+                            ));
+                            out.push_str(&format!(
+                                "  store {} {}, {}* {}, align {}\n",
+                                f_ty_str, val, f_ty_str, f_ptr, align
+                            ));
+                        }
+                    } else {
+                        let (src_ptr, _) = self.resolve_struct_pointer(expr, locals, fn_sigs, out)?;
+                        for (idx, (_, f_ty)) in s_info.fields.iter().enumerate() {
+                            let f_ty_str = self.llvm_field_type(f_ty);
+                            let align = llvm_align(f_ty);
+                            let src_f_ptr = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                                src_f_ptr, struct_ty_str, struct_ty_str, src_ptr, idx
+                            ));
+                            let val_reg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = load {}, {}* {}, align {}\n",
+                                val_reg, f_ty_str, f_ty_str, src_f_ptr, align
+                            ));
+                            let dst_f_ptr = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                                dst_f_ptr, struct_ty_str, struct_ty_str, alloca_reg, idx
+                            ));
+                            out.push_str(&format!(
+                                "  store {} {}, {}* {}, align {}\n",
+                                f_ty_str, val_reg, f_ty_str, dst_f_ptr, align
+                            ));
+                        }
+                    }
+                    Ok(false)
+                } else {
+                    let (val, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
+                    let ty_str = self.llvm_field_type(&var_ty);
+                    let align = llvm_align(&var_ty);
+                    out.push_str(&format!(
+                        "  store {} {}, {}* {}, align {}\n",
+                        ty_str, val, ty_str, alloca_reg, align
+                    ));
+                    Ok(false)
+                }
+            }
+            Statement::FieldAssign { object, field, expr } => {
+                let (obj_ptr, struct_name) =
+                    self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
+                let s_info = self
+                    .struct_map
+                    .get(&struct_name)
+                    .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
+                    .clone();
+                let idx = s_info
+                    .field_indices
+                    .get(field)
+                    .ok_or_else(|| format!("Champ inconnu '{}' sur structure '{}'", field, struct_name))?;
+                let f_ty = &s_info.fields[*idx].1;
+                let f_ty_str = self.llvm_field_type(f_ty);
+                let align = llvm_align(f_ty);
+                let struct_ty_str = format!("%struct.{}", sanitize_ident(&struct_name));
+
                 let (val, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                let ty_str = llvm_type(&var_ty);
-                let align = llvm_align(&var_ty);
+                let f_ptr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                    f_ptr, struct_ty_str, struct_ty_str, obj_ptr, idx
+                ));
                 out.push_str(&format!(
                     "  store {} {}, {}* {}, align {}\n",
-                    ty_str, val, ty_str, alloca_reg, align
+                    f_ty_str, val, f_ty_str, f_ptr, align
                 ));
                 Ok(false)
             }
-            Statement::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
+            Statement::If { cond, then_branch, else_branch } => {
                 let (cond_val, cond_ty) = self.generate_expr(cond, locals, fn_sigs, out)?;
                 let cond_bool = if cond_ty == Type::Satyam {
                     cond_val
+                } else if cond_ty == Type::Dashamsha {
+                    let cmp_reg = self.new_reg();
+                    out.push_str(&format!("  {} = fcmp one double {}, 0.0\n", cmp_reg, cond_val));
+                    cmp_reg
                 } else {
-                    let b = self.new_reg();
-                    out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", b, cond_val));
-                    b
+                    let cmp_reg = self.new_reg();
+                    out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", cmp_reg, cond_val));
+                    cmp_reg
                 };
 
                 let then_lbl = self.new_label("then");
@@ -241,7 +665,6 @@ impl CodeGen {
                     ));
                 }
 
-                // Bloc Then
                 out.push_str(&format!("{}:\n", then_lbl));
                 let mut then_term = false;
                 for s in then_branch {
@@ -254,7 +677,6 @@ impl CodeGen {
                     out.push_str(&format!("  br label %{}\n", merge_lbl));
                 }
 
-                // Bloc Else (si présent)
                 let mut else_term = false;
                 if let Some(else_stmts) = else_branch {
                     out.push_str(&format!("{}:\n", else_lbl));
@@ -269,7 +691,6 @@ impl CodeGen {
                     }
                 }
 
-                // Si les deux branches terminent avec un return, pas de merge
                 if then_term && else_term {
                     Ok(true)
                 } else {
@@ -288,11 +709,16 @@ impl CodeGen {
                 let (cond_val, cond_ty) = self.generate_expr(cond, locals, fn_sigs, out)?;
                 let cond_bool = if cond_ty == Type::Satyam {
                     cond_val
+                } else if cond_ty == Type::Dashamsha {
+                    let cmp_reg = self.new_reg();
+                    out.push_str(&format!("  {} = fcmp one double {}, 0.0\n", cmp_reg, cond_val));
+                    cmp_reg
                 } else {
-                    let b = self.new_reg();
-                    out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", b, cond_val));
-                    b
+                    let cmp_reg = self.new_reg();
+                    out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", cmp_reg, cond_val));
+                    cmp_reg
                 };
+
                 out.push_str(&format!(
                     "  br i1 {}, label %{}, label %{}\n",
                     cond_bool, body_lbl, end_lbl
@@ -316,13 +742,13 @@ impl CodeGen {
             Statement::Return(expr_opt) => {
                 if is_main {
                     let ret_val = if let Some(e) = expr_opt {
-                        let (v, ty) = self.generate_expr(e, locals, fn_sigs, out)?;
-                        if ty == Type::Purnanka {
+                        let (v, v_ty) = self.generate_expr(e, locals, fn_sigs, out)?;
+                        if v_ty == Type::Purnanka {
                             let trunc_reg = self.new_reg();
                             out.push_str(&format!("  {} = trunc i64 {} to i32\n", trunc_reg, v));
                             trunc_reg
                         } else {
-                            v
+                            "0".to_string()
                         }
                     } else {
                         "0".to_string()
@@ -330,7 +756,7 @@ impl CodeGen {
                     out.push_str(&format!("  ret i32 {}\n", ret_val));
                 } else if let Some(e) = expr_opt {
                     let (v, _) = self.generate_expr(e, locals, fn_sigs, out)?;
-                    let ty_str = llvm_type(ret_type);
+                    let ty_str = self.llvm_field_type(ret_type);
                     out.push_str(&format!("  ret {} {}\n", ty_str, v));
                 } else {
                     out.push_str("  ret void\n");
@@ -372,29 +798,163 @@ impl CodeGen {
                 let (alloca_reg, var_ty) = locals
                     .get(name)
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
-                let ty_str = llvm_type(var_ty);
-                let align = llvm_align(var_ty);
-                let load_reg = self.new_reg();
+                match var_ty {
+                    Type::Custom(_) => Ok((alloca_reg.clone(), var_ty.clone())),
+                    _ => {
+                        let ty_str = self.llvm_field_type(var_ty);
+                        let align = llvm_align(var_ty);
+                        let load_reg = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = load {}, {}* {}, align {}\n",
+                            load_reg, ty_str, ty_str, alloca_reg, align
+                        ));
+                        Ok((load_reg, var_ty.clone()))
+                    }
+                }
+            }
+            Expr::Idam => {
+                let (reg, ty) = locals
+                    .get("इदम्")
+                    .or_else(|| locals.get("idam"))
+                    .ok_or_else(|| {
+                        "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
+                    })?;
+                Ok((reg.clone(), ty.clone()))
+            }
+            Expr::StructInit { name, fields } => {
+                let s_info = self
+                    .struct_map
+                    .get(name)
+                    .ok_or_else(|| format!("Structure inconnue '{}'", name))?
+                    .clone();
+                let struct_ty_str = format!("%struct.{}", sanitize_ident(name));
+                let tmp_reg = self.new_reg();
                 out.push_str(&format!(
-                    "  {} = load {}, {}* {}, align {}\n",
-                    load_reg, ty_str, ty_str, alloca_reg, align
+                    "  {} = alloca {}, align 8\n",
+                    tmp_reg, struct_ty_str
                 ));
-                Ok((load_reg, var_ty.clone()))
+
+                for (idx, (f_name, f_ty)) in s_info.fields.iter().enumerate() {
+                    let f_expr = fields.iter().find(|(n, _)| n == f_name).map(|(_, e)| e);
+                    let (val, _) = if let Some(e) = f_expr {
+                        self.generate_expr(e, locals, fn_sigs, out)?
+                    } else {
+                        ("0".to_string(), f_ty.clone())
+                    };
+                    let f_ptr = self.new_reg();
+                    let f_ty_str = self.llvm_field_type(f_ty);
+                    let align = llvm_align(f_ty);
+                    out.push_str(&format!(
+                        "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                        f_ptr, struct_ty_str, struct_ty_str, tmp_reg, idx
+                    ));
+                    out.push_str(&format!(
+                        "  store {} {}, {}* {}, align {}\n",
+                        f_ty_str, val, f_ty_str, f_ptr, align
+                    ));
+                }
+                Ok((tmp_reg, Type::Custom(name.clone())))
+            }
+            Expr::FieldAccess { object, field } => {
+                let (obj_ptr, struct_name) =
+                    self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
+                let s_info = self
+                    .struct_map
+                    .get(&struct_name)
+                    .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
+                    .clone();
+                let idx = s_info
+                    .field_indices
+                    .get(field)
+                    .ok_or_else(|| format!("Champ inconnu '{}' sur structure '{}'", field, struct_name))?;
+                let f_ty = &s_info.fields[*idx].1;
+                let f_ty_str = self.llvm_field_type(f_ty);
+                let align = llvm_align(f_ty);
+                let struct_ty_str = format!("%struct.{}", sanitize_ident(&struct_name));
+
+                let f_ptr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                    f_ptr, struct_ty_str, struct_ty_str, obj_ptr, idx
+                ));
+                match f_ty {
+                    Type::Custom(_) => Ok((f_ptr, f_ty.clone())),
+                    _ => {
+                        let val_reg = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = load {}, {}* {}, align {}\n",
+                            val_reg, f_ty_str, f_ty_str, f_ptr, align
+                        ));
+                        Ok((val_reg, f_ty.clone()))
+                    }
+                }
+            }
+            Expr::MethodCall { object, method, args } => {
+                let (obj_ptr, struct_name) =
+                    self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
+                let m_info = self
+                    .method_map
+                    .get(&(struct_name.clone(), method.clone()))
+                    .ok_or_else(|| {
+                        format!(
+                            "Méthode inconnue '{}' sur structure '{}'",
+                            method, struct_name
+                        )
+                    })?
+                    .clone();
+
+                let fn_name = m_info.mangled_name;
+                let struct_ty_str = format!("%struct.{}", sanitize_ident(&struct_name));
+
+                let mut arg_parts = vec![format!("{}* {}", struct_ty_str, obj_ptr)];
+                for (i, arg) in args.iter().enumerate() {
+                    let (val, arg_ty) = self.generate_expr(arg, locals, fn_sigs, out)?;
+                    let param_ty = m_info.params.get(i).map(|p| &p.ty).unwrap_or(&arg_ty);
+                    let ty_str = self.llvm_field_type(param_ty);
+                    arg_parts.push(format!("{} {}", ty_str, val));
+                }
+
+                let ret_ty_str = self.llvm_field_type(&m_info.return_type);
+                match m_info.return_type {
+                    Type::Shunyam => {
+                        out.push_str(&format!(
+                            "  call void @{}({})\n",
+                            fn_name,
+                            arg_parts.join(", ")
+                        ));
+                        Ok(("0".to_string(), Type::Shunyam))
+                    }
+                    _ => {
+                        let call_reg = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = call {} @{}({})\n",
+                            call_reg,
+                            ret_ty_str,
+                            fn_name,
+                            arg_parts.join(", ")
+                        ));
+                        Ok((call_reg, m_info.return_type.clone()))
+                    }
+                }
             }
             Expr::Unary { op, expr } => {
                 let (val, ty) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                let res_reg = self.new_reg();
                 match op {
                     UnOp::Neg => match ty {
                         Type::Purnanka => {
+                            let res_reg = self.new_reg();
                             out.push_str(&format!("  {} = sub i64 0, {}\n", res_reg, val));
                             Ok((res_reg, Type::Purnanka))
                         }
                         Type::Dashamsha => {
+                            let res_reg = self.new_reg();
                             out.push_str(&format!("  {} = fsub double -0.0, {}\n", res_reg, val));
                             Ok((res_reg, Type::Dashamsha))
                         }
-                        _ => Err("Négation unaire impossible sur ce type".to_string()),
+                        other => Err(format!(
+                            "L'opérateur '-' ne peut pas s'appliquer au type '{:?}'",
+                            other
+                        )),
                     },
                 }
             }
@@ -462,7 +1022,6 @@ impl CodeGen {
                         _ => Err("Opération non supportée sur les booléens".to_string()),
                     }
                 } else {
-                    // Opérations entières (i64)
                     match op {
                         BinOp::Add => {
                             out.push_str(&format!("  {} = add i64 {}, {}\n", res_reg, l_val, r_val));
@@ -513,7 +1072,6 @@ impl CodeGen {
             }
             Expr::Call { func, args } => {
                 if func == "mudraya" {
-                    // Appel spécial à printf
                     if args.is_empty() {
                         return Err("mudraya() attend au moins une chaîne de format".to_string());
                     }
@@ -526,18 +1084,17 @@ impl CodeGen {
                             Type::Dashamsha => {
                                 arg_parts.push(format!("double {}", val));
                             }
-                            Type::Purnanka => {
-                                arg_parts.push(format!("i64 {}", val));
-                            }
                             Type::Satyam => {
-                                let ext_reg = self.new_reg();
-                                out.push_str(&format!("  {} = zext i1 {} to i32\n", ext_reg, val));
-                                arg_parts.push(format!("i32 {}", ext_reg));
+                                let zext_reg = self.new_reg();
+                                out.push_str(&format!("  {} = zext i1 {} to i32\n", zext_reg, val));
+                                arg_parts.push(format!("i32 {}", zext_reg));
                             }
                             Type::Vakya => {
                                 arg_parts.push(format!("i8* {}", val));
                             }
-                            Type::Shunyam => {}
+                            _ => {
+                                arg_parts.push(format!("i64 {}", val));
+                            }
                         }
                     }
 
@@ -547,41 +1104,44 @@ impl CodeGen {
                         call_reg,
                         arg_parts.join(", ")
                     ));
-                    let zext_reg = self.new_reg();
-                    out.push_str(&format!("  {} = zext i32 {} to i64\n", zext_reg, call_reg));
-                    Ok((zext_reg, Type::Purnanka))
+                    Ok((call_reg, Type::Purnanka))
                 } else {
-                    let sig = fn_sigs.get(func).cloned().ok_or_else(|| {
-                        format!("Fonction non déclarée : '{}'", func)
-                    })?;
+                    let sig = fn_sigs
+                        .get(func)
+                        .ok_or_else(|| format!("Fonction inconnue : '{}'", func))?
+                        .clone();
 
-                    let mut arg_parts = Vec::new();
-                    for (arg_expr, expected_ty) in args.iter().zip(sig.params.iter()) {
-                        let (val, _) = self.generate_expr(arg_expr, locals, fn_sigs, out)?;
-                        let ty_str = llvm_type(expected_ty);
-                        arg_parts.push(format!("{} {}", ty_str, val));
+                    let mut arg_vals = Vec::new();
+                    for (i, a) in args.iter().enumerate() {
+                        let (val, _actual_ty) = self.generate_expr(a, locals, fn_sigs, out)?;
+                        let expected_ty = sig.params.get(i).unwrap_or(&Type::Purnanka);
+                        let ty_str = self.llvm_field_type(expected_ty);
+                        arg_vals.push(format!("{} {}", ty_str, val));
                     }
 
                     let fn_name = sanitize_symbol_name(func);
-                    let ret_ty_str = llvm_type(&sig.return_type);
+                    let ret_ty_str = self.llvm_field_type(&sig.return_type);
 
-                    if sig.return_type == Type::Shunyam {
-                        out.push_str(&format!(
-                            "  call void @{}({})\n",
-                            fn_name,
-                            arg_parts.join(", ")
-                        ));
-                        Ok(("".to_string(), Type::Shunyam))
-                    } else {
-                        let call_reg = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = call {} @{}({})\n",
-                            call_reg,
-                            ret_ty_str,
-                            fn_name,
-                            arg_parts.join(", ")
-                        ));
-                        Ok((call_reg, sig.return_type.clone()))
+                    match sig.return_type {
+                        Type::Shunyam => {
+                            out.push_str(&format!(
+                                "  call void @{}({})\n",
+                                fn_name,
+                                arg_vals.join(", ")
+                            ));
+                            Ok(("0".to_string(), Type::Shunyam))
+                        }
+                        _ => {
+                            let call_reg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = call {} @{}({})\n",
+                                call_reg,
+                                ret_ty_str,
+                                fn_name,
+                                arg_vals.join(", ")
+                            ));
+                            Ok((call_reg, sig.return_type))
+                        }
                     }
                 }
             }
@@ -589,33 +1149,26 @@ impl CodeGen {
     }
 }
 
-fn llvm_type(ty: &Type) -> &'static str {
-    match ty {
-        Type::Purnanka => "i64",
-        Type::Dashamsha => "double",
-        Type::Satyam => "i1",
-        Type::Vakya => "i8*",
-        Type::Shunyam => "void",
-    }
-}
-
 fn llvm_align(ty: &Type) -> usize {
     match ty {
-        Type::Purnanka | Type::Dashamsha | Type::Vakya => 8,
+        Type::Purnanka => 8,
+        Type::Dashamsha => 8,
         Type::Satyam => 1,
+        Type::Vakya => 8,
         Type::Shunyam => 1,
+        Type::Custom(_) => 8,
     }
 }
 
-fn format_llvm_float(val: f64) -> String {
-    let mut s = val.to_string();
-    if !s.contains('.') && !s.contains('e') && !s.contains('E') {
-        s.push_str(".0");
+fn format_llvm_float(f: f64) -> String {
+    let s = format!("{:.6}", f);
+    if !s.contains('.') {
+        format!("{}.0", s)
+    } else {
+        s
     }
-    s
 }
 
-// Convertit une chaîne UTF-8 en échappement hexadecimal \XX pour LLVM IR
 fn escape_llvm_string(s: &str) -> (String, usize) {
     let mut out = String::new();
     let bytes = s.as_bytes();
@@ -633,20 +1186,19 @@ fn escape_llvm_string(s: &str) -> (String, usize) {
     (out, bytes.len())
 }
 
-fn sanitize_ident(s: &str) -> String {
+pub fn sanitize_ident(s: &str) -> String {
     let mut res = String::new();
     for c in s.chars() {
         if c.is_ascii_alphanumeric() || c == '_' {
             res.push(c);
         } else {
-            // Encode les caractères Devanāgarī en hex pour les noms de variables LLVM
             res.push_str(&format!("_u{:X}_", c as u32));
         }
     }
     res
 }
 
-fn sanitize_symbol_name(s: &str) -> String {
+pub fn sanitize_symbol_name(s: &str) -> String {
     if s == "main" {
         return "main".to_string();
     }

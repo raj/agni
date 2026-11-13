@@ -1,10 +1,43 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
-    Purnanka,  // पूर्णाङ्कः / i64
-    Dashamsha, // दशांशः / f64 (double)
-    Satyam,    // सत्यम् / bool
-    Vakya,     // वाक्यम् / String (i8*)
-    Shunyam,   // शून्यम् / Void
+    Purnanka,       // पूर्णाङ्कः / i64
+    Dashamsha,      // दशांशः / f64 (double)
+    Satyam,         // सत्यम् / bool
+    Vakya,          // वाक्यम् / String (i8*)
+    Shunyam,        // शून्यम् / Void
+    Custom(String), // Nom de structure (ex: "बिन्दु" / "bindu")
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructField {
+    pub name: String,
+    pub ty: Type,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<StructField>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MethodSignature {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_type: Type,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitDef {
+    pub name: String,
+    pub methods: Vec<MethodSignature>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImplBlock {
+    pub struct_name: String,
+    pub trait_name: Option<String>,
+    pub methods: Vec<Function>,
 }
 
 impl std::fmt::Display for Type {
@@ -15,6 +48,7 @@ impl std::fmt::Display for Type {
             Type::Satyam => write!(f, "सत्यम् (satyam / booléen)"),
             Type::Vakya => write!(f, "वाक्यम् (vakyam / chaîne)"),
             Type::Shunyam => write!(f, "शून्यम् (shunyam / vide)"),
+            Type::Custom(name) => write!(f, "{}", name),
         }
     }
 }
@@ -50,6 +84,20 @@ pub enum Expr {
         op: UnOp,
         expr: Box<Expr>,
     },
+    Idam,
+    StructInit {
+        name: String,
+        fields: Vec<(String, Expr)>,
+    },
+    FieldAccess {
+        object: Box<Expr>,
+        field: String,
+    },
+    MethodCall {
+        object: Box<Expr>,
+        method: String,
+        args: Vec<Expr>,
+    },
     Binary {
         op: BinOp,
         left: Box<Expr>,
@@ -70,6 +118,11 @@ pub enum Statement {
     },
     Assign {
         name: String,
+        expr: Expr,
+    },
+    FieldAssign {
+        object: Expr,
+        field: String,
         expr: Expr,
     },
     If {
@@ -101,5 +154,8 @@ pub struct Function {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
+    pub structs: Vec<StructDef>,
+    pub traits: Vec<TraitDef>,
+    pub impls: Vec<ImplBlock>,
     pub functions: Vec<Function>,
 }

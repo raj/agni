@@ -9,19 +9,88 @@ pub struct FunctionSignature {
     pub return_type: Type,
 }
 
+#[derive(Debug, Clone)]
+pub struct StructTypeInfo {
+    pub _name: String,
+    pub fields: HashMap<String, Type>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MethodTypeInfo {
+    pub return_type: Type,
+    pub param_types: Vec<Type>,
+}
+
 pub struct TypeChecker {
     functions: HashMap<String, FunctionSignature>,
+    structs: HashMap<String, StructTypeInfo>,
+    methods: HashMap<(String, String), MethodTypeInfo>,
 }
 
 impl TypeChecker {
     pub fn new() -> Self {
         Self {
             functions: HashMap::new(),
+            structs: HashMap::new(),
+            methods: HashMap::new(),
         }
     }
 
     pub fn check(mut self, program: &Program) -> Result<(), String> {
-        // Étape 1 : Collecter et enregistrer toutes les signatures de fonctions
+        // Étape 1 : Enregistrer toutes les structures
+        for s in &program.structs {
+            if self.structs.contains_key(&s.name) {
+                return Err(format!(
+                    "Erreur de typage : la structure '{}' est déclarée plusieurs fois",
+                    s.name
+                ));
+            }
+            let mut fields = HashMap::new();
+            for f in &s.fields {
+                if fields.contains_key(&f.name) {
+                    return Err(format!(
+                        "Erreur de typage : champ en double '{}' dans la structure '{}'",
+                        f.name, s.name
+                    ));
+                }
+                fields.insert(f.name.clone(), f.ty.clone());
+            }
+            self.structs.insert(
+                s.name.clone(),
+                StructTypeInfo {
+                    _name: s.name.clone(),
+                    fields,
+                },
+            );
+        }
+
+        // Étape 2 : Enregistrer toutes les méthodes des blocs d'implémentation
+        for impl_block in &program.impls {
+            if !self.structs.contains_key(&impl_block.struct_name) {
+                return Err(format!(
+                    "Erreur de typage : implémentation pour une structure inexistante '{}'",
+                    impl_block.struct_name
+                ));
+            }
+            for method in &impl_block.methods {
+                let key = (impl_block.struct_name.clone(), method.name.clone());
+                if self.methods.contains_key(&key) {
+                    return Err(format!(
+                        "Erreur de typage : la méthode '{}' est déjà définie pour la structure '{}'",
+                        method.name, impl_block.struct_name
+                    ));
+                }
+                self.methods.insert(
+                    key,
+                    MethodTypeInfo {
+                        return_type: method.return_type.clone(),
+                        param_types: method.params.iter().map(|p| p.ty.clone()).collect(),
+                    },
+                );
+            }
+        }
+
+        // Étape 3 : Collecter et enregistrer toutes les signatures de fonctions globales
         for func in &program.functions {
             if self.functions.contains_key(&func.name) {
                 return Err(format!(
@@ -61,7 +130,28 @@ impl TypeChecker {
             return Err("Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme".to_string());
         }
 
-        // Étape 2 : Vérifier le corps de chaque fonction
+        // Étape 4 : Vérifier le corps de chaque méthode
+        for impl_block in &program.impls {
+            for method in &impl_block.methods {
+                let mut scope: HashMap<String, Type> = HashMap::new();
+                scope.insert(
+                    "इदम्".to_string(),
+                    Type::Custom(impl_block.struct_name.clone()),
+                );
+                scope.insert(
+                    "idam".to_string(),
+                    Type::Custom(impl_block.struct_name.clone()),
+                );
+                for p in &method.params {
+                    scope.insert(p.name.clone(), p.ty.clone());
+                }
+                for stmt in &method.body {
+                    self.check_statement(stmt, &mut scope, &method.return_type, &method.name)?;
+                }
+            }
+        }
+
+        // Étape 5 : Vérifier le corps de chaque fonction globale
         for func in &program.functions {
             self.check_function(func)?;
         }
@@ -100,16 +190,18 @@ impl TypeChecker {
                         name
                     ));
                 }
+
                 if let Some(declared_ty) = ty {
-                    if &init_ty != declared_ty {
+                    if *declared_ty != init_ty {
                         return Err(format!(
-                            "Incohérence de type pour la variable '{}' : type déclaré '{}', mais la valeur fournie est de type '{}'",
+                            "Incohérence de type pour la variable '{}' : déclarée comme '{}', mais initialisée avec '{}'",
                             name, declared_ty, init_ty
                         ));
                     }
+                    scope.insert(name.clone(), declared_ty.clone());
+                } else {
+                    scope.insert(name.clone(), init_ty);
                 }
-                let actual_ty = ty.clone().unwrap_or(init_ty);
-                scope.insert(name.clone(), actual_ty);
                 Ok(())
             }
             Statement::Assign { name, expr } => {
@@ -117,13 +209,39 @@ impl TypeChecker {
                     format!("Variable non déclarée : '{}'", name)
                 })?;
                 let expr_ty = self.check_expr(expr, scope)?;
-                if expr_ty != var_ty {
+
+                if var_ty != expr_ty {
                     return Err(format!(
-                        "Incohérence de type lors de l'assignation à '{}' : la variable est de type '{}', mais l'expression assignée est de type '{}'",
+                        "Incohérence de type lors de l'assignation à '{}' : attendu '{}', trouvé '{}'",
                         name, var_ty, expr_ty
                     ));
                 }
                 Ok(())
+            }
+            Statement::FieldAssign { object, field, expr } => {
+                let obj_ty = self.check_expr(object, scope)?;
+                match obj_ty {
+                    Type::Custom(ref s_name) => {
+                        let s_info = self.structs.get(s_name).ok_or_else(|| {
+                            format!("Structure inconnue '{}'", s_name)
+                        })?;
+                        let f_ty = s_info.fields.get(field).ok_or_else(|| {
+                            format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
+                        })?;
+                        let expr_ty = self.check_expr(expr, scope)?;
+                        if *f_ty != expr_ty {
+                            return Err(format!(
+                                "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
+                                field, s_name, f_ty, expr_ty
+                            ));
+                        }
+                        Ok(())
+                    }
+                    other => Err(format!(
+                        "Impossible d'assigner le champ '{}' sur un type non-structure '{}'",
+                        field, other
+                    )),
+                }
             }
             Statement::If {
                 cond,
@@ -131,68 +249,67 @@ impl TypeChecker {
                 else_branch,
             } => {
                 let cond_ty = self.check_expr(cond, scope)?;
-                if cond_ty != Type::Satyam && cond_ty != Type::Purnanka {
+                if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
                     return Err(format!(
-                        "Incohérence de type : la condition du 'यदि' (si) doit être un booléen ('सत्यम्') ou un entier, mais a pour type '{}'",
+                        "La condition d'un 'यदि' (si) doit être évaluable en vérité ('सत्यम्' ou nombre), trouvé '{}'",
                         cond_ty
                     ));
                 }
+
                 let mut then_scope = scope.clone();
                 for s in then_branch {
                     self.check_statement(s, &mut then_scope, ret_type, fn_name)?;
                 }
+
                 if let Some(else_stmts) = else_branch {
                     let mut else_scope = scope.clone();
                     for s in else_stmts {
                         self.check_statement(s, &mut else_scope, ret_type, fn_name)?;
                     }
                 }
+
                 Ok(())
             }
             Statement::While { cond, body } => {
                 let cond_ty = self.check_expr(cond, scope)?;
-                if cond_ty != Type::Satyam && cond_ty != Type::Purnanka {
+                if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
                     return Err(format!(
-                        "Incohérence de type : la condition du 'यावत्' (tant que) doit être un booléen ('सत्यम्') ou un entier, mais a pour type '{}'",
+                        "La condition d'un 'यावत्' (tant que) doit être évaluable en vérité, trouvé '{}'",
                         cond_ty
                     ));
                 }
+
                 let mut body_scope = scope.clone();
                 for s in body {
                     self.check_statement(s, &mut body_scope, ret_type, fn_name)?;
                 }
+
                 Ok(())
             }
             Statement::Return(expr_opt) => {
-                match expr_opt {
-                    Some(expr) => {
-                        let expr_ty = self.check_expr(expr, scope)?;
-                        if *ret_type == Type::Shunyam {
-                            return Err(format!(
-                                "Incohérence de type : la fonction '{}' a un type de retour 'शून्यम्' (void) et ne peut pas retourner de valeur",
-                                fn_name
-                            ));
-                        }
-                        if expr_ty != *ret_type {
-                            return Err(format!(
-                                "Incohérence de type pour le retour de la fonction '{}' : type attendu '{}', mais type retourné '{}'",
-                                fn_name, ret_type, expr_ty
-                            ));
-                        }
+                let actual_ty = match expr_opt {
+                    Some(e) => self.check_expr(e, scope)?,
+                    None => Type::Shunyam,
+                };
+
+                if fn_name == "main" {
+                    if actual_ty != Type::Purnanka && actual_ty != Type::Shunyam {
+                        return Err(format!(
+                            "La fonction principale 'मुख्यम्' (main) doit retourner un entier ('पूर्णाङ्कः') ou rien ('शून्यम्'), trouvé '{}'",
+                            actual_ty
+                        ));
                     }
-                    None => {
-                        if *ret_type != Type::Shunyam {
-                            return Err(format!(
-                                "Incohérence de type : la fonction '{}' doit retourner une valeur de type '{}', mais aucun retour n'a été spécifié",
-                                fn_name, ret_type
-                            ));
-                        }
-                    }
+                } else if actual_ty != *ret_type {
+                    return Err(format!(
+                        "Incohérence de type pour le retour de la fonction '{}' : attendu '{}', trouvé '{}'",
+                        fn_name, ret_type, actual_ty
+                    ));
                 }
+
                 Ok(())
             }
-            Statement::Expr(expr) => {
-                self.check_expr(expr, scope)?;
+            Statement::Expr(e) => {
+                self.check_expr(e, scope)?;
                 Ok(())
             }
         }
@@ -212,6 +329,77 @@ impl TypeChecker {
                 scope.get(name).cloned().ok_or_else(|| {
                     format!("Variable non déclarée : '{}'", name)
                 })
+            }
+            Expr::Idam => {
+                scope.get("इदम्").or_else(|| scope.get("idam")).cloned().ok_or_else(|| {
+                    "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
+                })
+            }
+            Expr::StructInit { name, fields } => {
+                let s_info = self.structs.get(name).ok_or_else(|| {
+                    format!("Structure non déclarée : '{}'", name)
+                })?;
+                for (f_name, f_expr) in fields {
+                    let expected_ty = s_info.fields.get(f_name).ok_or_else(|| {
+                        format!("Champ inconnu '{}' pour la structure '{}'", f_name, name)
+                    })?;
+                    let actual_ty = self.check_expr(f_expr, scope)?;
+                    if actual_ty != *expected_ty {
+                        return Err(format!(
+                            "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
+                            f_name, name, expected_ty, actual_ty
+                        ));
+                    }
+                }
+                Ok(Type::Custom(name.clone()))
+            }
+            Expr::FieldAccess { object, field } => {
+                let obj_ty = self.check_expr(object, scope)?;
+                match obj_ty {
+                    Type::Custom(ref s_name) => {
+                        let s_info = self.structs.get(s_name).ok_or_else(|| {
+                            format!("Structure inconnue '{}'", s_name)
+                        })?;
+                        let f_ty = s_info.fields.get(field).ok_or_else(|| {
+                            format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
+                        })?;
+                        Ok(f_ty.clone())
+                    }
+                    other => Err(format!(
+                        "Accès au champ '{}' sur un type non-structure '{}'",
+                        field, other
+                    )),
+                }
+            }
+            Expr::MethodCall { object, method, args } => {
+                let obj_ty = self.check_expr(object, scope)?;
+                match obj_ty {
+                    Type::Custom(ref s_name) => {
+                        let m_info = self.methods.get(&(s_name.clone(), method.clone())).ok_or_else(|| {
+                            format!("Méthode inconnue '{}' sur la structure '{}'", method, s_name)
+                        })?;
+                        if args.len() != m_info.param_types.len() {
+                            return Err(format!(
+                                "Nombre d'arguments incorrect pour la méthode '{}' de '{}' : attendu {}, trouvé {}",
+                                method, s_name, m_info.param_types.len(), args.len()
+                            ));
+                        }
+                        for (i, (arg, expected_ty)) in args.iter().zip(&m_info.param_types).enumerate() {
+                            let actual_ty = self.check_expr(arg, scope)?;
+                            if actual_ty != *expected_ty {
+                                return Err(format!(
+                                    "Incohérence de type pour l'argument {} de la méthode '{}' : attendu '{}', trouvé '{}'",
+                                    i + 1, method, expected_ty, actual_ty
+                                ));
+                            }
+                        }
+                        Ok(m_info.return_type.clone())
+                    }
+                    other => Err(format!(
+                        "Appel de méthode '{}' sur un type non-structure '{}'",
+                        method, other
+                    )),
+                }
             }
             Expr::Unary { op, expr } => {
                 let inner_ty = self.check_expr(expr, scope)?;
@@ -360,6 +548,30 @@ mod tests {
             मान क्षेत्र = वृत्तक्षेत्रफलम्(२.५) ;
             मान सत्य_परीक्षा: सत्यम् = सत्यम् ;
             मुद्रय("परिणाम: %ld, क्षेत्र: %f\n", परिणाम, क्षेत्र) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        assert!(parse_and_check(code).is_ok());
+    }
+
+    #[test]
+    fn test_valid_struct_and_methods() {
+        let code = r#"
+        रूपम् बिन्दु {
+            x: पूर्णाङ्कः,
+            y: पूर्णाङ्कः
+        }
+        धर्म प्रदर्शक {
+            कार्यम् दर्शय() -> शून्यम् ;
+        }
+        बिन्दु साधयति प्रदर्शक {
+            कार्यम् दर्शय() -> शून्यम् {
+                मुद्रय("x=%ld, y=%ld\n", इदम्.x, इदम्.y) ;
+            }
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान p: बिन्दु = बिन्दु { x: १०, y: २० } ;
+            p.दर्शय() ;
             प्रतिगच्छ ० ;
         }
         "#;

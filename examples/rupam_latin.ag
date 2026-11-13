@@ -1,0 +1,36 @@
+// rupam_latin.ag - Version en translittération latine du modèle hybride (Point 2)
+rupam bindu {
+    x: purnanka,
+    y: purnanka
+}
+
+dharma pradarshaka {
+    karyam darshaya() -> shunyam ;
+}
+
+bindu sadhayati pradarshaka {
+    karyam darshaya() -> shunyam {
+        mudraya("bindu(%ld, %ld)\n", idam.x, idam.y) ;
+    }
+}
+
+karyam mukhyam() -> purnanka {
+    mudraya("--- Agni Rupam & Dharma (Latin) ---\n") ;
+
+    mana p: bindu = bindu { x: 10, y: 20 } ;
+
+    mudraya("point initial : ") ;
+    p.darshaya() ;
+
+    mana x_val: purnanka = p.x ;
+    mana y_val: purnanka = p.y ;
+    mudraya("p.x = %ld, p.y = %ld\n", x_val, y_val) ;
+
+    mudraya("modification p.x = 30...\n") ;
+    p.x = 30 ;
+
+    mudraya("point modifie : ") ;
+    p.darshaya() ;
+
+    pratigaccha 0 ;
+}

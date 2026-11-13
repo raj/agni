@@ -17,6 +17,12 @@ pub enum TokenKind {
     Satyam,     // सत्यम् / satyam (true)
     Mithya,     // मिथ्या / mithya (false)
 
+    // OOP & Modèle Hybride (Point 2)
+    Rupam,      // रूपम् / rupam (struct)
+    Dharma,     // धर्म / धर्मः / dharma / dharmah (trait)
+    Sadhayati,  // साधयति / sadhayati (impl)
+    Idam,       // इदम् / idam (self / this)
+
     // Identifiants & Littéraux
     Ident(String),
     IntLit(i64),
@@ -44,9 +50,9 @@ pub enum TokenKind {
     RBrace,     // }
     Comma,      // ,
     Colon,      // : (pour le typage explicite)
+    Dot,        // . (accès champs et méthodes)
     Semicolon,  // ; ou ॥ (danda sanskrit)
     Arrow,      // ->
-
 
     Eof,
 }
