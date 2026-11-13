@@ -40,10 +40,10 @@ L'expérience développeur commence par des messages d'erreur précis et compré
 Agni adopte un **typage statique explicite et rigoureux** : toutes les signatures, structures et interfaces sont typées de façon déclarative et vérifiées avant l'émission de code LLVM, avec inférence locale optionnelle pour le confort de frappe.
 
 - [ ] **Typage Statique Explicite (Syntaxe & Notation avec `:`)** :
-  - [ ] **Variables typées explicitement** : support de la notation `মান नाम: प्रकार = मूल्यम् ;` (ex: `मान वयः: पूर्णाङ्कः = २५ ;` / `mana vayah: purnanka = 25;`).
-  - [ ] **Contrats de fonctions obligatoirement typés** : tous les paramètres et valeurs de retour de fonctions doivent spécifier leur type (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
+  - [x] **Variables typées explicitement** : support de la notation `मान नाम: प्रकार = मूल्यम् ;` (ex: `मान वयः: पूर्णाङ्कः = २५ ;` / `mana vayah: purnanka = 25;`).
+  - [x] **Contrats de fonctions typés** : les paramètres et valeurs de retour de fonctions peuvent spécifier leur type avec `:` et `->` (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
   - [ ] **Champs de structures strictement typés** : les membres de `रूपम्` doivent déclarer leur type sans ambiguïté.
-  - [ ] **Inférence locale de confort** : pour les variables locales simples, le type peut être omis si la valeur d'initialisation est sans équivoque (`मान x = १०;` infère `पूर्णाङ्कः`).
+  - [x] **Inférence locale de confort** : pour les variables locales simples, le type peut être omis si la valeur d'initialisation est sans équivoque (`मान x = १०;` infère `पूर्णाङ्कः`).
 
 - [ ] **Vérificateur de Types Statique (*TypeChecker Pass* & Typed AST)** :
   - [ ] Construction d'un AST typé (*Typed AST*) entre l'étape de parsing et le codegen LLVM.
