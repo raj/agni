@@ -54,11 +54,249 @@ impl Parser {
     }
 
     pub fn parse_program(&mut self) -> Result<Program, String> {
+        let mut structs = Vec::new();
+        let mut traits = Vec::new();
+        let mut impls = Vec::new();
         let mut functions = Vec::new();
+
         while !self.check(&TokenKind::Eof) {
-            functions.push(self.parse_function()?);
+            match self.peek_kind() {
+                TokenKind::Rupam => {
+                    structs.push(self.parse_struct()?);
+                }
+                TokenKind::Dharma => {
+                    traits.push(self.parse_trait()?);
+                }
+                TokenKind::Karyam => {
+                    functions.push(self.parse_function()?);
+                }
+                TokenKind::Sadhayati => {
+                    impls.push(self.parse_impl()?);
+                }
+                TokenKind::Ident(_) => {
+                    if self.pos + 1 < self.tokens.len()
+                        && self.tokens[self.pos + 1].kind == TokenKind::Sadhayati
+                    {
+                        impls.push(self.parse_impl()?);
+                    } else {
+                        return Err(format!(
+                            "Élément inattendu au niveau supérieur : {:?} à {}:{}",
+                            self.peek_kind(),
+                            self.peek().line,
+                            self.peek().col
+                        ));
+                    }
+                }
+                TokenKind::Semicolon => {
+                    self.advance();
+                }
+                other => {
+                    return Err(format!(
+                        "Élément inattendu au niveau supérieur : {:?} à {}:{}",
+                        other,
+                        self.peek().line,
+                        self.peek().col
+                    ));
+                }
+            }
         }
-        Ok(Program { functions })
+
+        Ok(Program {
+            structs,
+            traits,
+            impls,
+            functions,
+        })
+    }
+
+    fn parse_struct(&mut self) -> Result<StructDef, String> {
+        self.expect(&TokenKind::Rupam, "attendu mot-clé 'रूपम्' ou 'rupam'")?;
+        let name_tok = self.advance().clone();
+        let name = match name_tok.kind {
+            TokenKind::Ident(n) => n,
+            other => {
+                return Err(format!(
+                    "Nom de structure attendu, trouvé {:?} à {}:{}",
+                    other, name_tok.line, name_tok.col
+                ))
+            }
+        };
+
+        self.expect(&TokenKind::LBrace, "attendu '{' après le nom de structure")?;
+        let mut fields = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            let f_tok = self.advance().clone();
+            let f_name = match f_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Nom de champ attendu, trouvé {:?} à {}:{}",
+                        other, f_tok.line, f_tok.col
+                    ))
+                }
+            };
+
+            self.expect(&TokenKind::Colon, "attendu ':' après le nom de champ")?;
+            let ty = self.parse_type()?;
+            fields.push(StructField { name: f_name, ty });
+
+            if !self.match_token(&TokenKind::Comma) {
+                self.match_token(&TokenKind::Semicolon);
+            }
+        }
+        self.expect(&TokenKind::RBrace, "attendu '}' fermant la structure")?;
+        self.match_token(&TokenKind::Semicolon);
+
+        Ok(StructDef { name, fields })
+    }
+
+    fn parse_trait(&mut self) -> Result<TraitDef, String> {
+        self.expect(&TokenKind::Dharma, "attendu mot-clé 'धर्म' ou 'dharma'")?;
+        let name_tok = self.advance().clone();
+        let name = match name_tok.kind {
+            TokenKind::Ident(n) => n,
+            other => {
+                return Err(format!(
+                    "Nom de trait attendu, trouvé {:?} à {}:{}",
+                    other, name_tok.line, name_tok.col
+                ))
+            }
+        };
+
+        self.expect(&TokenKind::LBrace, "attendu '{' après le nom du trait")?;
+        let mut methods = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            self.expect(
+                &TokenKind::Karyam,
+                "attendu 'कार्यम्' pour déclarer une méthode de trait",
+            )?;
+            let m_name_tok = self.advance().clone();
+            let m_name = match m_name_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Nom de méthode attendu, trouvé {:?} à {}:{}",
+                        other, m_name_tok.line, m_name_tok.col
+                    ))
+                }
+            };
+
+            self.expect(&TokenKind::LParen, "attendu '(' après le nom de méthode")?;
+            let mut params = Vec::new();
+            if !self.check(&TokenKind::RParen) {
+                loop {
+                    let p_tok = self.advance().clone();
+                    let p_name = match p_tok.kind {
+                        TokenKind::Ident(n) => n,
+                        other => {
+                            return Err(format!(
+                                "Paramètre invalide {:?} à {}:{}",
+                                other, p_tok.line, p_tok.col
+                            ))
+                        }
+                    };
+
+                    let mut p_type = Type::Purnanka;
+                    if self.match_token(&TokenKind::Colon) || self.match_token(&TokenKind::Arrow) {
+                        p_type = self.parse_type()?;
+                    }
+
+                    params.push(Param {
+                        name: p_name,
+                        ty: p_type,
+                    });
+
+                    if !self.match_token(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+            }
+            self.expect(&TokenKind::RParen, "attendu ')' après les paramètres")?;
+
+            let mut return_type = Type::Shunyam;
+            if self.match_token(&TokenKind::Arrow) || self.match_token(&TokenKind::Colon) {
+                return_type = self.parse_type()?;
+            }
+
+            self.expect(
+                &TokenKind::Semicolon,
+                "attendu ';' ou '॥' après la signature de la méthode",
+            )?;
+
+            methods.push(MethodSignature {
+                name: m_name,
+                params,
+                return_type,
+            });
+        }
+        self.expect(&TokenKind::RBrace, "attendu '}' fermant le trait")?;
+        self.match_token(&TokenKind::Semicolon);
+
+        Ok(TraitDef { name, methods })
+    }
+
+    fn parse_impl(&mut self) -> Result<ImplBlock, String> {
+        let (struct_name, trait_name) = if self.check(&TokenKind::Sadhayati) {
+            self.advance(); // consume 'sadhayati'
+            let s_tok = self.advance().clone();
+            let s_name = match s_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Nom de structure attendu après sadhayati, trouvé {:?} à {}:{}",
+                        other, s_tok.line, s_tok.col
+                    ))
+                }
+            };
+            let mut t_name = None;
+            if let TokenKind::Ident(_) = self.peek_kind() {
+                if let TokenKind::Ident(n) = self.advance().kind {
+                    t_name = Some(n);
+                }
+            }
+            (s_name, t_name)
+        } else {
+            // StructName sadhayati TraitName
+            let s_tok = self.advance().clone();
+            let s_name = match s_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Nom de structure attendu, trouvé {:?} à {}:{}",
+                        other, s_tok.line, s_tok.col
+                    ))
+                }
+            };
+            self.expect(&TokenKind::Sadhayati, "attendu 'साधयति' ou 'sadhayati'")?;
+            let mut t_name = None;
+            if let TokenKind::Ident(_) = self.peek_kind() {
+                if let TokenKind::Ident(n) = self.advance().kind {
+                    t_name = Some(n);
+                }
+            }
+            (s_name, t_name)
+        };
+
+        self.expect(
+            &TokenKind::LBrace,
+            "attendu '{' pour le bloc d'implémentation",
+        )?;
+        let mut methods = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            methods.push(self.parse_function()?);
+            self.match_token(&TokenKind::Semicolon);
+        }
+        self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' fermant le bloc d'implémentation",
+        )?;
+        self.match_token(&TokenKind::Semicolon);
+
+        Ok(ImplBlock {
+            struct_name,
+            trait_name,
+            methods,
+        })
     }
 
     fn parse_function(&mut self) -> Result<Function, String> {
@@ -84,7 +322,12 @@ impl Parser {
                 let p_tok = self.advance().clone();
                 let p_name = match p_tok.kind {
                     TokenKind::Ident(n) => n,
-                    other => return Err(format!("Paramètre invalide {:?} à {}:{}", other, p_tok.line, p_tok.col)),
+                    other => {
+                        return Err(format!(
+                            "Paramètre invalide {:?} à {}:{}",
+                            other, p_tok.line, p_tok.col
+                        ))
+                    }
                 };
 
                 let mut p_type = Type::Purnanka;
@@ -105,16 +348,22 @@ impl Parser {
         self.expect(&TokenKind::RParen, "attendu ')' après les paramètres")?;
 
         let mut return_type = Type::Shunyam;
-        if self.match_token(&TokenKind::Arrow) {
+        if self.match_token(&TokenKind::Arrow) || self.match_token(&TokenKind::Colon) {
             return_type = self.parse_type()?;
         }
 
-        self.expect(&TokenKind::LBrace, "attendu '{' pour le corps de la fonction")?;
+        self.expect(
+            &TokenKind::LBrace,
+            "attendu '{' pour le corps de la fonction",
+        )?;
         let mut body = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             body.push(self.parse_statement()?);
         }
-        self.expect(&TokenKind::RBrace, "attendu '}' fermant le corps de la fonction")?;
+        self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' fermant le corps de la fonction",
+        )?;
 
         Ok(Function {
             name,
@@ -129,7 +378,18 @@ impl Parser {
         match tok.kind {
             TokenKind::Purnanka => Ok(Type::Purnanka),
             TokenKind::Vakya => Ok(Type::Vakya),
-            TokenKind::Ident(ref s) if s == "i64" || s == "int" || s == "ankah" => Ok(Type::Purnanka),
+            TokenKind::Shunyam => Ok(Type::Shunyam),
+            TokenKind::Ident(ref s) => {
+                if s == "i64" || s == "int" || s == "ankah" || s == "पूर्णाङ्कः" || s == "purnanka" {
+                    Ok(Type::Purnanka)
+                } else if s == "शून्यम्" || s == "shunyam" || s == "void" {
+                    Ok(Type::Shunyam)
+                } else if s == "वाक्यम्" || s == "vakyam" || s == "string" {
+                    Ok(Type::Vakya)
+                } else {
+                    Ok(Type::Custom(s.clone()))
+                }
+            }
             other => Err(format!("Type inconnu {:?} à {}:{}", other, tok.line, tok.col)),
         }
     }
@@ -140,28 +400,26 @@ impl Parser {
             TokenKind::Yadi => self.parse_if(),
             TokenKind::Yavat => self.parse_while(),
             TokenKind::Pratigaccha => self.parse_return(),
-            TokenKind::Ident(_) => {
-                // Vérifie si c'est une assignation `x = expr;`
-                if self.pos + 1 < self.tokens.len() && self.tokens[self.pos + 1].kind == TokenKind::Equal {
-                    let tok = self.advance().clone();
-                    let name = match tok.kind {
-                        TokenKind::Ident(n) => n,
-                        _ => unreachable!(),
-                    };
-                    self.advance(); // consume '='
-                    let expr = self.parse_expr(0)?;
-                    self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'assignation")?;
-                    Ok(Statement::Assign { name, expr })
-                } else {
-                    let expr = self.parse_expr(0)?;
-                    self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'expression")?;
-                    Ok(Statement::Expr(expr))
-                }
-            }
             _ => {
                 let expr = self.parse_expr(0)?;
-                self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'instruction")?;
-                Ok(Statement::Expr(expr))
+                if self.match_token(&TokenKind::Equal) {
+                    let rhs = self.parse_expr(0)?;
+                    self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'assignation")?;
+                    match expr {
+                        Expr::Variable(name) => Ok(Statement::Assign { name, expr: rhs }),
+                        Expr::FieldAccess { object, field } => {
+                            Ok(Statement::FieldAssign {
+                                object: *object,
+                                field,
+                                expr: rhs,
+                            })
+                        }
+                        other => Err(format!("Cible d'assignation invalide : {:?}", other)),
+                    }
+                } else {
+                    self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'instruction")?;
+                    Ok(Statement::Expr(expr))
+                }
             }
         }
     }
@@ -171,7 +429,12 @@ impl Parser {
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
-            other => return Err(format!("Nom de variable attendu, trouvé {:?} à {}:{}", other, name_tok.line, name_tok.col)),
+            other => {
+                return Err(format!(
+                    "Nom de variable attendu, trouvé {:?} à {}:{}",
+                    other, name_tok.line, name_tok.col
+                ))
+            }
         };
 
         let mut ty = None;
@@ -290,12 +553,56 @@ impl Parser {
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_base_primary()?;
+
+        // Postfix loop : .field ou .method(...)
+        while self.match_token(&TokenKind::Dot) {
+            let member_tok = self.advance().clone();
+            let member_name = match member_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Nom de champ ou de méthode attendu après '.', trouvé {:?} à {}:{}",
+                        other, member_tok.line, member_tok.col
+                    ))
+                }
+            };
+
+            if self.match_token(&TokenKind::LParen) {
+                let mut args = Vec::new();
+                if !self.check(&TokenKind::RParen) {
+                    loop {
+                        args.push(self.parse_expr(0)?);
+                        if !self.match_token(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                }
+                self.expect(&TokenKind::RParen, "attendu ')' après les arguments de méthode")?;
+                expr = Expr::MethodCall {
+                    object: Box::new(expr),
+                    method: member_name,
+                    args,
+                };
+            } else {
+                expr = Expr::FieldAccess {
+                    object: Box::new(expr),
+                    field: member_name,
+                };
+            }
+        }
+
+        Ok(expr)
+    }
+
+    fn parse_base_primary(&mut self) -> Result<Expr, String> {
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::IntLit(val) => Ok(Expr::Number(val)),
             TokenKind::StringLit(s) => Ok(Expr::StringLit(s)),
             TokenKind::Satyam => Ok(Expr::BoolLit(true)),
             TokenKind::Mithya => Ok(Expr::BoolLit(false)),
+            TokenKind::Idam => Ok(Expr::Idam),
             TokenKind::Mudraya => {
                 // मुद्रय(...) correspond à mudraya(args...)
                 self.expect(&TokenKind::LParen, "attendu '(' après 'मुद्रय'")?;
@@ -327,6 +634,37 @@ impl Parser {
                     }
                     self.expect(&TokenKind::RParen, "attendu ')' après les arguments")?;
                     Ok(Expr::Call { func: name, args })
+                } else if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
+                    self.advance(); // consume '{'
+                    let mut fields = Vec::new();
+                    if !self.check(&TokenKind::RBrace) {
+                        loop {
+                            let f_tok = self.advance().clone();
+                            let f_name = match f_tok.kind {
+                                TokenKind::Ident(n) => n,
+                                other => {
+                                    return Err(format!(
+                                        "Nom de champ attendu, trouvé {:?} à {}:{}",
+                                        other, f_tok.line, f_tok.col
+                                    ))
+                                }
+                            };
+                            self.expect(&TokenKind::Colon, "attendu ':' après le nom de champ")?;
+                            let f_expr = self.parse_expr(0)?;
+                            fields.push((f_name, f_expr));
+                            if !self.match_token(&TokenKind::Comma) {
+                                self.match_token(&TokenKind::Semicolon);
+                                if self.check(&TokenKind::RBrace) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    self.expect(
+                        &TokenKind::RBrace,
+                        "attendu '}' fermant l'instanciation de structure",
+                    )?;
+                    Ok(Expr::StructInit { name, fields })
                 } else {
                     Ok(Expr::Variable(name))
                 }
@@ -349,6 +687,21 @@ impl Parser {
                 "Expression attendue, trouvé {:?} à {}:{}",
                 other, tok.line, tok.col
             )),
+        }
+    }
+
+    fn looks_like_struct_init(&self) -> bool {
+        let next_pos = self.pos + 1;
+        if next_pos >= self.tokens.len() {
+            return false;
+        }
+        match &self.tokens[next_pos].kind {
+            TokenKind::RBrace => true,
+            TokenKind::Ident(_) => {
+                let next2 = next_pos + 1;
+                next2 < self.tokens.len() && self.tokens[next2].kind == TokenKind::Colon
+            }
+            _ => false,
         }
     }
 }

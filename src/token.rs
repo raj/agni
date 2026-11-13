@@ -5,6 +5,7 @@ pub enum TokenKind {
     Mukhyam,    // मुख्यम् / mukhyam (main)
     Purnanka,   // पूर्णाङ्कः / purnanka (entier i64)
     Vakya,      // वाक्यम् / vakyam (chaîne de caractères)
+    Shunyam,    // शून्यम् / shunyam (void)
     Mana,       // मान / mana (déclaration de variable)
     Yadi,       // यदि / yadi (if)
     Tarhi,      // तर्हि / tarhi (then)
@@ -14,6 +15,12 @@ pub enum TokenKind {
     Mudraya,    // मुद्रय / mudraya (print / printf)
     Satyam,     // सत्यम् / satyam (true)
     Mithya,     // मिथ्या / mithya (false)
+
+    // OOP & Modèle Hybride (Point 2)
+    Rupam,      // रूपम् / rupam (struct)
+    Dharma,     // धर्म / धर्मः / dharma / dharmah (trait)
+    Sadhayati,  // साधयति / sadhayati (impl)
+    Idam,       // इदम् / idam (self / this)
 
     // Identifiants & Littéraux
     Ident(String),
@@ -41,9 +48,9 @@ pub enum TokenKind {
     RBrace,     // }
     Comma,      // ,
     Colon,      // : (pour le typage explicite)
+    Dot,        // . (accès champs et méthodes)
     Semicolon,  // ; ou ॥ (danda sanskrit)
     Arrow,      // ->
-
 
     Eof,
 }

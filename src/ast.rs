@@ -3,6 +3,39 @@ pub enum Type {
     Purnanka, // i64
     Vakya,    // String (i8*)
     Shunyam,  // Void
+    Custom(String), // Nom de structure (ex: "बिन्दु" / "bindu")
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructField {
+    pub name: String,
+    pub ty: Type,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<StructField>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MethodSignature {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_type: Type,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitDef {
+    pub name: String,
+    pub methods: Vec<MethodSignature>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImplBlock {
+    pub struct_name: String,
+    pub trait_name: Option<String>,
+    pub methods: Vec<Function>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +59,20 @@ pub enum Expr {
     StringLit(String),
     BoolLit(bool),
     Variable(String),
+    Idam,
+    StructInit {
+        name: String,
+        fields: Vec<(String, Expr)>,
+    },
+    FieldAccess {
+        object: Box<Expr>,
+        field: String,
+    },
+    MethodCall {
+        object: Box<Expr>,
+        method: String,
+        args: Vec<Expr>,
+    },
     Binary {
         op: BinOp,
         left: Box<Expr>,
@@ -46,6 +93,11 @@ pub enum Statement {
     },
     Assign {
         name: String,
+        expr: Expr,
+    },
+    FieldAssign {
+        object: Expr,
+        field: String,
         expr: Expr,
     },
     If {
@@ -77,5 +129,8 @@ pub struct Function {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
+    pub structs: Vec<StructDef>,
+    pub traits: Vec<TraitDef>,
+    pub impls: Vec<ImplBlock>,
     pub functions: Vec<Function>,
 }

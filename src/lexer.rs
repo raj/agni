@@ -183,6 +183,7 @@ impl<'a> Lexer<'a> {
                 '}' => TokenKind::RBrace,
                 ',' => TokenKind::Comma,
                 ':' => TokenKind::Colon,
+                '.' => TokenKind::Dot,
                 ';' | '।' | '॥' => TokenKind::Semicolon, // Supporte le danda sanskrit
                 _ => {
                     return Err(format!(
@@ -302,6 +303,13 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         // Types
         "पूर्णाङ्कः" | "purnanka" => TokenKind::Purnanka,
         "वाक्यम्" | "vakyam" => TokenKind::Vakya,
+        "शून्यम्" | "shunyam" | "void" => TokenKind::Shunyam,
+
+        // Mots-clés OOP & Hybride (Point 2)
+        "रूपम्" | "rupam" => TokenKind::Rupam,
+        "धर्म" | "धर्मः" | "dharma" | "dharmah" => TokenKind::Dharma,
+        "साधयति" | "sadhayati" => TokenKind::Sadhayati,
+        "इदम्" | "idam" => TokenKind::Idam,
 
         // Mots-clés de contrôle & instructions
         "मान" | "mana" => TokenKind::Mana,

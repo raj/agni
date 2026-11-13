@@ -1,0 +1,46 @@
+// rupam.ag - Démonstration du Modèle Hybride Objet & Fonctionnel (Point 2)
+// Structures (रूपम्), Traits (धर्मः), Implémentations (साधयति) & Instance (इदम्)
+
+// 1. Définition de la structure de données बिन्दु (Point 2D)
+रूपम् बिन्दु {
+    x: पूर्णाङ्कः,
+    y: पूर्णाङ्कः
+}
+
+// 2. Définition du trait (interface) प्रदर्शक
+धर्म प्रदर्शक {
+    कार्यम् दर्शय() -> शून्यम् ;
+}
+
+// 3. Implémentation du trait प्रदर्शक pour la structure बिन्दु
+बिन्दु साधयति प्रदर्शक {
+    कार्यम् दर्शय() -> शून्यम् {
+        मुद्रय("बिन्दु(%ld, %ld)\n", इदम्.x, इदम्.y) ;
+    }
+}
+
+// 4. Point d'entrée principal
+कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+    मुद्रय("--- अग्नि-रूपम्-धर्म-प्रदर्शनम् (Agni OOP & Traits) ---\n") ;
+
+    // Instanciation de structure
+    मान p: बिन्दु = बिन्दु { x: १०, y: २० } ;
+
+    मुद्रय("प्रारम्भिकः बिन्दुः : ") ;
+    p.दर्शय() ;
+
+    // Accès aux champs dans les expressions
+    मान x_val: पूर्णाङ्कः = p.x ;
+    मान y_val: पूर्णाङ्कः = p.y ;
+    मुद्रय("p.x = %ld, p.y = %ld\n", x_val, y_val) ;
+
+    // Modification d'un champ
+    मुद्रय("p.x = ३० इति परिवर्तनम्...\n") ;
+    p.x = ३० ;
+
+    // Deuxième appel de méthode pour constater la modification
+    मुद्रय("परिवर्तितः बिन्दुः : ") ;
+    p.दर्शय() ;
+
+    प्रतिगच्छ ० ;
+}
