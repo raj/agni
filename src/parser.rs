@@ -114,6 +114,7 @@ impl Parser {
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
+            TokenKind::Kshetram => "क्षेत्र".to_string(),
             other => {
                 return Err(format!(
                     "Nom de structure attendu, trouvé {:?} à {}:{}",
@@ -155,6 +156,7 @@ impl Parser {
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
+            TokenKind::Kshetram => "क्षेत्र".to_string(),
             other => {
                 return Err(format!(
                     "Nom de trait attendu, trouvé {:?} à {}:{}",
@@ -381,12 +383,35 @@ impl Parser {
             TokenKind::Satyam => Ok(Type::Satyam),
             TokenKind::Vakya => Ok(Type::Vakya),
             TokenKind::Shunyam => Ok(Type::Shunyam),
+            TokenKind::Shreni => {
+                if self.match_token(&TokenKind::LBracket) {
+                    let inner = self.parse_type()?;
+                    self.expect(&TokenKind::RBracket, "attendu ']' après le type d'élément de श्रेणी")?;
+                    Ok(Type::Shreni(Box::new(inner)))
+                } else {
+                    Ok(Type::Shreni(Box::new(Type::Purnanka)))
+                }
+            }
+            TokenKind::LBracket => {
+                let inner = self.parse_type()?;
+                self.expect(&TokenKind::RBracket, "attendu ']' après le type d'élément")?;
+                Ok(Type::Shreni(Box::new(inner)))
+            }
             TokenKind::Ident(ref s) => match s.as_str() {
                 "purnanka" | "i64" | "int" | "ankah" | "पूर्णाङ्कः" => Ok(Type::Purnanka),
                 "dashamsha" | "dashamshah" | "f64" | "float" | "double" | "दशांशः" => Ok(Type::Dashamsha),
                 "satyam" | "bool" | "boolean" | "सत्यम्" => Ok(Type::Satyam),
                 "vakyam" | "string" | "str" | "वाक्यम्" => Ok(Type::Vakya),
                 "shunyam" | "void" | "शून्यम्" => Ok(Type::Shunyam),
+                "shreni" | "श्रेणी" => {
+                    if self.match_token(&TokenKind::LBracket) {
+                        let inner = self.parse_type()?;
+                        self.expect(&TokenKind::RBracket, "attendu ']' après le type d'élément de श्रेणी")?;
+                        Ok(Type::Shreni(Box::new(inner)))
+                    } else {
+                        Ok(Type::Shreni(Box::new(Type::Purnanka)))
+                    }
+                }
                 _ => Ok(Type::Custom(s.clone())),
             },
             other => Err(format!("Type inconnu {:?} à {}:{}", other, tok.line, tok.col)),
@@ -399,28 +424,56 @@ impl Parser {
             TokenKind::Yadi => self.parse_if(),
             TokenKind::Yavat => self.parse_while(),
             TokenKind::Pratigaccha => self.parse_return(),
-            _ => {
-                let expr = self.parse_expr(0)?;
-                if self.match_token(&TokenKind::Equal) {
-                    let rhs = self.parse_expr(0)?;
-                    self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'assignation")?;
-                    match expr {
-                        Expr::Variable(name) => Ok(Statement::Assign { name, expr: rhs }),
-                        Expr::FieldAccess { object, field } => {
-                            Ok(Statement::FieldAssign {
-                                object: *object,
-                                field,
-                                expr: rhs,
-                            })
-                        }
-                        other => Err(format!("Cible d'assignation invalide : {:?}", other)),
-                    }
+            TokenKind::Kshetram => {
+                if self.pos + 1 < self.tokens.len() && self.tokens[self.pos + 1].kind == TokenKind::LBrace {
+                    self.parse_scope()
                 } else {
-                    self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'instruction")?;
-                    Ok(Statement::Expr(expr))
+                    self.parse_expr_or_assign()
                 }
             }
+            _ => self.parse_expr_or_assign(),
         }
+    }
+
+    fn parse_expr_or_assign(&mut self) -> Result<Statement, String> {
+        let expr = self.parse_expr(0)?;
+        if self.match_token(&TokenKind::Equal) {
+            let rhs = self.parse_expr(0)?;
+            self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'assignation")?;
+            match expr {
+                Expr::Variable(name) => Ok(Statement::Assign { name, expr: rhs }),
+                Expr::FieldAccess { object, field } => {
+                    Ok(Statement::FieldAssign {
+                        object: *object,
+                        field,
+                        expr: rhs,
+                    })
+                }
+                Expr::IndexAccess { array, index } => {
+                    Ok(Statement::IndexAssign {
+                        array: *array,
+                        index: *index,
+                        expr: rhs,
+                    })
+                }
+                other => Err(format!("Cible d'assignation invalide : {:?}", other)),
+            }
+        } else {
+            self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après l'instruction")?;
+            Ok(Statement::Expr(expr))
+        }
+    }
+
+    fn parse_scope(&mut self) -> Result<Statement, String> {
+        self.advance(); // consume 'kshetram' / 'क्षेत्र'
+        self.expect(&TokenKind::LBrace, "attendu '{' pour ouvrir le bloc 'क्षेत्र'")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            body.push(self.parse_statement()?);
+        }
+        self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc 'क्षेत्र'")?;
+        self.match_token(&TokenKind::Semicolon);
+        Ok(Statement::Scope(body))
     }
 
     fn parse_var_decl(&mut self) -> Result<Statement, String> {
@@ -428,6 +481,7 @@ impl Parser {
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
+            TokenKind::Kshetram => "क्षेत्र".to_string(),
             other => {
                 return Err(format!(
                     "Nom de variable attendu, trouvé {:?} à {}:{}",
@@ -554,40 +608,51 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_base_primary()?;
 
-        // Postfix loop : .field ou .method(...)
-        while self.match_token(&TokenKind::Dot) {
-            let member_tok = self.advance().clone();
-            let member_name = match member_tok.kind {
-                TokenKind::Ident(n) => n,
-                other => {
-                    return Err(format!(
-                        "Nom de champ ou de méthode attendu après '.', trouvé {:?} à {}:{}",
-                        other, member_tok.line, member_tok.col
-                    ))
-                }
-            };
+        // Postfix loop : .field, .method(...) ou [index]
+        loop {
+            if self.match_token(&TokenKind::Dot) {
+                let member_tok = self.advance().clone();
+                let member_name = match member_tok.kind {
+                    TokenKind::Ident(n) => n,
+                    other => {
+                        return Err(format!(
+                            "Nom de champ ou de méthode attendu après '.', trouvé {:?} à {}:{}",
+                            other, member_tok.line, member_tok.col
+                        ))
+                    }
+                };
 
-            if self.match_token(&TokenKind::LParen) {
-                let mut args = Vec::new();
-                if !self.check(&TokenKind::RParen) {
-                    loop {
-                        args.push(self.parse_expr(0)?);
-                        if !self.match_token(&TokenKind::Comma) {
-                            break;
+                if self.match_token(&TokenKind::LParen) {
+                    let mut args = Vec::new();
+                    if !self.check(&TokenKind::RParen) {
+                        loop {
+                            args.push(self.parse_expr(0)?);
+                            if !self.match_token(&TokenKind::Comma) {
+                                break;
+                            }
                         }
                     }
+                    self.expect(&TokenKind::RParen, "attendu ')' après les arguments de méthode")?;
+                    expr = Expr::MethodCall {
+                        object: Box::new(expr),
+                        method: member_name,
+                        args,
+                    };
+                } else {
+                    expr = Expr::FieldAccess {
+                        object: Box::new(expr),
+                        field: member_name,
+                    };
                 }
-                self.expect(&TokenKind::RParen, "attendu ')' après les arguments de méthode")?;
-                expr = Expr::MethodCall {
-                    object: Box::new(expr),
-                    method: member_name,
-                    args,
+            } else if self.match_token(&TokenKind::LBracket) {
+                let index = self.parse_expr(0)?;
+                self.expect(&TokenKind::RBracket, "attendu ']' après l'index du tableau")?;
+                expr = Expr::IndexAccess {
+                    array: Box::new(expr),
+                    index: Box::new(index),
                 };
             } else {
-                expr = Expr::FieldAccess {
-                    object: Box::new(expr),
-                    field: member_name,
-                };
+                break;
             }
         }
 
@@ -603,6 +668,20 @@ impl Parser {
             TokenKind::Satyam => Ok(Expr::BoolLit(true)),
             TokenKind::Mithya => Ok(Expr::BoolLit(false)),
             TokenKind::Idam => Ok(Expr::Idam),
+            TokenKind::Kshetram => Ok(Expr::Variable("क्षेत्र".to_string())),
+            TokenKind::LBracket => {
+                let mut elements = Vec::new();
+                if !self.check(&TokenKind::RBracket) {
+                    loop {
+                        elements.push(self.parse_expr(0)?);
+                        if !self.match_token(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                }
+                self.expect(&TokenKind::RBracket, "attendu ']' pour fermer le tableau")?;
+                Ok(Expr::ArrayLit(elements))
+            }
             TokenKind::Mudraya => {
                 // मुद्रय(...) correspond à mudraya(args...)
                 self.expect(&TokenKind::LParen, "attendu '(' après 'मुद्रय'")?;

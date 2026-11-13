@@ -23,6 +23,10 @@ pub enum TokenKind {
     Sadhayati,  // साधयति / sadhayati (impl)
     Idam,       // इदम् / idam (self / this)
 
+    // Gestion mémoire & Scopes (Phase 3 - Goose Data Stacks)
+    Kshetram,   // क्षेत्रम् / क्षेत्र / kshetram / kshetra (scope mémoire & concurrence)
+    Shreni,     // श्रेणी / shreni (tableau)
+
     // Identifiants & Littéraux
     Ident(String),
     IntLit(i64),
@@ -48,6 +52,8 @@ pub enum TokenKind {
     RParen,     // )
     LBrace,     // {
     RBrace,     // }
+    LBracket,   // [
+    RBracket,   // ]
     Comma,      // ,
     Colon,      // : (pour le typage explicite)
     Dot,        // . (accès champs et méthodes)

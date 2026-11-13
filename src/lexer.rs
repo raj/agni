@@ -180,6 +180,8 @@ impl<'a> Lexer<'a> {
                 ')' => TokenKind::RParen,
                 '{' => TokenKind::LBrace,
                 '}' => TokenKind::RBrace,
+                '[' => TokenKind::LBracket,
+                ']' => TokenKind::RBracket,
                 ',' => TokenKind::Comma,
                 ':' => TokenKind::Colon,
                 '.' => TokenKind::Dot,
@@ -371,6 +373,10 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "धर्म" | "धर्मः" | "dharma" | "dharmah" => TokenKind::Dharma,
         "साधयति" | "sadhayati" => TokenKind::Sadhayati,
         "इदम्" | "idam" => TokenKind::Idam,
+
+        // Gestion mémoire & Scopes (Phase 3 - Goose Data Stacks)
+        "क्षेत्रम्" | "क्षेत्र" | "kshetram" | "kshetra" => TokenKind::Kshetram,
+        "श्रेणी" | "shreni" => TokenKind::Shreni,
 
         // Mots-clés de contrôle & instructions
         "मान" | "mana" => TokenKind::Mana,

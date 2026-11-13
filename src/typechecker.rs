@@ -308,6 +308,39 @@ impl TypeChecker {
 
                 Ok(())
             }
+            Statement::IndexAssign { array, index, expr } => {
+                let arr_ty = self.check_expr(array, scope)?;
+                let idx_ty = self.check_expr(index, scope)?;
+                if idx_ty != Type::Purnanka {
+                    return Err(format!(
+                        "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
+                        idx_ty
+                    ));
+                }
+                match arr_ty {
+                    Type::Shreni(elem_ty) => {
+                        let expr_ty = self.check_expr(expr, scope)?;
+                        if expr_ty != *elem_ty {
+                            return Err(format!(
+                                "Incohérence de type lors de l'assignation dans la श्रेणी : attendu '{}', trouvé '{}'",
+                                elem_ty, expr_ty
+                            ));
+                        }
+                        Ok(())
+                    }
+                    other => Err(format!(
+                        "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
+                        other
+                    )),
+                }
+            }
+            Statement::Scope(stmts) => {
+                let mut scope_copy = scope.clone();
+                for s in stmts {
+                    self.check_statement(s, &mut scope_copy, ret_type, fn_name)?;
+                }
+                Ok(())
+            }
             Statement::Expr(e) => {
                 self.check_expr(e, scope)?;
                 Ok(())
@@ -374,6 +407,21 @@ impl TypeChecker {
             Expr::MethodCall { object, method, args } => {
                 let obj_ty = self.check_expr(object, scope)?;
                 match obj_ty {
+                    Type::Shreni(_) => {
+                        if method == "dairghyam" || method == "दीर्घता" || method == "len" {
+                            if !args.is_empty() {
+                                return Err(format!(
+                                    "La méthode '{}' sur une श्रेणी n'attend aucun argument",
+                                    method
+                                ));
+                            }
+                            return Ok(Type::Purnanka);
+                        }
+                        Err(format!(
+                            "Méthode inconnue '{}' sur le type श्रेणी",
+                            method
+                        ))
+                    }
                     Type::Custom(ref s_name) => {
                         let m_info = self.methods.get(&(s_name.clone(), method.clone())).ok_or_else(|| {
                             format!("Méthode inconnue '{}' sur la structure '{}'", method, s_name)
@@ -401,6 +449,40 @@ impl TypeChecker {
                     )),
                 }
             }
+            Expr::ArrayLit(elements) => {
+                if elements.is_empty() {
+                    Ok(Type::Shreni(Box::new(Type::Purnanka)))
+                } else {
+                    let first_ty = self.check_expr(&elements[0], scope)?;
+                    for (i, elem) in elements.iter().enumerate().skip(1) {
+                        let ty = self.check_expr(elem, scope)?;
+                        if ty != first_ty {
+                            return Err(format!(
+                                "Incohérence de type dans le tableau à l'élément {} : attendu '{}', trouvé '{}'",
+                                i, first_ty, ty
+                            ));
+                        }
+                    }
+                    Ok(Type::Shreni(Box::new(first_ty)))
+                }
+            }
+            Expr::IndexAccess { array, index } => {
+                let arr_ty = self.check_expr(array, scope)?;
+                let idx_ty = self.check_expr(index, scope)?;
+                if idx_ty != Type::Purnanka {
+                    return Err(format!(
+                        "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
+                        idx_ty
+                    ));
+                }
+                match arr_ty {
+                    Type::Shreni(elem_ty) => Ok(*elem_ty),
+                    other => Err(format!(
+                        "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
+                        other
+                    )),
+                }
+            }
             Expr::Unary { op, expr } => {
                 let inner_ty = self.check_expr(expr, scope)?;
                 match op {
@@ -419,7 +501,21 @@ impl TypeChecker {
                 let right_ty = self.check_expr(right, scope)?;
 
                 match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                    BinOp::Add => {
+                        if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
+                            Ok(Type::Purnanka)
+                        } else if left_ty == Type::Dashamsha && right_ty == Type::Dashamsha {
+                            Ok(Type::Dashamsha)
+                        } else if left_ty == Type::Vakya && right_ty == Type::Vakya {
+                            Ok(Type::Vakya)
+                        } else {
+                            Err(format!(
+                                "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
+                                op, left_ty, right_ty
+                            ))
+                        }
+                    }
+                    BinOp::Sub | BinOp::Mul | BinOp::Div => {
                         if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
                             Ok(Type::Purnanka)
                         } else if left_ty == Type::Dashamsha && right_ty == Type::Dashamsha {
@@ -484,6 +580,23 @@ impl TypeChecker {
                         self.check_expr(arg, scope)?;
                     }
                     Ok(Type::Purnanka)
+                } else if func == "smriti_upayogah" || func == "स्मृति_उपयोगः" {
+                    if !args.is_empty() {
+                        return Err("La fonction 'smriti_upayogah' n'attend aucun argument".to_string());
+                    }
+                    Ok(Type::Purnanka)
+                } else if func == "dairghyam" || func == "दीर्घता" {
+                    if args.len() != 1 {
+                        return Err("La fonction 'dairghyam' attend exactement un argument (une श्रेणी)".to_string());
+                    }
+                    let arg_ty = self.check_expr(&args[0], scope)?;
+                    match arg_ty {
+                        Type::Shreni(_) => Ok(Type::Purnanka),
+                        other => Err(format!(
+                            "L'argument de 'dairghyam' doit être une श्रेणी (tableau), trouvé '{}'",
+                            other
+                        )),
+                    }
                 } else {
                     let sig = self.functions.get(func).cloned().ok_or_else(|| {
                         format!("Fonction non déclarée : '{}'", func)
@@ -667,5 +780,59 @@ mod tests {
         "#;
         let err = parse_and_check(code).unwrap_err();
         assert!(err.contains("la fonction principale 'मुख्यम्' (main) est absente du programme"));
+    }
+
+    #[test]
+    fn test_shreni_and_indexing() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान सूची: श्रेणी[पूर्णाङ्कः] = [१०, २०, ३०] ;
+            मान x: पूर्णाङ्कः = सूची[१] ;
+            सूची[१] = ५० ;
+            मान l: पूर्णाङ्कः = सूची.dairghyam() ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        assert!(parse_and_check(code).is_ok());
+    }
+
+    #[test]
+    fn test_kshetram_scope_memory() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान बाह्य: पूर्णाङ्कः = १०० ;
+            क्षेत्र {
+                मान आन्तरिक: श्रेणी = [१, २, ३, ४] ;
+                बाह्य = बाह्य + आन्तरिक[०] ;
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        assert!(parse_and_check(code).is_ok());
+    }
+
+    #[test]
+    fn test_string_concatenation() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान स१: वाक्यम् = "नमस्ते " ;
+            मान स२: वाक्यम् = "अग्नि !" ;
+            मान सन्देश: वाक्यम् = स१ + स२ ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        assert!(parse_and_check(code).is_ok());
+    }
+
+    #[test]
+    fn test_shreni_type_mismatch() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान सूची: श्रेणी[पूर्णाङ्कः] = [१०, "गलत"] ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("Incohérence de type dans le tableau"));
     }
 }

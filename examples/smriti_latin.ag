@@ -1,0 +1,44 @@
+// 🔥 Agni - Memory Management Example (Goose-style Data Stack & Scopes)
+// Transliterated Latin script version
+
+karyam main() -> purnanka {
+    mudraya("=== Agni Goose-style Memory Management (Latin) ===\n");
+
+    // 1. Initial Data Stack pointer
+    mana start_mem: purnanka = smriti_upayogah();
+    mudraya("[1] Usage memoire initial : %ld octets\n", start_mem);
+
+    // 2. Scoped execution with automatic pointer bump & rollback
+    kshetram {
+        mudraya("\n--- Entree dans le kshetram (Scope) ---\n");
+
+        // Dynamic array on Data Stack
+        mana tab: shreni[purnanka] = [100, 200, 300, 400];
+        mana len: purnanka = tab.dairghyam();
+        mudraya("Taille du tableau : %ld\n", len);
+        mudraya("tab[1] avant modif : %ld\n", tab[1]);
+
+        tab[1] = 777;
+        mudraya("tab[1] apres modif : %ld\n", tab[1]);
+
+        // String concatenation on Data Stack
+        mana s1: vakyam = "Goose Memory Model ";
+        mana s2: vakyam = "in Agni Language!";
+        mana full: vakyam = s1 + s2;
+        mudraya("Chaine concatenee : %s\n", full);
+
+        mana scope_mem: purnanka = smriti_upayogah();
+        mudraya("Memoire utilisee dans le scope : %ld octets (par pointer bump)\n", scope_mem);
+        mudraya("--- Sortie du kshetram (Rollback en 1 instruction) ---\n\n");
+    }
+
+    // 3. Verify instant rollback
+    mana end_mem: purnanka = smriti_upayogah();
+    mudraya("[3] Usage memoire apres le scope : %ld octets (Rollback reussi !)\n", end_mem);
+
+    yadi (end_mem == start_mem) {
+        mudraya("SUCCESS: Tout a ete libere sans Garbage Collector ni durées de vie manuelles !\n");
+    }
+
+    pratigaccha 0;
+}

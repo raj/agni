@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const RUNTIME_C: &str = include_str!("../runtime/runtime.c");
+
 pub struct CompilerOptions {
     pub input_file: PathBuf,
     pub output_file: Option<PathBuf>,
@@ -66,13 +68,30 @@ impl Compiler {
             return Err("Échec de la compilation avec llc".to_string());
         }
 
-        // 5. Édition de liens native avec GCC (libc / runtime)
+        // 5. Édition de liens native avec GCC (libc / runtime Goose Data Stack)
+        let temp_runtime_c = std::env::temp_dir().join(format!(
+            "agni_runtime_{}_{}.c",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&temp_runtime_c, RUNTIME_C)
+            .map_err(|e| format!("Impossible d'écrire le runtime C temporaire : {}", e))?;
+
         let gcc_status = Command::new("gcc")
             .arg(&obj_path)
+            .arg("-x")
+            .arg("c")
+            .arg(&temp_runtime_c)
+            .arg("-lm")
             .arg("-o")
             .arg(&output_bin)
             .status()
             .map_err(|e| format!("Erreur lors de l'appel à gcc: {}", e))?;
+
+        let _ = fs::remove_file(&temp_runtime_c);
 
         if !gcc_status.success() {
             return Err("Échec de l'édition de liens avec gcc".to_string());

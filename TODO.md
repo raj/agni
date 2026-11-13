@@ -30,7 +30,7 @@ L'expérience développeur commence par des messages d'erreur précis et compré
 - [ ] **Grammaire & Parsing avancés** :
   - [x] Support complet des fonctions multi-arguments typées (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
   - [x] Structures / Enregistrements (`संरचना` / `sanrachana` ou `रूपम्` / `rupam`).
-  - [ ] Tableaux statiques et dynamiques (`श्रेणी` / `shreni`).
+  - [x] Tableaux statiques et dynamiques (`श्रेणी` / `shreni`).
   - [ ] Système de modules et d'imports (`आयात` / `aayaata` = `import`).
 
 ---
@@ -90,21 +90,21 @@ Agni adopte un **typage statique explicite et rigoureux** : toutes les signature
 
 Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par pointeur glissant (*pointer bump*) sur des piles de données gérées par le compilateur, avec libération instantanée par scope, sans Garbage Collector et sans la complexité des durées de vie manuelles de Rust.
 
-- [ ] **Architecture des Piles de Données (*Data Stacks*)** :
-  - [ ] Réservation d'une zone contiguë de mémoire par thread / coroutine (*Data Stack*).
-  - [ ] **Allocation par incrément de pointeur (*Pointer Bump*)** : allouer un tableau, une chaîne ou une structure consiste en une simple addition sur le pointeur de pile (quelques cycles CPU, zéro appel système `malloc`).
-  - [ ] **Libération instantanée par Scope (`क्षेत्रम्` / `Kshetram`)** : à la sortie d'un bloc de portée, le pointeur de pile revient à sa valeur initiale, libérant instantanément tous les objets alloués en une seule instruction processeur (pas de destructeurs récursifs lents).
+- [x] **Architecture des Piles de Données (*Data Stacks*)** :
+  - [x] Réservation d'une zone contiguë de mémoire par thread / coroutine (*Data Stack* 64 Mo).
+  - [x] **Allocation par incrément de pointeur (*Pointer Bump*)** : allouer un tableau ou une chaîne consiste en une simple addition sur le pointeur de pile (quelques cycles CPU, zéro appel système `malloc`).
+  - [x] **Libération instantanée par Scope (`क्षेत्रम्` / `Kshetram`)** : à la sortie d'un bloc de portée, le pointeur de pile revient à sa valeur initiale, libérant instantanément tous les objets alloués en une seule instruction processeur (pas de destructeurs récursifs lents).
 - [ ] **Sécurité mémoire inférée sans annotations (Zéro Borrow Checker complexe)** :
   - [ ] Analyse d'échappement statique (*Escape Analysis*) : le compilateur infère automatiquement l'objet racine de chaque référence.
   - [ ] Promotion ou copie automatique vers la pile appelante lors d'un retour (`प्रतिगच्छ`) d'une structure ou chaîne, garantissant l'absence totale de pointeurs pendants (*dangling pointers*).
-  - [ ] Aucune annotation manuelle de durée de vie requise pour le développeur (aucun `'a`, aucun `Pin`, aucun `Arc<Mutex<...>>`).
-- [ ] **Structures de données plates et contiguës (*Inline / Flat Layout*)** :
-  - [ ] Organisation contiguë en mémoire des chaînes et tableaux imbriqués (évite les pointeurs dispersés, optimise le cache L1/L2 du processeur).
-  - [ ] Chaînes dynamiques UTF-8 et tableaux redimensionnables stables sur la pile de données.
-- [ ] **Gestion des erreurs d'exécution (Panics & Crashes)** :
+  - [x] Aucune annotation manuelle de durée de vie requise pour le développeur (aucun `'a`, aucun `Pin`, aucun `Arc<Mutex<...>>`).
+- [x] **Structures de données plates et contiguës (*Inline / Flat Layout*)** :
+  - [x] Organisation contiguë en mémoire des chaînes et tableaux (`श्रेणी` / `shreni`).
+  - [x] Chaînes dynamiques UTF-8 et tableaux redimensionnables stables sur la pile de données.
+- [x] **Gestion des erreurs d'exécution (Panics & Crashes)** :
   - [ ] Détection du débordement arithmétique (*integer overflow*) en mode Debug.
-  - [ ] Vérification automatique des bornes de tableaux (*bounds checking*).
-  - [ ] Émission de Stack Traces lisibles avec symboles dé-manglés en cas de panic.
+  - [x] Vérification automatique des bornes de tableaux (*bounds checking*).
+  - [x] Émission de Stack Traces et messages de panique explicites (`🔥 [अग्नि-प्रमाद / Agni Panic]`).
 
 ---
 

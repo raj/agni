@@ -132,8 +132,20 @@ impl CodeGen {
         full_ll.push_str("source_filename = \"agni\"\n");
         full_ll.push_str("target triple = \"x86_64-unknown-linux-gnu\"\n\n");
 
-        // Déclarations externes libc (printf)
-        full_ll.push_str("declare i32 @printf(i8*, ...)\n\n");
+        // Déclarations externes libc (printf) et runtime Agni (Goose Data Stack)
+        full_ll.push_str("declare i32 @printf(i8*, ...)\n");
+        full_ll.push_str("declare void @agni_init()\n");
+        full_ll.push_str("declare i64 @agni_stack_save()\n");
+        full_ll.push_str("declare void @agni_stack_restore(i64)\n");
+        full_ll.push_str("declare i8* @agni_stack_alloc(i64)\n");
+        full_ll.push_str("declare i64 @agni_stack_used()\n");
+        full_ll.push_str("declare void @agni_bounds_check(i64, i64)\n");
+        full_ll.push_str("declare i8* @agni_string_concat(i8*, i8*)\n");
+        full_ll.push_str("declare i64* @agni_array_new(i64)\n");
+        full_ll.push_str("declare i64 @agni_array_len(i64*)\n");
+        full_ll.push_str("declare i64 @agni_array_get(i64*, i64)\n");
+        full_ll.push_str("declare void @agni_array_set(i64*, i64, i64)\n");
+        full_ll.push_str("declare void @agni_panic(i8*)\n\n");
 
         // Déclarations des types de structures
         for s in &program.structs {
@@ -180,6 +192,7 @@ impl CodeGen {
             Type::Vakya => "i8*".to_string(),
             Type::Shunyam => "void".to_string(),
             Type::Custom(name) => format!("%struct.{}*", sanitize_ident(name)),
+            Type::Shreni(_) => "i64*".to_string(),
         }
     }
 
@@ -270,6 +283,7 @@ impl CodeGen {
                 Type::Custom(ref name) => {
                     out.push_str(&format!("  ret %struct.{}* null\n", sanitize_ident(name)));
                 }
+                Type::Shreni(_) => out.push_str("  ret i64* null\n"),
             }
         }
 
@@ -306,6 +320,9 @@ impl CodeGen {
 
         out.push_str(&format!("define {} @{}({}) {{\n", ret_ty, fn_name, param_strs.join(", ")));
         out.push_str("entry:\n");
+        if is_main {
+            out.push_str("  call void @agni_init()\n");
+        }
 
         let mut locals: HashMap<String, (String, Type)> = HashMap::new();
 
@@ -346,6 +363,7 @@ impl CodeGen {
                     Type::Custom(ref name) => {
                         out.push_str(&format!("  ret %struct.{}* null\n", sanitize_ident(name)));
                     }
+                    Type::Shreni(_) => out.push_str("  ret i64* null\n"),
                 }
             }
         }
@@ -389,6 +407,13 @@ impl CodeGen {
             Expr::StructInit { name, .. } => {
                 let (ptr, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
                 Ok((ptr, name.clone()))
+            }
+            Expr::IndexAccess { .. } => {
+                let (ptr, ty) = self.generate_expr(expr, locals, fn_sigs, out)?;
+                match ty {
+                    Type::Custom(sname) => Ok((ptr, sname)),
+                    other => Err(format!("L'élément du tableau n'est pas une structure ({:?})", other)),
+                }
             }
             Expr::FieldAccess { object, field } => {
                 let (inner_ptr, inner_sname) =
@@ -763,6 +788,66 @@ impl CodeGen {
                 }
                 Ok(true)
             }
+            Statement::Scope(stmts) => {
+                let mark_reg = self.new_reg();
+                out.push_str(&format!("  {} = call i64 @agni_stack_save()\n", mark_reg));
+
+                let mut scope_locals = locals.clone();
+                let mut terminated = false;
+                for s in stmts {
+                    terminated = self.generate_statement(s, &mut scope_locals, is_main, ret_type, fn_sigs, out)?;
+                    if terminated {
+                        break;
+                    }
+                }
+
+                if !terminated {
+                    out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark_reg));
+                }
+                Ok(terminated)
+            }
+            Statement::IndexAssign { array, index, expr } => {
+                let (arr_val, _) = self.generate_expr(array, locals, fn_sigs, out)?;
+                let (idx_val, _) = self.generate_expr(index, locals, fn_sigs, out)?;
+                let (val, val_ty) = self.generate_expr(expr, locals, fn_sigs, out)?;
+
+                let val_i64 = match val_ty {
+                    Type::Purnanka => val,
+                    Type::Dashamsha => {
+                        let bit_reg = self.new_reg();
+                        out.push_str(&format!("  {} = bitcast double {} to i64\n", bit_reg, val));
+                        bit_reg
+                    }
+                    Type::Satyam => {
+                        let zext_reg = self.new_reg();
+                        out.push_str(&format!("  {} = zext i1 {} to i64\n", zext_reg, val));
+                        zext_reg
+                    }
+                    Type::Vakya => {
+                        let p2i_reg = self.new_reg();
+                        out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i_reg, val));
+                        p2i_reg
+                    }
+                    Type::Custom(ref sname) => {
+                        let p2i_reg = self.new_reg();
+                        let struct_ty = format!("%struct.{}*", sanitize_ident(sname));
+                        out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", p2i_reg, struct_ty, val));
+                        p2i_reg
+                    }
+                    Type::Shreni(_) => {
+                        let p2i_reg = self.new_reg();
+                        out.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", p2i_reg, val));
+                        p2i_reg
+                    }
+                    Type::Shunyam => "0".to_string(),
+                };
+
+                out.push_str(&format!(
+                    "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
+                    arr_val, idx_val, val_i64
+                ));
+                Ok(false)
+            }
             Statement::Expr(e) => {
                 self.generate_expr(e, locals, fn_sigs, out)?;
                 Ok(false)
@@ -890,6 +975,14 @@ impl CodeGen {
                 }
             }
             Expr::MethodCall { object, method, args } => {
+                if method == "dairghyam" || method == "दीर्घता" || method == "len" {
+                    let (obj_val, obj_ty) = self.generate_expr(object, locals, fn_sigs, out)?;
+                    if let Type::Shreni(_) = obj_ty {
+                        let len_reg = self.new_reg();
+                        out.push_str(&format!("  {} = call i64 @agni_array_len(i64* {})\n", len_reg, obj_val));
+                        return Ok((len_reg, Type::Purnanka));
+                    }
+                }
                 let (obj_ptr, struct_name) =
                     self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
                 let m_info = self
@@ -962,6 +1055,14 @@ impl CodeGen {
                 let (l_val, l_ty) = self.generate_expr(left, locals, fn_sigs, out)?;
                 let (r_val, r_ty) = self.generate_expr(right, locals, fn_sigs, out)?;
                 let res_reg = self.new_reg();
+
+                if l_ty == Type::Vakya && r_ty == Type::Vakya && *op == BinOp::Add {
+                    out.push_str(&format!(
+                        "  {} = call i8* @agni_string_concat(i8* {}, i8* {})\n",
+                        res_reg, l_val, r_val
+                    ));
+                    return Ok((res_reg, Type::Vakya));
+                }
 
                 if l_ty == Type::Dashamsha || r_ty == Type::Dashamsha {
                     match op {
@@ -1105,6 +1206,15 @@ impl CodeGen {
                         arg_parts.join(", ")
                     ));
                     Ok((call_reg, Type::Purnanka))
+                } else if func == "smriti_upayogah" || func == "स्मृति_उपयोगः" {
+                    let used_reg = self.new_reg();
+                    out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", used_reg));
+                    Ok((used_reg, Type::Purnanka))
+                } else if func == "dairghyam" || func == "दीर्घता" {
+                    let (arr_val, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
+                    let len_reg = self.new_reg();
+                    out.push_str(&format!("  {} = call i64 @agni_array_len(i64* {})\n", len_reg, arr_val));
+                    Ok((len_reg, Type::Purnanka))
                 } else {
                     let sig = fn_sigs
                         .get(func)
@@ -1145,6 +1255,98 @@ impl CodeGen {
                     }
                 }
             }
+            Expr::ArrayLit(elements) => {
+                let count = elements.len() as i64;
+                let arr_reg = self.new_reg();
+                out.push_str(&format!("  {} = call i64* @agni_array_new(i64 {})\n", arr_reg, count));
+                let mut inferred_elem_ty = Type::Purnanka;
+
+                for (i, elem) in elements.iter().enumerate() {
+                    let (val, val_ty) = self.generate_expr(elem, locals, fn_sigs, out)?;
+                    if i == 0 {
+                        inferred_elem_ty = val_ty.clone();
+                    }
+                    let val_i64 = match val_ty {
+                        Type::Purnanka => val,
+                        Type::Dashamsha => {
+                            let bit_reg = self.new_reg();
+                            out.push_str(&format!("  {} = bitcast double {} to i64\n", bit_reg, val));
+                            bit_reg
+                        }
+                        Type::Satyam => {
+                            let zext_reg = self.new_reg();
+                            out.push_str(&format!("  {} = zext i1 {} to i64\n", zext_reg, val));
+                            zext_reg
+                        }
+                        Type::Vakya => {
+                            let p2i_reg = self.new_reg();
+                            out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i_reg, val));
+                            p2i_reg
+                        }
+                        Type::Custom(ref sname) => {
+                            let p2i_reg = self.new_reg();
+                            let struct_ty = format!("%struct.{}*", sanitize_ident(sname));
+                            out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", p2i_reg, struct_ty, val));
+                            p2i_reg
+                        }
+                        Type::Shreni(_) => {
+                            let p2i_reg = self.new_reg();
+                            out.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", p2i_reg, val));
+                            p2i_reg
+                        }
+                        Type::Shunyam => "0".to_string(),
+                    };
+                    out.push_str(&format!(
+                        "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
+                        arr_reg, i, val_i64
+                    ));
+                }
+                Ok((arr_reg, Type::Shreni(Box::new(inferred_elem_ty))))
+            }
+            Expr::IndexAccess { array, index } => {
+                let (arr_val, arr_ty) = self.generate_expr(array, locals, fn_sigs, out)?;
+                let (idx_val, _) = self.generate_expr(index, locals, fn_sigs, out)?;
+                let elem_ty = match arr_ty {
+                    Type::Shreni(e) => *e,
+                    _ => Type::Purnanka,
+                };
+                let raw_reg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_get(i64* {}, i64 {})\n",
+                    raw_reg, arr_val, idx_val
+                ));
+
+                match elem_ty {
+                    Type::Purnanka => Ok((raw_reg, Type::Purnanka)),
+                    Type::Dashamsha => {
+                        let bit_reg = self.new_reg();
+                        out.push_str(&format!("  {} = bitcast i64 {} to double\n", bit_reg, raw_reg));
+                        Ok((bit_reg, Type::Dashamsha))
+                    }
+                    Type::Satyam => {
+                        let trunc_reg = self.new_reg();
+                        out.push_str(&format!("  {} = trunc i64 {} to i1\n", trunc_reg, raw_reg));
+                        Ok((trunc_reg, Type::Satyam))
+                    }
+                    Type::Vakya => {
+                        let i2p_reg = self.new_reg();
+                        out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", i2p_reg, raw_reg));
+                        Ok((i2p_reg, Type::Vakya))
+                    }
+                    Type::Custom(ref sname) => {
+                        let i2p_reg = self.new_reg();
+                        let struct_ty = format!("%struct.{}*", sanitize_ident(sname));
+                        out.push_str(&format!("  {} = inttoptr i64 {} to {}\n", i2p_reg, raw_reg, struct_ty));
+                        Ok((i2p_reg, elem_ty))
+                    }
+                    Type::Shreni(ref inner) => {
+                        let i2p_reg = self.new_reg();
+                        out.push_str(&format!("  {} = inttoptr i64 {} to i64*\n", i2p_reg, raw_reg));
+                        Ok((i2p_reg, Type::Shreni(inner.clone())))
+                    }
+                    Type::Shunyam => Ok(("0".to_string(), Type::Shunyam)),
+                }
+            }
         }
     }
 }
@@ -1157,6 +1359,7 @@ fn llvm_align(ty: &Type) -> usize {
         Type::Vakya => 8,
         Type::Shunyam => 1,
         Type::Custom(_) => 8,
+        Type::Shreni(_) => 8,
     }
 }
 

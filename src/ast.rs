@@ -6,6 +6,7 @@ pub enum Type {
     Vakya,          // वाक्यम् / String (i8*)
     Shunyam,        // शून्यम् / Void
     Custom(String), // Nom de structure (ex: "बिन्दु" / "bindu")
+    Shreni(Box<Type>), // श्रेणी / Tableau sur Data Stack
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +50,7 @@ impl std::fmt::Display for Type {
             Type::Vakya => write!(f, "वाक्यम् (vakyam / chaîne)"),
             Type::Shunyam => write!(f, "शून्यम् (shunyam / vide)"),
             Type::Custom(name) => write!(f, "{}", name),
+            Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
         }
     }
 }
@@ -98,6 +100,11 @@ pub enum Expr {
         method: String,
         args: Vec<Expr>,
     },
+    ArrayLit(Vec<Expr>),
+    IndexAccess {
+        array: Box<Expr>,
+        index: Box<Expr>,
+    },
     Binary {
         op: BinOp,
         left: Box<Expr>,
@@ -125,6 +132,12 @@ pub enum Statement {
         field: String,
         expr: Expr,
     },
+    IndexAssign {
+        array: Expr,
+        index: Expr,
+        expr: Expr,
+    },
+    Scope(Vec<Statement>),
     If {
         cond: Expr,
         then_branch: Vec<Statement>,
