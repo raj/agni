@@ -22,6 +22,8 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 | **`कार्यम्`** | `karyam` | Déclaration de fonction | `fn` / `function` |
 | **`मुख्यम्`** | `mukhyam` | Point d'entrée | `main` |
 | **`पूर्णाङ्कः`** | `purnanka` | Type entier (64-bit) | `i64` / `long long` |
+| **`दशांशः`** | `dashamsha` | Type flottant (double 64-bit) | `f64` / `double` |
+| **`शून्यम्`** | `shunyam` | Type vide | `void` / `()` |
 | **`मान`** | `mana` | Déclaration de variable | `let` |
 | **`यदि`** | `yadi` | Condition | `if` |
 | **`तर्हि`** | `tarhi` | Alors (optionnel) | `{` |
@@ -29,7 +31,7 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 | **`यावत्`** | `yavat` | Boucle tant que | `while` |
 | **`प्रतिगच्छ`** | `pratigaccha` | Retour de valeur | `return` |
 | **`मुद्रय`** | `mudraya` | Affichage standard | `printf` |
-| **`सत्यम्`** | `satyam` | Vrai | `true` |
+| **`सत्यम्`** | `satyam` | Vrai / Type booléen | `true` / `bool` |
 | **`मिथ्या`** | `mithya` | Faux | `false` |
 
 ---

@@ -128,8 +128,18 @@ impl Parser {
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::Purnanka => Ok(Type::Purnanka),
+            TokenKind::Dashamsha => Ok(Type::Dashamsha),
+            TokenKind::Satyam => Ok(Type::Satyam),
             TokenKind::Vakya => Ok(Type::Vakya),
-            TokenKind::Ident(ref s) if s == "i64" || s == "int" || s == "ankah" => Ok(Type::Purnanka),
+            TokenKind::Shunyam => Ok(Type::Shunyam),
+            TokenKind::Ident(ref s) => match s.as_str() {
+                "purnanka" | "i64" | "int" | "ankah" => Ok(Type::Purnanka),
+                "dashamsha" | "dashamshah" | "f64" | "float" | "double" => Ok(Type::Dashamsha),
+                "satyam" | "bool" | "boolean" => Ok(Type::Satyam),
+                "vakyam" | "string" | "str" => Ok(Type::Vakya),
+                "shunyam" | "void" => Ok(Type::Shunyam),
+                other => Err(format!("Type inconnu '{}' à {}:{}", other, tok.line, tok.col)),
+            },
             other => Err(format!("Type inconnu {:?} à {}:{}", other, tok.line, tok.col)),
         }
     }
@@ -293,6 +303,7 @@ impl Parser {
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::IntLit(val) => Ok(Expr::Number(val)),
+            TokenKind::FloatLit(val) => Ok(Expr::Float(val)),
             TokenKind::StringLit(s) => Ok(Expr::StringLit(s)),
             TokenKind::Satyam => Ok(Expr::BoolLit(true)),
             TokenKind::Mithya => Ok(Expr::BoolLit(false)),
@@ -339,11 +350,14 @@ impl Parser {
             TokenKind::Minus => {
                 // Moins unaire
                 let inner = self.parse_expr(9)?;
-                Ok(Expr::Binary {
-                    op: BinOp::Sub,
-                    left: Box::new(Expr::Number(0)),
-                    right: Box::new(inner),
-                })
+                match inner {
+                    Expr::Number(n) => Ok(Expr::Number(-n)),
+                    Expr::Float(f) => Ok(Expr::Float(-f)),
+                    other => Ok(Expr::Unary {
+                        op: UnOp::Neg,
+                        expr: Box::new(other),
+                    }),
+                }
             }
             other => Err(format!(
                 "Expression attendue, trouvé {:?} à {}:{}",

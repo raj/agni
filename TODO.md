@@ -28,7 +28,7 @@ L'expérience développeur commence par des messages d'erreur précis et compré
   - [ ] Normalisation Unicode NFC / NFD (pour éviter qu'une lettre avec accent ou matra combiné ne soit vue comme un token différent selon l'éditeur).
   - [ ] Support complet des ligatures et des consonnes conjointes sanskrites dans les identifiants.
 - [ ] **Grammaire & Parsing avancés** :
-  - [ ] Support complet des fonctions multi-arguments typées (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
+  - [x] Support complet des fonctions multi-arguments typées (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
   - [ ] Structures / Enregistrements (`संरचना` / `sanrachana` ou `रूपम्` / `rupam`).
   - [ ] Tableaux statiques et dynamiques (`श्रेणी` / `shreni`).
   - [ ] Système de modules et d'imports (`आयात` / `aayaata` = `import`).
@@ -47,15 +47,15 @@ Agni adopte un **typage statique explicite et rigoureux** : toutes les signature
 
 - [ ] **Vérificateur de Types Statique (*TypeChecker Pass* & Typed AST)** :
   - [ ] Construction d'un AST typé (*Typed AST*) entre l'étape de parsing et le codegen LLVM.
-  - [ ] Vérification stricte des types dans les opérations arithmétiques, comparaisons et retours de fonctions (rejet immédiat de toute incohérence à la compilation).
-  - [ ] Émission de messages d'erreurs de typage explicites et pédagogiques (ex: *« Incohérence de type à la ligne X : attendu 'पूर्णाङ्कः', trouvé 'वाक्यम्' »*).
+  - [x] Vérification stricte des types dans les opérations arithmétiques, comparaisons et retours de fonctions (rejet immédiat de toute incohérence à la compilation).
+  - [x] Émission de messages d'erreurs de typage explicites et pédagogiques (ex: *« Incohérence de type à la ligne X : attendu 'पूर्णाङ्कः', trouvé 'वाक्यम्' »*).
   - [ ] Exportation des informations de types vers `agni-lsp` pour l'affichage au survol (*hover*), l'autocomplétion contextuelle et le refactoring sécurisé.
 
 - [ ] **Types primitifs complets** :
   - [x] `पूर्णाङ्कः` / `purnanka` (Entier 64-bit).
   - [ ] Entiers dimensionnés : `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`.
-  - [ ] Nombres flottants : `दशांशः` / `dashamsha` (`f32`, `f64`).
-  - [ ] Booléens stricts : `सत्यम्` (`true`) / `मिथ्या` (`false`).
+  - [x] Nombres flottants : `दशांशः` / `dashamsha` (`f32`, `f64`).
+  - [x] Booléens stricts : `सत्यम्` (`true`) / `मिथ्या` (`false`).
   - [ ] Caractères et chaînes sécurisées : `अक्षरम्` / `aksharam` (`char` Unicode 32-bit), `वाक्यम्` / `vakyam` (`String` UTF-8).
 
 - [ ] **Modélisation Orientée Objet (Structures & Traits/Dharma)** :

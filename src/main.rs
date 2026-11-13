@@ -4,6 +4,7 @@ mod compiler;
 mod lexer;
 mod parser;
 mod token;
+mod typechecker;
 
 use clap::{Parser as ClapParser, Subcommand};
 use compiler::{Compiler, CompilerOptions};

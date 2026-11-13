@@ -4,7 +4,9 @@ pub enum TokenKind {
     Karyam,     // कार्यम् / karyam (fonction)
     Mukhyam,    // मुख्यम् / mukhyam (main)
     Purnanka,   // पूर्णाङ्कः / purnanka (entier i64)
+    Dashamsha,  // दशांशः / dashamsha (flottant double f64)
     Vakya,      // वाक्यम् / vakyam (chaîne de caractères)
+    Shunyam,    // शून्यम् / shunyam (void)
     Mana,       // मान / mana (déclaration de variable)
     Yadi,       // यदि / yadi (if)
     Tarhi,      // तर्हि / tarhi (then)
@@ -18,6 +20,7 @@ pub enum TokenKind {
     // Identifiants & Littéraux
     Ident(String),
     IntLit(i64),
+    FloatLit(f64),
     StringLit(String),
 
     // Opérateurs

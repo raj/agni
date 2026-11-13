@@ -26,7 +26,11 @@ impl Compiler {
         let mut parser = Parser::new(tokens);
         let ast = parser.parse_program()?;
 
-        // 3. Génération du code LLVM IR
+        // 3. Vérification sémantique & typage statique
+        let typechecker = crate::typechecker::TypeChecker::new();
+        typechecker.check(&ast)?;
+
+        // 4. Génération du code LLVM IR
         let codegen = CodeGen::new();
         let llvm_ir = codegen.generate(&ast)?;
 

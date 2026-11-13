@@ -94,10 +94,9 @@ impl<'a> Lexer<'a> {
 
             // Nombres (ASCII ou Devanāgarī : ० १ २ ३ ४ ५ ६ ७ ८ ९)
             if c.is_ascii_digit() || is_devanagari_digit(c) {
-                let num_str = self.read_number();
-                let val = parse_sanskrit_number(&num_str)?;
+                let kind = self.read_number()?;
                 tokens.push(Token {
-                    kind: TokenKind::IntLit(val),
+                    kind,
                     line: token_line,
                     col: token_col,
                 });
@@ -202,7 +201,7 @@ impl<'a> Lexer<'a> {
         Ok(tokens)
     }
 
-    fn read_number(&mut self) -> String {
+    fn read_number(&mut self) -> Result<TokenKind, String> {
         let mut s = String::new();
         while let Some(c) = self.peek_char() {
             if c.is_ascii_digit() || is_devanagari_digit(c) {
@@ -212,7 +211,50 @@ impl<'a> Lexer<'a> {
                 break;
             }
         }
-        s
+
+        // Vérifie s'il y a un point décimal suivi de chiffres
+        let mut is_float = false;
+        if self.peek_char() == Some('.') {
+            if let Some(next_c) = self.peek_next_char() {
+                if next_c.is_ascii_digit() || is_devanagari_digit(next_c) {
+                    is_float = true;
+                    s.push('.');
+                    self.advance(); // consume '.'
+                    while let Some(c) = self.peek_char() {
+                        if c.is_ascii_digit() || is_devanagari_digit(c) {
+                            s.push(c);
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Notation exponentielle optionnelle (e.g. 1e5, 3.14e-2)
+        if is_float && (self.peek_char() == Some('e') || self.peek_char() == Some('E')) {
+            s.push(self.advance().unwrap());
+            if self.peek_char() == Some('+') || self.peek_char() == Some('-') {
+                s.push(self.advance().unwrap());
+            }
+            while let Some(c) = self.peek_char() {
+                if c.is_ascii_digit() || is_devanagari_digit(c) {
+                    s.push(c);
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        if is_float {
+            let val = parse_sanskrit_float(&s)?;
+            Ok(TokenKind::FloatLit(val))
+        } else {
+            let val = parse_sanskrit_number(&s)?;
+            Ok(TokenKind::IntLit(val))
+        }
     }
 
     fn read_string(&mut self) -> Result<String, String> {
@@ -293,6 +335,24 @@ fn parse_sanskrit_number(s: &str) -> Result<i64, String> {
         .map_err(|e| format!("Erreur de conversion de nombre '{}': {}", s, e))
 }
 
+fn parse_sanskrit_float(s: &str) -> Result<f64, String> {
+    let mut normalized = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-' {
+            normalized.push(c);
+        } else if is_devanagari_digit(c) {
+            let offset = (c as u32) - 0x0966;
+            let ascii_digit = (b'0' + offset as u8) as char;
+            normalized.push(ascii_digit);
+        } else {
+            return Err(format!("Chiffre flottant invalide : {}", c));
+        }
+    }
+    normalized
+        .parse::<f64>()
+        .map_err(|e| format!("Erreur de conversion de nombre flottant '{}': {}", s, e))
+}
+
 fn match_keyword_or_ident(ident: &str) -> TokenKind {
     match ident {
         // Fonctions
@@ -301,7 +361,9 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
 
         // Types
         "पूर्णाङ्कः" | "purnanka" => TokenKind::Purnanka,
+        "दशांशः" | "dashamsha" | "dashamshah" => TokenKind::Dashamsha,
         "वाक्यम्" | "vakyam" => TokenKind::Vakya,
+        "शून्यम्" | "shunyam" => TokenKind::Shunyam,
 
         // Mots-clés de contrôle & instructions
         "मान" | "mana" => TokenKind::Mana,

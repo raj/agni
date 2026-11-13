@@ -1,11 +1,30 @@
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
-    Purnanka, // i64
-    Vakya,    // String (i8*)
-    Shunyam,  // Void
+    Purnanka,  // पूर्णाङ्कः / i64
+    Dashamsha, // दशांशः / f64 (double)
+    Satyam,    // सत्यम् / bool
+    Vakya,     // वाक्यम् / String (i8*)
+    Shunyam,   // शून्यम् / Void
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl std::fmt::Display for Type {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Type::Purnanka => write!(f, "पूर्णाङ्कः (purnanka / entier)"),
+            Type::Dashamsha => write!(f, "दशांशः (dashamsha / flottant f64)"),
+            Type::Satyam => write!(f, "सत्यम् (satyam / booléen)"),
+            Type::Vakya => write!(f, "वाक्यम् (vakyam / chaîne)"),
+            Type::Shunyam => write!(f, "शून्यम् (shunyam / vide)"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnOp {
+    Neg, // -
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BinOp {
     Add,
     Sub,
@@ -23,9 +42,14 @@ pub enum BinOp {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Number(i64),
+    Float(f64),
     StringLit(String),
     BoolLit(bool),
     Variable(String),
+    Unary {
+        op: UnOp,
+        expr: Box<Expr>,
+    },
     Binary {
         op: BinOp,
         left: Box<Expr>,
