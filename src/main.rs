@@ -37,6 +37,16 @@ enum Commands {
         /// Conserve le fichier LLVM IR intermédiaire (.ll)
         #[arg(long)]
         emit_llvm: bool,
+
+        /// Niveau d'optimisation (0, 1, 2, 3, s, z)
+        #[arg(short = 'O', long, default_value = "2")]
+        opt_level: String,
+    },
+
+    /// Vérifie la syntaxe et le typage statique sans produire de binaire
+    Check {
+        /// Fichier source Agni (.ag)
+        file: PathBuf,
     },
 
     /// Compile et exécute immédiatement un fichier Agni (.ag)
@@ -54,18 +64,32 @@ fn main() {
             file,
             output,
             emit_llvm,
+            opt_level,
         } => {
-            println!("🔥 Compilation d'Agni : {:?} ...", file);
+            println!("🔥 Compilation d'Agni : {:?} [Opt: -O{}] ...", file, opt_level);
             match Compiler::compile(CompilerOptions {
                 input_file: file,
                 output_file: output,
                 emit_llvm,
+                opt_level,
             }) {
                 Ok(out_path) => {
                     println!("✨ Succès ! Binaire natif généré : {:?}", out_path);
                 }
                 Err(e) => {
                     eprintln!("❌ Erreur : {}", e);
+                    exit(1);
+                }
+            }
+        }
+        Commands::Check { file } => {
+            println!("🔍 Vérification statique de {:?} ...", file);
+            match Compiler::check(&file) {
+                Ok(()) => {
+                    println!("✨ Code Agni valide : syntaxe et typage statique vérifiés avec succès !");
+                }
+                Err(e) => {
+                    eprintln!("❌ Erreur de vérification : {}", e);
                     exit(1);
                 }
             }

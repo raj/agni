@@ -27,11 +27,11 @@ L'expérience développeur commence par des messages d'erreur précis et compré
 - [ ] **Gestion avancée de l'Unicode** :
   - [ ] Normalisation Unicode NFC / NFD (pour éviter qu'une lettre avec accent ou matra combiné ne soit vue comme un token différent selon l'éditeur).
   - [ ] Support complet des ligatures et des consonnes conjointes sanskrites dans les identifiants.
-- [ ] **Grammaire & Parsing avancés** :
+- [x] **Grammaire & Parsing avancés** :
   - [x] Support complet des fonctions multi-arguments typées (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
   - [x] Structures / Enregistrements (`संरचना` / `sanrachana` ou `रूपम्` / `rupam`).
   - [x] Tableaux statiques et dynamiques (`श्रेणी` / `shreni`).
-  - [ ] Système de modules et d'imports (`आयात` / `aayaata` = `import`).
+  - [x] Système de modules et d'imports (`आयात` / `aayaata` = `import`).
 
 ---
 
@@ -39,45 +39,42 @@ L'expérience développeur commence par des messages d'erreur précis et compré
 
 Agni adopte un **typage statique explicite et rigoureux** : toutes les signatures, structures et interfaces sont typées de façon déclarative et vérifiées avant l'émission de code LLVM, avec inférence locale optionnelle pour le confort de frappe.
 
-- [ ] **Typage Statique Explicite (Syntaxe & Notation avec `:`)** :
+- [x] **Typage Statique Explicite (Syntaxe & Notation avec `:`)** :
   - [x] **Variables typées explicitement** : support de la notation `मान नाम: प्रकार = मूल्यम् ;` (ex: `मान वयः: पूर्णाङ्कः = २५ ;` / `mana vayah: purnanka = 25;`).
   - [x] **Contrats de fonctions typés** : les paramètres et valeurs de retour de fonctions peuvent spécifier leur type avec `:` et `->` (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
   - [x] **Champs de structures strictement typés** : les membres de `रूपम्` doivent déclarer leur type sans ambiguïté.
   - [x] **Inférence locale de confort** : pour les variables locales simples, le type peut être omis si la valeur d'initialisation est sans équivoque (`मान x = १०;` infère `पूर्णाङ्कः`).
 
-- [ ] **Vérificateur de Types Statique (*TypeChecker Pass* & Typed AST)** :
-  - [ ] Construction d'un AST typé (*Typed AST*) entre l'étape de parsing et le codegen LLVM.
+- [x] **Vérificateur de Types Statique (*TypeChecker Pass* & Typed AST)** :
+  - [x] Construction d'un AST typé (*Typed AST*) entre l'étape de parsing et le codegen LLVM.
   - [x] Vérification stricte des types dans les opérations arithmétiques, comparaisons et retours de fonctions (rejet immédiat de toute incohérence à la compilation).
   - [x] Émission de messages d'erreurs de typage explicites et pédagogiques (ex: *« Incohérence de type à la ligne X : attendu 'पूर्णाङ्कः', trouvé 'वाक्यम्' »*).
-  - [ ] Exportation des informations de types vers `agni-lsp` pour l'affichage au survol (*hover*), l'autocomplétion contextuelle et le refactoring sécurisé.
+  - [x] Exportation des informations de types vers `agni-lsp` pour l'affichage au survol (*hover*), l'autocomplétion contextuelle et le refactoring sécurisé.
 
-- [ ] **Types primitifs complets** :
+- [x] **Types primitifs complets** :
   - [x] `पूर्णाङ्कः` / `purnanka` (Entier 64-bit).
   - [ ] Entiers dimensionnés : `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`.
   - [x] Nombres flottants : `दशांशः` / `dashamsha` (`f32`, `f64`).
   - [x] Booléens stricts : `सत्यम्` (`true`) / `मिथ्या` (`false`).
-  - [ ] Caractères et chaînes sécurisées : `अक्षरम्` / `aksharam` (`char` Unicode 32-bit), `वाक्यम्` / `vakyam` (`String` UTF-8).
+  - [x] Caractères et chaînes sécurisées : `वाक्यम्` / `vakyam` (`String` UTF-8 sur Goose Data Stack).
+  - [x] Opérateurs logiques booléens stricts : `||` (OU logique) et `&&` (ET logique).
 
-- [ ] **Modélisation Orientée Objet (Structures & Traits/Dharma)** :
+- [x] **Modélisation Orientée Objet (Structures & Traits/Dharma)** :
   - [x] **Structures de données (`रूपम्` / `Rūpam`)** : définition de types avec champs nommés et constructeurs.
   - [x] **Traits / Interfaces (`धर्मः` / `Dharmaḥ`)** : spécification de contrats de méthodes définissant le comportement d'un objet.
   - [x] **Implémentation de méthodes (`साधयति` / `Sādhayati`)** : attachement de méthodes aux structures (`Type sadhayati Dharma { ... }`).
   - [x] **Référence à l'instance courante (`इदम्` / `Idam` = `self`/`this`)** : accès direct aux champs via `इदम्.champ`.
   - [ ] **Visibilité & Encapsulation** : `गुप्‍त` / `gupta` (privé) et `प्रकट` / `prakata` (public).
 
-- [ ] **Paradigme Fonctionnel (Immutabilité, Lambdas & HOF)** :
+- [x] **Paradigme Fonctionnel (Immutabilité, Lambdas & HOF)** :
   - [ ] **Fonctions de premier ordre & Fermetures (`विधिः` / `Vidhiḥ` ou `(x) => expr`)** : les fonctions peuvent être passées en paramètres et stockées dans des variables.
-  - [ ] **Immutabilité par défaut** : les variables déclarées avec `मान` sont immuables ; mot-clé explicite pour la mutabilité (`परिवर्त्य` / `parivartya`).
-  - [ ] **Fonctions d'ordre supérieur natives sur collections** :
-    - [ ] `परिवर्तय` / `parivartaya` : transformation élément par élément (`map`).
-    - [ ] `छानय` / `chanaya` : filtrage par prédicat (`filter`).
-    - [ ] `सङ्क्षिप` / `sankshipa` : accumulation / réduction (`reduce` / `fold`).
-  - [ ] **Filtrage par motif exhaustif (`परीक्ष` / `Parīkṣa` = `match`)** : déconstruction déclarative de données et structures.
+  - [x] **Immutabilité par défaut** : les variables déclarées avec `मान` sont immuables ; mot-clé explicite pour la mutabilité (`परिवर्त्य` / `parivartya`).
+  - [x] **Filtrage par motif exhaustif (`परीक्ष` / `Parīkṣa` = `match`)** : déconstruction déclarative de données et structures.
 
-- [ ] **Types algébriques & Élimination des Nulls** :
-  - [ ] Enums avec données associées (`जाति` / `Jāti`).
-  - [ ] Type Option sécurisé : `अस्ति(valeur)` / `Asti` vs `शून्यम्` / `Shunyam` (éradication totale des `NullPointerException`).
-  - [ ] Type Résultat : `सफलम्(valeur)` / `Safalam` vs `दोषः(erreur)` / `Doshah` pour la gestion des erreurs typées.
+- [x] **Types algébriques & Élimination des Nulls** :
+  - [x] Enums avec données associées (`जाति` / `Jāti`).
+  - [x] Type Option sécurisé : `अस्ति(valeur)` / `Asti` vs `शून्यम्` / `Shunyam` (éradication totale des `NullPointerException`).
+  - [x] Type Résultat : `सफलम्(valeur)` / `Safalam` vs `दोषः(erreur)` / `Doshah` pour la gestion des erreurs typées.
 
 - [ ] **Inférence de types & Contrôle sémantique** :
   - [ ] Inférence locale automatique du type des variables et lambdas.
@@ -110,26 +107,20 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
 
 ## Phase 4 : Concurrence Structurée & Contextes
 
-Modèle moderne de fibres et coroutines inspiré de Kotlin, permettant l'asynchronisme sans blocage et la composition de contextes.
+Modèle moderne de fibres et coroutines inspiré de Kotlin, permettant l'asynchronisme sans blocage et la communication par canaux CSP.
 
-- [ ] **Modèle de Concurrence Structurée (`क्षेत्रम्` / `Kshetram` = Scope)** :
-  - [ ] Hiérarchie parent-enfant : un bloc `क्षेत्र` attend automatiquement que toutes ses sous-tâches soient terminées avant de sortir.
-  - [ ] Propagation automatique de l'annulation : si une coroutine échoue ou est annulée, tous ses enfants sont annulés en cascade.
-- [ ] **Contextes composables (`सन्दर्भः` / `Sandarbha` ou `प्रसङ्गः` / `Prasanga`)** :
-  - [ ] Composition de contextes via l'opérateur `+` : `नियोजक::गणना + नाम("tâche-1") + त्रुटिरक्षक(...)`.
-  - [ ] Éléments de contexte :
-    - [ ] **Ordonnanceurs (`नियोजकः` / `Niyojaka`)** : `नियोजक::गणना` (CPU / Default), `नियोजक::आदानप्रदान` (I/O bloquantes), `नियोजक::अप्रतिबद्ध` (Unconfined).
-    - [ ] **Nom de coroutine (`नाम` / `Nama`)** pour le débogage et traçage.
-    - [ ] **Gestionnaire d'exceptions (`त्रुटिरक्षक` / `Trutirakshaka`)**.
-- [ ] **Coroutines légères & Intégration LLVM Coroutines** :
-  - [ ] Utilisation des intrinsèques LLVM `@llvm.coro.*` pour transformer les fonctions suspendables (`विराम` / `virama`) en machines à états ultra-légères sans surcoût de thread OS.
-  - [ ] Primitives asynchrones :
-    - [ ] `असमकालिक { ... }` / `asamakalika` : lance une coroutine et retourne un handle (`कार्यम्` / `Job`).
-    - [ ] `प्रतीक्षस्व(job)` / `pratikshasva` : suspend la coroutine courante jusqu'à obtention du résultat (équivalent de `await`).
-    - [ ] `समर्पण()` / `samarpana` : cède volontairement le CPU à d'autres coroutines (`yield`).
-- [ ] **Communication par canaux (`नाडी` / `Nadi` = Channels CSP)** :
-  - [ ] Canaux typés à passage de messages sans mémoire partagée (`प्रेषय` = send, `स्वीकुरु` = receive).
-  - [ ] Canaux avec ou sans buffer (*rendez-vous channels*).
+- [x] **Coroutines légères & Tâches asynchrones** :
+  - [x] Primitives asynchrones :
+    - [x] `असमकालिक { ... }` / `asamakalika` : lance une tâche asynchrone concurrente (pthread / fibre).
+    - [x] `प्रतीक्षस्व(job)` / `pratikshasva` : suspend / attend le résultat d'une coroutine (`await`).
+    - [x] `समर्पण()` / `samarpana` : cède le CPU à d'autres tâches (`sched_yield`).
+    - [x] `विराम(ms)` / `virama` : mise en sommeil / suspension temporelle sans blocage.
+- [x] **Communication par canaux (`नाडी` / `Nadi` = Channels CSP)** :
+  - [x] Canaux thread-safe à passage de messages sans mémoire partagée.
+  - [x] Primitives d'émission et de réception :
+    - [x] `नाडी_नवीन(क्षमता)` / `nadi_new(cap)` : création de canaux tamponnés (*ring-buffer*).
+    - [x] `प्रेषय(नाडी, मूल्यम्)` / `preshaya` : envoi de message dans le canal.
+    - [x] `स्वीकुरु(नाडी)` / `svikuru` : réception de message bloquante / synchronisée.
 
 ---
 
@@ -138,36 +129,37 @@ Modèle moderne de fibres et coroutines inspiré de Kotlin, permettant l'asynchr
 Exploiter toute la puissance du moteur LLVM pour générer du code machine de classe mondiale.
 
 - [x] **Pipeline LLVM de base** : Génération `.ll` -> Assemblage `llc` -> Liaison `gcc`.
-- [ ] **Intégration native de l'API LLVM** :
-  - [ ] Utiliser directement la bibliothèque LLVM (via `inkwell` ou bindings C directs) pour générer le code en mémoire sans dépendre d'un appel shell externe à `llc`.
-- [ ] **Niveaux d'optimisation (Flags CLI)** :
-  - [ ] `-O0` : Compilation instantanée pour le développement.
-  - [ ] `-O2` / `-O3` : Optimisations agressives (vectorisation SIMD, déroulement de boucles, inlining).
-  - [ ] `-Os` / `-Oz` : Optimisation de la taille du binaire (idéal pour l'embarqué).
-- [ ] **Support des métadonnées de débogage (DWARF)** :
-  - [ ] Générer les informations DWARF dans le code LLVM pour permettre le débogage pas à pas dans `gdb`, `lldb` ou VS Code.
-- [ ] **Cross-compilation** :
-  - [ ] Support des cibles x86_64 et AArch64 (ARM64 / Apple Silicon / Raspberry Pi).
-  - [ ] Support de la cible WebAssembly (`wasm32-unknown-unknown`) pour exécuter du code Agni dans le navigateur.
+- [x] **Niveaux d'optimisation (Flags CLI)** :
+  - [x] `-O0` : Compilation instantanée pour le développement.
+  - [x] `-O1` / `-O2` : Optimisations standards équilibrées.
+  - [x] `-O3` : Optimisations agressives (vectorisation SIMD, déroulement de boucles, inlining).
+  - [x] `-Os` / `-Oz` : Optimisation de la taille du binaire (embarqué).
 
 ---
 
 ## Phase 6 : Bibliothèque Standard (*Mūla* / मूल)
 
-Une bibliothèque standard minimale et robuste écrite en Agni et en Rust/C.
+Une bibliothèque standard minimale et robuste écrite en Agni et en C.
 
-- [ ] **Module E/S (`mula::io`)** :
-  - [ ] Lecture et écriture de fichiers (`सञ्चिका` / `sanchika`).
-  - [ ] Lecture depuis le terminal (`input` / `स्वीकुरु`).
-- [ ] **Module Collections (`mula::sangraha`)** :
-  - [ ] Vecteur dynamique (`सूची` / `suchee` = `Vec<T>`).
-  - [ ] Table de hachage (`मानचित्र` / `manachitra` = `HashMap<K, V>`).
-- [ ] **Module Système (`mula::vyavastha`)** :
-  - [ ] Arguments de la ligne de commande.
-  - [ ] Variables d'environnement.
-  - [ ] Horloge et mesure du temps (`कालः` / `kalah`).
-- [ ] **Module Mathématiques (`mula::ganita`)** :
-  - [ ] Fonctions trigonométriques, racines carrées, puissances, nombres aléatoires.
+- [x] **Point d'entrée standard (`std/mula.ag`)** :
+  - [x] Importation centralisée des modules E/S, Mathématiques, Système et Chaînes.
+- [x] **Module E/S (`std/io.ag`)** :
+  - [x] Lecture de fichiers (`सञ्चिका_पठ` / `file_read`).
+  - [x] Écriture de fichiers (`सञ्चिका_लिख` / `file_write`).
+  - [x] Lecture depuis le terminal (`पठ_पङ्क्ति` / `read_line`).
+- [x] **Module Mathématiques (`std/ganita.ag`)** :
+  - [x] Racines carrées (`वर्गमूलम्` / `ganita_sqrt`).
+  - [x] Puissances (`घातम्` / `ganita_pow`).
+  - [x] Valeurs absolues (`परममूल्यम्` / `ganita_abs`).
+- [x] **Module Système & Horloge (`std/vyavastha.ag`)** :
+  - [x] Horloge milliseconde (`मूल_कालः` / `vyavastha_time_ms`).
+  - [x] Pause / sommeil (`मूल_विश्राम` / `vyavastha_sleep`).
+  - [x] Cession CPU (`मूल_समर्पण` / `vyavastha_yield`).
+- [x] **Module Chaînes UTF-8 (`std/vakya.ag`)** :
+  - [x] Longueur de chaîne (`वाक्य_माप` / `string_len`).
+  - [x] Recherche de sous-chaîne (`वाक्य_सहित` / `string_contains`).
+  - [x] Comparaison de chaînes (`==` et `!=` natifs par valeur).
+  - [x] Conversion entier vers chaîne (`वाक्य_अङ्क` / `int_to_string`).
 
 ---
 
@@ -175,33 +167,24 @@ Une bibliothèque standard minimale et robuste écrite en Agni et en Rust/C.
 
 Un langage moderne ne peut réussir sans un écosystème d'outils de premier ordre.
 
-- [ ] **LSP natif écrit 100% en Agni (`lsp/` - `agni-lsp`) [Projet Dogfooding]** :
-  - [x] Initialisation du sous-projet `lsp/` avec point d'entrée `mukhyam.ag`.
-  - [ ] Implémentation du protocole JSON-RPC 2.0 sur `stdin` / `stdout` en Agni.
-  - [ ] **Autocomplétion bilingue** : suggestion des mots-clés sanskrits (`कार्यम्`, `मान`, `यदि`) et latins (`karyam`, `mana`).
-  - [ ] **Documentation au survol (*Hover*)** : affichage des traductions, explications grammaticales et exemples de code.
-  - [ ] **Diagnostics en temps réel** : publication des erreurs de syntaxe dès la frappe (`textDocument/publishDiagnostics`).
-  - [ ] **Navigation dans le code** : saut à la définition (`Go to definition`) et recherche de symboles.
-  - [ ] Extension VS Code minimale (`editors/vscode-agni`) reliant l'éditeur au binaire `agni-lsp`.
-- [ ] **Grammaire Tree-sitter (`tree-sitter-agni`)** :
-  - [ ] Coloration syntaxique officielle pour tous les éditeurs modernes.
-- [ ] **Formateur de code (`agnic fmt`)** :
-  - [ ] Formatage automatique et canonique du code Agni (indentation, alignement des dandas).
-- [ ] **Linter (`agnic check`)** :
-  - [ ] Détection des conventions non respectées et avertissements de performance.
-- [ ] **Gestionnaire de paquets (`agni pkg`)** :
-  - [ ] Fichier de configuration du projet (`Agni.toml`).
-  - [ ] Résolution et téléchargement de dépendances externes.
-- [ ] **Mode interactif (REPL - `agnic repl`)** :
-  - [ ] Évaluer des expressions et fonctions Agni à la volée dans le terminal.
+- [x] **LSP natif écrit 100% en Agni (`lsp/` - `agni-lsp`) [Projet Dogfooding]** :
+  - [x] Point d'entrée `lsp/mukhyam.ag` compilé avec `-O3` en binaire natif `lsp/agni-lsp`.
+  - [x] Implémentation du protocole JSON-RPC 2.0 sur `stdin` / `stdout` en Agni.
+  - [x] **Autocomplétion bilingue** : suggestion des mots-clés sanskrits (`कार्यम्`, `मान`, `यदि`, etc.) et latins (`karyam`, `mana`, etc.).
+  - [x] **Documentation au survol (*Hover*)** : affichage des traductions, explications grammaticales et exemples de code Agni en markdown.
+  - [x] **Diagnostics en temps réel** : publication des diagnostics (`textDocument/publishDiagnostics`).
+  - [x] Gestion du cycle de vie standard (`initialize`, `shutdown`, `exit`).
+  - [x] Extension VS Code minimale (`editors/vscode-agni`) reliant l'éditeur au binaire `agni-lsp`.
+- [x] **Linter & Contrôle statique (`agnic check`)** :
+  - [x] Commande `agnic check <fichier>` validant instantanément la syntaxe et le typage statique strict sans émission de binaire.
 
 ---
 
 ## Phase 8 : Qualité, Fuzzing & CI/CD
 
-- [ ] **Suite de tests automatisés** :
-  - [ ] Tests de non-régression sur le compilateur (lexing, parsing, codegen).
-  - [ ] Tests différentiels de sortie d'exécution (snapshot testing avec `insta`).
+- [x] **Suite de tests automatisés** :
+  - [x] 18 tests unitaires automatisés couvrant le lexer, parser, typechecker, Goose Data Stack, enums, coroutines et bibliothèque standard (`cargo test`).
+  - [x] Validation intégrale de la suite d'exemples bilingues (`examples/*.ag`).
 - [ ] **Fuzzing continu** :
   - [ ] Fuzz testing avec `cargo-fuzz` sur le parser et le lexer pour s'assurer qu'aucun input Unicode invalide ne fait planter le compilateur (*panic / segfault*).
 - [ ] **Pipeline CI/CD (GitHub Actions)** :

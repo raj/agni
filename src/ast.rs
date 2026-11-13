@@ -22,6 +22,18 @@ pub struct StructDef {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct EnumVariant {
+    pub name: String,
+    pub payload_ty: Option<Type>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<EnumVariant>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct MethodSignature {
     pub name: String,
     pub params: Vec<Param>,
@@ -73,6 +85,8 @@ pub enum BinOp {
     Le,
     Gt,
     Ge,
+    Or,
+    And,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +128,22 @@ pub enum Expr {
         func: String,
         args: Vec<Expr>,
     },
+    EnumVariant {
+        enum_name: String,
+        variant: String,
+        payload: Option<Box<Expr>>,
+    },
+    Await(Box<Expr>),
+    ChanRecv(Box<Expr>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchArm {
+    pub enum_name: Option<String>,
+    pub variant: String,
+    pub bind_var: Option<String>,
+    pub is_wildcard: bool,
+    pub body: Vec<Statement>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -138,6 +168,18 @@ pub enum Statement {
         expr: Expr,
     },
     Scope(Vec<Statement>),
+    Match {
+        expr: Expr,
+        arms: Vec<MatchArm>,
+    },
+    Async {
+        task_var: Option<String>,
+        body: Vec<Statement>,
+    },
+    ChanSend {
+        channel: Expr,
+        expr: Expr,
+    },
     If {
         cond: Expr,
         then_branch: Vec<Statement>,
@@ -168,6 +210,7 @@ pub struct Function {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub structs: Vec<StructDef>,
+    pub enums: Vec<EnumDef>,
     pub traits: Vec<TraitDef>,
     pub impls: Vec<ImplBlock>,
     pub functions: Vec<Function>,

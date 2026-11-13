@@ -23,9 +23,24 @@ pub enum TokenKind {
     Sadhayati,  // साधयति / sadhayati (impl)
     Idam,       // इदम् / idam (self / this)
 
+    // Types algébriques & Filtrage par motif (Phase 2)
+    Jati,       // जाति / jati (enum / variant)
+    Pariksha,   // परीक्ष / परीक्षाम् / pariksha (match)
+
     // Gestion mémoire & Scopes (Phase 3 - Goose Data Stacks)
     Kshetram,   // क्षेत्रम् / क्षेत्र / kshetram / kshetra (scope mémoire & concurrence)
     Shreni,     // श्रेणी / shreni (tableau)
+
+    // Concurrence Structurée & Canaux (Phase 4)
+    Asamakalika,// असमकालिक / asamakalika (async / coroutine)
+    Pratikshasva,// प्रतीक्षस्व / pratikshasva (await)
+    Nadi,       // नाडी / nadi (channel)
+    Preshaya,   // प्रेषय / preshaya (send)
+    Svikuru,    // स्वीकुरु / svikuru (receive)
+    Samarpana,  // समर्पण / samarpana (yield)
+
+    // Modules & Imports (Phase 1 & 6)
+    Ayaata,     // आयात / आयातम् / aayaata (import)
 
     // Identifiants & Littéraux
     Ident(String),
@@ -46,6 +61,11 @@ pub enum TokenKind {
     LessEqual,  // <=
     Greater,    // >
     GreaterEqual,// >=
+    FatArrow,   // =>
+    DoubleColon,// ::
+    Underscore, // _
+    LogicalOr,  // ||
+    LogicalAnd, // &&
 
     // Ponctuation
     LParen,     // (

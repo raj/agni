@@ -1,4 +1,6 @@
 /target
 *.ll
 *.o
+lsp/agni-lsp
+output
 

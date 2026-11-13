@@ -24,6 +24,7 @@ pub struct MethodTypeInfo {
 pub struct TypeChecker {
     functions: HashMap<String, FunctionSignature>,
     structs: HashMap<String, StructTypeInfo>,
+    enums: HashMap<String, EnumDef>,
     methods: HashMap<(String, String), MethodTypeInfo>,
 }
 
@@ -32,6 +33,7 @@ impl TypeChecker {
         Self {
             functions: HashMap::new(),
             structs: HashMap::new(),
+            enums: HashMap::new(),
             methods: HashMap::new(),
         }
     }
@@ -62,6 +64,17 @@ impl TypeChecker {
                     fields,
                 },
             );
+        }
+
+        // Étape 1b : Enregistrer toutes les जाति (enums)
+        for e in &program.enums {
+            if self.enums.contains_key(&e.name) || self.structs.contains_key(&e.name) {
+                return Err(format!(
+                    "Erreur de typage : le type '{}' est déclaré plusieurs fois",
+                    e.name
+                ));
+            }
+            self.enums.insert(e.name.clone(), e.clone());
         }
 
         // Étape 2 : Enregistrer toutes les méthodes des blocs d'implémentation
@@ -341,6 +354,53 @@ impl TypeChecker {
                 }
                 Ok(())
             }
+            Statement::Match { expr, arms } => {
+                let expr_ty = self.check_expr(expr, scope)?;
+                let enum_def = match expr_ty {
+                    Type::Custom(ref name) => {
+                        self.enums.get(name).ok_or_else(|| {
+                            format!("Filtrage par motif (परीक्ष) impossible sur le type non-enum '{}'", name)
+                        })?.clone()
+                    }
+                    other => {
+                        return Err(format!(
+                            "Filtrage par motif (परीक्ष) impossible sur le type '{}' (attendu une 'जाति')",
+                            other
+                        ));
+                    }
+                };
+
+                for arm in arms {
+                    let mut arm_scope = scope.clone();
+                    if !arm.is_wildcard {
+                        let variant = enum_def.variants.iter().find(|v| v.name == arm.variant).ok_or_else(|| {
+                            format!("Variante inconnue '{}' pour la जाति '{}'", arm.variant, enum_def.name)
+                        })?;
+                        if let Some(ref var_name) = arm.bind_var {
+                            let payload_ty = variant.payload_ty.as_ref().ok_or_else(|| {
+                                format!("La variante '{}' ne transporte aucune valeur à lier à '{}'", arm.variant, var_name)
+                            })?;
+                            arm_scope.insert(var_name.clone(), payload_ty.clone());
+                        }
+                    }
+                    for s in &arm.body {
+                        self.check_statement(s, &mut arm_scope, ret_type, fn_name)?;
+                    }
+                }
+                Ok(())
+            }
+            Statement::Async { body, .. } => {
+                let mut async_scope = scope.clone();
+                for s in body {
+                    self.check_statement(s, &mut async_scope, ret_type, fn_name)?;
+                }
+                Ok(())
+            }
+            Statement::ChanSend { channel, expr } => {
+                self.check_expr(channel, scope)?;
+                self.check_expr(expr, scope)?;
+                Ok(())
+            }
             Statement::Expr(e) => {
                 self.check_expr(e, scope)?;
                 Ok(())
@@ -537,6 +597,18 @@ impl TypeChecker {
                             ))
                         }
                     }
+                    BinOp::Or | BinOp::And => {
+                        if left_ty == Type::Satyam && right_ty == Type::Satyam {
+                            Ok(Type::Satyam)
+                        } else if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
+                            Ok(Type::Purnanka)
+                        } else {
+                            Err(format!(
+                                "Incohérence de type pour l'opérateur logique '{:?}' : attendu 'सत्यम्' ou 'पूर्णाङ्कः', trouvé '{}' et '{}'",
+                                op, left_ty, right_ty
+                            ))
+                        }
+                    }
                     BinOp::Eq | BinOp::Ne => {
                         if left_ty == right_ty {
                             Ok(Type::Satyam)
@@ -597,6 +669,46 @@ impl TypeChecker {
                             other
                         )),
                     }
+                } else if func == "nadi_new" || func == "नाडी_नवीन" {
+                    Ok(Type::Purnanka)
+                } else if func == "vargamulam" || func == "वर्गमूलम्" {
+                    Ok(Type::Dashamsha)
+                } else if func == "ghatam" || func == "घातम्" {
+                    Ok(Type::Dashamsha)
+                } else if func == "paramamulyam" || func == "परममूल्यम्" {
+                    Ok(Type::Purnanka)
+                } else if func == "sanchika_patha" || func == "सञ्चिका_पठ" {
+                    Ok(Type::Vakya)
+                } else if func == "sanchika_likha" || func == "सञ्चिका_लिख" {
+                    Ok(Type::Purnanka)
+                } else if func == "patha_pankti" || func == "पठ_पङ्क्ति" {
+                    Ok(Type::Vakya)
+                } else if func == "virama" || func == "विराम" {
+                    Ok(Type::Shunyam)
+                } else if func == "samarpana" || func == "समर्पण" {
+                    Ok(Type::Shunyam)
+                } else if func == "samaya_mili" || func == "समय_मिलि" {
+                    Ok(Type::Purnanka)
+                } else if func == "vakya_dairghyam" || func == "वाक्य_दीर्घता" {
+                    if args.len() != 1 {
+                        return Err("La fonction 'vakya_dairghyam' attend 1 argument".to_string());
+                    }
+                    Ok(Type::Purnanka)
+                } else if func == "vakya_antarbhavati" || func == "वाक्य_अंतर्भवति" {
+                    if args.len() != 2 {
+                        return Err("La fonction 'vakya_antarbhavati' attend 2 arguments".to_string());
+                    }
+                    Ok(Type::Purnanka)
+                } else if func == "vakya_tulana" || func == "वाक्य_तुलना" {
+                    if args.len() != 2 {
+                        return Err("La fonction 'vakya_tulana' attend 2 arguments".to_string());
+                    }
+                    Ok(Type::Purnanka)
+                } else if func == "vakya_sankhya" || func == "वाक्य_संख्या" {
+                    if args.len() != 1 {
+                        return Err("La fonction 'vakya_sankhya' attend 1 argument".to_string());
+                    }
+                    Ok(Type::Vakya)
                 } else {
                     let sig = self.functions.get(func).cloned().ok_or_else(|| {
                         format!("Fonction non déclarée : '{}'", func)
@@ -626,6 +738,47 @@ impl TypeChecker {
 
                     Ok(sig.return_type.clone())
                 }
+            }
+            Expr::EnumVariant { enum_name, variant, payload } => {
+                let enum_def = self.enums.get(enum_name).ok_or_else(|| {
+                    format!("जाति (enum) inconnue '{}'", enum_name)
+                })?;
+                let v = enum_def.variants.iter().find(|v| &v.name == variant).ok_or_else(|| {
+                    format!("Variante inconnue '{}' pour la जाति '{}'", variant, enum_name)
+                })?;
+                match (&v.payload_ty, payload) {
+                    (Some(expected), Some(actual_expr)) => {
+                        let actual = self.check_expr(actual_expr, scope)?;
+                        if actual != *expected {
+                            return Err(format!(
+                                "Incohérence de type pour la variante '{}::{}' : attendu '{}', trouvé '{}'",
+                                enum_name, variant, expected, actual
+                            ));
+                        }
+                    }
+                    (None, None) => {}
+                    (Some(expected), None) => {
+                        return Err(format!(
+                            "La variante '{}::{}' attend une valeur de type '{}'",
+                            enum_name, variant, expected
+                        ));
+                    }
+                    (None, Some(_)) => {
+                        return Err(format!(
+                            "La variante '{}::{}' n'attend aucune valeur",
+                            enum_name, variant
+                        ));
+                    }
+                }
+                Ok(Type::Custom(enum_name.clone()))
+            }
+            Expr::Await(e) => {
+                self.check_expr(e, scope)?;
+                Ok(Type::Purnanka)
+            }
+            Expr::ChanRecv(ch) => {
+                self.check_expr(ch, scope)?;
+                Ok(Type::Purnanka)
             }
         }
     }
@@ -664,7 +817,9 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        assert!(parse_and_check(code).is_ok());
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
     }
 
     #[test]
@@ -688,7 +843,9 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        assert!(parse_and_check(code).is_ok());
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
     }
 
     #[test]
@@ -793,7 +950,9 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        assert!(parse_and_check(code).is_ok());
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
     }
 
     #[test]
@@ -808,7 +967,9 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        assert!(parse_and_check(code).is_ok());
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
     }
 
     #[test]
@@ -821,7 +982,9 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        assert!(parse_and_check(code).is_ok());
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
     }
 
     #[test]
@@ -834,5 +997,106 @@ mod tests {
         "#;
         let err = parse_and_check(code).unwrap_err();
         assert!(err.contains("Incohérence de type dans le tableau"));
+    }
+
+    #[test]
+    fn test_enums_and_pattern_matching() {
+        let code = r#"
+        जाति विकल्पः {
+            अस्ति(पूर्णाङ्कः),
+            शून्यम्
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान v: विकल्पः = विकल्पः::अस्ति(४२) ;
+            परीक्ष v {
+                विकल्पः::अस्ति(val) => {
+                    मुद्रय("अस्ति: %ld\n", val) ;
+                },
+                विकल्पः::शून्यम् => {
+                    मुद्रय("शून्यम्\n") ;
+                }
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_concurrency_and_channels() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान नाडी_पात्र = नाडी_नवीन(१०) ;
+            असमकालिक {
+                प्रेषय(नाडी_पात्र, १००) ;
+            }
+            मान सन्देश = स्वीकुरु(नाडी_पात्र) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_math_and_system_builtins() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान मूल = वर्गमूलम्(१६.०) ;
+            मान शक्ति = घातम्(२.०, ३.०) ;
+            मान निरपेक्ष = परममूल्यम्(-४२) ;
+            मान समय = समय_मिलि() ;
+            विराम(५) ;
+            समर्पण() ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_logical_operators_and_or() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान सत्य = सत्यम् || मिथ्या ;
+            मान मिथ्या_मान = सत्यम् && मिथ्या ;
+            मान अङ्क = १० || २० ;
+            मान अङ्क_च = १० && २० ;
+            यदि (सत्य && मिथ्या_मान == मिथ्या) {
+                प्रतिगच्छ ० ;
+            } अन्यथा {
+                प्रतिगच्छ १ ;
+            }
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_string_equality_and_builtins() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान वाक्य१: वाक्यम् = "अग्नि" ;
+            मान वाक्य२: वाक्यम् = "अग्नि" ;
+            यदि (वाक्य१ == वाक्य२) {
+                मान लम्ब = वाक्य_दीर्घता(वाक्य१) ;
+                मान अस्ति = वाक्य_अंतर्भवति(वाक्य१, "ग्नि") ;
+                मान रूप = वाक्य_संख्या(लम्ब) ;
+                प्रतिगच्छ ० ;
+            } अन्यथा {
+                प्रतिगच्छ १ ;
+            }
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
     }
 }

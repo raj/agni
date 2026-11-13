@@ -1,6 +1,17 @@
 use crate::ast::*;
 use crate::token::{Token, TokenKind};
 
+fn token_to_name(tok: &Token) -> Option<String> {
+    match &tok.kind {
+        TokenKind::Ident(s) => Some(s.clone()),
+        TokenKind::Shunyam => Some("शून्यम्".to_string()),
+        TokenKind::Satyam => Some("सत्यम्".to_string()),
+        TokenKind::Mithya => Some("मिथ्या".to_string()),
+        TokenKind::Kshetram => Some("क्षेत्र".to_string()),
+        _ => None,
+    }
+}
+
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -55,6 +66,7 @@ impl Parser {
 
     pub fn parse_program(&mut self) -> Result<Program, String> {
         let mut structs = Vec::new();
+        let mut enums = Vec::new();
         let mut traits = Vec::new();
         let mut impls = Vec::new();
         let mut functions = Vec::new();
@@ -63,6 +75,12 @@ impl Parser {
             match self.peek_kind() {
                 TokenKind::Rupam => {
                     structs.push(self.parse_struct()?);
+                }
+                TokenKind::Jati => {
+                    enums.push(self.parse_enum()?);
+                }
+                TokenKind::Ayaata => {
+                    self.parse_import(&mut structs, &mut enums, &mut traits, &mut impls, &mut functions)?;
                 }
                 TokenKind::Dharma => {
                     traits.push(self.parse_trait()?);
@@ -103,10 +121,75 @@ impl Parser {
 
         Ok(Program {
             structs,
+            enums,
             traits,
             impls,
             functions,
         })
+    }
+
+    fn parse_enum(&mut self) -> Result<EnumDef, String> {
+        self.advance(); // consume 'jati'
+        let name_tok = self.advance().clone();
+        let name = match name_tok.kind {
+            TokenKind::Ident(n) => n,
+            other => return Err(format!("Nom de जाति (enum) attendu, trouvé {:?}", other)),
+        };
+        self.expect(&TokenKind::LBrace, "attendu '{' après le nom de जाति")?;
+        let mut variants = Vec::new();
+        if !self.check(&TokenKind::RBrace) {
+            loop {
+                let v_tok = self.advance().clone();
+                let v_name = match token_to_name(&v_tok) {
+                    Some(n) => n,
+                    None => return Err(format!("Nom de variante d'enum attendu, trouvé {:?}", v_tok.kind)),
+                };
+                let mut payload_ty = None;
+                if self.match_token(&TokenKind::LParen) {
+                    payload_ty = Some(self.parse_type()?);
+                    self.expect(&TokenKind::RParen, "attendu ')' après le type de la variante")?;
+                }
+                variants.push(EnumVariant { name: v_name, payload_ty });
+                if !self.match_token(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        self.expect(&TokenKind::RBrace, "attendu '}' fermant la जाति")?;
+        self.match_token(&TokenKind::Semicolon);
+        Ok(EnumDef { name, variants })
+    }
+
+    fn parse_import(
+        &mut self,
+        structs: &mut Vec<StructDef>,
+        enums: &mut Vec<EnumDef>,
+        traits: &mut Vec<TraitDef>,
+        impls: &mut Vec<ImplBlock>,
+        functions: &mut Vec<Function>,
+    ) -> Result<(), String> {
+        self.advance(); // consume 'aayaata'
+        let path_tok = self.advance().clone();
+        let path_str = match path_tok.kind {
+            TokenKind::StringLit(s) => s,
+            other => return Err(format!("Chemin de fichier attendu sous forme de chaîne après 'आयात', trouvé {:?}", other)),
+        };
+        self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après आयात")?;
+
+        let code = std::fs::read_to_string(&path_str)
+            .map_err(|e| format!("Impossible d'importer le module '{}': {}", path_str, e))?;
+        let mut lexer = crate::lexer::Lexer::new(&code);
+        let tokens = lexer.tokenize()?;
+        let mut sub_parser = Parser::new(tokens);
+        let imported_prog = sub_parser.parse_program()?;
+
+        structs.extend(imported_prog.structs);
+        enums.extend(imported_prog.enums);
+        traits.extend(imported_prog.traits);
+        impls.extend(imported_prog.impls);
+        functions.extend(imported_prog.functions);
+
+        Ok(())
     }
 
     fn parse_struct(&mut self) -> Result<StructDef, String> {
@@ -424,6 +507,9 @@ impl Parser {
             TokenKind::Yadi => self.parse_if(),
             TokenKind::Yavat => self.parse_while(),
             TokenKind::Pratigaccha => self.parse_return(),
+            TokenKind::Pariksha => self.parse_match(),
+            TokenKind::Asamakalika => self.parse_async(),
+            TokenKind::Preshaya => self.parse_chan_send(),
             TokenKind::Kshetram => {
                 if self.pos + 1 < self.tokens.len() && self.tokens[self.pos + 1].kind == TokenKind::LBrace {
                     self.parse_scope()
@@ -433,6 +519,115 @@ impl Parser {
             }
             _ => self.parse_expr_or_assign(),
         }
+    }
+
+    fn parse_match(&mut self) -> Result<Statement, String> {
+        self.advance(); // consume 'pariksha'
+        let has_paren = self.match_token(&TokenKind::LParen);
+        let expr = self.parse_expr(0)?;
+        if has_paren {
+            self.expect(&TokenKind::RParen, "attendu ')' après l'expression de परीक्ष")?;
+        }
+        self.expect(&TokenKind::LBrace, "attendu '{' pour ouvrir le bloc परीक्ष")?;
+        let mut arms = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            let arm = self.parse_match_arm()?;
+            arms.push(arm);
+            self.match_token(&TokenKind::Comma);
+        }
+        self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc परीक्ष")?;
+        self.match_token(&TokenKind::Semicolon);
+        Ok(Statement::Match { expr, arms })
+    }
+
+    fn parse_match_arm(&mut self) -> Result<MatchArm, String> {
+        if self.match_token(&TokenKind::Underscore) || self.match_token(&TokenKind::Anyatha) {
+            self.expect(&TokenKind::FatArrow, "attendu '=>' après '_'")?;
+            let body = self.parse_block_or_statement()?;
+            return Ok(MatchArm {
+                enum_name: None,
+                variant: "_".to_string(),
+                bind_var: None,
+                is_wildcard: true,
+                body,
+            });
+        }
+
+        let first_tok = self.advance().clone();
+        let first_name = match token_to_name(&first_tok) {
+            Some(n) => n,
+            None => return Err(format!("Nom de motif attendu dans परीक्ष, trouvé {:?}", first_tok.kind)),
+        };
+
+        let (enum_name, variant) = if self.match_token(&TokenKind::DoubleColon) {
+            let v_tok = self.advance().clone();
+            let v_name = match token_to_name(&v_tok) {
+                Some(n) => n,
+                None => return Err(format!("Nom de variante attendu après '::', trouvé {:?}", v_tok.kind)),
+            };
+            (Some(first_name), v_name)
+        } else {
+            (None, first_name)
+        };
+
+        let mut bind_var = None;
+        if self.match_token(&TokenKind::LParen) {
+            let b_tok = self.advance().clone();
+            let b_name = match b_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => return Err(format!("Nom de variable attendu pour lier la valeur, trouvé {:?}", other)),
+            };
+            bind_var = Some(b_name);
+            self.expect(&TokenKind::RParen, "attendu ')' après le nom de variable")?;
+        }
+
+        self.expect(&TokenKind::FatArrow, "attendu '=>' dans la branche परीक्ष")?;
+        let body = self.parse_block_or_statement()?;
+
+        Ok(MatchArm {
+            enum_name,
+            variant,
+            bind_var,
+            is_wildcard: false,
+            body,
+        })
+    }
+
+    fn parse_block_or_statement(&mut self) -> Result<Vec<Statement>, String> {
+        if self.match_token(&TokenKind::LBrace) {
+            let mut stmts = Vec::new();
+            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                stmts.push(self.parse_statement()?);
+            }
+            self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc")?;
+            Ok(stmts)
+        } else {
+            let s = self.parse_statement()?;
+            Ok(vec![s])
+        }
+    }
+
+    fn parse_async(&mut self) -> Result<Statement, String> {
+        self.advance(); // consume 'asamakalika'
+        self.expect(&TokenKind::LBrace, "attendu '{' après 'असमकालिक'")?;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            body.push(self.parse_statement()?);
+        }
+        self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'असमकालिक'")?;
+        self.match_token(&TokenKind::Semicolon);
+        Ok(Statement::Async { task_var: None, body })
+    }
+
+    fn parse_chan_send(&mut self) -> Result<Statement, String> {
+        self.advance(); // consume 'preshaya'
+        self.expect(&TokenKind::LParen, "attendu '(' après 'प्रेषय'")?;
+        let channel = self.parse_expr(0)?;
+        self.expect(&TokenKind::Comma, "attendu ',' entre le canal et la valeur")?;
+        let expr = self.parse_expr(0)?;
+        self.expect(&TokenKind::RParen, "attendu ')' après la valeur")?;
+        self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après प्रेषय")?;
+        Ok(Statement::ChanSend { channel, expr })
     }
 
     fn parse_expr_or_assign(&mut self) -> Result<Statement, String> {
@@ -575,17 +770,19 @@ impl Parser {
 
         loop {
             let (op, l_bp, r_bp) = match self.peek_kind() {
-                TokenKind::EqualEqual => (BinOp::Eq, 1, 2),
-                TokenKind::BangEqual => (BinOp::Ne, 1, 2),
-                TokenKind::Less => (BinOp::Lt, 3, 4),
-                TokenKind::LessEqual => (BinOp::Le, 3, 4),
-                TokenKind::Greater => (BinOp::Gt, 3, 4),
-                TokenKind::GreaterEqual => (BinOp::Ge, 3, 4),
-                TokenKind::Plus => (BinOp::Add, 5, 6),
-                TokenKind::Minus => (BinOp::Sub, 5, 6),
-                TokenKind::Star => (BinOp::Mul, 7, 8),
-                TokenKind::Slash => (BinOp::Div, 7, 8),
-                TokenKind::Percent => (BinOp::Mod, 7, 8),
+                TokenKind::LogicalOr => (BinOp::Or, 1, 2),
+                TokenKind::LogicalAnd => (BinOp::And, 3, 4),
+                TokenKind::EqualEqual => (BinOp::Eq, 5, 6),
+                TokenKind::BangEqual => (BinOp::Ne, 5, 6),
+                TokenKind::Less => (BinOp::Lt, 7, 8),
+                TokenKind::LessEqual => (BinOp::Le, 7, 8),
+                TokenKind::Greater => (BinOp::Gt, 7, 8),
+                TokenKind::GreaterEqual => (BinOp::Ge, 7, 8),
+                TokenKind::Plus => (BinOp::Add, 9, 10),
+                TokenKind::Minus => (BinOp::Sub, 9, 10),
+                TokenKind::Star => (BinOp::Mul, 11, 12),
+                TokenKind::Slash => (BinOp::Div, 11, 12),
+                TokenKind::Percent => (BinOp::Mod, 11, 12),
                 _ => break,
             };
 
@@ -700,8 +897,47 @@ impl Parser {
                     args,
                 })
             }
-            TokenKind::Ident(name) => {
+            TokenKind::Pratikshasva => {
+                self.expect(&TokenKind::LParen, "attendu '(' après 'प्रतीक्षस्व'")?;
+                let e = self.parse_expr(0)?;
+                self.expect(&TokenKind::RParen, "attendu ')' après l'expression de प्रतीक्षस्व")?;
+                Ok(Expr::Await(Box::new(e)))
+            }
+            TokenKind::Svikuru => {
+                self.expect(&TokenKind::LParen, "attendu '(' après 'स्वीकुरु'")?;
+                let ch = self.parse_expr(0)?;
+                self.expect(&TokenKind::RParen, "attendu ')' après le canal de स्वीकुरु")?;
+                Ok(Expr::ChanRecv(Box::new(ch)))
+            }
+            TokenKind::Samarpana => {
                 if self.match_token(&TokenKind::LParen) {
+                    self.expect(&TokenKind::RParen, "attendu ')' après 'समर्पण'")?;
+                }
+                Ok(Expr::Call {
+                    func: "samarpana".to_string(),
+                    args: Vec::new(),
+                })
+            }
+            TokenKind::Ident(name) => {
+                if self.match_token(&TokenKind::DoubleColon) {
+                    let v_tok = self.advance().clone();
+                    let v_name = match token_to_name(&v_tok) {
+                        Some(n) => n,
+                        None => return Err(format!("Nom de variante attendu après '::', trouvé {:?}", v_tok.kind)),
+                    };
+                    let payload = if self.match_token(&TokenKind::LParen) {
+                        let p = self.parse_expr(0)?;
+                        self.expect(&TokenKind::RParen, "attendu ')' après la valeur de variante")?;
+                        Some(Box::new(p))
+                    } else {
+                        None
+                    };
+                    Ok(Expr::EnumVariant {
+                        enum_name: name,
+                        variant: v_name,
+                        payload,
+                    })
+                } else if self.match_token(&TokenKind::LParen) {
                     let mut args = Vec::new();
                     if !self.check(&TokenKind::RParen) {
                         loop {

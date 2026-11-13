@@ -1,0 +1,30 @@
+{
+  "name": "vscode-agni",
+  "displayName": "Agni (अग्नि) Language Support",
+  "description": "Support bilingue officiel (Devanāgarī & Latin) pour le langage Agni avec serveur LSP natif",
+  "version": "0.1.0",
+  "publisher": "agni-lang",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "agni",
+        "aliases": ["Agni", "agni", "अग्नि"],
+        "extensions": [".ag", ".agni"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "agni",
+        "scopeName": "source.agni",
+        "path": "./syntaxes/agni.tmLanguage.json"
+      }
+    ]
+  }
+}

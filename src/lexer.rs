@@ -145,6 +145,9 @@ impl<'a> Lexer<'a> {
                     if self.peek_char() == Some('=') {
                         self.advance();
                         TokenKind::EqualEqual
+                    } else if self.peek_char() == Some('>') {
+                        self.advance();
+                        TokenKind::FatArrow
                     } else {
                         TokenKind::Equal
                     }
@@ -183,7 +186,31 @@ impl<'a> Lexer<'a> {
                 '[' => TokenKind::LBracket,
                 ']' => TokenKind::RBracket,
                 ',' => TokenKind::Comma,
-                ':' => TokenKind::Colon,
+                ':' => {
+                    if self.peek_char() == Some(':') {
+                        self.advance();
+                        TokenKind::DoubleColon
+                    } else {
+                        TokenKind::Colon
+                    }
+                }
+                '|' => {
+                    if self.peek_char() == Some('|') {
+                        self.advance();
+                        TokenKind::LogicalOr
+                    } else {
+                        return Err(format!("Caractère non reconnu '|' à {}:{}", token_line, token_col));
+                    }
+                }
+                '&' => {
+                    if self.peek_char() == Some('&') {
+                        self.advance();
+                        TokenKind::LogicalAnd
+                    } else {
+                        return Err(format!("Caractère non reconnu '&' à {}:{}", token_line, token_col));
+                    }
+                }
+                '_' => TokenKind::Underscore,
                 '.' => TokenKind::Dot,
                 ';' | '।' | '॥' => TokenKind::Semicolon, // Supporte le danda sanskrit
                 _ => {
@@ -374,9 +401,24 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "साधयति" | "sadhayati" => TokenKind::Sadhayati,
         "इदम्" | "idam" => TokenKind::Idam,
 
+        // Types algébriques & Filtrage par motif (Phase 2)
+        "जाति" | "jati" => TokenKind::Jati,
+        "परीक्ष" | "परीक्षाम्" | "pariksha" => TokenKind::Pariksha,
+
         // Gestion mémoire & Scopes (Phase 3 - Goose Data Stacks)
         "क्षेत्रम्" | "क्षेत्र" | "kshetram" | "kshetra" => TokenKind::Kshetram,
         "श्रेणी" | "shreni" => TokenKind::Shreni,
+
+        // Concurrence Structurée & Canaux (Phase 4)
+        "असमकालिक" | "asamakalika" | "async" => TokenKind::Asamakalika,
+        "प्रतीक्षस्व" | "pratikshasva" | "await" => TokenKind::Pratikshasva,
+        "नाडी" | "nadi" => TokenKind::Nadi,
+        "प्रेषय" | "preshaya" => TokenKind::Preshaya,
+        "स्वीकुरु" | "svikuru" => TokenKind::Svikuru,
+        "समर्पण" | "samarpana" => TokenKind::Samarpana,
+
+        // Modules & Imports (Phase 1 & 6)
+        "आयात" | "आयातम्" | "aayaata" | "import" => TokenKind::Ayaata,
 
         // Mots-clés de contrôle & instructions
         "मान" | "mana" => TokenKind::Mana,

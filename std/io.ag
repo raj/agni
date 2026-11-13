@@ -1,0 +1,26 @@
+// 🔥 मूल E/S (mula::io) - सञ्चिका तथा निवेश-निर्गम (File & Console I/O)
+
+कार्यम् सञ्चिका_पठ(मार्ग: वाक्यम्) -> वाक्यम् {
+    प्रतिगच्छ सञ्चिका_पठ(मार्ग) ;
+}
+
+कार्यम् सञ्चिका_लिख(मार्ग: वाक्यम्, विषय: वाक्यम्) -> पूर्णाङ्कः {
+    प्रतिगच्छ सञ्चिका_लिख(मार्ग, विषय) ;
+}
+
+कार्यम् पठ_पङ्क्ति() -> वाक्यम् {
+    प्रतिगच्छ पठ_पङ्क्ति() ;
+}
+
+// Latin aliases
+karyam file_read(path: vakyam) -> vakyam {
+    pratigaccha sanchika_patha(path) ;
+}
+
+karyam file_write(path: vakyam, content: vakyam) -> purnanka {
+    pratigaccha sanchika_likha(path, content) ;
+}
+
+karyam read_line() -> vakyam {
+    pratigaccha patha_pankti() ;
+}

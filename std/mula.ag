@@ -1,0 +1,7 @@
+// 🔥 मूल (Mūla) - Bibliothèque Standard officielle du langage Agni
+// Regroupe E/S, Mathématiques, Système et Chaînes de caractères.
+
+आयात "std/io.ag" ;
+आयात "std/ganita.ag" ;
+आयात "std/vyavastha.ag" ;
+आयात "std/vakya.ag" ;

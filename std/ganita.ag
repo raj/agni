@@ -1,0 +1,26 @@
+// 🔥 मूल गणित (mula::ganita) - Mathématiques
+
+कार्यम् मूल_वर्गमूलम्(संख्या: दशांशः) -> दशांशः {
+    प्रतिगच्छ वर्गमूलम्(संख्या) ;
+}
+
+कार्यम् मूल_घातम्(आधार: दशांशः, घात: दशांशः) -> दशांशः {
+    प्रतिगच्छ घातम्(आधार, घात) ;
+}
+
+कार्यम् मूल_परममूल्यम्(संख्या: पूर्णाङ्कः) -> पूर्णाङ्कः {
+    प्रतिगच्छ परममूल्यम्(संख्या) ;
+}
+
+// Latin aliases
+karyam ganita_sqrt(x: dashamsha) -> dashamsha {
+    pratigaccha vargamulam(x) ;
+}
+
+karyam ganita_pow(b: dashamsha, e: dashamsha) -> dashamsha {
+    pratigaccha ghatam(b, e) ;
+}
+
+karyam ganita_abs(x: purnanka) -> purnanka {
+    pratigaccha paramamulyam(x) ;
+}

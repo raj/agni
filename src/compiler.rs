@@ -11,6 +11,7 @@ pub struct CompilerOptions {
     pub input_file: PathBuf,
     pub output_file: Option<PathBuf>,
     pub emit_llvm: bool,
+    pub opt_level: String,
 }
 
 pub struct Compiler;
@@ -55,7 +56,17 @@ impl Compiler {
         let llc_bin = find_llc()?;
         let obj_path = output_bin.with_extension("o");
 
+        let opt_flag = match options.opt_level.trim_start_matches('-').to_lowercase().as_str() {
+            "0" | "o0" => "-O0",
+            "1" | "o1" => "-O1",
+            "2" | "o2" => "-O2",
+            "3" | "o3" => "-O3",
+            "s" | "os" | "z" | "oz" => "-Os",
+            _ => "-O2",
+        };
+
         let llc_status = Command::new(&llc_bin)
+            .arg(opt_flag)
             .arg("-relocation-model=pic")
             .arg("-filetype=obj")
             .arg(&ll_path)
@@ -85,7 +96,9 @@ impl Compiler {
             .arg("-x")
             .arg("c")
             .arg(&temp_runtime_c)
+            .arg(opt_flag)
             .arg("-lm")
+            .arg("-pthread")
             .arg("-o")
             .arg(&output_bin)
             .status()
@@ -106,6 +119,22 @@ impl Compiler {
         Ok(output_bin)
     }
 
+    pub fn check(input_file: &Path) -> Result<(), String> {
+        let source = fs::read_to_string(input_file)
+            .map_err(|e| format!("Impossible de lire le fichier {:?}: {}", input_file, e))?;
+
+        let mut lexer = Lexer::new(&source);
+        let tokens = lexer.tokenize()?;
+
+        let mut parser = Parser::new(tokens);
+        let ast = parser.parse_program()?;
+
+        let typechecker = crate::typechecker::TypeChecker::new();
+        typechecker.check(&ast)?;
+
+        Ok(())
+    }
+
     pub fn run(input_file: &Path) -> Result<i32, String> {
         let temp_bin = std::env::temp_dir().join(format!(
             "agni_run_{}",
@@ -119,6 +148,7 @@ impl Compiler {
             input_file: input_file.to_path_buf(),
             output_file: Some(temp_bin.clone()),
             emit_llvm: false,
+            opt_level: "2".to_string(),
         })?;
 
         let status = Command::new(&compiled_bin)

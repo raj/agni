@@ -1,0 +1,26 @@
+// 🔥 मूल व्यवस्था (mula::vyavastha) - Système, Temps & Ordonnancement
+
+कार्यम् मूल_कालः() -> पूर्णाङ्कः {
+    प्रतिगच्छ समय_मिलि() ;
+}
+
+कार्यम् मूल_विश्राम(समय: पूर्णाङ्कः) -> शून्यम् {
+    विराम(समय) ;
+}
+
+कार्यम् मूल_समर्पण() -> शून्यम् {
+    समर्पण() ;
+}
+
+// Latin aliases
+karyam vyavastha_time_ms() -> purnanka {
+    pratigaccha samaya_mili() ;
+}
+
+karyam vyavastha_sleep(ms: purnanka) -> shunyam {
+    virama(ms) ;
+}
+
+karyam vyavastha_yield() -> shunyam {
+    samarpana() ;
+}

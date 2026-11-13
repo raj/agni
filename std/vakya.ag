@@ -1,0 +1,26 @@
+// 🔥 मूल वाक्य (mula::vakya) - Manipulation de chaînes de caractères UTF-8
+
+कार्यम् वाक्य_माप(पाठ: वाक्यम्) -> पूर्णाङ्कः {
+    प्रतिगच्छ वाक्य_दीर्घता(पाठ) ;
+}
+
+कार्यम् वाक्य_सहित(मूलपाठ: वाक्यम्, अन्वेष्य: वाक्यम्) -> पूर्णाङ्कः {
+    प्रतिगच्छ वाक्य_अंतर्भवति(मूलपाठ, अन्वेष्य) ;
+}
+
+कार्यम् वाक्य_अङ्क(अङ्क: पूर्णाङ्कः) -> वाक्यम् {
+    प्रतिगच्छ वाक्य_संख्या(अङ्क) ;
+}
+
+// Latin aliases
+karyam string_len(s: vakyam) -> purnanka {
+    pratigaccha vakya_dairghyam(s) ;
+}
+
+karyam string_contains(haystack: vakyam, needle: vakyam) -> purnanka {
+    pratigaccha vakya_antarbhavati(haystack, needle) ;
+}
+
+karyam int_to_string(n: purnanka) -> vakyam {
+    pratigaccha vakya_sankhya(n) ;
+}
