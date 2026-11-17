@@ -16,6 +16,13 @@ static __thread char* agni_data_stack = NULL;
 static __thread uint64_t agni_data_stack_top = 0;
 static __thread uint64_t agni_data_stack_cap = 0;
 
+// Pile fantôme des marques de scope (क्षेत्र) actives.
+// Nécessaire au push dynamique (योजय) : une श्रेणी ne peut être étendue que si
+// aucune marque de scope active ne risquerait de tronquer sa croissance au rollback.
+#define AGNI_MAX_SCOPE_MARKS 1024
+static __thread uint64_t agni_scope_marks[AGNI_MAX_SCOPE_MARKS];
+static __thread int agni_scope_depth = 0;
+
 void agni_panic(const char* msg) {
     fprintf(stderr, "\n🔥 [अग्नि-प्रमाद / Agni Panic] : %s\n", msg);
     exit(1);
@@ -48,12 +55,19 @@ uint64_t agni_stack_save(void) {
     if (agni_data_stack == NULL) {
         agni_init();
     }
+    if (agni_scope_depth < AGNI_MAX_SCOPE_MARKS) {
+        agni_scope_marks[agni_scope_depth++] = agni_data_stack_top;
+    }
     return agni_data_stack_top;
 }
 
 void agni_stack_restore(uint64_t mark) {
     if (mark <= agni_data_stack_cap) {
         agni_data_stack_top = mark;
+        // Dépile toutes les marques de scopes désormais terminées
+        while (agni_scope_depth > 0 && agni_scope_marks[agni_scope_depth - 1] >= mark) {
+            agni_scope_depth--;
+        }
     }
 }
 
@@ -154,6 +168,49 @@ void agni_array_set(int64_t* arr, int64_t idx, int64_t val) {
     }
     agni_bounds_check(idx, arr[0]);
     arr[1 + idx] = val;
+}
+
+// Ajoute dynamiquement un élément à la fin d'une श्रेणी (योजय / yojaya / push).
+// Stratégie d'arène :
+//   - si le tableau est au sommet de la pile de données et qu'aucun scope (क्षेत्र)
+//     actif ne tronquerait sa croissance : extension en place par pointer bump (O(1)) ;
+//   - sinon : recopie dans un tableau plus grand (l'ancien sera recyclé au rollback) ;
+//   - si le tableau précède une marque de scope active : panique explicite, car
+//     l'extension serait libérée par le rollback du क्षेत्र tandis que la variable survit.
+int64_t* agni_array_push(int64_t* arr, int64_t val) {
+    if (!arr) {
+        agni_panic("Tentative d'ajout (योजय / push) dans un tableau nul (Null pointer)");
+    }
+    int64_t len = arr[0];
+    uint64_t arr_bytes = (uint64_t)(len + 1) * sizeof(int64_t);
+    char* arr_start = (char*)arr;
+
+    if (agni_data_stack != NULL
+        && arr_start >= agni_data_stack
+        && arr_start < agni_data_stack + agni_data_stack_cap) {
+        uint64_t arr_end_off = (uint64_t)(arr_start - agni_data_stack) + arr_bytes;
+        // Marque de scope la plus profonde encore active
+        uint64_t floor_off = (agni_scope_depth > 0)
+            ? agni_scope_marks[agni_scope_depth - 1]
+            : 0;
+        if (floor_off >= arr_end_off) {
+            agni_panic("योजय (push) interdit : la श्रेणी précède le क्षेत्र (scope) actif ; "
+                       "déclarez le tableau à l'intérieur du क्षेत्र pour pouvoir l'étendre");
+        }
+        if (arr_end_off == agni_data_stack_top) {
+            // Extension en place : simple pointer bump d'un cran
+            agni_stack_alloc(sizeof(int64_t));
+            arr[0] = len + 1;
+            arr[1 + len] = val;
+            return arr;
+        }
+    }
+
+    // Repli : recopie complète sur la pile de données (sémantique d'arène, zéro free)
+    int64_t* res = agni_array_new(len + 1);
+    memcpy(res + 1, arr + 1, (size_t)len * sizeof(int64_t));
+    res[1 + len] = val;
+    return res;
 }
 
 // =========================================================================

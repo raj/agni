@@ -156,6 +156,7 @@ impl CodeGen {
         full_ll.push_str("declare i64 @agni_array_len(i64*)\n");
         full_ll.push_str("declare i64 @agni_array_get(i64*, i64)\n");
         full_ll.push_str("declare void @agni_array_set(i64*, i64, i64)\n");
+        full_ll.push_str("declare i64* @agni_array_push(i64*, i64)\n");
         full_ll.push_str("declare void @agni_panic(i8*)\n");
         full_ll.push_str("declare i8* @agni_task_spawn(i8*, i8*)\n");
         full_ll.push_str("declare i64 @agni_task_await(i8*)\n");
@@ -895,37 +896,7 @@ impl CodeGen {
                 let (arr_val, _) = self.generate_expr(array, locals, fn_sigs, out)?;
                 let (idx_val, _) = self.generate_expr(index, locals, fn_sigs, out)?;
                 let (val, val_ty) = self.generate_expr(expr, locals, fn_sigs, out)?;
-
-                let val_i64 = match val_ty {
-                    Type::Purnanka => val,
-                    Type::Dashamsha => {
-                        let bit_reg = self.new_reg();
-                        out.push_str(&format!("  {} = bitcast double {} to i64\n", bit_reg, val));
-                        bit_reg
-                    }
-                    Type::Satyam => {
-                        let zext_reg = self.new_reg();
-                        out.push_str(&format!("  {} = zext i1 {} to i64\n", zext_reg, val));
-                        zext_reg
-                    }
-                    Type::Vakya => {
-                        let p2i_reg = self.new_reg();
-                        out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i_reg, val));
-                        p2i_reg
-                    }
-                    Type::Custom(ref sname) => {
-                        let p2i_reg = self.new_reg();
-                        let struct_ty = format!("%struct.{}*", sanitize_ident(sname));
-                        out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", p2i_reg, struct_ty, val));
-                        p2i_reg
-                    }
-                    Type::Shreni(_) => {
-                        let p2i_reg = self.new_reg();
-                        out.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", p2i_reg, val));
-                        p2i_reg
-                    }
-                    Type::Shunyam => "0".to_string(),
-                };
+                let val_i64 = self.coerce_to_i64_slot(val, &val_ty, out);
 
                 out.push_str(&format!(
                     "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
@@ -1171,10 +1142,161 @@ impl CodeGen {
                 Ok(false)
             }
             Statement::Expr(e) => {
+                // Push dynamique (योजय) en position d'instruction : réécriture du
+                // pointeur (déplacé en cas de recopie) dans le conteneur d'origine.
+                if let Expr::MethodCall { object, method, args } = e {
+                    if method == "yojaya" || method == "योजय" || method == "push" {
+                        let (new_ptr, _) = self.generate_shreni_push(object, args, locals, fn_sigs, out)?;
+                        match object.as_ref() {
+                            // Variable locale : stockage du pointeur étendu dans l'alloca
+                            Expr::Variable(name) => {
+                                let (alloca_reg, var_ty) = locals
+                                    .get(name)
+                                    .cloned()
+                                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                                if !matches!(var_ty, Type::Shreni(_)) {
+                                    return Err(format!(
+                                        "La méthode 'योजय' (push) cible une variable non-tableau : '{}'",
+                                        name
+                                    ));
+                                }
+                                out.push_str(&format!(
+                                    "  store i64* {}, i64** {}, align 8\n",
+                                    new_ptr, alloca_reg
+                                ));
+                            }
+                            // Case de tableau imbriqué : réécriture via agni_array_set
+                            Expr::IndexAccess { array, index } => {
+                                let (outer_val, _) = self.generate_expr(array, locals, fn_sigs, out)?;
+                                let (idx_val, _) = self.generate_expr(index, locals, fn_sigs, out)?;
+                                let p2i_reg = self.new_reg();
+                                out.push_str(&format!(
+                                    "  {} = ptrtoint i64* {} to i64\n",
+                                    p2i_reg, new_ptr
+                                ));
+                                out.push_str(&format!(
+                                    "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
+                                    outer_val, idx_val, p2i_reg
+                                ));
+                            }
+                            // Champ de structure : stockage dans le créneau du champ
+                            Expr::FieldAccess { object: f_obj, field } => {
+                                let (obj_ptr, struct_name) =
+                                    self.resolve_struct_pointer(f_obj, locals, fn_sigs, out)?;
+                                let s_info = self
+                                    .struct_map
+                                    .get(&struct_name)
+                                    .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
+                                    .clone();
+                                let idx = s_info
+                                    .field_indices
+                                    .get(field)
+                                    .ok_or_else(|| {
+                                        format!("Champ inconnu '{}' sur structure '{}'", field, struct_name)
+                                    })?;
+                                let f_ty = s_info.fields[*idx].1.clone();
+                                if !matches!(f_ty, Type::Shreni(_)) {
+                                    return Err(format!(
+                                        "Le champ '{}' n'est pas une श्रेणी (tableau)",
+                                        field
+                                    ));
+                                }
+                                let struct_ty_str = format!("%struct.{}", sanitize_ident(&struct_name));
+                                let f_ptr = self.new_reg();
+                                out.push_str(&format!(
+                                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                                    f_ptr, struct_ty_str, struct_ty_str, obj_ptr, idx
+                                ));
+                                out.push_str(&format!(
+                                    "  store i64* {}, i64** {}, align 8\n",
+                                    new_ptr, f_ptr
+                                ));
+                            }
+                            other => {
+                                return Err(format!(
+                                    "Le push ('योजय') en instruction doit cibler une variable, une case de tableau ou un champ ; cible non supportée : {:?}",
+                                    other
+                                ));
+                            }
+                        }
+                        return Ok(false);
+                    }
+                }
                 self.generate_expr(e, locals, fn_sigs, out)?;
                 Ok(false)
             }
         }
+    }
+
+    /// Convertit une valeur LLVM quelconque en créneau i64 (format de stockage
+    /// universel des éléments de श्रेणी / structures plates) : bitcast pour les
+    /// flottants, zext pour les booléens, ptrtoint pour les pointeurs.
+    fn coerce_to_i64_slot(&mut self, val: String, val_ty: &Type, out: &mut String) -> String {
+        match val_ty {
+            Type::Purnanka => val,
+            Type::Dashamsha => {
+                let bit_reg = self.new_reg();
+                out.push_str(&format!("  {} = bitcast double {} to i64\n", bit_reg, val));
+                bit_reg
+            }
+            Type::Satyam => {
+                let zext_reg = self.new_reg();
+                out.push_str(&format!("  {} = zext i1 {} to i64\n", zext_reg, val));
+                zext_reg
+            }
+            Type::Vakya => {
+                let p2i_reg = self.new_reg();
+                out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i_reg, val));
+                p2i_reg
+            }
+            Type::Custom(sname) => {
+                let p2i_reg = self.new_reg();
+                let struct_ty = format!("%struct.{}*", sanitize_ident(sname));
+                out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", p2i_reg, struct_ty, val));
+                p2i_reg
+            }
+            Type::Shreni(_) => {
+                let p2i_reg = self.new_reg();
+                out.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", p2i_reg, val));
+                p2i_reg
+            }
+            Type::Shunyam => "0".to_string(),
+        }
+    }
+
+    /// Génère l'appel au push dynamique (योजय / yojaya / push) sur une श्रेणी.
+    /// Retourne le registre du tableau étendu (nouveau pointeur en cas de recopie).
+    fn generate_shreni_push(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+        locals: &HashMap<String, (String, Type)>,
+        fn_sigs: &HashMap<String, FnSig>,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
+        let (obj_val, obj_ty) = self.generate_expr(object, locals, fn_sigs, out)?;
+        let elem_ty = match obj_ty {
+            Type::Shreni(e) => *e,
+            other => {
+                return Err(format!(
+                    "La méthode 'योजय' (yojaya / push) s'applique à une श्रेणी (tableau), trouvé '{}'",
+                    other
+                ))
+            }
+        };
+        if args.len() != 1 {
+            return Err(
+                "La méthode 'योजय' (yojaya / push) attend exactement un argument".to_string(),
+            );
+        }
+        let (val, val_ty) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
+        let val_i64 = self.coerce_to_i64_slot(val, &val_ty, out);
+        let new_reg = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64* @agni_array_push(i64* {}, i64 {})\n",
+            new_reg, obj_val, val_i64
+        ));
+        Ok((new_reg, Type::Shreni(Box::new(elem_ty))))
     }
 
     fn generate_expr(
@@ -1316,6 +1438,10 @@ impl CodeGen {
                         out.push_str(&format!("  {} = call i64 @agni_array_len(i64* {})\n", len_reg, obj_val));
                         return Ok((len_reg, Type::Purnanka));
                     }
+                }
+                if method == "yojaya" || method == "योजय" || method == "push" {
+                    // Push dynamique : étend la श्रेणी et retourne le tableau étendu
+                    return self.generate_shreni_push(object, args, locals, fn_sigs, out);
                 }
                 let (obj_ptr, struct_name) =
                     self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
@@ -1712,36 +1838,7 @@ impl CodeGen {
                     if i == 0 {
                         inferred_elem_ty = val_ty.clone();
                     }
-                    let val_i64 = match val_ty {
-                        Type::Purnanka => val,
-                        Type::Dashamsha => {
-                            let bit_reg = self.new_reg();
-                            out.push_str(&format!("  {} = bitcast double {} to i64\n", bit_reg, val));
-                            bit_reg
-                        }
-                        Type::Satyam => {
-                            let zext_reg = self.new_reg();
-                            out.push_str(&format!("  {} = zext i1 {} to i64\n", zext_reg, val));
-                            zext_reg
-                        }
-                        Type::Vakya => {
-                            let p2i_reg = self.new_reg();
-                            out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i_reg, val));
-                            p2i_reg
-                        }
-                        Type::Custom(sname) => {
-                            let p2i_reg = self.new_reg();
-                            let struct_ty = format!("%struct.{}*", sanitize_ident(&sname));
-                            out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", p2i_reg, struct_ty, val));
-                            p2i_reg
-                        }
-                        Type::Shreni(_) => {
-                            let p2i_reg = self.new_reg();
-                            out.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", p2i_reg, val));
-                            p2i_reg
-                        }
-                        Type::Shunyam => "0".to_string(),
-                    };
+                    let val_i64 = self.coerce_to_i64_slot(val, &val_ty, out);
                     out.push_str(&format!(
                         "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
                         arr_reg, i, val_i64

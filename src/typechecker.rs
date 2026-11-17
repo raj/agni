@@ -205,7 +205,12 @@ impl TypeChecker {
                 }
 
                 if let Some(declared_ty) = ty {
-                    if *declared_ty != init_ty {
+                    // Littéral vide `[]` accepté pour toute श्रेणी annotée :
+                    // le type d'élément provient alors de l'annotation (pratique
+                    // pour construire dynamiquement via योजय / push).
+                    let empty_shreni_init = matches!(declared_ty, Type::Shreni(_))
+                        && matches!(init, Expr::ArrayLit(elements) if elements.is_empty());
+                    if *declared_ty != init_ty && !empty_shreni_init {
                         return Err(format!(
                             "Incohérence de type pour la variable '{}' : déclarée comme '{}', mais initialisée avec '{}'",
                             name, declared_ty, init_ty
@@ -467,7 +472,7 @@ impl TypeChecker {
             Expr::MethodCall { object, method, args } => {
                 let obj_ty = self.check_expr(object, scope)?;
                 match obj_ty {
-                    Type::Shreni(_) => {
+                    Type::Shreni(elem_ty) => {
                         if method == "dairghyam" || method == "दीर्घता" || method == "len" {
                             if !args.is_empty() {
                                 return Err(format!(
@@ -476,6 +481,22 @@ impl TypeChecker {
                                 ));
                             }
                             return Ok(Type::Purnanka);
+                        }
+                        if method == "yojaya" || method == "योजय" || method == "push" {
+                            if args.len() != 1 {
+                                return Err(format!(
+                                    "La méthode '{}' (push) sur une श्रेणी attend exactement un argument",
+                                    method
+                                ));
+                            }
+                            let arg_ty = self.check_expr(&args[0], scope)?;
+                            if arg_ty != *elem_ty {
+                                return Err(format!(
+                                    "Incohérence de type pour l'argument de '{}' : la श्रेणी contient '{}', trouvé '{}'",
+                                    method, elem_ty, arg_ty
+                                ));
+                            }
+                            return Ok(Type::Shreni(elem_ty.clone()));
                         }
                         Err(format!(
                             "Méthode inconnue '{}' sur le type श्रेणी",
@@ -947,6 +968,64 @@ mod tests {
             मान x: पूर्णाङ्कः = सूची[१] ;
             सूची[१] = ५० ;
             मान l: पूर्णाङ्कः = सूची.dairghyam() ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_shreni_push() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान सूची: श्रेणी[पूर्णाङ्कः] = [१०, २०] ;
+            सूची.योजय(३०) ;
+            सूची.push(४०) ;
+            मान खाली: श्रेणी[वाक्यम्] = [] ;
+            खाली.yojaya("नवीनम्") ;
+            मान l: पूर्णाङ्कः = सूची.dairghyam() ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_shreni_push_type_mismatch() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान सूची: श्रेणी[पूर्णाङ्कः] = [१०] ;
+            सूची.yojaya(२.५) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("Incohérence de type pour l'argument de"));
+    }
+
+    #[test]
+    fn test_shreni_push_arity() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान सूची = [१, २] ;
+            सूची.योजय() ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("exactement un argument"));
+    }
+
+    #[test]
+    fn test_shreni_empty_literal_with_annotation() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान खाली: श्रेणी[दशांशः] = [] ;
+            खाली.yojaya(३.१४) ;
             प्रतिगच्छ ० ;
         }
         "#;
