@@ -1,0 +1,14 @@
+// typage_explicite_latin.ag - Version en translittération latine (typage statique explicite)
+karyam mukhyam() -> purnanka {
+    mudraya("--- Agni-sthira-prarupa-pradarshanam (Typage Statique Explicite) ---\n");
+
+    mana vayah: purnanka = 25;
+    mana varsham: purnanka = 2026;
+    mana yogah: purnanka = vayah + varsham;
+
+    mudraya("vayah (age) = %ld\n", vayah);
+    mudraya("varsham (annee) = %ld\n", varsham);
+    mudraya("yogah = %ld\n", yogah);
+
+    pratigaccha 0;
+}

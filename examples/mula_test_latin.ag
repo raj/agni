@@ -1,0 +1,38 @@
+// mula_test_latin.ag - Version en translittération latine
+// Test de la bibliothèque standard Mula (via les alias latins de la stdlib)
+aayaata "std/mula.ag";
+
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni-mula-pustakalaya-parikshanam (Agni Mula StdLib Test) ===\n");
+
+    // 1. Mathématiques
+    mana mula = ganita_sqrt(81.0);
+    mana ghata = ganita_pow(2.0, 8.0);
+    mana parama = ganita_abs(-42);
+    mudraya("[1] ganita : sqrt(81) = %f, pow(2, 8) = %f, abs(-42) = %ld\n", mula, ghata, parama);
+
+    // 2. Chaînes
+    mana patha = "agni-bhasha";
+    mana lamba = string_len(patha);
+    mana asti = string_contains(patha, "bhasha");
+    mudraya("[2] vakya : '%s', dairghata = %ld, antarbhavati('bhasha') = %ld\n", patha, lamba, asti);
+
+    // 3. Système & Temps
+    mana samaya1 = vyavastha_time_ms();
+    vyavastha_sleep(20);
+    mana samaya2 = vyavastha_time_ms();
+    mana antara = samaya2 - samaya1;
+    mudraya("[3] vyavastha : vishrama(20ms), vyatita-samayah = %ld ms\n", antara);
+
+    // 4. Écriture & Lecture de fichier
+    mana parinama = file_write("/tmp/agni_stdlib_test_latin.txt", "agni-sanchika-saphalam");
+    mudraya("[4] sanchika-lekhanam : parinama = %ld\n", parinama);
+    mana pathitam = file_read("/tmp/agni_stdlib_test_latin.txt");
+    mudraya("[5] sanchika-pathanam : samagri = '%s'\n", pathitam);
+
+    yadi (pathitam == "agni-sanchika-saphalam") {
+        mudraya("\n Safalata : mula-pustakalayasya sarvani karyani siddhah (Mula StdLib 100%% validé) !\n");
+    }
+
+    pratigaccha 0;
+}

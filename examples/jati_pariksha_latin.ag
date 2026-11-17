@@ -1,0 +1,58 @@
+// jati_pariksha_latin.ag - Version en translittération latine
+// jati (Enums) & pariksha (Pattern Matching) : types algébriques (Algebraic Data Types)
+
+jati vikalpah {
+    asti(purnanka),
+    shunyam
+}
+
+jati varnah {
+    rakta,
+    harita,
+    nila
+}
+
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni-jati-pariksha-pradarshanam (Agni Enums & Pattern Matching) ===\n");
+
+    // 1. vikalpah-jatih (Option Type avec valeur associée)
+    mana v1: vikalpah = vikalpah::asti(42);
+    mana v2: vikalpah = vikalpah::shunyam;
+
+    mudraya("\n[1] pariksha v1 (asti) :\n");
+    pariksha v1 {
+        vikalpah::asti(mulyam) => {
+            mudraya("  -> saphalam ! prapta-mulyam : %ld\n", mulyam);
+        },
+        vikalpah::shunyam => {
+            mudraya("  -> shunyam praptam\n");
+        }
+    }
+
+    mudraya("\n[2] pariksha v2 (shunyam) :\n");
+    pariksha v2 {
+        vikalpah::asti(mulyam) => {
+            mudraya("  -> saphalam ! prapta-mulyam : %ld\n", mulyam);
+        },
+        vikalpah::shunyam => {
+            mudraya("  -> shunyam praptam (Option vide détectée)\n");
+        }
+    }
+
+    // 2. sarala-jatih (Unit variants)
+    mana ranga: varnah = varnah::harita;
+    mudraya("\n[3] pariksha ranga (harita) :\n");
+    pariksha ranga {
+        varnah::rakta => {
+            mudraya("  -> rakta-varnah (Rouge)\n");
+        },
+        varnah::harita => {
+            mudraya("  -> harita-varnah (Vert)\n");
+        },
+        varnah::nila => {
+            mudraya("  -> nila-varnah (Bleu)\n");
+        }
+    }
+
+    pratigaccha 0;
+}

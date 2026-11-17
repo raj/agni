@@ -1,0 +1,16 @@
+// ganita_latin.ag - Version en translittération latine (boucle et calculs)
+karyam mukhyam() -> purnanka {
+    mudraya("--- Agni-ganana (Calculs avec Agni) ---\n");
+
+    mana ganakah = 1;
+    mana yogaphalam = 0;
+
+    yavat (ganakah <= 10) {
+        yogaphalam = yogaphalam + ganakah;
+        mudraya("ganakah = %ld, yogaphalam = %ld\n", ganakah, yogaphalam);
+        ganakah = ganakah + 1;
+    }
+
+    mudraya("antima-yogaphalam (1 a 10) = %ld\n", yogaphalam);
+    pratigaccha 0;
+}

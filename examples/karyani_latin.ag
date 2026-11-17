@@ -1,0 +1,70 @@
+// karyani_latin.ag - Version en translittération latine (fonctions secondaires et types avancés)
+// karyam (fonctions), dashamsha (f64), satyam/mithya (booléens)
+
+// 1. Fonction multi-arguments : multiplication de deux entiers
+karyam gunaya(ka: purnanka, kha: purnanka) -> purnanka {
+    pratigaccha ka * kha;
+}
+
+// 2. Fonction récursive : calcul de factorielle (kramagunitam)
+karyam kramagunitam(sankhya: purnanka) -> purnanka {
+    yadi (sankhya <= 1) {
+        pratigaccha 1;
+    }
+    pratigaccha sankhya * kramagunitam(sankhya - 1);
+}
+
+// 3. Fonction avec type flottant double précision (dashamsha) : aire d'un cercle
+karyam vrittakshetraphalam(trijya: dashamsha) -> dashamsha {
+    mana pay: dashamsha = 3.1415926535;
+    pratigaccha pay * trijya * trijya;
+}
+
+// 4. Fonction multi-arguments flottants : aire d'un rectangle
+karyam ayatakshetraphalam(dairghyam: dashamsha, vistarhah: dashamsha) -> dashamsha {
+    pratigaccha dairghyam * vistarhah;
+}
+
+// Point d'entrée principal
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni-karyani : pradarshanam (Agni Fonctions & Types) ===\n\n");
+
+    // Test 1 : Appel de fonction multi-arguments
+    mana gunanaphalam: purnanka = gunaya(6, 7);
+    mudraya("[1] gunaya(6, 7) = %ld\n", gunanaphalam);
+
+    // Test 2 : Appels imbriqués
+    mana triguna: purnanka = gunaya(gunaya(2, 3), 4);
+    mudraya("[2] gunaya(gunaya(2, 3), 4) = %ld\n", triguna);
+
+    // Test 3 : Factorielle récursive
+    mana pancha_kramagunitam: purnanka = kramagunitam(5);
+    mudraya("[3] kramagunitam(5) [5!] = %ld\n", pancha_kramagunitam);
+
+    // Test 4 : Flottants double précision (dashamsha)
+    mana trijya: dashamsha = 3.5;
+    mana vritta_kshetra: dashamsha = vrittakshetraphalam(trijya);
+    mudraya("[4] vrittakshetraphalam(trijya = %f) = %f\n", trijya, vritta_kshetra);
+
+    mana dairghyam: dashamsha = 12.25;
+    mana vistarhah: dashamsha = 4.0;
+    mana ayata_kshetra: dashamsha = ayatakshetraphalam(dairghyam, vistarhah);
+    mudraya("[5] ayatakshetraphalam(%.2f, %.2f) = %f\n", dairghyam, vistarhah, ayata_kshetra);
+
+    // Test 5 : Booléens (satyam / mithya)
+    mana pariksha_satyam: satyam = satyam;
+    mana pariksha_mithya: satyam = mithya;
+
+    yadi (pariksha_satyam) {
+        mudraya("[6] satyam-pariksha : satyam siddhyati (Condition vraie validée) !\n");
+    }
+
+    yadi (pariksha_mithya) {
+        mudraya("trutih : etat na mudraniyam !\n");
+    } anyatha {
+        mudraya("[7] mithya-pariksha : anyatha-margah siddhyati (Condition fausse gérée) !\n");
+    }
+
+    mudraya("\n Sarvani karyani saphalani jatani (Tous les tests ont réussi avec succès) !\n");
+    pratigaccha 0;
+}

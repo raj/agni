@@ -1,0 +1,45 @@
+// shreni.ag - Démonstration des tableaux dynamiques (श्रेणी) sur la Goose Data Stack
+// Littéraux, annotation de type, indexation, mutation, imbrication & passage en fonction
+
+// Fonction calculant la somme d'un tableau d'entiers (parcours complet)
+कार्यम् सङ्कलय(त: श्रेणी[पूर्णाङ्कः]) -> पूर्णाङ्कः {
+    मान फलम्: पूर्णाङ्कः = ० ;
+    मान सूचकः: पूर्णाङ्कः = ० ;
+    यावत् (सूचकः < त.दीर्घता()) {
+        फलम् = फलम् + त[सूचकः] ;
+        सूचकः = सूचकः + १ ;
+    }
+    प्रतिगच्छ फलम् ;
+}
+
+// Point d'entrée principal
+कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+    मुद्रय("=== अग्नि-श्रेणी-प्रदर्शनम् (Agni Dynamic Arrays) ===\n\n") ;
+
+    // १. अङ्कानि (Littéral inféré + longueur + lecture indexée)
+    मान अङ्कानि = [१, २, ३, ४, ५] ;
+    मुद्रय("[१] दीर्घता = %ld, अङ्कानि[२] = %ld\n", अङ्कानि.दीर्घता(), अङ्कानि[२]) ;
+
+    // २. परिवर्तनम् (Mutation indexée)
+    अङ्कानि[०] = १०० ;
+    मुद्रय("[२] परिवर्तनान्तरम् अङ्कानि[०] = %ld\n", अङ्कानि[०]) ;
+
+    // ३. दशांशानि (Tableau de flottants double précision)
+    मान दशांशानि: श्रेणी[दशांशः] = [१.५, २.५, ३.५] ;
+    मुद्रय("[३] दशांशानि[१] = %f\n", दशांशानि[१]) ;
+
+    // ४. शब्दाः (Tableau de chaînes de caractères)
+    मान शब्दाः: श्रेणी[वाक्यम्] = ["अग्निः", "वह्निः"] ;
+    मुद्रय("[४] शब्दाः[१] = %s\n", शब्दाः[१]) ;
+
+    // ५. अन्तःश्रेणी (Tableaux imbriqués)
+    मान अन्तश्रेणी = [१०, २०] ;
+    मान बह्यश्रेणी = [अन्तश्रेणी] ;
+    मुद्रय("[५] बह्यश्रेणी[०][१] = %ld\n", बह्यश्रेणी[०][१]) ;
+
+    // ६. सङ्कलनम् (Passage de tableau en paramètre de fonction)
+    मुद्रय("[६] सङ्कलय(अङ्कानि) = %ld\n", सङ्कलय(अङ्कानि)) ;
+
+    मुद्रय("\n✨ सर्वाः श्रेण्यः सफलाः जाताः (Tous les tests de tableaux ont réussi) !\n") ;
+    प्रतिगच्छ ० ;
+}

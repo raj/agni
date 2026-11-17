@@ -1,0 +1,45 @@
+// shreni_latin.ag - Version en translittération latine (tableaux dynamiques shreni)
+// Littéraux, annotation de type, indexation, mutation, imbrication & passage en fonction
+
+// Fonction calculant la somme d'un tableau d'entiers (parcours complet)
+karyam sankalaya(t: shreni[purnanka]) -> purnanka {
+    mana phalam: purnanka = 0;
+    mana suchakah: purnanka = 0;
+    yavat (suchakah < t.dairghyam()) {
+        phalam = phalam + t[suchakah];
+        suchakah = suchakah + 1;
+    }
+    pratigaccha phalam;
+}
+
+// Point d'entrée principal
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni-shreni-pradarshanam (Agni Dynamic Arrays) ===\n\n");
+
+    // 1. ankani (Littéral inféré + longueur + lecture indexée)
+    mana ankani = [1, 2, 3, 4, 5];
+    mudraya("[1] dairghata = %ld, ankani[2] = %ld\n", ankani.dairghyam(), ankani[2]);
+
+    // 2. parivartanam (Mutation indexée)
+    ankani[0] = 100;
+    mudraya("[2] parivartanantaram ankani[0] = %ld\n", ankani[0]);
+
+    // 3. dashamshani (Tableau de flottants double précision)
+    mana dashamshani: shreni[dashamsha] = [1.5, 2.5, 3.5];
+    mudraya("[3] dashamshani[1] = %f\n", dashamshani[1]);
+
+    // 4. shabdah (Tableau de chaînes de caractères)
+    mana shabdah: shreni[vakyam] = ["agnih", "vahnih"];
+    mudraya("[4] shabdah[1] = %s\n", shabdah[1]);
+
+    // 5. antah_shreni (Tableaux imbriqués)
+    mana antah_shreni = [10, 20];
+    mana bahya_shreni = [antah_shreni];
+    mudraya("[5] bahya_shreni[0][1] = %ld\n", bahya_shreni[0][1]);
+
+    // 6. sankalanam (Passage de tableau en paramètre de fonction)
+    mudraya("[6] sankalaya(ankani) = %ld\n", sankalaya(ankani));
+
+    mudraya("\n Sarvah shrenyah saphalah jatah (Tous les tests de tableaux ont réussi) !\n");
+    pratigaccha 0;
+}

@@ -1,0 +1,34 @@
+// concurrency_latin.ag - Version en translittération latine
+// Concurrence Structurée & Canaux (nadi) : modèle Kotlin coroutines & CSP channels
+
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni-nadi-asamakalika-pradarshanam (Agni Concurrency & Channels) ===\n");
+
+    // 1. nadi-nirmanam (Création d'un canal avec capacité de 5 messages)
+    mana ca = nadi_new(5);
+    mudraya("[1] nadi nirmita (Canal CSP initialisé)\n");
+
+    // 2. asamakalika-karyam (Lancement d'une tâche asynchrone / coroutine)
+    asamakalika {
+        mudraya("  [Coro] asamakalika-karye praveshah...\n");
+        virama(50); // 50ms de calcul / I/O
+        mudraya("  [Coro] sandesha-preshanam (Envoi du message 777 dans la nadi)...\n");
+        preshaya(ca, 777);
+        preshaya(ca, 999);
+        mudraya("  [Coro] preshanam samaptam !\n");
+    }
+
+    // 3. mukhya-sutre sandesha-svikaranam (Réception bloquante/asynchrone)
+    mudraya("[2] mukhya-sutre pratikshate (Attente de messages)...\n");
+    mana sandesha1: purnanka = svikuru(ca);
+    mudraya("  -> praptah sandeshah 1 : %ld\n", sandesha1);
+
+    mana sandesha2: purnanka = svikuru(ca);
+    mudraya("  -> praptah sandeshah 2 : %ld\n", sandesha2);
+
+    yadi (sandesha1 == 777) {
+        mudraya("\n Safalata : nadi-madhyamena sandeshah surakshitah praptah (Concurrency 100%% validée) !\n");
+    }
+
+    pratigaccha 0;
+}
