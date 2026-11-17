@@ -4,6 +4,8 @@
 
 Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse et l'énergie motrice : votre code source est directement transformé en binaire natif rapide et autonome.
 
+> 📖 **Documentation** : la [référence complète du langage](docs/reference.html) (types, opérateurs, tableaux, structures, enums, mémoire, concurrence, stdlib) est disponible dans `docs/reference.html`.
+
 ---
 
 ## 🌟 Caractéristiques

@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Référence du langage Agni (अग्नि)</title>
+<style>
+  :root {
+    --fg: #1f2328;
+    --muted: #57606a;
+    --accent: #c2410c;
+    --accent-soft: #fff7ed;
+    --border: #e5e7eb;
+    --code-bg: #f8f8f8;
+    --kw: #204a87;
+    --st: #4e9a06;
+    --cm: #8f5902;
+    --out: #f3f4f6;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", "Noto Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+    color: var(--fg);
+    line-height: 1.6;
+    background: #fff;
+  }
+  header.top {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 0.8rem 2rem;
+    border-bottom: 1px solid var(--border);
+    background: #fff;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  header.top .brand {
+    font-size: 1.25rem;
+    font-weight: 700;
+    text-decoration: none;
+    color: var(--fg);
+    white-space: nowrap;
+  }
+  header.top nav { display: flex; gap: 1.1rem; flex-wrap: wrap; }
+  header.top nav a { text-decoration: none; color: var(--muted); font-size: 0.95rem; }
+  header.top nav a:hover { color: var(--accent); }
+
+  .page { display: flex; max-width: 1280px; margin: 0 auto; }
+  aside.toc {
+    width: 300px;
+    flex-shrink: 0;
+    padding: 1.5rem 1rem 3rem 2rem;
+    border-right: 1px solid var(--border);
+    font-size: 0.88rem;
+    position: sticky;
+    top: 57px;
+    max-height: calc(100vh - 57px);
+    overflow-y: auto;
+  }
+  aside.toc ul { list-style: none; margin: 0; padding-left: 0.9rem; }
+  aside.toc > nav > ul { padding-left: 0; }
+  aside.toc li { margin: 0.18rem 0; }
+  aside.toc a { color: var(--muted); text-decoration: none; display: block; }
+  aside.toc a:hover { color: var(--accent); }
+  aside.toc .lvl1 > a { font-weight: 600; color: var(--fg); margin-top: 0.45rem; }
+
+  main { flex: 1; padding: 2rem 3rem 5rem; max-width: 900px; min-width: 0; }
+  h1 { font-size: 1.9rem; border-bottom: 2px solid var(--accent); padding-bottom: 0.4rem; }
+  h2 { font-size: 1.4rem; margin-top: 2.6rem; border-bottom: 1px solid var(--border); padding-bottom: 0.3rem; }
+  h2 .num { color: var(--accent); margin-right: 0.4rem; }
+  h3 { font-size: 1.12rem; margin-top: 1.8rem; }
+  p, li { font-size: 0.97rem; }
+  code {
+    font-family: "Cascadia Code", "Fira Code", "Noto Sans Devanagari UI", Consolas, monospace;
+    background: var(--code-bg);
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    font-size: 0.88em;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.8rem 1rem;
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  pre code { background: none; padding: 0; font-size: 0.86rem; }
+  pre.output { background: var(--out); border-style: dashed; }
+  pre.output::before {
+    content: "sortie";
+    display: block;
+    font-size: 0.72rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 0.25rem;
+  }
+  .kw { color: var(--kw); font-weight: 600; }
+  .st { color: var(--st); }
+  .cm { color: var(--cm); font-style: italic; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 0.9rem; }
+  th, td { border: 1px solid var(--border); padding: 0.45rem 0.7rem; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  td code, th code { white-space: nowrap; }
+  .note {
+    background: var(--accent-soft);
+    border-left: 3px solid var(--accent);
+    padding: 0.6rem 1rem;
+    border-radius: 0 6px 6px 0;
+    margin: 1rem 0;
+    font-size: 0.92rem;
+  }
+  .note::before { content: "🔥 "; }
+  hr { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+  a { color: var(--accent); }
+  @media (max-width: 960px) {
+    .page { display: block; }
+    aside.toc { display: none; }
+    main { padding: 1.2rem; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="../README.md">🔥 Agni (अग्नि)</a>
+  <nav>
+    <a href="../README.md">README</a>
+    <a href="reference.html">Référence</a>
+    <a href="../TODO.md">Feuille de route</a>
+    <a href="../examples/">Exemples</a>
+  </nav>
+</header>
+
+<div class="page">
+<aside class="toc">
+<nav aria-label="Sommaire">
+<ul>
+<li class="lvl1"><a href="#ref">Référence du langage Agni</a></li>
+<li class="lvl1"><a href="#s1">1. Structure lexicale</a>
+<ul>
+<li><a href="#s1-ident">Identifiants bilingues</a></li>
+<li><a href="#s1-nombres">Nombres</a></li>
+<li><a href="#s1-danda">Instructions et dandas</a></li>
+<li><a href="#s1-chaines">Chaînes et échappements</a></li>
+</ul></li>
+<li class="lvl1"><a href="#s2">2. Types</a></li>
+<li class="lvl1"><a href="#s3">3. Variables et déclarations</a></li>
+<li class="lvl1"><a href="#s4">4. Scalaires et opérateurs</a></li>
+<li class="lvl1"><a href="#s5">5. Chaînes de caractères (वाक्यम्)</a></li>
+<li class="lvl1"><a href="#s6">6. Tableaux (श्रेणी)</a>
+<ul>
+<li><a href="#s6-push">Push dynamique (योजय)</a></li>
+<li><a href="#s6-mem">Où vivent les tableaux</a></li>
+</ul></li>
+<li class="lvl1"><a href="#s7">7. Structures (रूपम्)</a></li>
+<li class="lvl1"><a href="#s8">8. Méthodes et traits (साधयति, धर्म)</a></li>
+<li class="lvl1"><a href="#s9">9. Enums et filtrage (जाति, परीक्ष)</a></li>
+<li class="lvl1"><a href="#s10">10. Fonctions (कार्यम्)</a></li>
+<li class="lvl1"><a href="#s11">11. Contrôle de flux</a></li>
+<li class="lvl1"><a href="#s12">12. Modèle mémoire (Data Stack)</a></li>
+<li class="lvl1"><a href="#s13">13. Concurrence (असमकालिक, नाडी)</a></li>
+<li class="lvl1"><a href="#s14">14. Modules et stdlib (आयात, मूल)</a></li>
+<li class="lvl1"><a href="#s15">15. Affichage (मुद्रय)</a></li>
+<li class="lvl1"><a href="#s16">16. Compilation et ligne de commande</a></li>
+<li class="lvl1"><a href="#a">Annexe A. Mots-clés</a></li>
+<li class="lvl1"><a href="#b">Annexe B. Fonctions natives</a></li>
+<li class="lvl1"><a href="#c">Annexe C. Limitations connues</a></li>
+</ul>
+</nav>
+</aside>
+
+<main>
+
+<h1 id="ref">Référence du langage Agni (अग्नि)</h1>
+
+<p>Ceci est la référence du langage <strong>Agni</strong> : chaque fonctionnalité, sujet par sujet, avec des exemples. Agni est un langage inspiré de la rigueur formelle et linguistique du <strong>sanskrit</strong>, compilé en <strong>binaire natif</strong> (ELF 64-bit) via <strong>LLVM</strong>, écrit en Rust.</p>
+
+<p>La particularité fondatrice du langage : <strong>tout s'écrit dans les deux écritures</strong> — devanāgarī authentique (<code>कार्यम्</code>, <code>मुद्रय</code>) ou translittération latine (<code>karyam</code>, <code>mudraya</code>). Les deux peuvent être mélangées librement dans un même fichier.</p>
+
+<p>Chaque exemple de ce document compile avec le compilateur actuel. Un programme complet est montré avec sa sortie. Lancez n'importe quel exemple avec&nbsp;:</p>
+
+<pre><code>agnic run exemple.ag        # compile et exécute
+agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
+
+<hr>
+
+<h2 id="s1"><span class="num">1.</span>Structure lexicale</h2>
+
+<p>Un fichier source Agni est du texte UTF-8, d'extension <code>.ag</code>.</p>
+
+<p><strong>Commentaires.</strong> <code>//</code> jusqu'à la fin de ligne, et <code>/* … */</code> en bloc&nbsp;:</p>
+
+<pre><code><span class="cm">// commentaire de ligne</span>
+<span class="cm">/* commentaire
+   en bloc */</span></code></pre>
+
+<h3 id="s1-ident">Identifiants bilingues</h3>
+
+<p>Un identifiant est soit latin <code>[A-Za-z_][A-Za-z0-9_]*</code>, soit une suite de caractères devanāgarī. Les deux familles se mélangent&nbsp;: <code>मान x_val: पूर्णाङ्कः = p.x ;</code> est valide. Les identifiants latins peuvent contenir des tirets bas&nbsp;: <code>vritta_kshetra</code>.</p>
+
+<h3 id="s1-nombres">Nombres</h3>
+
+<p><strong>Entiers</strong> (<code>पूर्णाङ्कः</code> / <code>purnanka</code>) en chiffres occidentaux ou sanskrits&nbsp;:</p>
+
+<table>
+<thead><tr><th>Occidental</th><th>Devanāgarī</th></tr></thead>
+<tbody>
+<tr><td><code>0 1 2 3 4 5 6 7 8 9</code></td><td><code>० १ २ ३ ४ ५ ६ ७ ८ ९</code></td></tr>
+</tbody>
+</table>
+
+<p><code>१०</code> et <code>10</code> désignent la même valeur. Le moins unaire est accepté&nbsp;: <code>-४२</code>.</p>
+
+<p><strong>Flottants</strong> (<code>दशांशः</code> / <code>dashamsha</code>) avec un point décimal, dans les deux écritures&nbsp;: <code>3.14159</code>, <code>१.५</code>, <code>4.0</code>.</p>
+
+<h3 id="s1-danda">Instructions et dandas</h3>
+
+<p>Une instruction d'expression se termine par <code>;</code>, ou par la <strong>punctuation sanskrite</strong> équivalente&nbsp;: le danda simple <code>।</code> ou double <code>॥</code>. Les trois sont interchangeables. Une instruction qui se termine par un bloc (<code>यदि</code>, <code>यावत्</code>, <code>परीक्ष</code>, <code>क्षेत्र</code>, <code>असमकालिक</code>) n'a pas besoin de terminateur&nbsp;; un <code>;</code> parasite après l'accolade est toléré.</p>
+
+<h3 id="s1-chaines">Chaînes et échappements</h3>
+
+<p>Les chaînes sont délimitées par <code>"…"</code> et supportent les échappements <code>\n \t \r \\ \" \0</code>. Tout autre séquentiel <code>\x</code> laisse le caractère tel quel. Les chaînes sont UTF-8 natif&nbsp;:</p>
+
+<pre><code><span class="kw">mudraya</span>(<span class="st">"नमस्ते जगत् !\n"</span>) ;</code></pre>
+
+<hr>
+
+<h2 id="s2"><span class="num">2.</span>Types</h2>
+
+<p>Agni a sept types, tous utilisables dans les annotations, les champs, les paramètres et les éléments de tableaux&nbsp;:</p>
+
+<table>
+<thead><tr><th>Type</th><th>Devanāgarī</th><th>Latin (alias)</th><th>Représentation</th></tr></thead>
+<tbody>
+<tr><td>Entier 64-bit signé</td><td><code>पूर्णाङ्कः</code></td><td><code>purnanka</code> (<code>i64</code>, <code>int</code>, <code>ankah</code>)</td><td><code>i64</code></td></tr>
+<tr><td>Flottant double précision</td><td><code>दशांशः</code></td><td><code>dashamsha</code> (<code>f64</code>, <code>float</code>, <code>double</code>)</td><td><code>double</code></td></tr>
+<tr><td>Booléen</td><td><code>सत्यम्</code></td><td><code>satyam</code> (<code>bool</code>, <code>boolean</code>)</td><td><code>i1</code></td></tr>
+<tr><td>Chaîne UTF-8</td><td><code>वाक्यम्</code></td><td><code>vakyam</code> (<code>string</code>, <code>str</code>)</td><td><code>i8*</code></td></tr>
+<tr><td>Vide (retour uniquement)</td><td><code>शून्यम्</code></td><td><code>shunyam</code> (<code>void</code>)</td><td>—</td></tr>
+<tr><td>Tableau dynamique</td><td><code>श्रेणी[T]</code></td><td><code>shreni[T]</code> (ou <code>[T]</code>)</td><td><code>i64*</code> (Data Stack)</td></tr>
+<tr><td>Type utilisateur</td><td><code>रूपम्</code> (struct), <code>जाति</code> (enum)</td><td>nom de la structure / enum</td><td>pointeur</td></tr>
+</tbody>
+</table>
+
+<p>Le tableau <code>श्रेणी</code> est générique&nbsp;: <code>T</code> peut être n'importe quel type, y compris un autre tableau (<code>shreni[shreni[purnanka]]</code>). Un <code>shreni</code> nu sans <code>[T]</code> vaut <code>shreni[purnanka]</code>.</p>
+
+<div class="note">Il n'y a pas de <code>char</code>, pas d'entiers 8/16/32 bits, pas de non-signés, pas de tuples, ni de conversions implicites entre types numériques.</div>
+
+<hr>
+
+<h2 id="s3"><span class="num">3.</span>Variables et déclarations</h2>
+
+<p>Une variable se déclare avec <code>मान</code> / <code>mana</code>, avec inférence de type ou annotation explicite après <code>:</code>&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> ka = १० ;                        <span class="cm">// inféré : पूर्णाङ्कः</span>
+<span class="kw">mana</span> trijya: <span class="kw">dashamsha</span> = 3.5 ;         <span class="cm">// annoté</span>
+<span class="kw">mana</span> p: bindu = bindu { x: १०, y: २० } ; <span class="cm">// structure</span>
+<span class="kw">mana</span> khali: <span class="kw">shreni</span>[<span class="kw">vakyam</span>] = [] ;        <span class="cm">// tableau vide typé par l'annotation</span></code></pre>
+
+<p>Les variables sont mutables et se réassignent avec <code>=</code>. Chaque déclaration doit initialiser. Le littéral vide <code>[]</code> n'est accepté qu'avec une annotation <code>shreni[T]</code>&nbsp;: sans élément, le type vient de l'annotation.</p>
+
+<hr>
+
+<h2 id="s4"><span class="num">4.</span>Scalaires et opérateurs</h2>
+
+<p>Les opérateurs binaires, du moins prioritaire au plus prioritaire&nbsp;:</p>
+
+<table>
+<thead><tr><th>Opérateurs</th><th>Règles de types</th><th>Résultat</th></tr></thead>
+<tbody>
+<tr><td><code>||</code></td><td><code>satyam</code> ou <code>purnanka</code> (non-nul)</td><td>type des opérandes</td></tr>
+<tr><td><code>&amp;&amp;</code></td><td><code>satyam</code> ou <code>purnanka</code></td><td>type des opérandes</td></tr>
+<tr><td><code>== !=</code></td><td>même type des deux côtés (chaînes incluses)</td><td><code>satyam</code></td></tr>
+<tr><td><code>&lt; &lt;= &gt; &gt;=</code></td><td><code>purnanka</code> ou <code>dashamsha</code> homogènes</td><td><code>satyam</code></td></tr>
+<tr><td><code>+ -</code></td><td><code>purnanka</code>, <code>dashamsha</code> ; <code>+</code> concatène les <code>vakyam</code></td><td>type des opérandes</td></tr>
+<tr><td><code>* / %</code></td><td><code>purnanka</code> et <code>dashamsha</code> ; <code>%</code> entiers uniquement</td><td>type des opérandes</td></tr>
+</tbody>
+</table>
+
+<p>Le moins unaire s'applique aux entiers et flottants. Il n'y a <strong>pas</strong> d'opérateur logique <code>!</code>, pas d'opérateurs bit à bit, pas d'assignation composée (<code>+=</code>), pas d'incrémentation. Une condition <code>यदि</code> accepte <code>satyam</code>, <code>purnanka</code> (non-nul = vrai) et <code>dashamsha</code> (non-nul = vrai).</p>
+
+<pre><code><span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> yogah = 10 + 5 * 2 ;          <span class="cm">// précédence C habituelle : 20</span>
+    <span class="kw">mana</span> shesham = 17 % 5 ;            <span class="cm">// 2, entiers uniquement</span>
+    <span class="kw">mana</span> bada = yogah &gt; 15 &amp;&amp; shesham == 2 ;  <span class="cm">// satyam</span>
+    <span class="kw">mudraya</span>(<span class="st">"%ld %ld %ld\n"</span>, yogah, shesham, bada) ;
+    <span class="kw">pratigaccha</span> ० ;
+}</code></pre>
+<pre class="output">20 2 1</pre>
+
+<hr>
+
+<h2 id="s5"><span class="num">5.</span>Chaînes de caractères (वाक्यम्)</h2>
+
+<p>Les chaînes sont UTF-8 et vivent sur la pile de données. L'opérateur <code>+</code> concatène, <code>==</code> et <code>!=</code> comparent&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> s1: <span class="kw">vakyam</span> = <span class="st">"नमस्ते "</span> ;
+<span class="kw">mana</span> s2: <span class="kw">vakyam</span> = <span class="st">"अग्नि !"</span> ;
+<span class="kw">mana</span> sandesha = s1 + s2 ;            <span class="cm">// concaténation</span>
+<span class="kw">yadi</span> (sandesha == <span class="st">"नमस्ते अग्नि !"</span>) { ... }</code></pre>
+
+<p>La stdlib fournit longueur, recherche, conversion et lecture clavier (voir <a href="#s14">section 14</a>)&nbsp;:</p>
+
+<pre><code>vakya_dairghyam(s)        <span class="cm">// longueur en octets (वाक्य_दीर्घता, alias string_len)</span>
+vakya_antarbhavati(hay, needle)  <span class="cm">// contient ? 1/0 (वाक्य_अंतर्भवति, string_contains)</span>
+vakya_sankhya(n)          <span class="cm">// entier → chaîne (वाक्य_संख्या, int_to_string)</span>
+patha_pankti()            <span class="cm">// lit une ligne au clavier (पठ_पङ्क्ति, read_line)</span></code></pre>
+
+<hr>
+
+<h2 id="s6"><span class="num">6.</span>Tableaux (श्रेणी)</h2>
+
+<p>Une <code>श्रेणी</code> est un tableau dynamique alloué sur la pile de données. Littéral, annotation, lecture et écriture indexées&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> ankani = [1, 2, 3, 4, 5] ;              <span class="cm">// littéral, type inféré</span>
+<span class="kw">mana</span> dashani: <span class="kw">shreni</span>[<span class="kw">dashamsha</span>] = [1.5, 2.5] ; <span class="cm">// annotation</span>
+<span class="kw">mana</span> x = ankani[2] ;                        <span class="cm">// lecture (3)</span>
+ankani[0] = 100 ;                           <span class="cm">// écriture</span>
+<span class="kw">mana</span> n = ankani.dairghyam() ;               <span class="cm">// longueur (5)</span></code></pre>
+
+<p>Les éléments doivent être <strong>homogènes</strong> : <code>[1, 2.5]</code> est une erreur de compilation. L'index doit être un <code>purnanka</code> ; tout accès hors bornes déclenche un panic à l'exécution&nbsp;:</p>
+
+<pre class="output">🔥 [अग्नि-प्रमाद / Agni Panic] : Index hors limites : index 7 pour une taille de 3</pre>
+
+<p>Tout type d'élément est accepté, y compris les chaînes, les structures, et les tableaux imbriqués&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> antah = [10, 20] ;
+<span class="kw">mana</span> bahya = [antah] ;        <span class="cm">// shreni[shreni[purnanka]]</span>
+<span class="kw">mudraya</span>(<span class="st">"%ld\n"</span>, bahya[0][1]) ;   <span class="cm">// 20</span></code></pre>
+
+<p>Les tableaux se passent aux fonctions et s'y parcourent (passage par pointeur, indexation et longueur fonctionnent dans l'appelé).</p>
+
+<h3 id="s6-push">Push dynamique (योजय)</h3>
+
+<p><code>योजय</code> / <code>yojaya</code> / <code>push</code> ajoute un élément à la fin. L'argument doit avoir exactement le type des éléments&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> vargah: <span class="kw">shreni</span>[<span class="kw">purnanka</span>] = [] ;
+<span class="kw">mana</span> i = 1 ;
+<span class="kw">yavat</span> (i &lt;= 5) {
+    vargah.yojaya(i * i) ;      <span class="cm">// extension en place, O(1)</span>
+    i = i + 1 ;
+}
+<span class="kw">mudraya</span>(<span class="st">"%ld\n"</span>, vargah[4]) ;   <span class="cm">// 25</span></code></pre>
+
+<p>En position d'instruction, la cible peut être une variable, une case de tableau imbriqué (<code>बाह्य[०].योजय(३०)</code> réécrit la case) ou un champ de structure. En position d'expression, <code>t.yojaya(x)</code> retourne le tableau étendu.</p>
+
+<h3 id="s6-mem">Où vivent les tableaux</h3>
+
+<p>Une <code>श्रेणी</code> est un bloc contigu <code>[taille | élément 0 | élément 1 | …]</code> sur la <strong>pile de données</strong> (voir <a href="#s12">section 12</a>). Le push étend le tableau en place quand il est au sommet de la pile (cas normal d'une construction en boucle), sinon il le recopie au sommet. Pousser dans un tableau déclaré <em>avant</em> un <code>क्षेत्र</code> actif est interdit et panique, car le rollback du scope tronquerait l'extension&nbsp;:</p>
+
+<pre class="output">🔥 [अग्नि-प्रमाद / Agni Panic] : योजय (push) interdit : la श्रेणी précède le क्षेत्र (scope) actif ; déclarez le tableau à l'intérieur du क्षेत्र pour pouvoir l'étendre</pre>
+
+<hr>
+
+<h2 id="s7"><span class="num">7.</span>Structures (रूपम्)</h2>
+
+<p>Une structure se déclare avec <code>रूपम्</code> / <code>rupam</code>, champs typés, puis s'instancie littéralement&nbsp;:</p>
+
+<pre><code><span class="kw">rupam</span> bindu {
+    x: <span class="kw">purnanka</span>,
+    y: <span class="kw">purnanka</span>
+}
+
+<span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> p: bindu = bindu { x: 10, y: 20 } ;
+    <span class="kw">mudraya</span>(<span class="st">"%ld %ld\n"</span>, p.x, p.y) ;
+    p.x = 30 ;                   <span class="cm">// mutation de champ</span>
+    <span class="kw">mana</span> x_val: <span class="kw">purnanka</span> = p.x ;
+    <span class="kw">pratigaccha</span> 0 ;
+}</code></pre>
+<pre class="output">10 20</pre>
+
+<hr>
+
+<h2 id="s8"><span class="num">8.</span>Méthodes et traits (साधयति, धर्म)</h2>
+
+<p>Un trait (interface) se déclare avec <code>धर्म</code> / <code>dharma</code>, et une structure l'implémente avec <code>साधयति</code> / <code>sadhayati</code>. Dans une méthode, <code>इदम्</code> / <code>idam</code> désigne l'instance courante&nbsp;:</p>
+
+<pre><code><span class="kw">dharma</span> pradarshaka {
+    <span class="kw">karyam</span> darshaya() -&gt; <span class="kw">shunyam</span> ;
+}
+
+bindu <span class="kw">sadhayati</span> pradarshaka {
+    <span class="kw">karyam</span> darshaya() -&gt; <span class="kw">shunyam</span> {
+        <span class="kw">mudraya</span>(<span class="st">"bindu(%ld, %ld)\n"</span>, <span class="kw">idam</span>.x, <span class="kw">idam</span>.y) ;
+    }
+}
+
+<span class="cm">// appel :</span>
+p.darshaya() ;</code></pre>
+
+<p>La forme <code>bindu साधयति pradarshaka { … }</code> lie la structure au trait ; les deux noms sont interchangeables entre écritures. Le compilateur vérifie l'arité et les types des arguments de méthode.</p>
+
+<hr>
+
+<h2 id="s9"><span class="num">9.</span>Enums et filtrage (जाति, परीक्ष)</h2>
+
+<p>Une <code>जाति</code> / <code>jati</code> est un type algébrique&nbsp;: des variantes unitaires ou porteuses d'une valeur. La construction utilise <code>::</code>, le filtrage utilise <code>परीक्ष</code> / <code>pariksha</code>&nbsp;:</p>
+
+<pre><code><span class="kw">jati</span> vikalpah {
+    asti(<span class="kw">purnanka</span>),      <span class="cm">// variante avec valeur associée</span>
+    shunyam             <span class="cm">// variante unitaire</span>
+}
+
+<span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> v1: vikalpah = vikalpah::asti(42) ;
+    <span class="kw">mana</span> v2: vikalpah = vikalpah::shunyam ;
+
+    <span class="kw">pariksha</span> v1 {
+        vikalpah::asti(mulyam) =&gt; {
+            <span class="kw">mudraya</span>(<span class="st">"valeur : %ld\n"</span>, mulyam) ;  <span class="cm">// mulyam est lié</span>
+        },
+        vikalpah::shunyam =&gt; {
+            <span class="kw">mudraya</span>(<span class="st">"vide\n"</span>) ;
+        }
+    }
+    <span class="kw">pratigaccha</span> 0 ;
+}</code></pre>
+<pre class="output">valeur : 42</pre>
+
+<p>Un bras peut utiliser le motif générique <code>_</code> ou <code>अन्यथा</code>. Les variantes unitaires fonctionnent sans parenthèses (<code>वर्णः::हरित</code>).</p>
+
+<hr>
+
+<h2 id="s10"><span class="num">10.</span>Fonctions (कार्यम्)</h2>
+
+<p>Une fonction se déclare avec <code>कार्यम्</code> / <code>karyam</code>, paramètres nommés et typés, type de retour après <code>-&gt;</code>&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> gunaya(ka: <span class="kw">purnanka</span>, kha: <span class="kw">purnanka</span>) -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">pratigaccha</span> ka * kha ;
+}
+
+<span class="kw">karyam</span> kramagunitam(sankhya: <span class="kw">purnanka</span>) -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">yadi</span> (sankhya &lt;= 1) { <span class="kw">pratigaccha</span> 1 ; }
+    <span class="kw">pratigaccha</span> sankhya * kramagunitam(sankhya - 1) ;   <span class="cm">// récursivité</span>
+}</code></pre>
+
+<p>Le point d'entrée est <code>कार्यम् मुख्यम्()</code> (<code>karyam mukhyam()</code> ou <code>karyam main()</code>), de retour <code>पूर्णाङ्कः</code>. Une fonction qui ne rend rien retourne <code>शून्यम्</code>. Les appels imbriqués (<code>gunaya(gunaya(2, 3), 4)</code>) et la récursivité sont vérifiés statiquement (arité, types, existence).</p>
+
+<hr>
+
+<h2 id="s11"><span class="num">11.</span>Contrôle de flux</h2>
+
+<p><strong>Condition.</strong> <code>यदि</code> / <code>yadi</code>, avec <code>तर्हि</code> / <code>tarhi</code> optionnel après la condition, et <code>अन्यथा</code> / <code>anyatha</code> pour le sinon&nbsp;:</p>
+
+<pre><code><span class="kw">yadi</span> (yogah &gt; 30) <span class="kw">tarhi</span> {
+    <span class="kw">mudraya</span>(<span class="st">"grand\n"</span>) ;
+} <span class="kw">anyatha</span> {
+    <span class="kw">mudraya</span>(<span class="st">"petit\n"</span>) ;
+}</code></pre>
+
+<p><strong>Boucle.</strong> <code>यावत्</code> / <code>yavat</code> (tant que). Il n'y a pas de <code>for</code> ni de <code>break</code>/<code>continue</code> — le pattern idiomatique est un compteur explicite&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> ganakah = 1 ;
+<span class="kw">yavat</span> (ganakah &lt;= 10) {
+    <span class="kw">mudraya</span>(<span class="st">"%ld\n"</span>, ganakah) ;
+    ganakah = ganakah + 1 ;
+}</code></pre>
+
+<p><strong>Filtrage.</strong> <code>परीक्ष</code> (voir <a href="#s9">section 9</a>). Le corps d'un <code>यदि</code>, <code>यावत्</code> ou <code>परीक्ष</code> est un bloc <code>{ … }</code> sans terminateur.</p>
+
+<hr>
+
+<h2 id="s12"><span class="num">12.</span>Modèle mémoire (Data Stack)</h2>
+
+<p>Agni adopte le modèle <strong>Goose-style</strong> : chaque thread possède une <strong>pile de données</strong> de 64 Mo isolée par TLS. Allouer (tableau, chaîne) est un simple incrément de pointeur (<em>pointer bump</em>) ; il n'y a ni Garbage Collector, ni durées de vie manuelles, ni destructeurs.</p>
+
+<p>Un bloc <code>क्षेत्र</code> / <code>kshetram</code> sauvegarde le pointeur de pile à l'entrée et le restaure à la sortie&nbsp;: tout ce qui y a été alloué est libéré <strong>en une seule instruction</strong>, sans fuite possible&nbsp;:</p>
+
+<pre><code><span class="kw">mudraya</span>(<span class="st">"%ld\n"</span>, smriti_upayogah()) ;   <span class="cm">// octets utilisés (स्मृति_उपयोगः)</span>
+<span class="kw">kshetram</span> {
+    <span class="kw">mana</span> suchi: <span class="kw">shreni</span>[<span class="kw">purnanka</span>] = [10, 20, 30] ;
+    <span class="kw">mana</span> vakya: <span class="kw">vakyam</span> = <span class="st">"alloué dans le क्षेत्र"</span> ;
+    <span class="kw">mudraya</span>(<span class="st">"%ld\n"</span>, smriti_upayogah()) ; <span class="cm">// a grandi</span>
+}
+<span class="kw">mudraya</span>(<span class="st">"%ld\n"</span>, smriti_upayogah()) ;   <span class="cm">// revenu au niveau initial</span></code></pre>
+
+<p>Les variables elles-mêmes sont posées sur la pile d'appels (allocas LLVM) ; seules les données à durée dynamique (tableaux, chaînes concaténées) vivent sur la pile de données. Le dépassement de capacité de la pile de données panic explicitement.</p>
+
+<div class="note">L'échappement de données allouées dans un <code>क्षेत्र</code> vers l'extérieur (retour, variable externe) n'est pas encore détecté statiquement — c'est l'analyse d'échappement de la feuille de route. Le push dynamique, lui, est protégé au runtime (voir <a href="#s6-push">section 6</a>).</div>
+
+<hr>
+
+<h2 id="s13"><span class="num">13.</span>Concurrence (असमकालिक, नाडी)</h2>
+
+<p>Modèle à la Kotlin coroutines / canaux CSP. Un bloc <code>असमकालिक</code> / <code>asamakalika</code> lance une tâche asynchrone&nbsp;; un canal se crée avec <code>नाडी_नवीन</code> / <code>nadi_new(capacité)</code>&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> ca = nadi_new(5) ;              <span class="cm">// canal de capacité 5 (नाडी_नवीन)</span>
+
+    <span class="kw">asamakalika</span> {                        <span class="cm">// coroutine</span>
+        virama(50) ;                    <span class="cm">// pause 50 ms (विराम)</span>
+        <span class="kw">preshaya</span>(ca, 777) ;             <span class="cm">// envoi (प्रेषय)</span>
+        <span class="kw">preshaya</span>(ca, 999) ;
+    }
+
+    <span class="kw">mana</span> msg1 = <span class="kw">svikuru</span>(ca) ;            <span class="cm">// réception bloquante (स्वीकुरु)</span>
+    <span class="kw">mana</span> msg2 = <span class="kw">svikuru</span>(ca) ;
+    <span class="kw">mudraya</span>(<span class="st">"%ld %ld\n"</span>, msg1, msg2) ;
+    <span class="kw">pratigaccha</span> 0 ;
+}</code></pre>
+<pre class="output">777 999</pre>
+
+<table>
+<thead><tr><th>Primitive</th><th>Devanāgarī</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><td><code>asamakalika { … }</code></td><td><code>असमकालिक</code></td><td>Lance une tâche asynchrone</td></tr>
+<tr><td><code>nadi_new(n)</code></td><td><code>नाडी_नवीन(n)</code></td><td>Crée un canal de capacité <code>n</code></td></tr>
+<tr><td><code>preshaya(ch, v) ;</code></td><td><code>प्रेषय(च, v)</code></td><td>Envoie la valeur <code>v</code> dans le canal</td></tr>
+<tr><td><code>svikuru(ch)</code></td><td><code>स्वीकुरु(च)</code></td><td>Reçoit (expression, retourne un <code>purnanka</code>)</td></tr>
+<tr><td><code>pratikshasva(t)</code></td><td><code>प्रतीक्षस्व(t)</code></td><td>Await sur une tâche</td></tr>
+<tr><td><code>virama(ms)</code></td><td><code>विराम(ms)</code></td><td>Pause de <code>ms</code> millisecondes</td></tr>
+<tr><td><code>samarpana()</code></td><td><code>समर्पण()</code></td><td>Cède la main à l'ordonnanceur</td></tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2 id="s14"><span class="num">14.</span>Modules et stdlib (आयात, मूल)</h2>
+
+<p>L'import se fait avec <code>आयात</code> / <code>aayaata</code> / <code>import</code>, chemin relatif entre guillemets. Les imports sont dédupliqués et les imports circulaires sont détectés&nbsp;:</p>
+
+<pre><code><span class="kw">aayaata</span> <span class="st">"std/mula.ag"</span> ;</code></pre>
+
+<p>La bibliothèque standard <strong>Mūla</strong> (मूल) regroupe mathématiques, chaînes, système et E/S fichiers. Chaque fonction existe en devanāgarī et en alias latin&nbsp;:</p>
+
+<table>
+<thead><tr><th>Devanāgarī</th><th>Alias latin</th><th>Équivalent</th></tr></thead>
+<tbody>
+<tr><td><code>मूल_वर्गमूलम्(x)</code></td><td><code>ganita_sqrt(x)</code></td><td>racine carrée (f64)</td></tr>
+<tr><td><code>मूल_घातम्(b, e)</code></td><td><code>ganita_pow(b, e)</code></td><td>puissance (f64)</td></tr>
+<tr><td><code>मूल_परममूल्यम्(n)</code></td><td><code>ganita_abs(n)</code></td><td>valeur absolue (i64)</td></tr>
+<tr><td><code>वाक्य_माप(s)</code></td><td><code>string_len(s)</code></td><td>longueur de chaîne</td></tr>
+<tr><td><code>वाक्य_सहित(s, sub)</code></td><td><code>string_contains(s, sub)</code></td><td>contient ?</td></tr>
+<tr><td><code>वाक्य_अङ्क(n)</code></td><td><code>int_to_string(n)</code></td><td>entier → chaîne</td></tr>
+<tr><td><code>मूल_कालः()</code></td><td><code>vyavastha_time_ms()</code></td><td>horloge en millisecondes</td></tr>
+<tr><td><code>मूल_विश्राम(ms)</code></td><td><code>vyavastha_sleep(ms)</code></td><td>pause</td></tr>
+<tr><td><code>मूल_समर्पण()</code></td><td><code>vyavastha_yield()</code></td><td>cède la main</td></tr>
+<tr><td><code>सञ्चिका_लिख(chemin, txt)</code></td><td><code>file_write(path, txt)</code></td><td>écrit un fichier</td></tr>
+<tr><td><code>सञ्चिका_पठ(chemin)</code></td><td><code>file_read(path)</code></td><td>lit un fichier</td></tr>
+<tr><td><code>पठ_पङ्क्ति()</code></td><td><code>read_line()</code></td><td>lit une ligne au clavier</td></tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2 id="s15"><span class="num">15.</span>Affichage (मुद्रय)</h2>
+
+<p><code>मुद्रय</code> / <code>mudraya</code> est l'affichage standard, à formats <code>printf</code>. Le premier argument est toujours une chaîne&nbsp;:</p>
+
+<pre><code><span class="kw">mudraya</span>(<span class="st">"entier = %ld, flottant = %f, chaine = %s\n"</span>, n, x, s) ;
+<span class="kw">mudraya</span>(<span class="st">"arrondi = %.2f, cent = 100%%\n"</span>, 3.14159) ;</code></pre>
+<pre class="output">arrondi = 3.14, cent = 100%</pre>
+
+<hr>
+
+<h2 id="s16"><span class="num">16.</span>Compilation et ligne de commande</h2>
+
+<p>Le compilateur <code>agnic</code> (Rust) produit du LLVM IR (<code>.ll</code>), assemblé par <code>llc</code> et lié par <code>gcc</code> avec le runtime C embarqué. Trois sous-commandes&nbsp;:</p>
+
+<pre><code>agnic compile exemple.ag -o exemple      <span class="cm"># binaire natif</span>
+agnic compile exemple.ag --emit-llvm      <span class="cm"># conserve le .ll intermédiaire</span>
+agnic compile exemple.ag -O 3             <span class="cm"># niveau 0/1/2/3/s/z (défaut : 2)</span>
+agnic check exemple.ag                    <span class="cm"># vérifie syntaxe + typage, sans binaire</span>
+agnic run exemple.ag                      <span class="cm"># compile et exécute</span></code></pre>
+
+<p>Les erreurs statiques (lexing, parsing, typage) s'affichent en français avec ligne et colonne ; les erreurs dynamiques prennent la forme <code>🔥 [अग्नि-प्रमाद / Agni Panic]</code>.</p>
+
+<hr>
+
+<h2 id="a">Annexe A. Mots-clés</h2>
+
+<p>Chaque mot-clé existe en devanāgarī et en latin ; certains acceptent des alias occidentaux. Les deux écritures peuvent se mélanger dans un même fichier.</p>
+
+<table>
+<thead><tr><th>Devanāgarī</th><th>Latin</th><th>Alias</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><td><code>कार्यम्</code></td><td><code>karyam</code></td><td>—</td><td>Déclaration de fonction</td></tr>
+<tr><td><code>मुख्यम्</code></td><td><code>mukhyam</code></td><td>—</td><td>Point d'entrée</td></tr>
+<tr><td><code>पूर्णाङ्कः</code></td><td><code>purnanka</code></td><td><code>i64</code>, <code>int</code>, <code>ankah</code></td><td>Entier 64-bit</td></tr>
+<tr><td><code>दशांशः</code></td><td><code>dashamsha</code></td><td><code>f64</code>, <code>float</code>, <code>double</code></td><td>Flottant double</td></tr>
+<tr><td><code>वाक्यम्</code></td><td><code>vakyam</code></td><td><code>string</code>, <code>str</code></td><td>Chaîne UTF-8</td></tr>
+<tr><td><code>शून्यम्</code></td><td><code>shunyam</code></td><td><code>void</code></td><td>Type vide</td></tr>
+<tr><td><code>सत्यम्</code></td><td><code>satyam</code></td><td><code>bool</code>, <code>boolean</code></td><td>Vrai / type booléen</td></tr>
+<tr><td><code>मिथ्या</code></td><td><code>mithya</code></td><td>—</td><td>Faux</td></tr>
+<tr><td><code>मान</code></td><td><code>mana</code></td><td>—</td><td>Déclaration de variable</td></tr>
+<tr><td><code>यदि</code></td><td><code>yadi</code></td><td>—</td><td>Condition</td></tr>
+<tr><td><code>तर्हि</code></td><td><code>tarhi</code></td><td>—</td><td>Alors (optionnel)</td></tr>
+<tr><td><code>अन्यथा</code></td><td><code>anyatha</code></td><td>—</td><td>Sinon / motif générique</td></tr>
+<tr><td><code>यावत्</code></td><td><code>yavat</code></td><td>—</td><td>Boucle tant que</td></tr>
+<tr><td><code>प्रतिगच्छ</code></td><td><code>pratigaccha</code></td><td>—</td><td>Retour de valeur</td></tr>
+<tr><td><code>मुद्रय</code></td><td><code>mudraya</code></td><td>—</td><td>Affichage</td></tr>
+<tr><td><code>रूपम्</code></td><td><code>rupam</code></td><td>—</td><td>Structure</td></tr>
+<tr><td><code>धर्म</code></td><td><code>dharma</code></td><td><code>dharmah</code></td><td>Trait / interface</td></tr>
+<tr><td><code>साधयति</code></td><td><code>sadhayati</code></td><td>—</td><td>Implémentation</td></tr>
+<tr><td><code>इदम्</code></td><td><code>idam</code></td><td>—</td><td>Instance courante (self)</td></tr>
+<tr><td><code>जाति</code></td><td><code>jati</code></td><td>—</td><td>Enum / type algébrique</td></tr>
+<tr><td><code>परीक्ष</code></td><td><code>pariksha</code></td><td>—</td><td>Filtrage par motif</td></tr>
+<tr><td><code>क्षेत्रम्</code></td><td><code>kshetram</code></td><td><code>kshetra</code></td><td>Scope mémoire</td></tr>
+<tr><td><code>श्रेणी</code></td><td><code>shreni</code></td><td>—</td><td>Tableau</td></tr>
+<tr><td><code>असमकालिक</code></td><td><code>asamakalika</code></td><td><code>async</code></td><td>Tâche asynchrone</td></tr>
+<tr><td><code>प्रतीक्षस्व</code></td><td><code>pratikshasva</code></td><td><code>await</code></td><td>Await</td></tr>
+<tr><td><code>नाडी</code></td><td><code>nadi</code></td><td>—</td><td>Canal</td></tr>
+<tr><td><code>प्रेषय</code></td><td><code>preshaya</code></td><td>—</td><td>Envoi de canal</td></tr>
+<tr><td><code>स्वीकुरु</code></td><td><code>svikuru</code></td><td>—</td><td>Réception de canal</td></tr>
+<tr><td><code>समर्पण</code></td><td><code>samarpana</code></td><td>—</td><td>Céder la main</td></tr>
+<tr><td><code>आयात</code></td><td><code>aayaata</code></td><td><code>import</code></td><td>Import de module</td></tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2 id="b">Annexe B. Fonctions natives</h2>
+
+<p>Fonctions du runtime reconnaissables par le compilateur, sans import&nbsp;:</p>
+
+<table>
+<thead><tr><th>Devanāgarī</th><th>Latin</th><th>Type</th></tr></thead>
+<tbody>
+<tr><td><code>स्मृति_उपयोगः()</code></td><td><code>smriti_upayogah()</code></td><td><code>-&gt; purnanka</code> : octets utilisés sur la Data Stack</td></tr>
+<tr><td><code>दीर्घता(t)</code></td><td><code>dairghyam(t)</code> / <code>len(t)</code></td><td><code>-&gt; purnanka</code> : longueur de tableau</td></tr>
+<tr><td><code>त.योजय(v)</code></td><td><code>t.yojaya(v)</code> / <code>t.push(v)</code></td><td>push dynamique (méthode)</td></tr>
+<tr><td><code>वर्गमूलम्(x)</code></td><td><code>vargamulam(x)</code></td><td><code>-&gt; dashamsha</code> : racine carrée</td></tr>
+<tr><td><code>घातम्(b, e)</code></td><td><code>ghatam(b, e)</code></td><td><code>-&gt; dashamsha</code> : puissance</td></tr>
+<tr><td><code>परममूल्यम्(n)</code></td><td><code>paramamulyam(n)</code></td><td><code>-&gt; purnanka</code> : valeur absolue</td></tr>
+<tr><td><code>वाक्य_दीर्घता(s)</code></td><td><code>vakya_dairghyam(s)</code></td><td><code>-&gt; purnanka</code> : longueur de chaîne</td></tr>
+<tr><td><code>वाक्य_अंतर्भवति(s, sub)</code></td><td><code>vakya_antarbhavati(s, sub)</code></td><td><code>-&gt; purnanka</code> : contient ?</td></tr>
+<tr><td><code>वाक्य_संख्या(n)</code></td><td><code>vakya_sankhya(n)</code></td><td><code>-&gt; vakyam</code> : entier → chaîne</td></tr>
+<tr><td><code>समय_मिलि()</code></td><td><code>samaya_mili()</code></td><td><code>-&gt; purnanka</code> : horloge ms</td></tr>
+<tr><td><code>विराम(ms)</code></td><td><code>virama(ms)</code></td><td>pause millisecondes</td></tr>
+<tr><td><code>समर्पण()</code></td><td><code>samarpana()</code></td><td>cède la main</td></tr>
+<tr><td><code>नाडी_नवीन(n)</code></td><td><code>nadi_new(n)</code></td><td><code>-&gt; nadi</code> : canal</td></tr>
+<tr><td><code>सञ्चिका_पठ(chemin)</code></td><td><code>sanchika_patha(path)</code></td><td><code>-&gt; vakyam</code> : lecture</td></tr>
+<tr><td><code>सञ्चिका_लिख(chemin, txt)</code></td><td><code>sanchika_likha(path, txt)</code></td><td><code>-&gt; purnanka</code> : écriture</td></tr>
+</tbody>
+</table>
+
+<hr>
+
+<h2 id="c">Annexe C. Limitations connues</h2>
+
+<ul>
+<li>Pas de <code>char</code>, d'entiers étroits (8/16/32), d'non-signés, de conversions numériques implicites.</li>
+<li>Pas d'opérateurs bit à bit, pas de <code>!</code> logique, pas d'assignation composée.</li>
+<li>Pas de <code>for</code>, <code>break</code>, <code>continue</code> — boucle <code>यावत्</code> uniquement.</li>
+<li>Débordement arithmétique non détecté (prévu en mode debug).</li>
+<li>Échappement de données d'un <code>क्षेत्र</code> non détecté statiquement (analyse d'échappement à venir) ; le push dynamique est lui protégé au runtime.</li>
+<li>Les canaux transportent des <code>purnanka</code> uniquement.</li>
+</ul>
+
+<p style="margin-top:3rem;color:var(--muted);font-size:0.85rem">🔥 Agni — référence générée pour la version 0.1.0 du compilateur <code>agnic</code>.</p>
+
+</main>
+</div>
+
+</body>
+</html>
