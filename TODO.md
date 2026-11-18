@@ -92,7 +92,7 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
   - [x] **Allocation par incrément de pointeur (*Pointer Bump*)** : allouer un tableau ou une chaîne consiste en une simple addition sur le pointeur de pile (quelques cycles CPU, zéro appel système `malloc`).
   - [x] **Libération instantanée par Scope (`क्षेत्रम्` / `Kshetram`)** : à la sortie d'un bloc de portée, le pointeur de pile revient à sa valeur initiale, libérant instantanément tous les objets alloués en une seule instruction processeur (pas de destructeurs récursifs lents).
 - [ ] **Sécurité mémoire inférée sans annotations (Zéro Borrow Checker complexe)** :
-  - [ ] Analyse d'échappement statique (*Escape Analysis*) : le compilateur infère automatiquement l'objet racine de chaque référence.
+  - [x] Analyse d'échappement statique (*Escape Analysis*) : le compilateur détecte à la compilation les assignations, retours (प्रतिगच्छ) et push (योजय) qui font échapper une allocation de क्षेत्र (littéral de श्रेणी, concaténation de वाक्यम्), en inférant l'objet racine de chaque référence.
   - [ ] Promotion ou copie automatique vers la pile appelante lors d'un retour (`प्रतिगच्छ`) d'une structure ou chaîne, garantissant l'absence totale de pointeurs pendants (*dangling pointers*).
   - [x] Aucune annotation manuelle de durée de vie requise pour le développeur (aucun `'a`, aucun `Pin`, aucun `Arc<Mutex<...>>`).
 - [x] **Structures de données plates et contiguës (*Inline / Flat Layout*)** :

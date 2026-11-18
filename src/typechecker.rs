@@ -1,5 +1,5 @@
 use crate::ast::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub struct FunctionSignature {
@@ -19,6 +19,32 @@ pub struct StructTypeInfo {
 pub struct MethodTypeInfo {
     pub return_type: Type,
     pub param_types: Vec<Type>,
+}
+
+/// Contexte d'analyse d'échappement (*escape analysis*) pour les blocs क्षेत्र.
+///
+/// La Data Stack (pile de données) est libérée par un simple retour de pointeur
+/// à la sortie d'un क्षेत्र : toute donnée allouée à l'intérieur (littéral de
+/// श्रेणी, concaténation de वाक्यम्, résultat de योजय / push) ne doit pas
+/// survivre au bloc. Ce contexte maintient, en parallèle de `scope` :
+///   - la profondeur de क्षेत्र courante (0 = corps de fonction, hors क्षेत्र) ;
+///   - la profondeur de déclaration de chaque variable visible ;
+///   - les variables dont la valeur courante est une allocation locale au
+///     क्षेत्र actif.
+#[derive(Debug, Clone, Default)]
+struct EscapeCtx {
+    /// Profondeur de क्षेत्र courante (क्षेत्र imbriqués).
+    depth: usize,
+    /// Profondeur de क्षेत्र à laquelle chaque variable visible a été déclarée.
+    decl_depth: HashMap<String, usize>,
+    /// Variables dont la valeur courante est allouée sur la Data Stack du
+    /// क्षेत्र actif (le pointeur de pile reviendra en arrière à la sortie).
+    local_alloc: HashSet<String>,
+}
+
+/// Nom de la méthode d'extension dynamique d'une श्रेणी (योजय / yojaya / push).
+fn is_push_method(method: &str) -> bool {
+    method == "yojaya" || method == "योजय" || method == "push"
 }
 
 pub struct TypeChecker {
@@ -158,8 +184,16 @@ impl TypeChecker {
                 for p in &method.params {
                     scope.insert(p.name.clone(), p.ty.clone());
                 }
+                // Analyse d'échappement : l'instance et les paramètres sont déclarés
+                // hors de tout क्षेत्र (profondeur 0).
+                let mut esc = EscapeCtx::default();
+                esc.decl_depth.insert("इदम्".to_string(), 0);
+                esc.decl_depth.insert("idam".to_string(), 0);
+                for p in &method.params {
+                    esc.decl_depth.insert(p.name.clone(), 0);
+                }
                 for stmt in &method.body {
-                    self.check_statement(stmt, &mut scope, &method.return_type, &method.name)?;
+                    self.check_statement(stmt, &mut scope, &method.return_type, &method.name, &mut esc)?;
                 }
             }
         }
@@ -180,8 +214,14 @@ impl TypeChecker {
             scope.insert(p.name.clone(), p.ty.clone());
         }
 
+        // Analyse d'échappement : les paramètres sont déclarés hors de tout क्षेत्र
+        let mut esc = EscapeCtx::default();
+        for p in &func.params {
+            esc.decl_depth.insert(p.name.clone(), 0);
+        }
+
         for stmt in &func.body {
-            self.check_statement(stmt, &mut scope, &func.return_type, &func.name)?;
+            self.check_statement(stmt, &mut scope, &func.return_type, &func.name, &mut esc)?;
         }
 
         Ok(())
@@ -193,16 +233,23 @@ impl TypeChecker {
         scope: &mut HashMap<String, Type>,
         ret_type: &Type,
         fn_name: &str,
+        esc: &mut EscapeCtx,
     ) -> Result<(), String> {
         match stmt {
             Statement::VarDecl { name, ty, init } => {
-                let init_ty = self.check_expr(init, scope)?;
+                let init_ty = self.check_expr(init, scope, esc)?;
                 if init_ty == Type::Shunyam {
                     return Err(format!(
                         "Erreur de typage : impossible d'assigner une expression de type 'शून्यम्' (void) à la variable '{}'",
                         name
                     ));
                 }
+
+                // Analyse d'échappement : l'initialisation alloue-t-elle sur la
+                // Data Stack à l'intérieur d'un क्षेत्र ? (à calculer avant que
+                // `init_ty` ne soit déplacée dans le scope)
+                let allocates_on_data_stack = esc.depth > 0
+                    && self.expr_allocates(init, &init_ty, scope, esc);
 
                 if let Some(declared_ty) = ty {
                     // Littéral vide `[]` accepté pour toute श्रेणी annotée :
@@ -220,13 +267,20 @@ impl TypeChecker {
                 } else {
                     scope.insert(name.clone(), init_ty);
                 }
+                // Analyse d'échappement : mémoriser la profondeur de क्षेत्र de la
+                // déclaration, et marquer la valeur comme locale au bloc si elle
+                // vit sur la Data Stack du क्षेत्र actif.
+                esc.decl_depth.insert(name.clone(), esc.depth);
+                if allocates_on_data_stack {
+                    esc.local_alloc.insert(name.clone());
+                }
                 Ok(())
             }
             Statement::Assign { name, expr } => {
                 let var_ty = scope.get(name).cloned().ok_or_else(|| {
                     format!("Variable non déclarée : '{}'", name)
                 })?;
-                let expr_ty = self.check_expr(expr, scope)?;
+                let expr_ty = self.check_expr(expr, scope, esc)?;
 
                 if var_ty != expr_ty {
                     return Err(format!(
@@ -234,10 +288,34 @@ impl TypeChecker {
                         name, var_ty, expr_ty
                     ));
                 }
+
+                // Analyse d'échappement : une valeur allouée dans le क्षेत्र
+                // courant ne doit pas être assignée à une variable déclarée à
+                // l'extérieur, car le rollback à la sortie du bloc la libérerait
+                // sous les pieds de la variable qui lui survit.
+                if let Some(&decl_depth) = esc.decl_depth.get(name) {
+                    let allocates_on_data_stack =
+                        self.expr_allocates(expr, &expr_ty, scope, esc);
+                    if decl_depth < esc.depth && allocates_on_data_stack {
+                        return Err(format!(
+                            "Incohérence d'échappement : la valeur allouée dans le क्षेत्र serait libérée à sa sortie alors que la variable '{}' (déclarée hors du क्षेत्र) lui survit ; déclarez la श्रेणी / le वाक्यम् dans le क्षेत्र, ou allouez-la à l'extérieur avant d'y entrer",
+                            name
+                        ));
+                    }
+                    // La variable vit et meurt avec son क्षेत्र : actualiser le
+                    // suivi de sa valeur courante (allocation locale ou non).
+                    if decl_depth > 0 {
+                        if allocates_on_data_stack {
+                            esc.local_alloc.insert(name.clone());
+                        } else {
+                            esc.local_alloc.remove(name);
+                        }
+                    }
+                }
                 Ok(())
             }
             Statement::FieldAssign { object, field, expr } => {
-                let obj_ty = self.check_expr(object, scope)?;
+                let obj_ty = self.check_expr(object, scope, esc)?;
                 match obj_ty {
                     Type::Custom(ref s_name) => {
                         let s_info = self.structs.get(s_name).ok_or_else(|| {
@@ -246,7 +324,7 @@ impl TypeChecker {
                         let f_ty = s_info.fields.get(field).ok_or_else(|| {
                             format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
                         })?;
-                        let expr_ty = self.check_expr(expr, scope)?;
+                        let expr_ty = self.check_expr(expr, scope, esc)?;
                         if *f_ty != expr_ty {
                             return Err(format!(
                                 "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
@@ -266,7 +344,7 @@ impl TypeChecker {
                 then_branch,
                 else_branch,
             } => {
-                let cond_ty = self.check_expr(cond, scope)?;
+                let cond_ty = self.check_expr(cond, scope, esc)?;
                 if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
                     return Err(format!(
                         "La condition d'un 'यदि' (si) doit être évaluable en vérité ('सत्यम्' ou nombre), trouvé '{}'",
@@ -275,21 +353,23 @@ impl TypeChecker {
                 }
 
                 let mut then_scope = scope.clone();
+                let mut then_esc = esc.clone();
                 for s in then_branch {
-                    self.check_statement(s, &mut then_scope, ret_type, fn_name)?;
+                    self.check_statement(s, &mut then_scope, ret_type, fn_name, &mut then_esc)?;
                 }
 
                 if let Some(else_stmts) = else_branch {
                     let mut else_scope = scope.clone();
+                    let mut else_esc = esc.clone();
                     for s in else_stmts {
-                        self.check_statement(s, &mut else_scope, ret_type, fn_name)?;
+                        self.check_statement(s, &mut else_scope, ret_type, fn_name, &mut else_esc)?;
                     }
                 }
 
                 Ok(())
             }
             Statement::While { cond, body } => {
-                let cond_ty = self.check_expr(cond, scope)?;
+                let cond_ty = self.check_expr(cond, scope, esc)?;
                 if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
                     return Err(format!(
                         "La condition d'un 'यावत्' (tant que) doit être évaluable en vérité, trouvé '{}'",
@@ -298,17 +378,34 @@ impl TypeChecker {
                 }
 
                 let mut body_scope = scope.clone();
+                let mut body_esc = esc.clone();
                 for s in body {
-                    self.check_statement(s, &mut body_scope, ret_type, fn_name)?;
+                    self.check_statement(s, &mut body_scope, ret_type, fn_name, &mut body_esc)?;
                 }
 
                 Ok(())
             }
             Statement::Return(expr_opt) => {
                 let actual_ty = match expr_opt {
-                    Some(e) => self.check_expr(e, scope)?,
+                    Some(e) => self.check_expr(e, scope, esc)?,
                     None => Type::Shunyam,
                 };
+
+                // Analyse d'échappement : 'प्रतिगच्छ' (return) restaure toutes les
+                // marques de क्षेत्र actives avant de quitter la fonction ; une
+                // valeur allouée dans l'un de ces blocs (ou une variable qui en
+                // tient une) deviendrait un pointeur pendant (dangling pointer).
+                if esc.depth > 0 {
+                    if let Some(e) = expr_opt {
+                        let escapes = self.expr_allocates(e, &actual_ty, scope, esc)
+                            || matches!(e, Expr::Variable(var) if esc.local_alloc.contains(var));
+                        if escapes {
+                            return Err(
+                                "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; sortez d'abord du क्षेत्र, ou retournez une valeur allouée hors du क्षेत्र".to_string(),
+                            );
+                        }
+                    }
+                }
 
                 if fn_name == "main" {
                     if actual_ty != Type::Purnanka && actual_ty != Type::Shunyam {
@@ -327,8 +424,8 @@ impl TypeChecker {
                 Ok(())
             }
             Statement::IndexAssign { array, index, expr } => {
-                let arr_ty = self.check_expr(array, scope)?;
-                let idx_ty = self.check_expr(index, scope)?;
+                let arr_ty = self.check_expr(array, scope, esc)?;
+                let idx_ty = self.check_expr(index, scope, esc)?;
                 if idx_ty != Type::Purnanka {
                     return Err(format!(
                         "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
@@ -337,7 +434,7 @@ impl TypeChecker {
                 }
                 match arr_ty {
                     Type::Shreni(elem_ty) => {
-                        let expr_ty = self.check_expr(expr, scope)?;
+                        let expr_ty = self.check_expr(expr, scope, esc)?;
                         if expr_ty != *elem_ty {
                             return Err(format!(
                                 "Incohérence de type lors de l'assignation dans la श्रेणी : attendu '{}', trouvé '{}'",
@@ -354,13 +451,20 @@ impl TypeChecker {
             }
             Statement::Scope(stmts) => {
                 let mut scope_copy = scope.clone();
+                // Analyse d'échappement : entrée dans un क्षेत्र — la profondeur
+                // s'accroît et les cartes sont clonées exactement comme `scope`,
+                // de sorte que les déclarations de profondeur supérieure
+                // disparaissent à la sortie du bloc (nettoyage en miroir du
+                // rollback du pointeur de la Data Stack).
+                let mut inner_esc = esc.clone();
+                inner_esc.depth += 1;
                 for s in stmts {
-                    self.check_statement(s, &mut scope_copy, ret_type, fn_name)?;
+                    self.check_statement(s, &mut scope_copy, ret_type, fn_name, &mut inner_esc)?;
                 }
                 Ok(())
             }
             Statement::Match { expr, arms } => {
-                let expr_ty = self.check_expr(expr, scope)?;
+                let expr_ty = self.check_expr(expr, scope, esc)?;
                 let enum_def = match expr_ty {
                     Type::Custom(ref name) => {
                         self.enums.get(name).ok_or_else(|| {
@@ -377,6 +481,7 @@ impl TypeChecker {
 
                 for arm in arms {
                     let mut arm_scope = scope.clone();
+                    let mut arm_esc = esc.clone();
                     if !arm.is_wildcard {
                         let variant = enum_def.variants.iter().find(|v| v.name == arm.variant).ok_or_else(|| {
                             format!("Variante inconnue '{}' pour la जाति '{}'", arm.variant, enum_def.name)
@@ -386,37 +491,68 @@ impl TypeChecker {
                                 format!("La variante '{}' ne transporte aucune valeur à lier à '{}'", arm.variant, var_name)
                             })?;
                             arm_scope.insert(var_name.clone(), payload_ty.clone());
+                            arm_esc.decl_depth.insert(var_name.clone(), arm_esc.depth);
                         }
                     }
                     for s in &arm.body {
-                        self.check_statement(s, &mut arm_scope, ret_type, fn_name)?;
+                        self.check_statement(s, &mut arm_scope, ret_type, fn_name, &mut arm_esc)?;
                     }
                 }
                 Ok(())
             }
             Statement::Async { body, .. } => {
                 let mut async_scope = scope.clone();
+                let mut async_esc = esc.clone();
                 for s in body {
-                    self.check_statement(s, &mut async_scope, ret_type, fn_name)?;
+                    self.check_statement(s, &mut async_scope, ret_type, fn_name, &mut async_esc)?;
                 }
                 Ok(())
             }
             Statement::ChanSend { channel, expr } => {
-                self.check_expr(channel, scope)?;
-                self.check_expr(expr, scope)?;
+                self.check_expr(channel, scope, esc)?;
+                self.check_expr(expr, scope, esc)?;
                 Ok(())
             }
             Statement::Expr(e) => {
-                self.check_expr(e, scope)?;
+                self.check_expr(e, scope, esc)?;
                 Ok(())
             }
         }
     }
 
-    pub fn check_expr(
+    /// Indique si l'évaluation de `expr` alloue sur la Data Stack (pile de
+    /// données) et serait donc libérée par le rollback à la sortie du क्षेत्र
+    /// courant.
+    ///
+    /// Allouent sur la pile : les littéraux de श्रेणी `[...]`, la concaténation
+    /// `+` de वाक्यम् et le résultat de योजय / push. En revanche, les littéraux
+    /// de chaînes sont des constantes globales, et les appels de fonction ne
+    /// roulent jamais le pointeur de pile en arrière : rien à signaler pour eux.
+    fn expr_allocates(
+        &self,
+        expr: &Expr,
+        ty: &Type,
+        scope: &HashMap<String, Type>,
+        esc: &EscapeCtx,
+    ) -> bool {
+        match expr {
+            // Littéral de tableau : vit toujours sur la Data Stack.
+            Expr::ArrayLit(_) => true,
+            // Concaténation de chaînes : alloue un nouveau वाक्यम् sur la pile.
+            Expr::Binary { op: BinOp::Add, .. } => *ty == Type::Vakya,
+            // योजय / push : extension (ou recopie) au sommet de la Data Stack.
+            Expr::MethodCall { object, method, .. } if is_push_method(method) => {
+                matches!(self.check_expr(object, scope, esc), Ok(Type::Shreni(_)))
+            }
+            _ => false,
+        }
+    }
+
+    fn check_expr(
         &self,
         expr: &Expr,
         scope: &HashMap<String, Type>,
+        esc: &EscapeCtx,
     ) -> Result<Type, String> {
         match expr {
             Expr::Number(_) => Ok(Type::Purnanka),
@@ -441,7 +577,7 @@ impl TypeChecker {
                     let expected_ty = s_info.fields.get(f_name).ok_or_else(|| {
                         format!("Champ inconnu '{}' pour la structure '{}'", f_name, name)
                     })?;
-                    let actual_ty = self.check_expr(f_expr, scope)?;
+                    let actual_ty = self.check_expr(f_expr, scope, esc)?;
                     if actual_ty != *expected_ty {
                         return Err(format!(
                             "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
@@ -452,7 +588,7 @@ impl TypeChecker {
                 Ok(Type::Custom(name.clone()))
             }
             Expr::FieldAccess { object, field } => {
-                let obj_ty = self.check_expr(object, scope)?;
+                let obj_ty = self.check_expr(object, scope, esc)?;
                 match obj_ty {
                     Type::Custom(ref s_name) => {
                         let s_info = self.structs.get(s_name).ok_or_else(|| {
@@ -470,7 +606,7 @@ impl TypeChecker {
                 }
             }
             Expr::MethodCall { object, method, args } => {
-                let obj_ty = self.check_expr(object, scope)?;
+                let obj_ty = self.check_expr(object, scope, esc)?;
                 match obj_ty {
                     Type::Shreni(elem_ty) => {
                         if method == "dairghyam" || method == "दीर्घता" || method == "len" {
@@ -482,19 +618,35 @@ impl TypeChecker {
                             }
                             return Ok(Type::Purnanka);
                         }
-                        if method == "yojaya" || method == "योजय" || method == "push" {
+                        if is_push_method(method) {
                             if args.len() != 1 {
                                 return Err(format!(
                                     "La méthode '{}' (push) sur une श्रेणी attend exactement un argument",
                                     method
                                 ));
                             }
-                            let arg_ty = self.check_expr(&args[0], scope)?;
+                            let arg_ty = self.check_expr(&args[0], scope, esc)?;
                             if arg_ty != *elem_ty {
                                 return Err(format!(
                                     "Incohérence de type pour l'argument de '{}' : la श्रेणी contient '{}', trouvé '{}'",
                                     method, elem_ty, arg_ty
                                 ));
+                            }
+                            // Analyse d'échappement : étendre une श्रेणी déclarée
+                            // hors du क्षेत्र courant ferait grandir le tableau
+                            // au-dessus de la marque du bloc ; le rollback libérerait
+                            // l'extension tandis que la श्रेणी lui survit (le
+                            // runtime panique déjà dans ce cas : cette vérification
+                            // statique le devance pour le cas courant).
+                            if let Expr::Variable(obj_name) = object.as_ref() {
+                                if let Some(&decl_depth) = esc.decl_depth.get(obj_name) {
+                                    if decl_depth < esc.depth {
+                                        return Err(format!(
+                                            "Incohérence d'échappement : la méthode '{}' (योजय / push) étend la श्रेणी '{}' déclarée hors du क्षेत्र courant, et l'extension serait libérée au rollback de la sortie du bloc ; déclarez la श्रेणी dans le क्षेत्र, ou effectuez le push hors du क्षेत्र",
+                                            method, obj_name
+                                        ));
+                                    }
+                                }
                             }
                             return Ok(Type::Shreni(elem_ty.clone()));
                         }
@@ -514,7 +666,7 @@ impl TypeChecker {
                             ));
                         }
                         for (i, (arg, expected_ty)) in args.iter().zip(&m_info.param_types).enumerate() {
-                            let actual_ty = self.check_expr(arg, scope)?;
+                            let actual_ty = self.check_expr(arg, scope, esc)?;
                             if actual_ty != *expected_ty {
                                 return Err(format!(
                                     "Incohérence de type pour l'argument {} de la méthode '{}' : attendu '{}', trouvé '{}'",
@@ -534,9 +686,9 @@ impl TypeChecker {
                 if elements.is_empty() {
                     Ok(Type::Shreni(Box::new(Type::Purnanka)))
                 } else {
-                    let first_ty = self.check_expr(&elements[0], scope)?;
+                    let first_ty = self.check_expr(&elements[0], scope, esc)?;
                     for (i, elem) in elements.iter().enumerate().skip(1) {
-                        let ty = self.check_expr(elem, scope)?;
+                        let ty = self.check_expr(elem, scope, esc)?;
                         if ty != first_ty {
                             return Err(format!(
                                 "Incohérence de type dans le tableau à l'élément {} : attendu '{}', trouvé '{}'",
@@ -548,8 +700,8 @@ impl TypeChecker {
                 }
             }
             Expr::IndexAccess { array, index } => {
-                let arr_ty = self.check_expr(array, scope)?;
-                let idx_ty = self.check_expr(index, scope)?;
+                let arr_ty = self.check_expr(array, scope, esc)?;
+                let idx_ty = self.check_expr(index, scope, esc)?;
                 if idx_ty != Type::Purnanka {
                     return Err(format!(
                         "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
@@ -565,7 +717,7 @@ impl TypeChecker {
                 }
             }
             Expr::Unary { op, expr } => {
-                let inner_ty = self.check_expr(expr, scope)?;
+                let inner_ty = self.check_expr(expr, scope, esc)?;
                 match op {
                     UnOp::Neg => match inner_ty {
                         Type::Purnanka => Ok(Type::Purnanka),
@@ -578,8 +730,8 @@ impl TypeChecker {
                 }
             }
             Expr::Binary { op, left, right } => {
-                let left_ty = self.check_expr(left, scope)?;
-                let right_ty = self.check_expr(right, scope)?;
+                let left_ty = self.check_expr(left, scope, esc)?;
+                let right_ty = self.check_expr(right, scope, esc)?;
 
                 match op {
                     BinOp::Add => {
@@ -662,7 +814,7 @@ impl TypeChecker {
                                 .to_string(),
                         );
                     }
-                    let fmt_ty = self.check_expr(&args[0], scope)?;
+                    let fmt_ty = self.check_expr(&args[0], scope, esc)?;
                     if fmt_ty != Type::Vakya {
                         return Err(format!(
                             "Le premier argument de 'मुद्रय' (mudraya) doit être une chaîne de caractères ('वाक्यम्'), trouvé '{}'",
@@ -670,7 +822,7 @@ impl TypeChecker {
                         ));
                     }
                     for arg in &args[1..] {
-                        self.check_expr(arg, scope)?;
+                        self.check_expr(arg, scope, esc)?;
                     }
                     Ok(Type::Purnanka)
                 } else if func == "smriti_upayogah" || func == "स्मृति_उपयोगः" {
@@ -682,7 +834,7 @@ impl TypeChecker {
                     if args.len() != 1 {
                         return Err("La fonction 'dairghyam' attend exactement un argument (une श्रेणी)".to_string());
                     }
-                    let arg_ty = self.check_expr(&args[0], scope)?;
+                    let arg_ty = self.check_expr(&args[0], scope, esc)?;
                     match arg_ty {
                         Type::Shreni(_) => Ok(Type::Purnanka),
                         other => Err(format!(
@@ -745,7 +897,7 @@ impl TypeChecker {
                     }
 
                     for (i, (arg, expected_ty)) in args.iter().zip(&sig.param_types).enumerate() {
-                        let actual_ty = self.check_expr(arg, scope)?;
+                        let actual_ty = self.check_expr(arg, scope, esc)?;
                         if actual_ty != *expected_ty {
                             return Err(format!(
                                 "Incohérence de type pour l'argument {} de la fonction '{}' : attendu '{}', trouvé '{}'",
@@ -769,7 +921,7 @@ impl TypeChecker {
                 })?;
                 match (&v.payload_ty, payload) {
                     (Some(expected), Some(actual_expr)) => {
-                        let actual = self.check_expr(actual_expr, scope)?;
+                        let actual = self.check_expr(actual_expr, scope, esc)?;
                         if actual != *expected {
                             return Err(format!(
                                 "Incohérence de type pour la variante '{}::{}' : attendu '{}', trouvé '{}'",
@@ -794,11 +946,11 @@ impl TypeChecker {
                 Ok(Type::Custom(enum_name.clone()))
             }
             Expr::Await(e) => {
-                self.check_expr(e, scope)?;
+                self.check_expr(e, scope, esc)?;
                 Ok(Type::Purnanka)
             }
             Expr::ChanRecv(ch) => {
-                self.check_expr(ch, scope)?;
+                self.check_expr(ch, scope, esc)?;
                 Ok(Type::Purnanka)
             }
         }
@@ -1172,6 +1324,131 @@ mod tests {
             } अन्यथा {
                 प्रतिगच्छ १ ;
             }
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    // ===== Analyse d'échappement statique (*Escape Analysis* des क्षेत्र) =====
+
+    #[test]
+    fn test_kshetram_local_shreni_push_valid() {
+        // (i) क्षेत्र avec tableau local + push local : valide, tout vit et meurt
+        // avec le bloc (rollback de la Data Stack en une instruction).
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            क्षेत्र {
+                मान सूची: श्रेणी[पूर्णाङ्कः] = [१०, २०] ;
+                सूची.योजय(३०) ;
+                सूची.push(४०) ;
+                मुद्रय("%ld\n", सूची.dairghyam()) ;
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_escape_return_literal_from_kshetram() {
+        // (ii) return d'un littéral alloué dans un क्षेत्र : le प्रतिगच्छ
+        // restaurerait la marque du bloc → pointeur pendant.
+        let code = r#"
+        कार्यम् निर्माता() -> श्रेणी[पूर्णाङ्कः] {
+            क्षेत्र {
+                प्रतिगच्छ [१, २, ३] ;
+            }
+            प्रतिगच्छ [] ;
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान s = निर्माता() ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
+        assert!(err.contains("क्षेत्र"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_escape_return_local_var_from_kshetram() {
+        // (ii bis) return d'une VARIABLE marquée allocation-locale-क्षेत्र.
+        let code = r#"
+        कार्यम् सन्देशक() -> वाक्यम् {
+            क्षेत्र {
+                मान पूर्ण: वाक्यम् = "नमस्ते " + "अग्नि" ;
+                प्रतिगच्छ पूर्ण ;
+            }
+            प्रतिगच्छ "" ;
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान s = सन्देशक() ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
+        assert!(err.contains("प्रतिगच्छ"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_escape_assign_literal_to_outer_var() {
+        // (iii) assignation d'un littéral de tableau à une variable externe
+        // depuis un क्षेत्र : l'allocation serait libérée au rollback.
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान बाह्य: श्रेणी[पूर्णाङ्कः] = [१] ;
+            क्षेत्र {
+                बाह्य = [२, ३] ;
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
+        assert!(err.contains("'बाह्य'"), "message: {}", err);
+        assert!(err.contains("क्षेत्र"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_escape_push_to_outer_shreni() {
+        // (iv) push (योजय) sur un tableau déclaré hors du क्षेत्र courant :
+        // l'extension grandirait au-dessus de la marque du bloc.
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान बाह्य: श्रेणी[पूर्णाङ्कः] = [१, २] ;
+            क्षेत्र {
+                बाह्य.योजय(३) ;
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
+        assert!(err.contains("योजय"), "message: {}", err);
+        assert!(err.contains("'बाह्य'"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_kshetram_scalar_assign_to_outer_var_valid() {
+        // (v) assignation d'entiers / chaînes littérales (constantes globales,
+        // rien sur la Data Stack) à des variables externes depuis un क्षेत्र :
+        // valide — purnanka et les littéraux de वाक्यम् n'allouent pas sur la pile.
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान योग: पूर्णाङ्कः = ० ;
+            मान नाम: वाक्यम् = "अग्नि" ;
+            क्षेत्र {
+                मान अन्त: श्रेणी[पूर्णाङ्कः] = [१, २] ;
+                योग = योग + अन्त[१] ;
+                नाम = "वह्निः" ;
+            }
+            मुद्रय("%ld %s\n", योग, नाम) ;
+            प्रतिगच्छ ० ;
         }
         "#;
         if let Err(e) = parse_and_check(code) {
