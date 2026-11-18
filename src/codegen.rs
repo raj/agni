@@ -52,6 +52,11 @@ pub struct CodeGen {
     scope_stack: Vec<String>,
     /// Pile des boucles 'यावत्' en cours de génération (pour 'त्यज' / 'पुनः').
     loop_stack: Vec<LoopLabels>,
+    /// Allocas de variables en attente d'être hoistés vers le bloc 'entry' de
+    /// la fonction en cours de génération (une declaration dans un corps de
+    /// boucle émettrait sinon un alloca par itération et épuiserait la pile
+    /// d'appels).
+    pending_allocas: Vec<String>,
 }
 
 impl CodeGen {
@@ -69,6 +74,7 @@ impl CodeGen {
             aux_functions: String::new(),
             scope_stack: Vec::new(),
             loop_stack: Vec::new(),
+            pending_allocas: Vec::new(),
         }
     }
 
@@ -402,6 +408,9 @@ impl CodeGen {
             param_strs.push(format!("{} %arg.{}", ty_str, sanitize_ident(&p.name)));
         }
 
+        // Début du texte de cette fonction dans `out` (pour le hoisting final
+        // des allocas de variables vers le bloc 'entry').
+        let fn_out_start = out.len();
         out.push_str(&format!("define {} @{}({}) {{\n", ret_ty, fn_name, param_strs.join(", ")));
         out.push_str("entry:\n");
         if is_main {
@@ -453,6 +462,13 @@ impl CodeGen {
         }
 
         out.push_str("}\n\n");
+
+        // Hoisting : les allocas de variables (émis dans pending_allocas par
+        // Statement::VarDecl) sont insérés au bloc 'entry', qui domine tous
+        // les autres — une declaration dans un corps de boucle n'épuise plus
+        // la pile d'appels à chaque itération.
+        let allocas = std::mem::take(&mut self.pending_allocas);
+        splice_allocas_after_entry(out, fn_out_start, &allocas);
         Ok(())
     }
 
@@ -558,7 +574,7 @@ impl CodeGen {
                         .clone();
                     let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
                     let alloca_reg = self.new_reg();
-                    out.push_str(&format!(
+                    self.pending_allocas.push(format!(
                         "  {} = alloca {}, align 8\n",
                         alloca_reg, struct_ty_str
                     ));
@@ -592,7 +608,7 @@ impl CodeGen {
                         if self.enum_map.contains_key(struct_name) {
                             let ty_str = format!("%enum.{}*", sanitize_ident(struct_name));
                             let alloca_reg = self.new_reg();
-                            out.push_str(&format!("  {} = alloca {}, align 8\n", alloca_reg, ty_str));
+                            self.pending_allocas.push(format!("  {} = alloca {}, align 8\n", alloca_reg, ty_str));
                             out.push_str(&format!(
                                 "  store {} {}, {}* {}, align 8\n",
                                 ty_str, init_val, ty_str, alloca_reg
@@ -607,7 +623,7 @@ impl CodeGen {
                                 .clone();
                             let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
                             let alloca_reg = self.new_reg();
-                            out.push_str(&format!(
+                            self.pending_allocas.push(format!(
                                 "  {} = alloca {}, align 8\n",
                                 alloca_reg, struct_ty_str
                             ));
@@ -643,7 +659,7 @@ impl CodeGen {
                         let ty_str = self.llvm_field_type(&var_ty);
                         let align = llvm_align(&var_ty);
                         let alloca_reg = self.new_reg();
-                        out.push_str(&format!("  {} = alloca {}, align {}\n", alloca_reg, ty_str, align));
+                        self.pending_allocas.push(format!("  {} = alloca {}, align {}\n", alloca_reg, ty_str, align));
                         out.push_str(&format!(
                             "  store {} {}, {}* {}, align {}\n",
                             ty_str, init_val, ty_str, alloca_reg, align
@@ -1185,9 +1201,14 @@ impl CodeGen {
                 // Libérer immédiatement l'environnement heap une fois déballé dans la pile locale du worker
                 task_fn_str.push_str("  call void @agni_env_free(i8* %raw_arg)\n");
 
+                // Corps de la tâche : isoler les allocas de CETTE fonction
+                // (imbrication async possible dans une fonction en cours).
+                let saved_pending = std::mem::take(&mut self.pending_allocas);
                 for s in body {
                     self.generate_statement(s, &mut async_locals, false, &Type::Shunyam, fn_sigs, &mut task_fn_str)?;
                 }
+                let async_allocas = std::mem::replace(&mut self.pending_allocas, saved_pending);
+                splice_allocas_after_entry(&mut task_fn_str, 0, &async_allocas);
                 task_fn_str.push_str("  ret i8* null\n}\n\n");
                 self.aux_functions.push_str(&task_fn_str);
 
@@ -2295,6 +2316,24 @@ fn llvm_align(ty: &Type) -> usize {
     }
 }
 
+/// Insère des lignes d'allocation juste après le label d'entrée d'un corps
+/// de fonction déjà généré. Le bloc 'entry' domine tous les autres : les
+/// allocas y sont toujours valides, et ils ne s'exécutent qu'une seule fois
+/// quelle que soit la structure de contrôle (boucles comprises).
+fn splice_allocas_after_entry(body: &mut String, fn_start: usize, allocas: &[String]) {
+    if allocas.is_empty() {
+        return;
+    }
+    if let Some(rel) = body[fn_start..].find("entry:\n") {
+        let insert_at = fn_start + rel + "entry:\n".len();
+        let mut block = String::new();
+        for a in allocas {
+            block.push_str(a);
+        }
+        body.insert_str(insert_at, &block);
+    }
+}
+
 fn format_llvm_float(f: f64) -> String {
     if !f.is_finite() {
         // LLVM exige le format hexadécimal IEEE 754 pour inf/NaN
@@ -2491,6 +2530,36 @@ mod tests {
         let ir = generate_ir(code, false);
         assert!(ir.contains(" = sitofp i64 "), "conversion i64 -> double par sitofp :\n{}", ir);
         assert!(!ir.contains("fptosi"), "aucune conversion inverse attendue");
+    }
+
+    #[test]
+    fn test_var_allocas_hoisted_to_entry() {
+        // Un 'mana' dans un corps de boucle doit produire UN SEUL alloca,
+        // placé dans le bloc entry (jamais dans le corps de la boucle).
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana i = 0 ;
+            yavat (i < 5) {
+                mana v = i * 2 ;
+                mudraya("%ld\n", v) ;
+                i = i + 1 ;
+            }
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        let alloca_pos = ir.find(" = alloca i64,").expect("au moins un alloca i64");
+        let loop_pos = ir.find("while.cond").expect("label de boucle présent");
+        assert!(
+            alloca_pos < loop_pos,
+            "les allocas doivent précéder la boucle (entry) :\n{}",
+            ir
+        );
+        assert_eq!(
+            ir.matches(" = alloca i64,").count(),
+            2,
+            "exactement deux allocas (i et v), quel que soit le nombre d'itérations"
+        );
     }
 
     #[test]
