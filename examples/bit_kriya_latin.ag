@@ -1,0 +1,43 @@
+// bit_kriya_latin.ag - Version en translittération latine (opérateurs bit à bit)
+karyam mukhyam() -> purnanka {
+    mudraya("--- Bit-kriyah (Operations bit a bit) ---\n");
+
+    // Masque & extraction de champs de bits (15 == 0xF)
+    mana samyuktah = 492;  // 0x1EC
+    mana nimnabitah = samyuktah & 15;
+    mana caturthabitika = (samyuktah >> 4) & 15;
+    mudraya("samyuktah = %ld, & 15 = %ld, (>> 4) & 15 = %ld\n", samyuktah, nimnabitah, caturthabitika);
+
+    // Drapeaux combinés avec '|' puis testés avec '&'
+    mana pathitva = 1;    // bit 0
+    mana lekhanam = 4;    // bit 2
+    mana nishpadanam = 8; // bit 3
+    mana dhvajah = pathitva | lekhanam | nishpadanam;
+    mana lekhan_dattam = (dhvajah & lekhanam) != 0;
+    mudraya("dhvajah = %ld, lekhan-dattam = %ld\n", dhvajah, lekhan_dattam);
+
+    // Précédence style C : & plus fort que ^, plus fort que |
+    mana shreshthatam = 1 | 2 ^ 6 & 4;
+    mudraya("1 | 2 ^ 6 & 4 = %ld\n", shreshthatam);
+
+    // Échange XOR (sans variable temporaire)
+    mana ka = 15;
+    mana kha = 240;
+    ka = ka ^ kha;
+    kha = ka ^ kha;
+    ka = ka ^ kha;
+    mudraya("ka = %ld, kha = %ld (echanges par XOR)\n", ka, kha);
+
+    // Décalages : x2 par '<< 1', /2 par '>> 1'
+    mana mulyam = 21;
+    mudraya("mulyam = %ld, << 1 = %ld, >> 1 = %ld\n", mulyam, mulyam << 1, mulyam >> 1);
+
+    // '>>' est arithmétique : le bit de signe est propagé
+    mana rnam = -8;
+    mudraya("-8 >> 1 = %ld (ashr)\n", rnam >> 1);
+
+    // NON bit à bit (complément à un)
+    mudraya("~21 = %ld\n", ~mulyam);
+
+    pratigaccha 0;
+}

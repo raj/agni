@@ -66,6 +66,12 @@ pub enum TokenKind {
     Underscore, // _
     LogicalOr,  // ||
     LogicalAnd, // &&
+    BitAnd,     // & (ET bit à bit)
+    BitOr,      // | (OU bit à bit)
+    BitXor,     // ^ (OU exclusif bit à bit)
+    BitNot,     // ~ (NON bit à bit, unaire)
+    Shl,        // << (décalage à gauche)
+    Shr,        // >> (décalage à droite)
 
     // Ponctuation
     LParen,     // (

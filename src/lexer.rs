@@ -164,7 +164,10 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 '<' => {
-                    if self.peek_char() == Some('=') {
+                    if self.peek_char() == Some('<') {
+                        self.advance();
+                        TokenKind::Shl
+                    } else if self.peek_char() == Some('=') {
                         self.advance();
                         TokenKind::LessEqual
                     } else {
@@ -172,7 +175,10 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 '>' => {
-                    if self.peek_char() == Some('=') {
+                    if self.peek_char() == Some('>') {
+                        self.advance();
+                        TokenKind::Shr
+                    } else if self.peek_char() == Some('=') {
                         self.advance();
                         TokenKind::GreaterEqual
                     } else {
@@ -199,7 +205,7 @@ impl<'a> Lexer<'a> {
                         self.advance();
                         TokenKind::LogicalOr
                     } else {
-                        return Err(format!("Caractère non reconnu '|' à {}:{}", token_line, token_col));
+                        TokenKind::BitOr
                     }
                 }
                 '&' => {
@@ -207,9 +213,11 @@ impl<'a> Lexer<'a> {
                         self.advance();
                         TokenKind::LogicalAnd
                     } else {
-                        return Err(format!("Caractère non reconnu '&' à {}:{}", token_line, token_col));
+                        TokenKind::BitAnd
                     }
                 }
+                '^' => TokenKind::BitXor,
+                '~' => TokenKind::BitNot,
                 '_' => TokenKind::Underscore,
                 '.' => TokenKind::Dot,
                 ';' | '।' | '॥' => TokenKind::Semicolon, // Supporte le danda sanskrit

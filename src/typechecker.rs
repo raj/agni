@@ -727,6 +727,13 @@ impl TypeChecker {
                             other
                         )),
                     },
+                    UnOp::BitNot => match inner_ty {
+                        Type::Purnanka => Ok(Type::Purnanka),
+                        other => Err(format!(
+                            "Incohérence de type : l'opérateur unaire '~' (NON bit à bit) s'applique uniquement aux entiers ('पूर्णाङ्कः' / purnanka), trouvé '{}'",
+                            other
+                        )),
+                    },
                 }
             }
             Expr::Binary { op, left, right } => {
@@ -766,6 +773,16 @@ impl TypeChecker {
                         } else {
                             Err(format!(
                                 "Incohérence de type pour l'opérateur modulo '%' : les deux opérandes doivent être des entiers ('पूर्णाङ्कः'), mais trouvé '{}' et '{}'",
+                                left_ty, right_ty
+                            ))
+                        }
+                    }
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                        if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
+                            Ok(Type::Purnanka)
+                        } else {
+                            Err(format!(
+                                "Les opérateurs bit à bit s'appliquent uniquement aux entiers ('पूर्णाङ्कः' / purnanka), trouvé '{}' et '{}'",
                                 left_ty, right_ty
                             ))
                         }
@@ -1514,5 +1531,75 @@ mod tests {
         "#;
         let err = parse_and_check(code).unwrap_err();
         assert!(err.contains("exactement un argument"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_bitwise_integer_ops_valid() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान क = १२ ;
+            मान ख = १० ;
+            मान च = क & ख ;
+            च = क | ख ;
+            च = क ^ ख ;
+            च = ~क ;
+            च = क << २ ;
+            च = क >> २ ;
+            मुद्रय("%ld\n", च) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_bitwise_float_operands_error() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मुद्रय("%ld\n", 1.5 & 2.5) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(
+            err.contains("Les opérateurs bit à bit s'appliquent uniquement aux entiers ('पूर्णाङ्कः' / purnanka)"),
+            "message: {}",
+            err
+        );
+        assert!(err.contains("दशांशः"), "les types trouvés doivent être mentionnés : {}", err);
+    }
+
+    #[test]
+    fn test_shift_string_operands_error() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान पाठ: वाक्यम् = "४२" ;
+            मुद्रय("%ld\n", पाठ << ३) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(
+            err.contains("Les opérateurs bit à bit s'appliquent uniquement aux entiers ('पूर्णाङ्कः' / purnanka)"),
+            "message: {}",
+            err
+        );
+        assert!(err.contains("वाक्यम्"), "le type fautif doit être mentionné : {}", err);
+    }
+
+    #[test]
+    fn test_bitwise_not_requires_integer() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान पाठ: वाक्यम् = "४२" ;
+            मुद्रय("%ld\n", ~पाठ) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("~"), "l'opérateur fautif doit être mentionné : {}", err);
+        assert!(err.contains("पूर्णाङ्कः"), "message: {}", err);
     }
 }
