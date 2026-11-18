@@ -845,17 +845,22 @@ impl Parser {
             let (op, l_bp, r_bp) = match self.peek_kind() {
                 TokenKind::LogicalOr => (BinOp::Or, 1, 2),
                 TokenKind::LogicalAnd => (BinOp::And, 3, 4),
-                TokenKind::EqualEqual => (BinOp::Eq, 5, 6),
-                TokenKind::BangEqual => (BinOp::Ne, 5, 6),
-                TokenKind::Less => (BinOp::Lt, 7, 8),
-                TokenKind::LessEqual => (BinOp::Le, 7, 8),
-                TokenKind::Greater => (BinOp::Gt, 7, 8),
-                TokenKind::GreaterEqual => (BinOp::Ge, 7, 8),
-                TokenKind::Plus => (BinOp::Add, 9, 10),
-                TokenKind::Minus => (BinOp::Sub, 9, 10),
-                TokenKind::Star => (BinOp::Mul, 11, 12),
-                TokenKind::Slash => (BinOp::Div, 11, 12),
-                TokenKind::Percent => (BinOp::Mod, 11, 12),
+                TokenKind::BitOr => (BinOp::BitOr, 5, 6),
+                TokenKind::BitXor => (BinOp::BitXor, 7, 8),
+                TokenKind::BitAnd => (BinOp::BitAnd, 9, 10),
+                TokenKind::EqualEqual => (BinOp::Eq, 11, 12),
+                TokenKind::BangEqual => (BinOp::Ne, 11, 12),
+                TokenKind::Less => (BinOp::Lt, 13, 14),
+                TokenKind::LessEqual => (BinOp::Le, 13, 14),
+                TokenKind::Greater => (BinOp::Gt, 13, 14),
+                TokenKind::GreaterEqual => (BinOp::Ge, 13, 14),
+                TokenKind::Shl => (BinOp::Shl, 15, 16),
+                TokenKind::Shr => (BinOp::Shr, 15, 16),
+                TokenKind::Plus => (BinOp::Add, 17, 18),
+                TokenKind::Minus => (BinOp::Sub, 17, 18),
+                TokenKind::Star => (BinOp::Mul, 19, 20),
+                TokenKind::Slash => (BinOp::Div, 19, 20),
+                TokenKind::Percent => (BinOp::Mod, 19, 20),
                 _ => break,
             };
 
@@ -1064,7 +1069,7 @@ impl Parser {
             }
             TokenKind::Minus => {
                 // Moins unaire
-                let inner = self.parse_expr(9)?;
+                let inner = self.parse_expr(17)?;
                 match inner {
                     Expr::Number(n) => Ok(Expr::Number(-n)),
                     Expr::Float(f) => Ok(Expr::Float(-f)),
@@ -1073,6 +1078,14 @@ impl Parser {
                         expr: Box::new(other),
                     }),
                 }
+            }
+            TokenKind::BitNot => {
+                // NON bit à bit unaire (~) : même niveau de liaison que le moins unaire
+                let inner = self.parse_expr(17)?;
+                Ok(Expr::Unary {
+                    op: UnOp::BitNot,
+                    expr: Box::new(inner),
+                })
             }
             other => Err(format!(
                 "Expression attendue, trouvé {:?} à {}:{}",

@@ -1675,6 +1675,18 @@ impl CodeGen {
                             other
                         )),
                     },
+                    UnOp::BitNot => match ty {
+                        // Complément à un : ~x == x ^ -1 (tous les bits inversés)
+                        Type::Purnanka => {
+                            let res_reg = self.new_reg();
+                            out.push_str(&format!("  {} = xor i64 {}, -1\n", res_reg, val));
+                            Ok((res_reg, Type::Purnanka))
+                        }
+                        other => Err(format!(
+                            "L'opérateur '~' ne peut pas s'appliquer au type '{:?}'",
+                            other
+                        )),
+                    },
                 }
             }
             Expr::Binary { op, left, right } => {
@@ -1759,6 +1771,9 @@ impl CodeGen {
                             Ok((res_reg, Type::Satyam))
                         }
                         BinOp::Or | BinOp::And => Err("Opérateurs logiques non supportés sur les flottants".to_string()),
+                        BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                            Err("Les opérateurs bit à bit ne sont pas supportés sur les flottants ('दशांशः')".to_string())
+                        }
                     }
                 } else if l_ty == Type::Satyam || r_ty == Type::Satyam {
                     match op {
@@ -1799,6 +1814,34 @@ impl CodeGen {
                         }
                         BinOp::And => {
                             out.push_str(&format!("  {} = and i64 {}, {}\n", res_reg, l_val, r_val));
+                            Ok((res_reg, Type::Purnanka))
+                        }
+                        BinOp::BitOr => {
+                            out.push_str(&format!("  {} = or i64 {}, {}\n", res_reg, l_val, r_val));
+                            Ok((res_reg, Type::Purnanka))
+                        }
+                        BinOp::BitAnd => {
+                            out.push_str(&format!("  {} = and i64 {}, {}\n", res_reg, l_val, r_val));
+                            Ok((res_reg, Type::Purnanka))
+                        }
+                        BinOp::BitXor => {
+                            out.push_str(&format!("  {} = xor i64 {}, {}\n", res_reg, l_val, r_val));
+                            Ok((res_reg, Type::Purnanka))
+                        }
+                        BinOp::Shl => {
+                            // LLVM rend poison si le compteur >= 64 : masquage à la
+                            // Rust (cnt & 63), aucun débordement possible ensuite
+                            let masked_reg = self.new_reg();
+                            out.push_str(&format!("  {} = and i64 {}, 63\n", masked_reg, r_val));
+                            out.push_str(&format!("  {} = shl i64 {}, {}\n", res_reg, l_val, masked_reg));
+                            Ok((res_reg, Type::Purnanka))
+                        }
+                        BinOp::Shr => {
+                            // Décalage arithmétique (propage le bit de signe) pour le
+                            // पूर्णाङ्कः signé ; compteur masqué (cnt & 63) façon Rust
+                            let masked_reg = self.new_reg();
+                            out.push_str(&format!("  {} = and i64 {}, 63\n", masked_reg, r_val));
+                            out.push_str(&format!("  {} = ashr i64 {}, {}\n", res_reg, l_val, masked_reg));
                             Ok((res_reg, Type::Purnanka))
                         }
                         BinOp::Add => {
@@ -2418,5 +2461,84 @@ mod tests {
         assert!(ir.contains("fcmp olt double"), "garde borne basse (-2^63)");
         assert!(ir.contains("fcmp oge double"), "garde borne haute (2^63)");
         assert!(ir.contains("9223372036854775807"), "saturation à i64.MAX");
+    }
+
+    #[test]
+    fn test_bitwise_and_or_xor_emit_i64_ops() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana a = 12 ;
+            mana b = 10 ;
+            mana c = a & b ;
+            mana d = a | b ;
+            mana e = a ^ b ;
+            mudraya("%ld %ld %ld\n", c, d, e) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains(" = and i64 "), "ET bit à bit sur पूर्णाङ्कः :\n{}", ir);
+        assert!(ir.contains(" = or i64 "), "OU bit à bit sur पूर्णाङ्कः :\n{}", ir);
+        assert!(ir.contains(" = xor i64 "), "XOR bit à bit sur पूर्णाङ्कः :\n{}", ir);
+    }
+
+    #[test]
+    fn test_bitwise_not_emits_xor_minus_one() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana v = 21 ;
+            mudraya("%ld\n", ~v) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains(" = xor i64 "), "complément à un (~x == x ^ -1) :\n{}", ir);
+        assert!(ir.contains(" = xor i64 %"), "compteur et opérande réels :\n{}", ir);
+        assert!(ir.contains("-1"), "masque tous bits à 1 :\n{}", ir);
+    }
+
+    #[test]
+    fn test_shift_masks_count_rust_style() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana v = 21 ;
+            mana x = v << 1 ;
+            mana y = v >> 1 ;
+            mudraya("%ld %ld\n", x, y) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        // LLVM rend poison si le compteur >= 64 : compteur masqué façon Rust (cnt & 63)
+        assert!(
+            ir.contains(" = and i64 ") && ir.contains(", 63"),
+            "compteur masqué 'and i64 ..., 63' :\n{}",
+            ir
+        );
+        assert!(ir.contains(" = shl i64 "), "décalage à gauche :\n{}", ir);
+        assert!(ir.contains(" = ashr i64 "), "décalage arithmétique à droite pour le signé :\n{}", ir);
+        assert!(!ir.contains(" = lshr i64 "), "pas de décalage logique pour पूर्णाङ्कः (i64 signé)");
+    }
+
+    #[test]
+    fn test_bitwise_ops_need_no_debug_guards() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana a = 12 ;
+            mana b = 10 ;
+            mudraya("%ld\n", (a & b) | (a ^ b)) ;
+            mudraya("%ld\n", a << 3) ;
+            mudraya("%ld\n", ~a) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, true);
+        assert!(
+            !ir.contains("with.overflow"),
+            "aucune garde de débordement pour les opérateurs bit à bit (aucun débordement possible après masquage) :\n{}",
+            ir
+        );
+        assert!(!ir.contains("call void @agni_panic("), "aucun appel de panique émis :\n{}", ir);
+        assert!(ir.contains(" = and i64 "), "les opérations bit à bit restent émises en mode debug :\n{}", ir);
     }
 }

@@ -69,7 +69,8 @@ impl std::fmt::Display for Type {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnOp {
-    Neg, // -
+    Neg,    // -
+    BitNot, // ~ (NON bit à bit, complément à un)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +88,11 @@ pub enum BinOp {
     Ge,
     Or,
     And,
+    BitAnd, // &
+    BitOr,  // |
+    BitXor, // ^
+    Shl,    // <<
+    Shr,    // >>
 }
 
 #[derive(Debug, Clone, PartialEq)]
