@@ -1977,12 +1977,18 @@ fn llvm_align(ty: &Type) -> usize {
 }
 
 fn format_llvm_float(f: f64) -> String {
-    let s = format!("{:.6}", f);
-    if !s.contains('.') {
-        format!("{}.0", s)
-    } else {
-        s
+    if !f.is_finite() {
+        // LLVM exige le format hexadécimal IEEE 754 pour inf/NaN
+        return format!("0x{:016X}", f.to_bits());
     }
+    // Représentation la plus courte qui re-round-trip exactement en f64
+    // (`{:?}` évite la perte de précision qu'aurait un arrondi à 6 décimales)
+    let mut s = format!("{:?}", f);
+    if s.contains('e') && !s.contains('.') {
+        // LLVM préfère "1.0e300" à "1e300"
+        s = s.replace('e', ".0e");
+    }
+    s
 }
 
 fn escape_llvm_string(s: &str) -> (String, usize) {
