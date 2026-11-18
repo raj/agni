@@ -349,11 +349,11 @@ ankani[0] = 100 ;                           <span class="cm">// écriture</span>
 
 <p>En position d'instruction, la cible peut être une variable, une case de tableau imbriqué (<code>बाह्य[०].योजय(३०)</code> réécrit la case) ou un champ de structure. En position d'expression, <code>t.yojaya(x)</code> retourne le tableau étendu.</p>
 
+<div class="note">Pousser dans un tableau déclaré <em>avant</em> un <code>क्षेत्र</code> actif est rejeté <strong>à la compilation</strong> par l'analyse d'échappement (voir ci-dessous), le runtime conservant un panic de secours si le cas s'avérait possible malgré tout.</div>
+
 <h3 id="s6-mem">Où vivent les tableaux</h3>
 
-<p>Une <code>श्रेणी</code> est un bloc contigu <code>[taille | élément 0 | élément 1 | …]</code> sur la <strong>pile de données</strong> (voir <a href="#s12">section 12</a>). Le push étend le tableau en place quand il est au sommet de la pile (cas normal d'une construction en boucle), sinon il le recopie au sommet. Pousser dans un tableau déclaré <em>avant</em> un <code>क्षेत्र</code> actif est interdit et panique, car le rollback du scope tronquerait l'extension&nbsp;:</p>
-
-<pre class="output">🔥 [अग्नि-प्रमाद / Agni Panic] : योजय (push) interdit : la श्रेणी précède le क्षेत्र (scope) actif ; déclarez le tableau à l'intérieur du क्षेत्र pour pouvoir l'étendre</pre>
+<p>Une <code>श्रेणी</code> est un bloc contigu <code>[taille | élément 0 | élément 1 | …]</code> sur la <strong>pile de données</strong> (voir <a href="#s12">section 12</a>). Le push étend le tableau en place quand il est au sommet de la pile (cas normal d'une construction en boucle), sinon il le recopie au sommet.</p>
 
 <hr>
 
@@ -482,7 +482,13 @@ p.darshaya() ;</code></pre>
 
 <p>Les variables elles-mêmes sont posées sur la pile d'appels (allocas LLVM) ; seules les données à durée dynamique (tableaux, chaînes concaténées) vivent sur la pile de données. Le dépassement de capacité de la pile de données panic explicitement.</p>
 
-<div class="note">L'échappement de données allouées dans un <code>क्षेत्र</code> vers l'extérieur (retour, variable externe) n'est pas encore détecté statiquement — c'est l'analyse d'échappement de la feuille de route. Le push dynamique, lui, est protégé au runtime (voir <a href="#s6-push">section 6</a>).</div>
+<h3>Analyse d'échappement statique</h3>
+
+<p>Le compilateur rejette à la compilation tout échappement d'une allocation de <code>क्षेत्र</code>&nbsp;: assignation d'un littéral de tableau ou d'une concaténation de chaînes à une variable déclarée hors du bloc, <code>प्रतिगच्छ</code> d'une allocation locale au <code>क्षेत्र</code>, ou <code>योजय</code> sur un tableau déclaré avant le bloc&nbsp;:</p>
+
+<pre class="output">❌ Erreur : Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; sortez d'abord du क्षेत्र, ou retournez une valeur allouée hors du क्षेत्र</pre>
+
+<p>Les scalaires, les littéraux de chaînes (constantes globales) et les résultats d'appels de fonction (jamais roulés en arrière) ne sont jamais concernés.</p>
 
 <hr>
 
@@ -566,10 +572,11 @@ p.darshaya() ;</code></pre>
 <pre><code>agnic compile exemple.ag -o exemple      <span class="cm"># binaire natif</span>
 agnic compile exemple.ag --emit-llvm      <span class="cm"># conserve le .ll intermédiaire</span>
 agnic compile exemple.ag -O 3             <span class="cm"># niveau 0/1/2/3/s/z (défaut : 2)</span>
-agnic check exemple.ag                    <span class="cm"># vérifie syntaxe + typage, sans binaire</span>
+agnic compile exemple.ag --debug          <span class="cm"># instrumentation : overflow détecté (ou -O 0)</span>
+agnic check exemple.ag                    <span class="cm"># vérifie syntaxe + typage + échappement, sans binaire</span>
 agnic run exemple.ag                      <span class="cm"># compile et exécute</span></code></pre>
 
-<p>Les erreurs statiques (lexing, parsing, typage) s'affichent en français avec ligne et colonne ; les erreurs dynamiques prennent la forme <code>🔥 [अग्नि-प्रमाद / Agni Panic]</code>.</p>
+<p>Les erreurs statiques (lexing, parsing, typage, échappement) s'affichent en français avec ligne et colonne ; les erreurs dynamiques prennent la forme <code>🔥 [अग्नि-प्रमाद / Agni Panic]</code>. En mode debug (<code>--debug</code> ou <code>-O 0</code>), les débordements d'entiers (<code>+ - *</code>), la division par zéro et les cas <code>i64.MIN / -1</code> et <code>-i64.MIN</code> paniquent avec un message explicite&nbsp;; en mode optimisé, l'arithmétique entière boucle silencieusement (sémantique wrap).</p>
 
 <hr>
 
@@ -645,11 +652,10 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <h2 id="c">Annexe C. Limitations connues</h2>
 
 <ul>
-<li>Pas de <code>char</code>, d'entiers étroits (8/16/32), d'non-signés, de conversions numériques implicites.</li>
+<li>Pas de <code>char</code>, d'entiers étroits (8/16/32), de non-signés, de conversions numériques implicites.</li>
 <li>Pas d'opérateurs bit à bit, pas de <code>!</code> logique, pas d'assignation composée.</li>
 <li>Pas de <code>for</code>, <code>break</code>, <code>continue</code> — boucle <code>यावत्</code> uniquement.</li>
-<li>Débordement arithmétique non détecté (prévu en mode debug).</li>
-<li>Échappement de données d'un <code>क्षेत्र</code> non détecté statiquement (analyse d'échappement à venir) ; le push dynamique est lui protégé au runtime.</li>
+<li>Débordement arithmétique : détecté uniquement en mode debug (<code>--debug</code> / <code>-O 0</code>) ; wrap silencieux sinon.</li>
 <li>Les canaux transportent des <code>purnanka</code> uniquement.</li>
 </ul>
 
