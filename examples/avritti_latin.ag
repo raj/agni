@@ -1,0 +1,56 @@
+// avritti_latin.ag - 🔥 Agni - Itération : 'tyaj' (break) et 'punah' (continue) dans les boucles 'yavat'
+// Version en écriture latine translittérée de avritti.ag
+// 1. recherche avec sortie anticipée  2. saut des éléments pairs  3. kshetram + tyaj (rollback mémoire vérifié)
+
+karyam main() -> purnanka {
+    mudraya("=== Agni - Avritti : tyaj (break) / punah (continue) ===\n\n");
+
+    // 1. Recherche dans une shreni avec sortie anticipée via tyaj
+    mana anka: shreni[purnanka] = [7, 14, 23, 38, 45, 60];
+    mana lakshyam: purnanka = 38;
+    mana suchak: purnanka = 0;
+    mana sthanam: purnanka = -1;
+    yavat (suchak < anka.dairghyam()) {
+        yadi (anka[suchak] == lakshyam) {
+            sthanam = suchak;
+            tyaj; // trouvé : on quitte la boucle immédiatement
+        }
+        suchak = suchak + 1;
+    }
+    mudraya("[1] Lakshyam %ld sthane %ld praptam (tyaj = sortie anticipée)\n", lakshyam, sthanam);
+
+    // 2. Somme des impairs (parcours en sautant les éléments pairs via punah)
+    mana yogah: purnanka = 0;
+    mana ganak: purnanka = 0;
+    yavat (ganak < 10) {
+        ganak = ganak + 1;
+        yadi (ganak % 2 == 0) {
+            punah; // pair : itération suivante sans additionner
+        }
+        yogah = yogah + ganak;
+    }
+    mudraya("[2] Visham-yogah (1+3+5+7+9) = %ld (punah = saut des pairs)\n\n", yogah);
+
+    // 3. kshetram + tyaj (chaque itération alloue dans un kshetram, puis sortie anticipée hors du bloc)
+    mana arambha_smriti: purnanka = smriti_upayogah();
+    mana punarganak: purnanka = 0;
+    yavat (punarganak < 5) {
+        kshetram {
+            // Data Stack : libérée par le rollback à la sortie du kshetram
+            mana pratilipi: shreni[purnanka] = [punarganak, punarganak * 10];
+            mudraya("    kshetre punarganak = %ld, pratilipi-dairghyam = %ld\n", punarganak, pratilipi.dairghyam());
+        }
+        yadi (punarganak == 2) {
+            tyaj; // hors du kshetram : son rollback s'est déjà exécuté
+        }
+        punarganak = punarganak + 1;
+    }
+    mana antya_smriti: purnanka = smriti_upayogah();
+    mudraya("[3] Smriti-upayogah : arambe %ld, ante %ld octets\n", arambha_smriti, antya_smriti);
+    yadi (antya_smriti == arambha_smriti) {
+        mudraya("OK : kshetram-rollback executes even on early exit (zéro fuite via tyaj)\n");
+    }
+
+    mudraya("\nDemo break / continue terminee !\n");
+    pratigaccha 0;
+}

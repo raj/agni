@@ -21,6 +21,19 @@ pub struct MethodInfo {
     pub params: Vec<Param>,
 }
 
+/// Labels d'une boucle 'यावत्' (while) en cours de génération, utilisés par
+/// 'त्यज' (tyaj / break) et 'पुनः' (punah / continue).
+#[derive(Debug, Clone)]
+struct LoopLabels {
+    /// Label de ré-évaluation de la condition (cible de 'पुनः').
+    cond_label: String,
+    /// Label de sortie de boucle (cible de 'त्यज').
+    end_label: String,
+    /// Profondeur de self.scope_stack à l'entrée de la boucle : les marques de
+    /// क्षेत्र ouverts dans le corps doivent être restaurées avant de sauter.
+    entry_scope_depth: usize,
+}
+
 pub struct CodeGen {
     /// Mode debug : émission des contrôles arithmétiques (débordement i64,
     /// division par zéro) autour des opérations sur पूर्णाङ्कः.
@@ -37,6 +50,8 @@ pub struct CodeGen {
     method_map: HashMap<(String, String), MethodInfo>,
     aux_functions: String,
     scope_stack: Vec<String>,
+    /// Pile des boucles 'यावत्' en cours de génération (pour 'त्यज' / 'पुनः').
+    loop_stack: Vec<LoopLabels>,
 }
 
 impl CodeGen {
@@ -53,6 +68,7 @@ impl CodeGen {
             method_map: HashMap::new(),
             aux_functions: String::new(),
             scope_stack: Vec::new(),
+            loop_stack: Vec::new(),
         }
     }
 
@@ -292,6 +308,7 @@ impl CodeGen {
         ));
         out.push_str("entry:\n");
         self.scope_stack.clear();
+        self.loop_stack.clear();
 
         let mut locals: HashMap<String, (String, Type)> = HashMap::new();
 
@@ -364,6 +381,7 @@ impl CodeGen {
     ) -> Result<(), String> {
         self.reg_counter = 0;
         self.scope_stack.clear();
+        self.loop_stack.clear();
         let is_main = f.name == "main";
 
         let ret_ty = if is_main {
@@ -841,6 +859,14 @@ impl CodeGen {
                 ));
 
                 out.push_str(&format!("{}:\n", body_lbl));
+                // Enregistrer les labels de cette boucle pour 'त्यज' / 'पुनः'
+                // avant de générer le corps (entry_scope_depth capture les
+                // क्षेत्र déjà ouverts, à ne PAS restaurer au moment du saut).
+                self.loop_stack.push(LoopLabels {
+                    cond_label: cond_lbl.clone(),
+                    end_label: end_lbl.clone(),
+                    entry_scope_depth: self.scope_stack.len(),
+                });
                 let mut body_term = false;
                 for s in body {
                     body_term = self.generate_statement(s, locals, is_main, ret_type, fn_sigs, out)?;
@@ -848,12 +874,37 @@ impl CodeGen {
                         break;
                     }
                 }
+                self.loop_stack.pop();
                 if !body_term {
                     out.push_str(&format!("  br label %{}\n", cond_lbl));
                 }
 
                 out.push_str(&format!("{}:\n", end_lbl));
                 Ok(false)
+            }
+            Statement::Break => {
+                let loop_info = self.loop_stack.last().cloned().ok_or_else(|| {
+                    "Erreur interne : 'त्यज' (tyaj / break) rencontré en dehors de toute boucle 'यावत्' (while)".to_string()
+                })?;
+                // Rollback des क्षेत्र ouverts dans le corps de la boucle
+                // (du plus profond au plus externe) avant de sauter.
+                for mark in self.scope_stack[loop_info.entry_scope_depth..].iter().rev() {
+                    out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
+                }
+                out.push_str(&format!("  br label %{}\n", loop_info.end_label));
+                Ok(true)
+            }
+            Statement::Continue => {
+                let loop_info = self.loop_stack.last().cloned().ok_or_else(|| {
+                    "Erreur interne : 'पुनः' (punah / continue) rencontré en dehors de toute boucle 'यावत्' (while)".to_string()
+                })?;
+                // Même rollback que 'त्यज' : les क्षेत्र du corps doivent être
+                // quittés proprement avant de ré-évaluer la condition.
+                for mark in self.scope_stack[loop_info.entry_scope_depth..].iter().rev() {
+                    out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
+                }
+                out.push_str(&format!("  br label %{}\n", loop_info.cond_label));
+                Ok(true)
             }
             Statement::Return(expr_opt) => {
                 if is_main {
@@ -2540,5 +2591,101 @@ mod tests {
         );
         assert!(!ir.contains("call void @agni_panic("), "aucun appel de panique émis :\n{}", ir);
         assert!(ir.contains(" = and i64 "), "les opérations bit à bit restent émises en mode debug :\n{}", ir);
+    }
+
+    // --- त्यज (tyaj / break) & पुनः (punah / continue) ---
+
+    /// Extrait le label « <prefix>.N » défini dans l'IR (ligne « <prefix>.N: »).
+    fn find_label<'a>(ir: &'a str, prefix: &str) -> &'a str {
+        ir.lines()
+            .find_map(|l| {
+                let t = l.trim();
+                t.strip_suffix(':').filter(|n| n.starts_with(prefix))
+            })
+            .unwrap_or_else(|| panic!("label '{}' absent de l'IR :\n{}", prefix, ir))
+    }
+
+    #[test]
+    fn test_break_branches_to_while_end_label() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana i = 0 ;
+            yavat (i < 10) {
+                yadi (i == 5) {
+                    tyaj ;
+                }
+                i = i + 1 ;
+            }
+            pratigaccha i ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains("while.cond."), "labels while.cond présents :\n{}", ir);
+        let end_label = find_label(&ir, "while.end").to_string();
+        // 'tyaj' émet un branchement INCONDITIONNEL vers while.end (le
+        // branchement naturel vers while.end est conditionnel : `br i1 ...`).
+        assert!(
+            ir.contains(&format!("br label %{}", end_label)),
+            "tyaj doit sauter inconditionnellement vers {} :\n{}",
+            end_label,
+            ir
+        );
+    }
+
+    #[test]
+    fn test_break_inside_kshetram_restores_stack_before_branch() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana i = 0 ;
+            yavat (i < 5) {
+                kshetram {
+                    mana antarani: shreni[purnanka] = [i, i * 2] ;
+                    mudraya("%ld\n", antarani[0]) ;
+                    tyaj ;
+                }
+                i = i + 1 ;
+            }
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        let end_label = find_label(&ir, "while.end").to_string();
+        let lines: Vec<&str> = ir.lines().collect();
+        let br_idx = lines
+            .iter()
+            .position(|l| l.trim() == format!("br label %{}", end_label))
+            .unwrap_or_else(|| panic!("branchement tyaj vers {} absent :\n{}", end_label, ir));
+        // Le rollback de la marque du क्षेत्र doit précéder immédiatement le saut.
+        let prev = lines[br_idx - 1].trim();
+        assert!(
+            prev.starts_with("call void @agni_stack_restore("),
+            "agni_stack_restore attendu juste avant le branchement, trouvé : {}\n{}",
+            prev,
+            ir
+        );
+    }
+
+    #[test]
+    fn test_punah_branches_back_to_while_cond() {
+        // Corps réduit à 'punah' : le rebouclage naturel (`br cond` en fin de
+        // corps) est supprimé car le corps est terminé — il ne reste donc que
+        // l'entrée dans la boucle et le saut de 'punah' vers while.cond.
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana i = 0 ;
+            yavat (i < 10) {
+                punah ;
+            }
+            pratigaccha i ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        let cond_label = find_label(&ir, "while.cond").to_string();
+        let count = ir.matches(format!("br label %{}", cond_label).as_str()).count();
+        assert_eq!(
+            count, 2,
+            "entrée de boucle + punah attendus comme branchements vers {} :\n{}",
+            cond_label, ir
+        );
     }
 }

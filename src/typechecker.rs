@@ -513,6 +513,9 @@ impl TypeChecker {
                 self.check_expr(expr, scope, esc)?;
                 Ok(())
             }
+            // 'त्यज' (break) et 'पुनः' (continue) : le parser garantit déjà
+            // qu'ils n'apparaissent qu'à l'intérieur d'une boucle 'यावत्'.
+            Statement::Break | Statement::Continue => Ok(()),
             Statement::Expr(e) => {
                 self.check_expr(e, scope, esc)?;
                 Ok(())
@@ -1601,5 +1604,119 @@ mod tests {
         let err = parse_and_check(code).unwrap_err();
         assert!(err.contains("~"), "l'opérateur fautif doit être mentionné : {}", err);
         assert!(err.contains("पूर्णाङ्कः"), "message: {}", err);
+    }
+
+    // --- त्यज (tyaj / break) & पुनः (punah / continue) ---
+
+    #[test]
+    fn test_tyaj_outside_loop_error() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            त्यज ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("en dehors d'une boucle"), "message: {}", err);
+        assert!(err.contains("त्यज"), "message: {}", err);
+        assert!(err.contains("tyaj"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_punah_outside_loop_error() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            punah ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("en dehors d'une boucle"), "message: {}", err);
+        assert!(err.contains("पुनः"), "message: {}", err);
+        assert!(err.contains("punah"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_tyaj_and_punah_inside_yavat_valid() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान गणकः: पूर्णाङ्कः = ० ;
+            यावत् (गणकः < १०) {
+                गणकः = गणकः + १ ;
+                यदि (गणकः % २ == ०) {
+                    पुनः ;
+                }
+                यदि (गणकः == ७) {
+                    त्यज ;
+                }
+            }
+            प्रतिगच्छ गणकः ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_tyaj_inside_kshetram_inside_loop_valid() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान गणकः: पूर्णाङ्कः = ० ;
+            यावत् (गणकः < ५) {
+                क्षेत्र {
+                    मान आन्तरिकी: श्रेणी[पूर्णाङ्कः] = [गणकः, गणकः * २] ;
+                    मुद्रय("%ld\n", आन्तरिकी[०]) ;
+                    त्यज ;
+                }
+                गणकः = गणकः + १ ;
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_tyaj_inside_asamakalika_error() {
+        // Sécurité IR : le corps d'un 'असमकालिक' est abaissé dans une fonction
+        // séparée — 'त्यज' y serait un branchement invalide.
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            यावत् (मिथ्या) {
+                असमकालिक {
+                    त्यज ;
+                }
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("en dehors d'une boucle"), "message: {}", err);
+        assert!(err.contains("त्यज"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_tyaj_inside_match_arm_error() {
+        // Sécurité IR : les bras d'un परीक्ष sont abaissés comme blocs séparés
+        // (switch + merge) — 'त्यज' y serait un branchement hors de portée.
+        let code = r#"
+        जाति फलम् { अ, ब }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान च: फलम् = फलम्::अ ;
+            यावत् (मिथ्या) {
+                परीक्ष (च) {
+                    अ => { त्यज ; }
+                    _ => { }
+                }
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("en dehors d'une boucle"), "message: {}", err);
+        assert!(err.contains("त्यज"), "message: {}", err);
     }
 }

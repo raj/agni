@@ -436,6 +436,8 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "यावत्" | "yavat" => TokenKind::Yavat,
         "प्रतिगच्छ" | "pratigaccha" => TokenKind::Pratigaccha,
         "मुद्रय" | "mudraya" => TokenKind::Mudraya,
+        "त्यज" | "tyaj" | "break" => TokenKind::Tyaj,
+        "पुनः" | "punah" | "continue" => TokenKind::Punah,
 
         // Booléens
         "सत्यम्" | "satyam" => TokenKind::Satyam,
