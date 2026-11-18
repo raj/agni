@@ -1,0 +1,82 @@
+// sarva_jatayah_latin.ag - Version en translittération latine (tour des sept types)
+// 1. purnanka  2. dashamsha  3. satyam  4. vakyam  5. shunyam  6. shreni  7. rupam / jati
+// Voir docs/reference.html, section 2 (Types)
+
+rupam bindu {
+    x: purnanka,
+    y: purnanka
+}
+
+dharma pradarshaka {
+    karyam darshaya() -> shunyam ;
+}
+
+bindu sadhayati pradarshaka {
+    karyam darshaya() -> shunyam {
+        mudraya("bindu(%ld, %ld)\n", idam.x, idam.y) ;
+    }
+}
+
+jati vikalpah {
+    asti(purnanka),
+    shunyam
+}
+
+// Fonction a retour shunyam (vide) : parcourt une shreni de chaines
+karyam suchi_darshaya(t: shreni[vakyam]) -> shunyam {
+    mana suchakah = 0 ;
+    yavat (suchakah < t.dairghyam()) {
+        mudraya("  [%ld] %s\n", suchakah, t[suchakah]) ;
+        suchakah = suchakah + 1 ;
+    }
+}
+
+karyam mukhyam() -> purnanka {
+    mudraya("=== Sarvah jatayah : les sept types d'Agni ===\n\n") ;
+
+    // 1. purnanka - entier signe 64-bit
+    mana vayasi: purnanka = 25 ;
+    mudraya("[1] purnanka (i64)  : %ld\n", vayasi) ;
+
+    // 2. dashamsha - flottant double precision
+    mana pay: dashamsha = 3.1415926535 ;
+    mudraya("[2] dashamsha (f64) : %.9f\n", pay) ;
+
+    // 3. satyam - booleen
+    mana sundaram: satyam = satyam ;
+    yadi (sundaram) {
+        mudraya("[3] satyam (bool)  : satyam = vrai, mithya = faux\n") ;
+    }
+
+    // 4. vakyam - chaine UTF-8
+    mana namah: vakyam = "namaste agne" ;
+    mudraya("[4] vakyam (str)    : %s (%ld octets)\n", namah, vakya_dairghyam(namah)) ;
+
+    // 5. shunyam - vide (type de retour d'une fonction)
+    mudraya("[5] shunyam (void)  : appel d'une fonction sans retour ->\n") ;
+    suchi_darshaya(["agnih", "vahnih"]) ;
+
+    // 6. shreni - tableau dynamique (typé par annotation vide + push)
+    mana shrenih: shreni[dashamsha] = [] ;
+    shrenih.yojaya(1.5) ;
+    shrenih.yojaya(2.5) ;
+    mudraya("[6] shreni (array)  : [%f, %f]\n", shrenih[0], shrenih[1]) ;
+
+    // 7. rupam & jati - structure et enum algebrique
+    mana p: bindu = bindu { x: 10, y: 20 } ;
+    mudraya("[7] rupam (struct)  : ") ;
+    p.darshaya() ;
+
+    mana v: vikalpah = vikalpah::asti(42) ;
+    pariksha v {
+        vikalpah::asti(mulyam) => {
+            mudraya("    jati (enum)     : asti(%ld)\n", mulyam) ;
+        },
+        vikalpah::shunyam => {
+            mudraya("    jati (enum)     : shunyam\n") ;
+        }
+    }
+
+    mudraya("\n Sapta jatayah pradarshitah (les sept types sont demontrs) !\n") ;
+    pratigaccha 0 ;
+}
