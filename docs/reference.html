@@ -275,14 +275,29 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <tbody>
 <tr><td><code>||</code></td><td><code>satyam</code> ou <code>purnanka</code> (non-nul)</td><td>type des opérandes</td></tr>
 <tr><td><code>&amp;&amp;</code></td><td><code>satyam</code> ou <code>purnanka</code></td><td>type des opérandes</td></tr>
+<tr><td><code>|</code></td><td><code>purnanka</code> homogènes (OU bit à bit)</td><td><code>purnanka</code></td></tr>
+<tr><td><code>^</code></td><td><code>purnanka</code> homogènes (OU exclusif)</td><td><code>purnanka</code></td></tr>
+<tr><td><code>&amp;</code></td><td><code>purnanka</code> homogènes (ET bit à bit)</td><td><code>purnanka</code></td></tr>
 <tr><td><code>== !=</code></td><td>même type des deux côtés (chaînes incluses)</td><td><code>satyam</code></td></tr>
 <tr><td><code>&lt; &lt;= &gt; &gt;=</code></td><td><code>purnanka</code> ou <code>dashamsha</code> homogènes</td><td><code>satyam</code></td></tr>
+<tr><td><code>&lt;&lt; &gt;&gt;</code></td><td><code>purnanka</code> homogènes (compteur masqué à 63, <code>&gt;&gt;</code> arithmétique)</td><td><code>purnanka</code></td></tr>
 <tr><td><code>+ -</code></td><td><code>purnanka</code>, <code>dashamsha</code> ; <code>+</code> concatène les <code>vakyam</code></td><td>type des opérandes</td></tr>
 <tr><td><code>* / %</code></td><td><code>purnanka</code> et <code>dashamsha</code> ; <code>%</code> entiers uniquement</td><td>type des opérandes</td></tr>
 </tbody>
 </table>
 
-<p>Le moins unaire s'applique aux entiers et flottants. Il n'y a <strong>pas</strong> d'opérateur logique <code>!</code>, pas d'opérateurs bit à bit, pas d'assignation composée (<code>+=</code>), pas d'incrémentation. Une condition <code>यदि</code> accepte <code>satyam</code>, <code>purnanka</code> (non-nul = vrai) et <code>dashamsha</code> (non-nul = vrai).</p>
+<p>Le moins unaire s'applique aux entiers et flottants, le NON bit à bit <code>~x</code> aux entiers uniquement (<code>xor -1</code>). Il n'y a <strong>pas</strong> d'opérateur logique <code>!</code>, pas d'assignation composée (<code>+=</code>), pas d'incrémentation. Une condition <code>यदि</code> accepte <code>satyam</code>, <code>purnanka</code> (non-nul = vrai) et <code>dashamsha</code> (non-nul = vrai).</p>
+
+<h3>Opérateurs bit à bit</h3>
+
+<p><code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> s'appliquent uniquement aux <code>पूर्णाङ्कः</code>, avec la précédence du C (<code>==</code> lie plus fort que <code>&amp;</code> : écrivez <code>(x &amp; 1) == 1</code>, pas <code>x &amp; 1 == 1</code>). Les compteurs de décalage sont masqués à 63 bits (sémantique Rust : <code>1 &lt;&lt; 64</code> vaut 1, jamais de poison LLVM) et <code>&gt;&gt;</code> est un décalage <strong>arithmétique</strong> qui conserve le signe&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> drapeaux = 1 | 4 | 8 ;          <span class="cm">// 13 : drapeaux combinés</span>
+<span class="kw">yadi</span> ((drapeaux &amp; 4) != 0) { ... }     <span class="cm">// test du bit 2</span>
+<span class="kw">mana</span> champ = (492 &gt;&gt; 4) &amp; 15 ;      <span class="cm">// extraction d'un champ de 4 bits : 14</span>
+<span class="kw">mana</span> double = 21 &lt;&lt; 1 ;              <span class="cm">// 42</span>
+<span class="kw">mana</span> moitie = -8 &gt;&gt; 1 ;             <span class="cm">// -4 : ashr conserve le signe</span>
+<span class="kw">mana</span> inverse = ~21 ;                  <span class="cm">// -22 (complément à deux)</span></code></pre>
 
 <h3>Conversions numériques (परिवर्तय)</h3>
 
@@ -467,12 +482,22 @@ p.darshaya() ;</code></pre>
     <span class="kw">mudraya</span>(<span class="st">"petit\n"</span>) ;
 }</code></pre>
 
-<p><strong>Boucle.</strong> <code>यावत्</code> / <code>yavat</code> (tant que). Il n'y a pas de <code>for</code> ni de <code>break</code>/<code>continue</code> — le pattern idiomatique est un compteur explicite&nbsp;:</p>
+<p><strong>Boucle.</strong> <code>यावत्</code> / <code>yavat</code> (tant que)&nbsp;:</p>
 
 <pre><code><span class="kw">mana</span> ganakah = 1 ;
 <span class="kw">yavat</span> (ganakah &lt;= 10) {
     <span class="kw">mudraya</span>(<span class="st">"%ld\n"</span>, ganakah) ;
     ganakah = ganakah + 1 ;
+}</code></pre>
+
+<p><strong>Sortie anticipée et itération suivante.</strong> <code>त्यज</code> / <code>tyaj</code> / <code>break</code> quitte la boucle, <code>पुनः</code> / <code>punah</code> / <code>continue</code> passe à l'itération suivante. Les deux ne sont légaux que dans le corps d'un <code>यावत्</code> (y compris imbriqués dans <code>यदि</code> ou <code>क्षेत्र</code>) — hors boucle, dans un bras de <code>परीक्ष</code> ou dans un bloc <code>असमकालिक</code>, c'est une erreur de compilation. Si un <code>क्षेत्र</code> est ouvert dans le corps, son rollback s'exécute avant le saut&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> i = 0 ;
+<span class="kw">yavat</span> (i &lt; t.dairghyam()) {
+    <span class="kw">mana</span> v = t[i] ;
+    <span class="kw">yadi</span> ((v &amp; 1) == 1) { i = i + 1 ; <span class="kw">punah</span> ; }   <span class="cm">// saute les impairs</span>
+    <span class="kw">yadi</span> (v == 16) { <span class="kw">tyaj</span> ; }                      <span class="cm">// sortie anticipée</span>
+    i = i + 1 ;
 }</code></pre>
 
 <p><strong>Filtrage.</strong> <code>परीक्ष</code> (voir <a href="#s9">section 9</a>). Le corps d'un <code>यदि</code>, <code>यावत्</code> ou <code>परीक्ष</code> est un bloc <code>{ … }</code> sans terminateur.</p>
@@ -613,6 +638,8 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <tr><td><code>तर्हि</code></td><td><code>tarhi</code></td><td>—</td><td>Alors (optionnel)</td></tr>
 <tr><td><code>अन्यथा</code></td><td><code>anyatha</code></td><td>—</td><td>Sinon / motif générique</td></tr>
 <tr><td><code>यावत्</code></td><td><code>yavat</code></td><td>—</td><td>Boucle tant que</td></tr>
+<tr><td><code>त्यज</code></td><td><code>tyaj</code></td><td><code>break</code></td><td>Sortie de boucle</td></tr>
+<tr><td><code>पुनः</code></td><td><code>punah</code></td><td><code>continue</code></td><td>Itération suivante</td></tr>
 <tr><td><code>प्रतिगच्छ</code></td><td><code>pratigaccha</code></td><td>—</td><td>Retour de valeur</td></tr>
 <tr><td><code>मुद्रय</code></td><td><code>mudraya</code></td><td>—</td><td>Affichage</td></tr>
 <tr><td><code>रूपम्</code></td><td><code>rupam</code></td><td>—</td><td>Structure</td></tr>
@@ -667,8 +694,8 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 
 <ul>
 <li>Pas de <code>char</code>, d'entiers étroits (8/16/32), de non-signés ; conversions numériques explicites uniquement (परिवर्तय).</li>
-<li>Pas d'opérateurs bit à bit, pas de <code>!</code> logique, pas d'assignation composée.</li>
-<li>Pas de <code>for</code>, <code>break</code>, <code>continue</code> — boucle <code>यावत्</code> uniquement.</li>
+<li>Pas d'opérateur <code>!</code> logique, pas d'assignation composée.</li>
+<li>Pas de <code>for</code> — boucle <code>यावत्</code> avec <code>त्यज</code> / <code>पुनः</code>.</li>
 <li>Débordement arithmétique : détecté uniquement en mode debug (<code>--debug</code> / <code>-O 0</code>) ; wrap silencieux sinon.</li>
 <li>Les canaux transportent des <code>purnanka</code> uniquement.</li>
 </ul>
