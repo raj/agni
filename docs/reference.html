@@ -249,7 +249,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 
 <p>Le tableau <code>श्रेणी</code> est générique&nbsp;: <code>T</code> peut être n'importe quel type, y compris un autre tableau (<code>shreni[shreni[purnanka]]</code>). Un <code>shreni</code> nu sans <code>[T]</code> vaut <code>shreni[purnanka]</code>.</p>
 
-<div class="note">Il n'y a pas de <code>char</code>, pas d'entiers 8/16/32 bits, pas de non-signés, pas de tuples, ni de conversions implicites entre types numériques.</div>
+<div class="note">Il n'y a pas de <code>char</code>, pas d'entiers 8/16/32 bits, pas de non-signés, pas de tuples, ni de conversions implicites entre types numériques — la conversion explicite <code>परिवर्तय</code> (<a href="#s4">section 4</a>) est le seul pont.</div>
 
 <hr>
 
@@ -283,6 +283,19 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 </table>
 
 <p>Le moins unaire s'applique aux entiers et flottants. Il n'y a <strong>pas</strong> d'opérateur logique <code>!</code>, pas d'opérateurs bit à bit, pas d'assignation composée (<code>+=</code>), pas d'incrémentation. Une condition <code>यदि</code> accepte <code>satyam</code>, <code>purnanka</code> (non-nul = vrai) et <code>dashamsha</code> (non-nul = vrai).</p>
+
+<h3>Conversions numériques (परिवर्तय)</h3>
+
+<p><code>परिवर्तय</code> / <code>parivartaya</code> / <code>convert</code> est la conversion numérique explicite. La <strong>direction est déterminée par le type de l'argument</strong>&nbsp;: un <code>purnanka</code> devient <code>dashamsha</code> (exact), un <code>dashamsha</code> devient <code>purnanka</code> (troncature vers zéro, avec saturation aux bornes et <code>NaN → 0</code>, sémantique <code>as</code> de Rust — jamais de comportement indéfini). L'arithmétique restant strictement homogène, la conversion est le pont entre les deux mondes&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> bhagah: <span class="kw">dashamsha</span> = <span class="fu">parivartaya</span>(22) / <span class="fu">parivartaya</span>(7) ;  <span class="cm">// 3.142857 : division réelle</span>
+    <span class="kw">mana</span> purnam: <span class="kw">purnanka</span> = <span class="fu">parivartaya</span>(3.99) ;          <span class="cm">// 3 : troncature vers zéro</span>
+    <span class="kw">mana</span> mahan: <span class="kw">purnanka</span> = <span class="fu">parivartaya</span>(1.0e300) ;       <span class="cm">// 9223372036854775807 : saturation MAX</span>
+    <span class="kw">mudraya</span>(<span class="st">"%f %ld %ld\n"</span>, bhagah, purnam, mahan) ;
+    <span class="kw">pratigaccha</span> ० ;
+}</code></pre>
+<pre class="output">3.142857 3 9223372036854775807</pre>
 
 <pre><code><span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
     <span class="kw">mana</span> yogah = 10 + 5 * 2 ;          <span class="cm">// précédence C habituelle : 20</span>
@@ -632,6 +645,7 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <tr><td><code>स्मृति_उपयोगः()</code></td><td><code>smriti_upayogah()</code></td><td><code>-&gt; purnanka</code> : octets utilisés sur la Data Stack</td></tr>
 <tr><td><code>दीर्घता(t)</code></td><td><code>dairghyam(t)</code> / <code>len(t)</code></td><td><code>-&gt; purnanka</code> : longueur de tableau</td></tr>
 <tr><td><code>त.योजय(v)</code></td><td><code>t.yojaya(v)</code> / <code>t.push(v)</code></td><td>push dynamique (méthode)</td></tr>
+<tr><td><code>परिवर्तय(x)</code></td><td><code>parivartaya(x)</code> / <code>convert(x)</code></td><td>conversion numérique directionnelle&nbsp;: purnanka → dashamsha (exact) ou dashamsha → purnanka (tronque, sature)</td></tr>
 <tr><td><code>वर्गमूलम्(x)</code></td><td><code>vargamulam(x)</code></td><td><code>-&gt; dashamsha</code> : racine carrée</td></tr>
 <tr><td><code>घातम्(b, e)</code></td><td><code>ghatam(b, e)</code></td><td><code>-&gt; dashamsha</code> : puissance</td></tr>
 <tr><td><code>परममूल्यम्(n)</code></td><td><code>paramamulyam(n)</code></td><td><code>-&gt; purnanka</code> : valeur absolue</td></tr>
@@ -652,7 +666,7 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <h2 id="c">Annexe C. Limitations connues</h2>
 
 <ul>
-<li>Pas de <code>char</code>, d'entiers étroits (8/16/32), de non-signés, de conversions numériques implicites.</li>
+<li>Pas de <code>char</code>, d'entiers étroits (8/16/32), de non-signés ; conversions numériques explicites uniquement (परिवर्तय).</li>
 <li>Pas d'opérateurs bit à bit, pas de <code>!</code> logique, pas d'assignation composée.</li>
 <li>Pas de <code>for</code>, <code>break</code>, <code>continue</code> — boucle <code>यावत्</code> uniquement.</li>
 <li>Débordement arithmétique : détecté uniquement en mode debug (<code>--debug</code> / <code>-O 0</code>) ; wrap silencieux sinon.</li>

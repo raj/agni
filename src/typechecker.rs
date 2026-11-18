@@ -842,6 +842,22 @@ impl TypeChecker {
                             other
                         )),
                     }
+                } else if func == "parivartaya" || func == "परिवर्तय" || func == "convert" {
+                    if args.len() != 1 {
+                        return Err(
+                            "La fonction 'parivartaya' (परिवर्तय / convert) attend exactement un argument numérique"
+                                .to_string(),
+                        );
+                    }
+                    let arg_ty = self.check_expr(&args[0], scope, esc)?;
+                    match arg_ty {
+                        Type::Purnanka => Ok(Type::Dashamsha),
+                        Type::Dashamsha => Ok(Type::Purnanka),
+                        other => Err(format!(
+                            "La fonction 'parivartaya' convertit un 'पूर्णाङ्कः' (purnanka) en 'दशांशः' (dashamsha) ou inversement, trouvé '{}'",
+                            other
+                        )),
+                    }
                 } else if func == "nadi_new" || func == "नाडी_नवीन" {
                     Ok(Type::Purnanka)
                 } else if func == "vargamulam" || func == "वर्गमूलम्" {
@@ -1454,5 +1470,49 @@ mod tests {
         if let Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
+    }
+
+    #[test]
+    fn test_parivartaya_conversions_valid() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान अङ्क: पूर्णाङ्कः = २२ ;
+            मान भाग: दशांशः = परिवर्तय(अङ्क) / परिवर्तय(७) ;
+            मान दशा: दशांशः = ३.९९ ;
+            मान पूर्ण: पूर्णाङ्कः = परिवर्तय(दशा) ;
+            मुद्रय("%f %ld\n", भाग, पूर्ण) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_parivartaya_non_numeric_error() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान पाठ: वाक्यम् = "४२" ;
+            मान अङ्क: पूर्णाङ्कः = परिवर्तय(पाठ) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("parivartaya"), "message: {}", err);
+        assert!(err.contains("पूर्णाङ्कः"), "message: {}", err);
+        assert!(err.contains("दशांशः"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_parivartaya_arity_error() {
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान अङ्क: पूर्णाङ्कः = परिवर्तय(१, २) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("exactement un argument"), "message: {}", err);
     }
 }

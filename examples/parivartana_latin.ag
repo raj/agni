@@ -1,0 +1,40 @@
+// parivartana_latin.ag - Version en translittération latine (conversions numériques)
+// parivartaya / convert : la direction est déterminée par le type de l'argument
+
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni-parivartanam (Conversions numeriques) ===\n\n") ;
+
+    // 1. purnanka -> dashamsha : division réelle sans perte
+    mana ankah = 22 ;
+    mana bhagah: dashamsha = parivartaya(ankah) / parivartaya(7) ;
+    mudraya("[1] 22 / 7 = %f (division reelle)\n", bhagah) ;
+
+    // 2. dashamsha -> purnanka : troncature vers zero
+    mana unnatah: dashamsha = 3.99 ;
+    mana rnah: dashamsha = -3.99 ;
+    mudraya("[2] parivartaya(3.99) = %ld, parivartaya(-3.99) = %ld (troncature vers zero)\n", parivartaya(unnatah), parivartaya(rnah)) ;
+
+    // 3. Saturation aux bornes (jamais de comportement indefini, semantique Rust `as`)
+    mana mahan: dashamsha = 1.0e300 ;
+    mana gahanah: dashamsha = -1.0e300 ;
+    mudraya("[3] parivartaya(1e300) = %ld, parivartaya(-1e300) = %ld (saturation MIN/MAX)\n", parivartaya(mahan), parivartaya(gahanah)) ;
+
+    // 4. NaN -> 0
+    mana shunyadashamsha: dashamsha = 0.0 ;
+    mana angarakah = shunyadashamsha / shunyadashamsha ; // NaN en IEEE 754
+    mudraya("[4] parivartaya(0.0/0.0) = %ld (NaN devient 0)\n", parivartaya(angarakah)) ;
+
+    // 5. Usage classique : moyenne d'une shreni
+    mana ankani = [10, 25, 37, 48, 60] ;
+    mana yogah = 0 ;
+    mana suchakah = 0 ;
+    yavat (suchakah < ankani.dairghyam()) {
+        yogah = yogah + ankani[suchakah] ;
+        suchakah = suchakah + 1 ;
+    }
+    mana madhyamah: dashamsha = parivartaya(yogah) / parivartaya(ankani.dairghyam()) ;
+    mudraya("[5] madhyamam (moyenne) = %f\n", madhyamah) ;
+
+    mudraya("\n Sarvani parivartanani saphalani (toutes les conversions ont reussi) !\n") ;
+    pratigaccha 0 ;
+}

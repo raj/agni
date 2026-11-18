@@ -1916,6 +1916,54 @@ impl CodeGen {
                     let call_reg = self.new_reg();
                     out.push_str(&format!("  {} = call i64 @agni_paramamulyam(i64 {})\n", call_reg, v));
                     Ok((call_reg, Type::Purnanka))
+                } else if func == "parivartaya" || func == "परिवर्तय" || func == "convert" {
+                    let (v, ty) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
+                    match ty {
+                        Type::Purnanka => {
+                            // पूर्णाङ्कः -> दशांशः : conversion exacte (tout i64 est représentable en f64 proche)
+                            let res = self.new_reg();
+                            out.push_str(&format!("  {} = sitofp i64 {} to double\n", res, v));
+                            Ok((res, Type::Dashamsha))
+                        }
+                        Type::Dashamsha => {
+                            // दशांशः -> पूर्णाङ्कः : troncature vers zéro avec saturation aux bornes
+                            // (sémantique Rust `as` : NaN -> 0, hors bornes -> MIN/MAX, jamais de UB)
+                            let trunc_reg = self.new_reg();
+                            out.push_str(&format!("  {} = fptosi double {} to i64\n", trunc_reg, v));
+                            // NaN : seul NaN est != de lui-même
+                            let nan_reg = self.new_reg();
+                            out.push_str(&format!("  {} = fcmp une double {}, {}\n", nan_reg, v, v));
+                            let nan_sel = self.new_reg();
+                            out.push_str(&format!("  {} = select i1 {}, i64 0, i64 {}\n", nan_sel, nan_reg, trunc_reg));
+                            // Borne basse : -2^63 est exactement représentable, en dessous -> MIN
+                            let under_reg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = fcmp olt double {}, -9.223372036854775808e18\n",
+                                under_reg, v
+                            ));
+                            let min_sel = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = select i1 {}, i64 -9223372036854775808, i64 {}\n",
+                                min_sel, under_reg, nan_sel
+                            ));
+                            // Borne haute : 2^63 (le premier f64 au-dessus de i64.MAX) et au-delà -> MAX
+                            let over_reg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = fcmp oge double {}, 9.223372036854775808e18\n",
+                                over_reg, v
+                            ));
+                            let res = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = select i1 {}, i64 9223372036854775807, i64 {}\n",
+                                res, over_reg, min_sel
+                            ));
+                            Ok((res, Type::Purnanka))
+                        }
+                        other => Err(format!(
+                            "La fonction 'parivartaya' convertit un 'पूर्णाङ्कः' (purnanka) en 'दशांशः' (dashamsha) ou inversement, trouvé '{:?}'",
+                            other
+                        )),
+                    }
                 } else if func == "sanchika_patha" || func == "सञ्चिका_पठ" {
                     let (p, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
                     let call_reg = self.new_reg();
@@ -2334,5 +2382,41 @@ mod tests {
             ir
         );
         assert!(ir.contains(" = fmul double "), "fmul inchangé");
+    }
+
+    #[test]
+    fn test_parivartaya_int_to_float_uses_sitofp() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana n = 22 ;
+            mana f: dashamsha = parivartaya(n) ;
+            mudraya("%f\n", f) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains(" = sitofp i64 "), "conversion i64 -> double par sitofp :\n{}", ir);
+        assert!(!ir.contains("fptosi"), "aucune conversion inverse attendue");
+    }
+
+    #[test]
+    fn test_parivartaya_float_to_int_truncates_and_saturates() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana x: dashamsha = 3.99 ;
+            mana n: purnanka = parivartaya(x) ;
+            mana big: dashamsha = 1.0e300 ;
+            mana m: purnanka = parivartaya(big) ;
+            mudraya("%ld %ld\n", n, m) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains(" = fptosi double "), "conversion double -> i64 par fptosi");
+        // Saturation aux bornes (sémantique Rust `as`, jamais de UB)
+        assert!(ir.contains("fcmp une double"), "garde NaN (x != x)");
+        assert!(ir.contains("fcmp olt double"), "garde borne basse (-2^63)");
+        assert!(ir.contains("fcmp oge double"), "garde borne haute (2^63)");
+        assert!(ir.contains("9223372036854775807"), "saturation à i64.MAX");
     }
 }
