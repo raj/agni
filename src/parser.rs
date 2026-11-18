@@ -22,6 +22,11 @@ pub struct Parser {
     base_dir: Option<PathBuf>,
     imported_files: Rc<RefCell<HashSet<PathBuf>>>,
     import_stack: Vec<PathBuf>,
+    /// Profondeur de boucles 'यावत्' (while) imbriquées en cours de parsing :
+    /// 'त्यज' (tyaj / break) et 'पुनः' (punah / continue) ne sont valides
+    /// qu'à l'intérieur d'une boucle. Remis à zéro dans les corps abaissés
+    /// séparément (bras de परीक्ष, blocs असमकालिक).
+    loop_depth: usize,
 }
 
 impl Parser {
@@ -33,6 +38,7 @@ impl Parser {
             base_dir: None,
             imported_files: Rc::new(RefCell::new(HashSet::new())),
             import_stack: Vec::new(),
+            loop_depth: 0,
         }
     }
 
@@ -43,6 +49,7 @@ impl Parser {
             base_dir: Some(base_dir),
             imported_files: Rc::new(RefCell::new(HashSet::new())),
             import_stack: Vec::new(),
+            loop_depth: 0,
         }
     }
 
@@ -253,6 +260,7 @@ impl Parser {
             base_dir: sub_base,
             imported_files: Rc::clone(&self.imported_files),
             import_stack: sub_stack,
+            loop_depth: 0,
         };
         let imported_prog = sub_parser.parse_program()?;
 
@@ -583,6 +591,34 @@ impl Parser {
             TokenKind::Pariksha => self.parse_match(),
             TokenKind::Asamakalika => self.parse_async(),
             TokenKind::Preshaya => self.parse_chan_send(),
+            TokenKind::Tyaj => {
+                let tok = self.advance().clone();
+                self.expect(
+                    &TokenKind::Semicolon,
+                    "attendu ';' ou '॥' après 'त्यज' (tyaj / break)",
+                )?;
+                if self.loop_depth == 0 {
+                    return Err(format!(
+                        "Erreur à {}:{} : 'त्यज' (tyaj / break) utilisé en dehors d'une boucle 'यावत्' (while)",
+                        tok.line, tok.col
+                    ));
+                }
+                Ok(Statement::Break)
+            }
+            TokenKind::Punah => {
+                let tok = self.advance().clone();
+                self.expect(
+                    &TokenKind::Semicolon,
+                    "attendu ';' ou '॥' après 'पुनः' (punah / continue)",
+                )?;
+                if self.loop_depth == 0 {
+                    return Err(format!(
+                        "Erreur à {}:{} : 'पुनः' (punah / continue) utilisé en dehors d'une boucle 'यावत्' (while)",
+                        tok.line, tok.col
+                    ));
+                }
+                Ok(Statement::Continue)
+            }
             TokenKind::Kshetram => {
                 if self.pos + 1 < self.tokens.len() && self.tokens[self.pos + 1].kind == TokenKind::LBrace {
                     self.parse_scope()
@@ -603,11 +639,17 @@ impl Parser {
         }
         self.expect(&TokenKind::LBrace, "attendu '{' pour ouvrir le bloc परीक्ष")?;
         let mut arms = Vec::new();
+        // Sécurité IR : les bras d'un परीक्ष sont abaissés comme blocs séparés
+        // (switch + merge) — 'त्यज' / 'पुनः' y référenceraient des labels hors
+        // de portée ; on les rejette à la parse avec un message clair.
+        let saved_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             let arm = self.parse_match_arm()?;
             arms.push(arm);
             self.match_token(&TokenKind::Comma);
         }
+        self.loop_depth = saved_loop_depth;
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc परीक्ष")?;
         self.match_token(&TokenKind::Semicolon);
         Ok(Statement::Match { expr, arms })
@@ -684,9 +726,15 @@ impl Parser {
         self.advance(); // consume 'asamakalika'
         self.expect(&TokenKind::LBrace, "attendu '{' après 'असमकालिक'")?;
         let mut body = Vec::new();
+        // Sécurité IR : le corps d'un 'असमकालिक' est abaissé dans une fonction
+        // séparée — un 'त्यज' / 'पुनः' y serait un branchement vers un label
+        // d'une autre fonction ; on le rejette à la parse avec un message clair.
+        let saved_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             body.push(self.parse_statement()?);
         }
+        self.loop_depth = saved_loop_depth;
         self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'असमकालिक'")?;
         self.match_token(&TokenKind::Semicolon);
         Ok(Statement::Async { task_var: None, body })
@@ -818,9 +866,12 @@ impl Parser {
 
         self.expect(&TokenKind::LBrace, "attendu '{' pour le corps de la boucle")?;
         let mut body = Vec::new();
+        // 'त्यज' / 'पुनः' sont licites dans le corps de cette boucle.
+        self.loop_depth += 1;
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             body.push(self.parse_statement()?);
         }
+        self.loop_depth -= 1;
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer la boucle")?;
 
         Ok(Statement::While { cond, body })

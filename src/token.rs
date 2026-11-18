@@ -14,6 +14,8 @@ pub enum TokenKind {
     Yavat,      // यावत् / yavat (while)
     Pratigaccha,// प्रतिगच्छ / pratigaccha (return)
     Mudraya,    // मुद्रय / mudraya (print / printf)
+    Tyaj,       // त्यज / tyaj / break (quitter la boucle यावत्)
+    Punah,      // पुनः / punah / continue (itération suivante)
     Satyam,     // सत्यम् / satyam (true)
     Mithya,     // मिथ्या / mithya (false)
 

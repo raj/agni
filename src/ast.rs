@@ -190,6 +190,10 @@ pub enum Statement {
         body: Vec<Statement>,
     },
     Return(Option<Expr>),
+    // Contrôle de boucle 'यावत्' (while) — valides uniquement à l'intérieur
+    // d'une boucle (garanti par le parser via loop_depth).
+    Break,    // त्यज / tyaj / break
+    Continue, // पुनः / punah / continue
     Expr(Expr),
 }
 
