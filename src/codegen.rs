@@ -22,6 +22,12 @@ pub struct MethodInfo {
 }
 
 pub struct CodeGen {
+    /// Mode debug : émission des contrôles arithmétiques (débordement i64,
+    /// division par zéro) autour des opérations sur पूर्णाङ्कः.
+    debug_checks: bool,
+    /// Vrai dès qu'un intrinsic d'arithmétique vérifiée a été émis (pour ne
+    /// déclarer les @llvm.s*.with.overflow que s'ils sont réellement utilisés).
+    used_overflow_intrinsics: bool,
     strings: Vec<String>,
     string_map: HashMap<String, usize>,
     label_counter: usize,
@@ -34,8 +40,10 @@ pub struct CodeGen {
 }
 
 impl CodeGen {
-    pub fn new() -> Self {
+    pub fn new(debug_checks: bool) -> Self {
         Self {
+            debug_checks,
+            used_overflow_intrinsics: false,
             strings: Vec::new(),
             string_map: HashMap::new(),
             label_counter: 0,
@@ -178,6 +186,14 @@ impl CodeGen {
         full_ll.push_str("declare i8* @agni_vakya_sankhya(i64)\n");
         full_ll.push_str("declare i8* @agni_env_alloc(i64)\n");
         full_ll.push_str("declare void @agni_env_free(i8*)\n\n");
+
+        // Intrinsic LLVM d'arithmétique vérifiée (mode debug uniquement) :
+        // chaque appel retourne { résultat, bit de débordement }.
+        if self.debug_checks && self.used_overflow_intrinsics {
+            full_ll.push_str("declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n");
+            full_ll.push_str("declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n");
+            full_ll.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n\n");
+        }
 
         // Déclarations des types de structures
         for s in &program.structs {
@@ -1299,6 +1315,136 @@ impl CodeGen {
         Ok((new_reg, Type::Shreni(Box::new(elem_ty))))
     }
 
+    /// Émet un appel de panique runtime (🔥 अग्नि-प्रमाद) suivi de `unreachable`.
+    /// Doit être appelé à l'intérieur d'un bloc de débordement dédié.
+    fn emit_debug_panic(&mut self, msg: &str, out: &mut String) {
+        let idx = self.get_or_create_string(msg);
+        let (_, byte_len) = escape_llvm_string(msg);
+        out.push_str(&format!(
+            "  call void @agni_panic(i8* getelementptr inbounds ([{} x i8], [{} x i8]* @str.{}, i32 0, i32 0))\n",
+            byte_len + 1,
+            byte_len + 1,
+            idx
+        ));
+        out.push_str("  unreachable\n");
+    }
+
+    /// Arithmétique 64 bits vérifiée (mode debug) pour les पूर्णाङ्कः :
+    /// - `+ - *` : intrinsics `@llvm.s*.with.overflow.i64`, le résultat est le
+    ///   champ 0 de la paire ; si le bit de débordement (champ 1) est levé, on
+    ///   branche vers un bloc de panique puis `unreachable`, sinon vers le bloc
+    ///   de continuation où se poursuit la génération.
+    /// - `/ %` : contrôle explicite de la division par zéro puis du cas
+    ///   i64.MIN / -1 (piège matériel idiv) ; l'opération réelle (sdiv/srem)
+    ///   est ensuite émise normalement par l'appelant dans le bloc de suite.
+    ///
+    /// Retourne `Some(registre_résultat)` quand l'opération est déjà calculée
+    /// (add/sub/mul), `None` sinon (div/mod : seuls les gardes sont émis, et
+    /// pour les autres opérateurs aucun contrôle n'est requis).
+    fn generate_checked_i64_binop(
+        &mut self,
+        op: &BinOp,
+        l_val: &str,
+        r_val: &str,
+        out: &mut String,
+    ) -> Result<Option<String>, String> {
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let (intrinsic, op_label) = match op {
+                    BinOp::Add => ("llvm.sadd.with.overflow.i64", "addition"),
+                    BinOp::Sub => ("llvm.ssub.with.overflow.i64", "soustraction"),
+                    _ => ("llvm.smul.with.overflow.i64", "multiplication"),
+                };
+                self.used_overflow_intrinsics = true;
+                let pair_reg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call {{ i64, i1 }} @{}(i64 {}, i64 {})\n",
+                    pair_reg, intrinsic, l_val, r_val
+                ));
+                let val_reg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = extractvalue {{ i64, i1 }} {}, 0\n",
+                    val_reg, pair_reg
+                ));
+                let ov_reg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = extractvalue {{ i64, i1 }} {}, 1\n",
+                    ov_reg, pair_reg
+                ));
+                let ovf_lbl = self.new_label("ovf");
+                let cont_lbl = self.new_label("cont");
+                out.push_str(&format!(
+                    "  br i1 {}, label %{}, label %{}\n",
+                    ov_reg, ovf_lbl, cont_lbl
+                ));
+                out.push_str(&format!("{}:\n", ovf_lbl));
+                self.emit_debug_panic(
+                    &format!(
+                        "Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites",
+                        op_label
+                    ),
+                    out,
+                );
+                out.push_str(&format!("{}:\n", cont_lbl));
+                Ok(Some(val_reg))
+            }
+            BinOp::Div | BinOp::Mod => {
+                let op_label = if matches!(op, BinOp::Div) {
+                    "division"
+                } else {
+                    "modulo"
+                };
+
+                // 1. Division par zéro
+                let zero_reg = self.new_reg();
+                out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", zero_reg, r_val));
+                let div0_lbl = self.new_label("div0");
+                let dz_ok_lbl = self.new_label("div.ok");
+                out.push_str(&format!(
+                    "  br i1 {}, label %{}, label %{}\n",
+                    zero_reg, div0_lbl, dz_ok_lbl
+                ));
+                out.push_str(&format!("{}:\n", div0_lbl));
+                self.emit_debug_panic(
+                    &format!("Division par zéro : {} de पूर्णाङ्कः (i64)", op_label),
+                    out,
+                );
+                out.push_str(&format!("{}:\n", dz_ok_lbl));
+
+                // 2. Débordement i64.MIN / -1 (et i64.MIN % -1) : trap idiv
+                let min_reg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = icmp eq i64 {}, -9223372036854775808\n",
+                    min_reg, l_val
+                ));
+                let neg1_reg = self.new_reg();
+                out.push_str(&format!("  {} = icmp eq i64 {}, -1\n", neg1_reg, r_val));
+                let bad_div_reg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = and i1 {}, {}\n",
+                    bad_div_reg, min_reg, neg1_reg
+                ));
+                let ovf_lbl = self.new_label("ovf");
+                let cont_lbl = self.new_label("cont");
+                out.push_str(&format!(
+                    "  br i1 {}, label %{}, label %{}\n",
+                    bad_div_reg, ovf_lbl, cont_lbl
+                ));
+                out.push_str(&format!("{}:\n", ovf_lbl));
+                self.emit_debug_panic(
+                    &format!(
+                        "Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites (i64.MIN / -1)",
+                        op_label
+                    ),
+                    out,
+                );
+                out.push_str(&format!("{}:\n", cont_lbl));
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn generate_expr(
         &mut self,
         expr: &Expr,
@@ -1495,6 +1641,26 @@ impl CodeGen {
                 match op {
                     UnOp::Neg => match ty {
                         Type::Purnanka => {
+                            // Mode debug : -i64.MIN déborde (aucun opposé positif)
+                            if self.debug_checks {
+                                let min_reg = self.new_reg();
+                                out.push_str(&format!(
+                                    "  {} = icmp eq i64 {}, -9223372036854775808\n",
+                                    min_reg, val
+                                ));
+                                let ovf_lbl = self.new_label("ovf");
+                                let cont_lbl = self.new_label("cont");
+                                out.push_str(&format!(
+                                    "  br i1 {}, label %{}, label %{}\n",
+                                    min_reg, ovf_lbl, cont_lbl
+                                ));
+                                out.push_str(&format!("{}:\n", ovf_lbl));
+                                self.emit_debug_panic(
+                                    "Débordement arithmétique : négation de पूर्णाङ्कः (i64) hors limites (-i64.MIN)",
+                                    out,
+                                );
+                                out.push_str(&format!("{}:\n", cont_lbl));
+                            }
                             let res_reg = self.new_reg();
                             out.push_str(&format!("  {} = sub i64 0, {}\n", res_reg, val));
                             Ok((res_reg, Type::Purnanka))
@@ -1615,6 +1781,17 @@ impl CodeGen {
                         _ => Err("Opération non supportée sur les booléens".to_string()),
                     }
                 } else {
+                    // Mode debug : arithmétique पूर्णाङ्कः vérifiée (débordement,
+                    // division par zéro). Pour + - *, le résultat vérifié est
+                    // directement retourné ; pour / %, seules les gardes sont
+                    // émises et l'opération réelle suit dans le bloc cont.
+                    if self.debug_checks {
+                        if let Some(val_reg) =
+                            self.generate_checked_i64_binop(op, &l_val, &r_val, out)?
+                        {
+                            return Ok((val_reg, Type::Purnanka));
+                        }
+                    }
                     match op {
                         BinOp::Or => {
                             out.push_str(&format!("  {} = or i64 {}, {}\n", res_reg, l_val, r_val));
@@ -2033,4 +2210,129 @@ pub fn sanitize_symbol_name(s: &str) -> String {
         }
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+    use crate::typechecker::TypeChecker;
+
+    /// Lexer -> Parser -> TypeChecker -> CodeGen, comme le fait Compiler::compile.
+    fn generate_ir(code: &str, debug_checks: bool) -> String {
+        let mut lexer = Lexer::new(code);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program().unwrap();
+        let typechecker = TypeChecker::new();
+        typechecker.check(&program).unwrap();
+        let codegen = CodeGen::new(debug_checks);
+        codegen.generate(&program).unwrap()
+    }
+
+    const OVERFLOW_SRC: &str = r#"
+        karyam mukhyam() -> purnanka {
+            mana x = 9223372036854775807 ;
+            mana y = x + 1 ;
+            mudraya("%ld\n", y) ;
+            pratigaccha 0 ;
+        }
+        "#;
+
+    #[test]
+    fn test_debug_mode_emits_sadd_overflow_intrinsic() {
+        let ir = generate_ir(OVERFLOW_SRC, true);
+        assert!(
+            ir.contains("call { i64, i1 } @llvm.sadd.with.overflow.i64(i64"),
+            "l'IR debug doit appeler l'intrinsic sadd.with.overflow :\n{}",
+            ir
+        );
+        assert!(ir.contains("extractvalue { i64, i1 }"), "champs de paire extraits");
+        assert!(ir.contains("call void @agni_panic("), "panic runtime appelée");
+        assert!(ir.contains("unreachable"), "bloc de débordement terminé par unreachable");
+        // Le message FR est échappé octet par octet dans l'IR ('é' -> \C3\A9),
+        // on vérifie donc un préfixe ASCII pur.
+        assert!(ir.contains("bordement arithm"), "message FR présent (échappé)");
+    }
+
+    #[test]
+    fn test_release_mode_has_no_overflow_checks() {
+        let ir = generate_ir(OVERFLOW_SRC, false);
+        assert!(
+            !ir.contains("with.overflow"),
+            "l'IR non-debug ne doit contenir aucun intrinsic d'overflow :\n{}",
+            ir
+        );
+        assert!(
+            !ir.contains("call void @agni_panic("),
+            "l'IR non-debug ne doit pas appeler agni_panic"
+        );
+        assert!(ir.contains(" = add i64 "), "addition i64 brute (wrap silencieux)");
+    }
+
+    #[test]
+    fn test_debug_mode_division_and_modulo_checks() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana a = 10 ;
+            mana b = 0 ;
+            mana c = a / b ;
+            mana d = a % b ;
+            mudraya("%ld %ld\n", c, d) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, true);
+        // Garde division par zéro
+        assert!(ir.contains("icmp eq i64"), "comparaison explicite du diviseur");
+        assert!(ir.contains("Division par z"), "message division par zéro présent");
+        // Garde i64.MIN / -1
+        assert!(
+            ir.contains("-9223372036854775808"),
+            "constante i64.MIN comparée"
+        );
+        // Les opérations réelles survivent dans les blocs de continuation
+        assert!(ir.contains(" = sdiv i64 "), "sdiv toujours émis après les gardes");
+        assert!(ir.contains(" = srem i64 "), "srem toujours émis après les gardes");
+        // Aucun intrinsic d'overflow requis pour / et %
+        assert!(!ir.contains("with.overflow"));
+    }
+
+    #[test]
+    fn test_debug_mode_negation_overflow_check() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana x = 5 ;
+            mana y = -x ;
+            pratigaccha y ;
+        }
+        "#;
+        let ir = generate_ir(code, true);
+        assert!(
+            ir.contains(", -9223372036854775808"),
+            "négation debug : comparaison à i64.MIN"
+        );
+        assert!(ir.contains("call void @agni_panic("), "panic sur -i64.MIN");
+        assert!(ir.contains(" = sub i64 0, "), "négation émise après la garde");
+    }
+
+    #[test]
+    fn test_debug_mode_leaves_floats_unchecked() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana x: dashamsha = 1.5e308 ;
+            mana y: dashamsha = x * x ;
+            mudraya("%f\n", y) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, true);
+        assert!(
+            !ir.contains("with.overflow"),
+            "les दशांशः (IEEE 754) ne sont jamais vérifiés :\n{}",
+            ir
+        );
+        assert!(ir.contains(" = fmul double "), "fmul inchangé");
+    }
 }

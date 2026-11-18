@@ -100,7 +100,7 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
   - [x] Chaînes dynamiques UTF-8 et tableaux redimensionnables stables sur la pile de données.
   - [x] **Push dynamique (`योजय` / `yojaya` / `push`)** : extension en place au sommet de la pile de données par simple *pointer bump* (O(1)), recopie automatique si le tableau n'est pas au sommet, et protection anti-corruption par suivi des marques de scopes actifs (panique explicite si la `श्रेणी` précède un `क्षेत्र` actif). Littéral vide `[]` accepté avec annotation `श्रेणी[T]` pour construire dynamiquement.
 - [x] **Gestion des erreurs d'exécution (Panics & Crashes)** :
-  - [ ] Détection du débordement arithmétique (*integer overflow*) en mode Debug.
+  - [x] Détection du débordement arithmétique (*integer overflow*) en mode Debug (intrinsics LLVM `s*.with.overflow` + gardes division, activés par `--debug` ou `-O 0`).
   - [x] Vérification automatique des bornes de tableaux (*bounds checking*).
   - [x] Émission de Stack Traces et messages de panique explicites (`🔥 [अग्नि-प्रमाद / Agni Panic]`).
 

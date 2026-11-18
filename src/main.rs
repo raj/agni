@@ -41,6 +41,10 @@ enum Commands {
         /// Niveau d'optimisation (0, 1, 2, 3, s, z)
         #[arg(short = 'O', long, default_value = "2")]
         opt_level: String,
+
+        /// Active les contrôles d'overflow arithmétique en mode debug (implicite avec -O 0)
+        #[arg(long)]
+        debug: bool,
     },
 
     /// Vérifie la syntaxe et le typage statique sans produire de binaire
@@ -53,6 +57,10 @@ enum Commands {
     Run {
         /// Fichier source Agni (.ag)
         file: PathBuf,
+
+        /// Active les contrôles d'overflow arithmétique en mode debug
+        #[arg(long)]
+        debug: bool,
     },
 }
 
@@ -65,13 +73,18 @@ fn main() {
             output,
             emit_llvm,
             opt_level,
+            debug,
         } => {
             println!("🔥 Compilation d'Agni : {:?} [Opt: -O{}] ...", file, opt_level);
+            if debug {
+                println!("🐞 Mode debug : contrôles d'overflow arithmétique activés");
+            }
             match Compiler::compile(CompilerOptions {
                 input_file: file,
                 output_file: output,
                 emit_llvm,
                 opt_level,
+                debug_checks: debug,
             }) {
                 Ok(out_path) => {
                     println!("✨ Succès ! Binaire natif généré : {:?}", out_path);
@@ -94,8 +107,8 @@ fn main() {
                 }
             }
         }
-        Commands::Run { file } => {
-            match Compiler::run(&file) {
+        Commands::Run { file, debug } => {
+            match Compiler::run(&file, debug) {
                 Ok(code) => {
                     exit(code);
                 }

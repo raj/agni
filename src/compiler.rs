@@ -12,6 +12,9 @@ pub struct CompilerOptions {
     pub output_file: Option<PathBuf>,
     pub emit_llvm: bool,
     pub opt_level: String,
+    /// Active les vérifications arithmétiques à l'exécution (débordement i64,
+    /// division par zéro). Également impliqué par `-O 0`.
+    pub debug_checks: bool,
 }
 
 pub struct Compiler;
@@ -39,7 +42,20 @@ impl Compiler {
         typechecker.check(&ast)?;
 
         // 4. Génération du code LLVM IR
-        let codegen = CodeGen::new();
+        // Mode debug : les contrôles d'overflow arithmétique sont émis si
+        // --debug est passé, ou implicitement quand aucune optimisation n'est
+        // demandée (-O 0) — un build non optimisé est un build de debug.
+        let opt_flag = match options.opt_level.trim_start_matches('-').to_lowercase().as_str() {
+            "0" | "o0" => "-O0",
+            "1" | "o1" => "-O1",
+            "2" | "o2" => "-O2",
+            "3" | "o3" => "-O3",
+            "s" | "os" | "z" | "oz" => "-Os",
+            _ => "-O2",
+        };
+        let debug_checks = options.debug_checks || opt_flag == "-O0";
+
+        let codegen = CodeGen::new(debug_checks);
         let llvm_ir = codegen.generate(&ast)?;
 
         // Détermination du nom de sortie
@@ -60,15 +76,6 @@ impl Compiler {
         // 4. Compilation LLVM IR -> Fichier Objet (.o)
         let llc_bin = find_llc()?;
         let obj_path = output_bin.with_extension("o");
-
-        let opt_flag = match options.opt_level.trim_start_matches('-').to_lowercase().as_str() {
-            "0" | "o0" => "-O0",
-            "1" | "o1" => "-O1",
-            "2" | "o2" => "-O2",
-            "3" | "o3" => "-O3",
-            "s" | "os" | "z" | "oz" => "-Os",
-            _ => "-O2",
-        };
 
         let llc_status = Command::new(&llc_bin)
             .arg(opt_flag)
@@ -144,7 +151,7 @@ impl Compiler {
         Ok(())
     }
 
-    pub fn run(input_file: &Path) -> Result<i32, String> {
+    pub fn run(input_file: &Path, debug_checks: bool) -> Result<i32, String> {
         let temp_bin = std::env::temp_dir().join(format!(
             "agni_run_{}",
             std::time::SystemTime::now()
@@ -158,6 +165,7 @@ impl Compiler {
             output_file: Some(temp_bin.clone()),
             emit_llvm: false,
             opt_level: "2".to_string(),
+            debug_checks,
         })?;
 
         let status = Command::new(&compiled_bin)
