@@ -206,6 +206,8 @@ impl CodeGen {
         full_ll.push_str("declare i64 @agni_vakya_antarbhavati(i8*, i8*)\n");
         full_ll.push_str("declare i64 @agni_vakya_tulana(i8*, i8*)\n");
         full_ll.push_str("declare i8* @agni_vakya_sankhya(i64)\n");
+        full_ll.push_str("declare i64 @agni_anka_patha(i8*)\n");
+        full_ll.push_str("declare double @agni_dashamsha_patha(i8*)\n");
         full_ll.push_str("declare i8* @agni_env_alloc(i64)\n");
         full_ll.push_str("declare void @agni_env_free(i8*)\n\n");
 
@@ -2079,6 +2081,19 @@ impl CodeGen {
                             other
                         )),
                     }
+                } else if func == "anka_patha" || func == "अङ्क_पठ" || func == "parse_int" {
+                    let (v, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
+                    let call_reg = self.new_reg();
+                    out.push_str(&format!("  {} = call i64 @agni_anka_patha(i8* {})\n", call_reg, v));
+                    Ok((call_reg, Type::Purnanka))
+                } else if func == "dashamsha_patha" || func == "दशांश_पठ" || func == "parse_float" {
+                    let (v, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
+                    let call_reg = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = call double @agni_dashamsha_patha(i8* {})\n",
+                        call_reg, v
+                    ));
+                    Ok((call_reg, Type::Dashamsha))
                 } else if func == "sanchika_patha" || func == "सञ्चिका_पठ" {
                     let (p, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
                     let call_reg = self.new_reg();
@@ -2530,6 +2545,29 @@ mod tests {
         let ir = generate_ir(code, false);
         assert!(ir.contains(" = sitofp i64 "), "conversion i64 -> double par sitofp :\n{}", ir);
         assert!(!ir.contains("fptosi"), "aucune conversion inverse attendue");
+    }
+
+    #[test]
+    fn test_anka_patha_emits_runtime_calls() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana n: purnanka = anka_patha("42") ;
+            mana f: dashamsha = parse_float("3.5") ;
+            mudraya("%ld %f\n", n, f) ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(
+            ir.contains(" = call i64 @agni_anka_patha(i8* "),
+            "appel parse_int attendu :\n{}",
+            ir
+        );
+        assert!(
+            ir.contains(" = call double @agni_dashamsha_patha(i8* "),
+            "appel parse_float attendu :\n{}",
+            ir
+        );
     }
 
     #[test]

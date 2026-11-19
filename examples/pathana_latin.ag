@@ -1,0 +1,47 @@
+// pathana_latin.ag - Version en translittération latine (parsing chaîne -> nombre)
+// anka_patha / parse_int : vakyam -> purnanka
+// dashamsha_patha / parse_float : vakyam -> dashamsha
+// Sémantique stricte : la chaîne entière doit être le nombre, sinon panic explicite.
+
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni-pathanam (Parsing chaine -> nombre) ===\n\n") ;
+
+    // 1. Aller-retour (nombre -> chaine -> nombre)
+    mana mulyam = 42 ;
+    mana pathah = vakya_sankhya(mulyam) ;
+    mana punahankah = anka_patha(pathah) ;
+    mudraya("[1] %ld -> \"%s\" -> %ld (aller-retour exact)\n", mulyam, pathah, punahankah) ;
+
+    // 2. Nombres negatifs et espaces de bout
+    mana rnah = anka_patha("  -75 ") ;
+    mudraya("[2] anka_patha(\"  -75 \") = %ld\n", rnah) ;
+
+    // 3. Chaine construite par concatenation, puis parsee
+    mana upasargah: vakyam = "12" ;
+    mana pratyayah: vakyam = "34" ;
+    mana samyuktah = upasargah + pratyayah ;
+    mana sankhya = anka_patha(samyuktah) ;
+    mudraya("[3] \"%s\" + \"%s\" = \"%s\" -> %ld\n", upasargah, pratyayah, samyuktah, sankhya) ;
+
+    // 4. Flottants : notation scientifique et precision
+    mana pay = dashamsha_patha("3.1415926535") ;
+    mana vegah = dashamsha_patha("2.998e8") ;
+    mudraya("[4] pay = %.9f, vegah = %f (notation scientifique)\n", pay, vegah) ;
+
+    // 5. Calcul mixte : parse puis conversion (parivartaya)
+    mana ardhah = parivartaya(anka_patha("9")) / parivartaya(2) ;
+    mudraya("[5] 9 / 2 via parse + parivartaya = %f\n", ardhah) ;
+
+    // 6. Somme d'une shreni de chaines numeriques
+    mana panktih: shreni[vakyam] = ["10", "25", "37"] ;
+    mana yogah = 0 ;
+    mana suchakah = 0 ;
+    yavat (suchakah < panktih.dairghyam()) {
+        yogah = yogah + anka_patha(panktih[suchakah]) ;
+        suchakah = suchakah + 1 ;
+    }
+    mudraya("[6] somme de [\"10\", \"25\", \"37\"] = %ld\n", yogah) ;
+
+    mudraya("\n Sarvam pathanam saphalam (tout le parsing a reussi) !\n") ;
+    pratigaccha 0 ;
+}

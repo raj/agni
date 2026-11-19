@@ -878,6 +878,30 @@ impl TypeChecker {
                             other
                         )),
                     }
+                } else if func == "anka_patha" || func == "अङ्क_पठ" || func == "parse_int" {
+                    if args.len() != 1 {
+                        return Err("La fonction 'अङ्क_पठ' (anka_patha / parse_int) attend exactement un argument (une वाक्यम्)".to_string());
+                    }
+                    let arg_ty = self.check_expr(&args[0], scope, esc)?;
+                    match arg_ty {
+                        Type::Vakya => Ok(Type::Purnanka),
+                        other => Err(format!(
+                            "L'argument de 'अङ्क_पठ' (anka_patha / parse_int) doit être une chaîne ('वाक्यम्'), trouvé '{}'",
+                            other
+                        )),
+                    }
+                } else if func == "dashamsha_patha" || func == "दशांश_पठ" || func == "parse_float" {
+                    if args.len() != 1 {
+                        return Err("La fonction 'दशांश_पठ' (dashamsha_patha / parse_float) attend exactement un argument (une वाक्यम्)".to_string());
+                    }
+                    let arg_ty = self.check_expr(&args[0], scope, esc)?;
+                    match arg_ty {
+                        Type::Vakya => Ok(Type::Dashamsha),
+                        other => Err(format!(
+                            "L'argument de 'दशांश_पठ' (dashamsha_patha / parse_float) doit être une chaîne ('वाक्यम्'), trouvé '{}'",
+                            other
+                        )),
+                    }
                 } else if func == "nadi_new" || func == "नाडी_नवीन" {
                     Ok(Type::Purnanka)
                 } else if func == "vargamulam" || func == "वर्गमूलम्" {
@@ -1467,6 +1491,40 @@ mod tests {
         assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
         assert!(err.contains("योजय"), "message: {}", err);
         assert!(err.contains("'बाह्य'"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_anka_patha_valid_and_errors() {
+        let ok = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान पाठ: वाक्यम् = "४२" ;
+            मान अङ्क: पूर्णाङ्कः = अङ्क_पठ(पाठ) ;
+            मान दशा: दशांशः = दशांश_पठ("३.१४") ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(ok) {
+            panic!("ERROR: {}", e);
+        }
+
+        let bad_arity = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान अङ्क = अङ्क_पठ() ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(bad_arity).unwrap_err();
+        assert!(err.contains("exactement un argument"), "message: {}", err);
+
+        let bad_type = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान अङ्क = parse_int(३.१४) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(bad_type).unwrap_err();
+        assert!(err.contains("doit être une chaîne"), "message: {}", err);
+        assert!(err.contains("वाक्यम्"), "message: {}", err);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <errno.h>
 #include <sys/mman.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -133,6 +134,113 @@ char* agni_vakya_sankhya(int64_t n) {
     char* res = (char*)agni_stack_alloc(len + 1);
     memcpy(res, buf, len + 1);
     return res;
+}
+
+// =========================================================================
+// Parsing chaîne -> nombre (अङ्क_पठ / दशांश_पठ)
+// Sémantique stricte : espaces de début/fin ignorés, la CHAÎNE ENTIÈRE doit
+// être le nombre (sinon panic explicite, cohérent avec bounds-check/overflow).
+// =========================================================================
+
+static void agni_skip_ws(const char** p) {
+    while (**p == ' ' || **p == '\t' || **p == '\n' || **p == '\r') {
+        (*p)++;
+    }
+}
+
+// Convertit les chiffres devanāgarī (०..९, U+0966..U+096F) d'une chaîne en
+// chiffres ASCII pour strtoll/strtod. Retourne la chaîne inchangée (zéro copie)
+// s'il n'y a rien à convertir ; sinon alloue la copie convertie sur la pile de
+// données (recyclée au rollback du क्षेत्र courant).
+static const char* agni_normalize_devanagari_digits(const char* s) {
+    const unsigned char* p = (const unsigned char*)s;
+    int has_devanagari = 0;
+    for (; *p; p++) {
+        if (p[0] == 0xE0 && p[1] == 0xA5 && p[2] >= 0xA6 && p[2] <= 0xAF) {
+            has_devanagari = 1;
+            break;
+        }
+    }
+    if (!has_devanagari) {
+        return s;
+    }
+    size_t len = strlen(s);
+    char* res = (char*)agni_stack_alloc(len + 1);
+    const unsigned char* src = (const unsigned char*)s;
+    char* dst = res;
+    while (*src) {
+        if (src[0] == 0xE0 && src[1] == 0xA5 && src[2] >= 0xA6 && src[2] <= 0xAF) {
+            *dst++ = (char)('0' + (src[2] - 0xA6));
+            src += 3;
+        } else {
+            *dst++ = (char)*src++;
+        }
+    }
+    *dst = '\0';
+    return res;
+}
+
+// Message de panic tronquant proprement la chaîne fautive
+static void agni_panic_unparsable(const char* op, const char* type_str, const char* s) {
+    char msg[192];
+    snprintf(msg, sizeof(msg),
+             "%s : impossible de lire un %s dans '%.32s'",
+             op, type_str, (s == NULL) ? "" : s);
+    agni_panic(msg);
+}
+
+int64_t agni_anka_patha(const char* s) {
+    if (!s) {
+        agni_panic("अङ्क_पठ (anka_patha / parse_int) : chaîne nulle (Null pointer)");
+    }
+    const char* norm = agni_normalize_devanagari_digits(s);
+    const char* p = norm;
+    agni_skip_ws(&p);
+    char* end = NULL;
+    errno = 0;
+    long long v = strtoll(p, &end, 10);
+    if (end == p) {
+        agni_panic_unparsable("अङ्क_पठ (anka_patha / parse_int)", "पूर्णाङ्कः (entier)", s);
+    }
+    agni_skip_ws((const char**)&end);
+    if (*end != '\0') {
+        agni_panic_unparsable("अङ्क_पठ (anka_patha / parse_int)", "पूर्णाङ्कः (entier)", s);
+    }
+    if (errno == ERANGE) {
+        char msg[160];
+        snprintf(msg, sizeof(msg),
+                 "अङ्क_पठ (parse_int) : '%.32s' dépasse les limites du पूर्णाङ्कः (i64)", s);
+        agni_panic(msg);
+    }
+    return (int64_t)v;
+}
+
+double agni_dashamsha_patha(const char* s) {
+    if (!s) {
+        agni_panic("दशांश_पठ (dashamsha_patha / parse_float) : chaîne nulle (Null pointer)");
+    }
+    const char* norm = agni_normalize_devanagari_digits(s);
+    const char* p = norm;
+    agni_skip_ws(&p);
+    char* end = NULL;
+    errno = 0;
+    double v = strtod(p, &end);
+    if (end == p) {
+        agni_panic_unparsable("दशांश_पठ (dashamsha_patha / parse_float)", "दशांशः (flottant)", s);
+    }
+    agni_skip_ws((const char**)&end);
+    if (*end != '\0') {
+        agni_panic_unparsable("दशांश_पठ (dashamsha_patha / parse_float)", "दशांशः (flottant)", s);
+    }
+    if (errno == ERANGE && isinf(v)) {
+        // Les littéraux 'inf'/'nan' restent acceptés (pas d'ERANGE) ;
+        // seul le débordement réel (ERANGE -> ±inf) panique.
+        char msg[160];
+        snprintf(msg, sizeof(msg),
+                 "दशांश_पठ (parse_float) : '%.32s' dépasse les limites du दशांशः (f64)", s);
+        agni_panic(msg);
+    }
+    return v;
 }
 
 // Alloue un tableau d'entiers i64 sur la pile de données

@@ -337,7 +337,13 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <pre><code>vakya_dairghyam(s)        <span class="cm">// longueur en octets (वाक्य_दीर्घता, alias string_len)</span>
 vakya_antarbhavati(hay, needle)  <span class="cm">// contient ? 1/0 (वाक्य_अंतर्भवति, string_contains)</span>
 vakya_sankhya(n)          <span class="cm">// entier → chaîne (वाक्य_संख्या, int_to_string)</span>
+anka_patha(s)             <span class="cm">// chaîne → entier (अङ्क_पठ, parse_int)</span>
+dashamsha_patha(s)        <span class="cm">// chaîne → flottant (दशांश_पठ, parse_float)</span>
 patha_pankti()            <span class="cm">// lit une ligne au clavier (पठ_पङ्क्ति, read_line)</span></code></pre>
+
+<p>Le parsing est <strong>strict</strong> : les espaces de début/fin sont ignorés mais la chaîne entière doit être le nombre — chiffres devanāgarī ou occidentaux, signe optionnel, notation scientifique pour les flottants. Une chaîne illisible panique avec un message explicite&nbsp;:</p>
+
+<pre class="output">🔥 [अग्नि-प्रमाद / Agni Panic] : अङ्क_पठ (anka_patha / parse_int) : impossible de lire un पूर्णाङ्कः (entier) dans '12x'</pre>
 
 <hr>
 
@@ -679,6 +685,8 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <tr><td><code>वाक्य_दीर्घता(s)</code></td><td><code>vakya_dairghyam(s)</code></td><td><code>-&gt; purnanka</code> : longueur de chaîne</td></tr>
 <tr><td><code>वाक्य_अंतर्भवति(s, sub)</code></td><td><code>vakya_antarbhavati(s, sub)</code></td><td><code>-&gt; purnanka</code> : contient ?</td></tr>
 <tr><td><code>वाक्य_संख्या(n)</code></td><td><code>vakya_sankhya(n)</code></td><td><code>-&gt; vakyam</code> : entier → chaîne</td></tr>
+<tr><td><code>अङ्क_पठ(s)</code></td><td><code>anka_patha(s)</code> / <code>parse_int(s)</code></td><td><code>-&gt; purnanka</code> : chaîne → entier (strict, panic si illisible)</td></tr>
+<tr><td><code>दशांश_पठ(s)</code></td><td><code>dashamsha_patha(s)</code> / <code>parse_float(s)</code></td><td><code>-&gt; dashamsha</code> : chaîne → flottant (strict, panic si illisible)</td></tr>
 <tr><td><code>समय_मिलि()</code></td><td><code>samaya_mili()</code></td><td><code>-&gt; purnanka</code> : horloge ms</td></tr>
 <tr><td><code>विराम(ms)</code></td><td><code>virama(ms)</code></td><td>pause millisecondes</td></tr>
 <tr><td><code>समर्पण()</code></td><td><code>samarpana()</code></td><td>cède la main</td></tr>
