@@ -1,6 +1,18 @@
 // 🔥 अग्नि (Agni) - उदाहरण : स्मृति-प्रबन्धनम् (Goose-style Data Stack & Scopes)
 // प्रदर्शन : क्षेत्र (Scope rollback), श्रेणी (Data Stack dynamic arrays), वाक्य-संयोगः (String concat)
 
+// ४. प्रतिगच्छ-समये उन्नतिः (Promotion automatique au retour : une fonction
+// peut construire dans un क्षेत्र et retourner — la valeur est copiée au
+// niveau de la pile appelante, zéro pointeur pendant)
+कार्यम् रचय() -> श्रेणी[पूर्णाङ्कः] {
+    क्षेत्र {
+        मान त: श्रेणी[पूर्णाङ्कः] = [१, २, ३] ;
+        त.योजय(४) ;
+        प्रतिगच्छ त ;
+    }
+    प्रतिगच्छ [] ;
+}
+
 कार्यम् मुख्यम्() -> पूर्णाङ्कः {
     मुद्रय("=== अग्नि-स्मृति-प्रबन्धनम् (Agni Goose-style Memory Model) ===\n") ;
 
@@ -40,6 +52,11 @@
     यदि (अन्त्य_स्मृति == आरम्भ_स्मृति) {
         मुद्रय("✅ सफलता : क्षेत्र-स्मृतिः पूर्णतया मुक्ता जाता (Rollback 100%% validé) !\n") ;
     }
+
+    // ४. उन्नतिः (Promotion : le résultat survit au rollback du क्षेत्र du called)
+    मान फलम् = रचय() ;
+    मान बाधकाः = [९, ९९, ९९९] ;
+    मुद्रय("[४] रचय() अनन्तरम् बाधकैः सह : दीर्घता = %ld, फलम्[३] = %ld (promotion validée !)\n", फलम्.दीर्घता(), फलम्[३]) ;
 
     प्रतिगच्छ ० ;
 }

@@ -526,13 +526,25 @@ p.darshaya() ;</code></pre>
 
 <p>Les variables elles-mêmes sont posées sur la pile d'appels (allocas LLVM) ; seules les données à durée dynamique (tableaux, chaînes concaténées) vivent sur la pile de données. Le dépassement de capacité de la pile de données panic explicitement.</p>
 
-<h3>Analyse d'échappement statique</h3>
+<h3>Analyse d'échappement statique et promotion au retour</h3>
 
-<p>Le compilateur rejette à la compilation tout échappement d'une allocation de <code>क्षेत्र</code>&nbsp;: assignation d'un littéral de tableau ou d'une concaténation de chaînes à une variable déclarée hors du bloc, <code>प्रतिगच्छ</code> d'une allocation locale au <code>क्षेत्र</code>, ou <code>योजय</code> sur un tableau déclaré avant le bloc&nbsp;:</p>
+<p>Le compilateur garantit l'absence de pointeurs pendants par deux mécanismes complémentaires&nbsp;:</p>
 
-<pre class="output">❌ Erreur : Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; sortez d'abord du क्षेत्र, ou retournez une valeur allouée hors du क्षेत्र</pre>
+<p><strong>Promotion automatique au retour.</strong> Une fonction peut construire une <code>श्रेणी</code> ou un <code>वाक्यम्</code> dans un <code>क्षेत्र</code> puis la retourner&nbsp;: au <code>प्रतिगच्छ</code>, la valeur est <em>copiée</em> au niveau de la pile appelante avant le rollback des blocs — elle survit donc à tous les <code>क्षेत्र</code> de la fonction <em>et</em> de l'appelant&nbsp;:</p>
 
-<p>Les scalaires, les littéraux de chaînes (constantes globales) et les résultats d'appels de fonction (jamais roulés en arrière) ne sont jamais concernés.</p>
+<pre><code><span class="kw">karyam</span> rachaya() -&gt; <span class="kw">shreni</span>[<span class="kw">purnanka</span>] {
+    <span class="kw">kshetram</span> {
+        <span class="kw">mana</span> t: <span class="kw">shreni</span>[<span class="kw">purnanka</span>] = [1, 2, 3] ;
+        t.yojaya(4) ;
+        <span class="kw">pratigaccha</span> t ;            <span class="cm">// promu : copie au niveau appelant</span>
+    }
+}</code></pre>
+
+<p><strong>Échappements latéraux rejetés statiquement.</strong> Assigner une allocation fraîche à une variable déclarée hors du <code>क्षेत्र</code>, ou pousser (<code>योजय</code>) dans un tableau externe depuis le bloc, reste une erreur de compilation. La fraîcheur est <em>interprocédurale</em> (calculée par point fixe)&nbsp;: appeler une fonction dont un retour alloue compte comme allocation au niveau courant, tandis qu'une fonction « emprunteuse » (qui retransmet son paramètre) reste libre d'emploi&nbsp;:</p>
+
+<pre class="output">❌ Erreur : Incohérence d'échappement : la valeur allouée dans le क्षेत्र serait libérée à sa sortie alors que la variable 'बाह्य' (déclarée hors du क्षेत्र) lui survit ; déclarez la श्रेणी / le वाक्यम् dans le क्षेत्र, ou allouez-la à l'extérieur avant d'y entrer</pre>
+
+<p>Les scalaires, les littéraux de chaînes (constantes globales) et les résultats d'appels non fraîches ne sont jamais concernés. Seule limite actuelle&nbsp;: une <code>रूपम्</code> dont un champ vit sur la Data Stack n'est pas promue — son retour depuis un <code>क्षेत्र</code> est rejeté.</p>
 
 <hr>
 

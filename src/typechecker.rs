@@ -40,6 +40,10 @@ struct EscapeCtx {
     /// Variables dont la valeur courante est allouée sur la Data Stack du
     /// क्षेत्र actif (le pointeur de pile reviendra en arrière à la sortie).
     local_alloc: HashSet<String>,
+    /// Partagé entre clones (Rc) : mis à vrai dès qu'un 'प्रतिगच्छ' (return)
+    /// retourne une allocation fraîche — sert à calculer la fraîcheur
+    /// interprocédurale de la fonction courante.
+    fresh_flag: std::rc::Rc<std::cell::RefCell<bool>>,
 }
 
 /// Nom de la méthode d'extension dynamique d'une श्रेणी (योजय / yojaya / push).
@@ -52,6 +56,15 @@ pub struct TypeChecker {
     structs: HashMap<String, StructTypeInfo>,
     enums: HashMap<String, EnumDef>,
     methods: HashMap<(String, String), MethodTypeInfo>,
+    /// Fonctions/méthodes dont un 'प्रतिगच्छ' retourne une allocation fraîche
+    /// de Data Stack (littéral de श्रेणी, concaténation, योजय, appel à une
+    /// autre fonction fraîche...). Calculées par point fixe : un appel à une
+    /// telle fonction alloue au niveau courant et doit respecter l'analyse
+    /// d'échappement des क्षेत्र.
+    fresh_returns: std::collections::HashSet<String>,
+    /// Noms des méthodes (les méthodes ne bénéficient pas de la promotion au
+    /// retour : leurs retours allouants depuis un क्षेत्र restent rejetés).
+    method_names: std::collections::HashSet<String>,
 }
 
 impl TypeChecker {
@@ -61,6 +74,8 @@ impl TypeChecker {
             structs: HashMap::new(),
             enums: HashMap::new(),
             methods: HashMap::new(),
+            fresh_returns: std::collections::HashSet::new(),
+            method_names: std::collections::HashSet::new(),
         }
     }
 
@@ -169,44 +184,70 @@ impl TypeChecker {
             return Err("Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme".to_string());
         }
 
-        // Étape 4 : Vérifier le corps de chaque méthode
+        // Noms des méthodes (pour distinguer le traitement des retours)
         for impl_block in &program.impls {
             for method in &impl_block.methods {
-                let mut scope: HashMap<String, Type> = HashMap::new();
-                scope.insert(
-                    "इदम्".to_string(),
-                    Type::Custom(impl_block.struct_name.clone()),
-                );
-                scope.insert(
-                    "idam".to_string(),
-                    Type::Custom(impl_block.struct_name.clone()),
-                );
-                for p in &method.params {
-                    scope.insert(p.name.clone(), p.ty.clone());
-                }
-                // Analyse d'échappement : l'instance et les paramètres sont déclarés
-                // hors de tout क्षेत्र (profondeur 0).
-                let mut esc = EscapeCtx::default();
-                esc.decl_depth.insert("इदम्".to_string(), 0);
-                esc.decl_depth.insert("idam".to_string(), 0);
-                for p in &method.params {
-                    esc.decl_depth.insert(p.name.clone(), 0);
-                }
-                for stmt in &method.body {
-                    self.check_statement(stmt, &mut scope, &method.return_type, &method.name, &mut esc)?;
-                }
+                self.method_names.insert(method.name.clone());
             }
         }
 
-        // Étape 5 : Vérifier le corps de chaque fonction globale
-        for func in &program.functions {
-            self.check_function(func)?;
+        // Étape 4+5 : vérifier les corps en CALCULANT la fraîcheur
+        // interprocédurale par point fixe (un appel à une fonction fraîche
+        // alloue au niveau courant ; la fraîcheur d'une fonction peut dépendre
+        // de celle d'une autre, d'où l'itération jusqu'à stabilisation).
+        const MAX_FRESHNESS_ROUNDS: usize = 8;
+        for _round in 0..MAX_FRESHNESS_ROUNDS {
+            let mut fresh: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+            for impl_block in &program.impls {
+                for method in &impl_block.methods {
+                    let mut scope: HashMap<String, Type> = HashMap::new();
+                    scope.insert(
+                        "इदम्".to_string(),
+                        Type::Custom(impl_block.struct_name.clone()),
+                    );
+                    scope.insert(
+                        "idam".to_string(),
+                        Type::Custom(impl_block.struct_name.clone()),
+                    );
+                    for p in &method.params {
+                        scope.insert(p.name.clone(), p.ty.clone());
+                    }
+                    // Analyse d'échappement : l'instance et les paramètres sont déclarés
+                    // hors de tout क्षेत्र (profondeur 0).
+                    let mut esc = EscapeCtx::default();
+                    esc.decl_depth.insert("इदम्".to_string(), 0);
+                    esc.decl_depth.insert("idam".to_string(), 0);
+                    for p in &method.params {
+                        esc.decl_depth.insert(p.name.clone(), 0);
+                    }
+                    for stmt in &method.body {
+                        self.check_statement(stmt, &mut scope, &method.return_type, &method.name, &mut esc)?;
+                    }
+                    if *esc.fresh_flag.borrow() {
+                        fresh.insert(method.name.clone());
+                    }
+                }
+            }
+
+            for func in &program.functions {
+                if self.check_function(func)? {
+                    fresh.insert(func.name.clone());
+                }
+            }
+
+            if fresh == self.fresh_returns {
+                break;
+            }
+            self.fresh_returns = fresh;
         }
 
         Ok(())
     }
 
-    fn check_function(&self, func: &Function) -> Result<(), String> {
+    /// Vérifie le corps d'une fonction ; retourne vrai si l'un de ses
+    /// 'प्रतिगच्छ' (return) produit une allocation fraîche de Data Stack.
+    fn check_function(&self, func: &Function) -> Result<bool, String> {
         let mut scope: HashMap<String, Type> = HashMap::new();
 
         // Insérer les paramètres dans le scope local
@@ -224,7 +265,7 @@ impl TypeChecker {
             self.check_statement(stmt, &mut scope, &func.return_type, &func.name, &mut esc)?;
         }
 
-        Ok(())
+        Ok(*esc.fresh_flag.borrow())
     }
 
     fn check_statement(
@@ -391,17 +432,28 @@ impl TypeChecker {
                     None => Type::Shunyam,
                 };
 
-                // Analyse d'échappement : 'प्रतिगच्छ' (return) restaure toutes les
-                // marques de क्षेत्र actives avant de quitter la fonction ; une
-                // valeur allouée dans l'un de ces blocs (ou une variable qui en
-                // tient une) deviendrait un pointeur pendant (dangling pointer).
-                if esc.depth > 0 {
-                    if let Some(e) = expr_opt {
-                        let escapes = self.expr_allocates(e, &actual_ty, scope, esc)
-                            || matches!(e, Expr::Variable(var) if esc.local_alloc.contains(var));
-                        if escapes {
+                // Analyse d'échappement + fraîcheur interprocédurale : un
+                // 'प्रतिगच्छ' (return) d'une allocation fraîche marque la
+                // fonction comme « fraîche » (ses résultats allouent au niveau
+                // de l'appelant et doivent respecter l'analyse des क्षेत्र).
+                if let Some(e) = expr_opt {
+                    let escapes = self.expr_allocates(e, &actual_ty, scope, esc)
+                        || matches!(e, Expr::Variable(var) if esc.local_alloc.contains(var));
+                    if escapes && self.type_holds_data_stack(ret_type) {
+                        *esc.fresh_flag.borrow_mut() = true;
+                    }
+
+                    // 'प्रतिगच्छ' restaure les marques de क्षेत्र actives avant
+                    // de sortir. Une श्रेणी ou un वाक्यम् retourné est désormais
+                    // SÛR : le codegen le promeut (copie) au niveau de la pile
+                    // appelante. Les autres types porteurs de Data Stack (une
+                    // रूपम् aux champs श्रेणी/वाक्यम्) restent rejetés.
+                    if esc.depth > 0 && escapes {
+                        let promotable = matches!(ret_type, Type::Shreni(_) | Type::Vakya)
+                            && !self.method_names.contains(fn_name);
+                        if !promotable {
                             return Err(
-                                "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; sortez d'abord du क्षेत्र, ou retournez une valeur allouée hors du क्षेत्र".to_string(),
+                                "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; seules une श्रेणी ou un वाक्यम् sont promus automatiquement — sortez du क्षेत्र ou retournez une valeur allouée hors du क्षेत्र".to_string(),
                             );
                         }
                     }
@@ -527,10 +579,27 @@ impl TypeChecker {
     /// données) et serait donc libérée par le rollback à la sortie du क्षेत्र
     /// courant.
     ///
+    /// Un type dont les valeurs peuvent vivre sur la Data Stack (pointeurs
+    /// susceptibles d'être libérés par un rollback de क्षेत्र).
+    fn type_holds_data_stack(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Shreni(_) | Type::Vakya => true,
+            Type::Custom(name) => self
+                .structs
+                .get(name)
+                .map(|s| s.fields.values().any(|f| matches!(f, Type::Shreni(_) | Type::Vakya)))
+                .unwrap_or(false),
+            _ => false,
+        }
+    }
+
     /// Allouent sur la pile : les littéraux de श्रेणी `[...]`, la concaténation
-    /// `+` de वाक्यम् et le résultat de योजय / push. En revanche, les littéraux
-    /// de chaînes sont des constantes globales, et les appels de fonction ne
-    /// roulent jamais le pointeur de pile en arrière : rien à signaler pour eux.
+    /// `+` de वाक्यम्, le résultat de योजय / push, l'instanciation d'une रूपम्
+    /// dont un champ vit sur la Data Stack, et les appels à des fonctions ou
+    /// méthodes « fraîches » (dont un retour alloue — analysées par point fixe).
+    /// En revanche, les littéraux de chaînes sont des constantes globales, et
+    /// les appels à des fonctions non fraîches (ex. identité) transmettent des
+    /// pointeurs préexistants : rien à signaler pour eux.
     fn expr_allocates(
         &self,
         expr: &Expr,
@@ -546,6 +615,19 @@ impl TypeChecker {
             // योजय / push : extension (ou recopie) au sommet de la Data Stack.
             Expr::MethodCall { object, method, .. } if is_push_method(method) => {
                 matches!(self.check_expr(object, scope, esc), Ok(Type::Shreni(_)))
+            }
+            // Méthode fraîche (retour allouant) : alloue au niveau courant.
+            Expr::MethodCall { method, .. } => {
+                self.fresh_returns.contains(method) && self.type_holds_data_stack(ty)
+            }
+            // Fonction fraîche (retour allouant) : alloue au niveau courant.
+            Expr::Call { func, .. } => {
+                self.fresh_returns.contains(func) && self.type_holds_data_stack(ty)
+            }
+            // रूपम् avec au moins un champ श्रेणी/वाक्यम् : ses pointeurs
+            // vivent sur la Data Stack.
+            Expr::StructInit { name, .. } => {
+                self.structs.get(name).map(|s| s.fields.values().any(|f| matches!(f, Type::Shreni(_) | Type::Vakya))).unwrap_or(false)
             }
             _ => false,
         }
@@ -1414,9 +1496,10 @@ mod tests {
     }
 
     #[test]
-    fn test_escape_return_literal_from_kshetram() {
-        // (ii) return d'un littéral alloué dans un क्षेत्र : le प्रतिगच्छ
-        // restaurerait la marque du bloc → pointeur pendant.
+    fn test_return_shreni_from_kshetram_is_promoted() {
+        // Depuis la promotion automatique au retour, retourner une श्रेणी ou
+        // un वाक्यम् depuis l'intérieur d'un क्षेत्र est LÉGAL : le codegen
+        // copie la valeur au niveau de la pile appelante avant le ret.
         let code = r#"
         कार्यम् निर्माता() -> श्रेणी[पूर्णाङ्कः] {
             क्षेत्र {
@@ -1429,14 +1512,15 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        let err = parse_and_check(code).unwrap_err();
-        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
-        assert!(err.contains("क्षेत्र"), "message: {}", err);
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
     }
 
     #[test]
-    fn test_escape_return_local_var_from_kshetram() {
-        // (ii bis) return d'une VARIABLE marquée allocation-locale-क्षेत्र.
+    fn test_return_vakya_var_from_kshetram_is_promoted() {
+        // Return d'une VARIABLE marquée allocation-locale-क्षेत्र : légal et
+        // promu (copie) — la concaténation survit au rollback du bloc.
         let code = r#"
         कार्यम् सन्देशक() -> वाक्यम् {
             क्षेत्र {
@@ -1450,9 +1534,73 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_escape_fresh_call_assigned_to_outer_var() {
+        // Appel à une fonction FRAÎCHE (retour allouant) depuis un क्षेत्र,
+        // assigné à une variable externe : l'allocation vit au-dessus de la
+        // marque du bloc → rejeté statiquement (fraîcheur interprocédurale).
+        let code = r#"
+        कार्यम् निर्माणम्() -> श्रेणी[पूर्णाङ्कः] {
+            प्रतिगच्छ [१०, २०] ;
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान बाह्य: श्रेणी[पूर्णाङ्कः] = [] ;
+            क्षेत्र {
+                बाह्य = निर्माणम्() ;
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
         let err = parse_and_check(code).unwrap_err();
         assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
-        assert!(err.contains("प्रतिगच्छ"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_borrowed_call_assigned_to_outer_var_valid() {
+        // Une fonction NON fraîche (identité : transmet son paramètre) ne
+        // réalloue pas : l'assignation depuis un क्षेत्र reste valide.
+        let code = r#"
+        कार्यम् आत्मा(त: श्रेणी[पूर्णाङ्कः]) -> श्रेणी[पूर्णाङ्कः] {
+            प्रतिगच्छ त ;
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान बाह्य: श्रेणी[पूर्णाङ्कः] = [७, ८] ;
+            क्षेत्र {
+                बाह्य = आत्मा(बाह्य) ;
+            }
+            मुद्रय("%ld\n", बाह्य[०]) ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        if let Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+    }
+
+    #[test]
+    fn test_escape_return_ds_struct_from_kshetram_still_rejected() {
+        // Une रूपम् dont un champ vit sur la Data Stack n'est pas promue :
+        // son retour depuis un क्षेत्र reste rejeté.
+        let code = r#"
+        रूपम् व्यक्तिः {
+            नाम: वाक्यम्
+        }
+        कार्यम् रचय() -> व्यक्तिः {
+            क्षेत्र {
+                प्रतिगच्छ व्यक्तिः { नाम: "अग्निः" } ;
+            }
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
     }
 
     #[test]

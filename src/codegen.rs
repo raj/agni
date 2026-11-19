@@ -57,6 +57,10 @@ pub struct CodeGen {
     /// boucle émettrait sinon un alloca par itération et épuiserait la pile
     /// d'appels).
     pending_allocas: Vec<String>,
+    /// Pour la promotion au retour : registres (sommet de pile à l'entrée,
+    /// profondeur des marques à l'entrée) de la fonction courante, quand son
+    /// type de retour est une श्रेणी ou un वाक्यम् (données de la Data Stack).
+    fn_entry: Option<(String, String)>,
 }
 
 impl CodeGen {
@@ -75,6 +79,7 @@ impl CodeGen {
             scope_stack: Vec::new(),
             loop_stack: Vec::new(),
             pending_allocas: Vec::new(),
+            fn_entry: None,
         }
     }
 
@@ -180,6 +185,9 @@ impl CodeGen {
         full_ll.push_str("declare void @agni_stack_restore(i64)\n");
         full_ll.push_str("declare i8* @agni_stack_alloc(i64)\n");
         full_ll.push_str("declare i64 @agni_stack_used()\n");
+        full_ll.push_str("declare i64 @agni_mark_depth()\n");
+        full_ll.push_str("declare i64* @agni_array_promote(i64*, i64, i64)\n");
+        full_ll.push_str("declare i8* @agni_vakya_promote(i8*, i64, i64)\n");
         full_ll.push_str("declare void @agni_bounds_check(i64, i64)\n");
         full_ll.push_str("declare i8* @agni_string_concat(i8*, i8*)\n");
         full_ll.push_str("declare i64* @agni_array_new(i64)\n");
@@ -301,6 +309,9 @@ impl CodeGen {
         );
         let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
 
+        // Début du texte de cette méthode dans `out` (hoisting des allocas).
+        let fn_out_start = out.len();
+
         // Premier paramètre : pointeur sur l'instance courante (%arg.idam)
         let mut param_strs = vec![format!("{}* %arg.idam", struct_ty_str)];
         for p in &f.params {
@@ -317,6 +328,17 @@ impl CodeGen {
         out.push_str("entry:\n");
         self.scope_stack.clear();
         self.loop_stack.clear();
+        self.fn_entry = None;
+
+        // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
+        // retourne une valeur vivant sur la Data Stack (श्रेणी / वाक्यम्).
+        if matches!(f.return_type, Type::Shreni(_) | Type::Vakya) {
+            let entry_top = self.new_reg();
+            out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
+            let marks0 = self.new_reg();
+            out.push_str(&format!("  {} = call i64 @agni_mark_depth()\n", marks0));
+            self.fn_entry = Some((entry_top, marks0));
+        }
 
         let mut locals: HashMap<String, (String, Type)> = HashMap::new();
 
@@ -378,6 +400,12 @@ impl CodeGen {
         }
 
         out.push_str("}\n\n");
+
+        // Hoisting des allocas de variables vers le bloc 'entry' de CETTE
+        // méthode (elles ne doivent pas fuiter vers la fonction suivante).
+        let allocas = std::mem::take(&mut self.pending_allocas);
+        splice_allocas_after_entry(out, fn_out_start, &allocas);
+        self.fn_entry = None;
         Ok(())
     }
 
@@ -417,6 +445,17 @@ impl CodeGen {
         out.push_str("entry:\n");
         if is_main {
             out.push_str("  call void @agni_init()\n");
+        }
+        self.fn_entry = None;
+
+        // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
+        // retourne une valeur vivant sur la Data Stack (श्रेणी / वाक्यम्).
+        if !is_main && matches!(f.return_type, Type::Shreni(_) | Type::Vakya) {
+            let entry_top = self.new_reg();
+            out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
+            let marks0 = self.new_reg();
+            out.push_str(&format!("  {} = call i64 @agni_mark_depth()\n", marks0));
+            self.fn_entry = Some((entry_top, marks0));
         }
 
         let mut locals: HashMap<String, (String, Type)> = HashMap::new();
@@ -945,6 +984,39 @@ impl CodeGen {
                 } else if let Some(e) = expr_opt {
                     let (v, _) = self.generate_expr(e, locals, fn_sigs, out)?;
                     let ty_str = self.llvm_field_type(ret_type);
+
+                    // Promotion au retour : si des क्षेत्र sont encore actifs et
+                    // que la valeur vit sur la Data Stack, la copier au niveau
+                    // de la pile appelante AVANT le ret (sinon le rollback des
+                    // blocs libérerait la valeur retournée). agni_*_promote
+                    // restaure lui-même le pointeur au niveau d'entrée : ne pas
+                    // réémettre les restaurations par marque ici.
+                    let promotable = matches!(ret_type, Type::Shreni(_) | Type::Vakya);
+                    if !self.scope_stack.is_empty() && promotable {
+                        if let Some((entry_top, marks0)) = self.fn_entry.clone() {
+                            let ret_val = match ret_type {
+                                Type::Shreni(_) => {
+                                    let p = self.new_reg();
+                                    out.push_str(&format!(
+                                        "  {} = call i64* @agni_array_promote(i64* {}, i64 {}, i64 {})\n",
+                                        p, v, entry_top, marks0
+                                    ));
+                                    p
+                                }
+                                _ => {
+                                    let p = self.new_reg();
+                                    out.push_str(&format!(
+                                        "  {} = call i8* @agni_vakya_promote(i8* {}, i64 {}, i64 {})\n",
+                                        p, v, entry_top, marks0
+                                    ));
+                                    p
+                                }
+                            };
+                            out.push_str(&format!("  ret {} {}\n", ty_str, ret_val));
+                            return Ok(true);
+                        }
+                    }
+
                     for mark in self.scope_stack.iter().rev() {
                         out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
                     }

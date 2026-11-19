@@ -90,6 +90,17 @@ uint64_t agni_stack_used(void) {
     return agni_data_stack_top;
 }
 
+// Profondeur courante de la pile fantôme de marques (pour la promotion au retour)
+int64_t agni_mark_depth(void) {
+    return (int64_t)agni_scope_depth;
+}
+
+void agni_truncate_marks(int64_t depth) {
+    if (depth >= 0 && (uint64_t)depth <= agni_scope_depth) {
+        agni_scope_depth = (uint64_t)depth;
+    }
+}
+
 void agni_bounds_check(int64_t index, int64_t len) {
     if (index < 0 || index >= len) {
         char err[128];
@@ -319,6 +330,55 @@ int64_t* agni_array_push(int64_t* arr, int64_t val) {
     memcpy(res + 1, arr + 1, (size_t)len * sizeof(int64_t));
     res[1 + len] = val;
     return res;
+}
+
+// =========================================================================
+// Promotion au retour (प्रतिगच्छ) : copie automatique vers la pile appelante
+//
+// Quand une fonction retourne une श्रेणी ou un वाक्यम् alors que des क्षेत्र
+// y sont encore actifs, le rollback de ces blocs (exécuté avant le ret)
+// libérerait la valeur retournée -> pointeur pendant. La promotion :
+//   1. copie la valeur dans une zone temporaire au sommet courant ;
+//   2. ramène le pointeur de pile au niveau d'ENTRÉE de la fonction
+//      (en tronquant précisément les marques de scopes de la fonction,
+//      sans toucher à celles de l'appelant) ;
+//   3. réalloue à ce niveau et recopie : la valeur survit alors à tous les
+//      rollbacks de la fonction ET à ceux de l'appelant.
+// Si la valeur vit déjà sous le niveau d'entrée (ex. paramètre transmis tel
+// quel), la promotion est sans effet (aucune copie).
+// =========================================================================
+static void* agni_promote_bytes(const void* val, uint64_t bytes, uint64_t entry_top, int64_t marks0) {
+    if (agni_data_stack == NULL) {
+        agni_init();
+    }
+    const char* v = (const char*)val;
+    // Déjà sous le niveau d'entrée de la fonction : rien à faire
+    if (v >= agni_data_stack && v < agni_data_stack + entry_top) {
+        return (void*)val;
+    }
+    char* temp = (char*)agni_stack_alloc(bytes);     // zone temporaire au sommet
+    memcpy(temp, val, bytes);
+    agni_truncate_marks(marks0);                      // retire les marques de la fonction
+    agni_data_stack_top = entry_top;                  // rollback au niveau d'entrée
+    char* res = (char*)agni_stack_alloc(bytes);       // réallocation au niveau appelant
+    memcpy(res, temp, bytes);
+    return res;
+}
+
+int64_t* agni_array_promote(int64_t* arr, uint64_t entry_top, int64_t marks0) {
+    if (!arr) {
+        agni_panic("Promotion d'une श्रेणी nulle au retour (Null pointer)");
+    }
+    uint64_t bytes = ((uint64_t)arr[0] + 1) * sizeof(int64_t);
+    return (int64_t*)agni_promote_bytes(arr, bytes, entry_top, marks0);
+}
+
+char* agni_vakya_promote(char* s, uint64_t entry_top, int64_t marks0) {
+    if (!s) {
+        agni_panic("Promotion d'un वाक्यम् nul au retour (Null pointer)");
+    }
+    uint64_t bytes = (uint64_t)strlen(s) + 1;
+    return (char*)agni_promote_bytes(s, bytes, entry_top, marks0);
 }
 
 // =========================================================================

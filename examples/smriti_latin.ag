@@ -1,6 +1,18 @@
 // 🔥 Agni - Memory Management Example (Goose-style Data Stack & Scopes)
 // Transliterated Latin script version
 
+// 4. Promotion automatique au retour (प्रतिगच्छ) : une fonction peut
+// construire dans un kshetram et retourner — la valeur est copiée au
+// niveau de la pile appelante, zéro pointeur pendant.
+karyam rachaya() -> shreni[purnanka] {
+    kshetram {
+        mana t: shreni[purnanka] = [1, 2, 3] ;
+        t.yojaya(4) ;
+        pratigaccha t ;
+    }
+    pratigaccha [] ;
+}
+
 karyam main() -> purnanka {
     mudraya("=== Agni Goose-style Memory Management (Latin) ===\n");
 
@@ -39,6 +51,11 @@ karyam main() -> purnanka {
     yadi (end_mem == start_mem) {
         mudraya("SUCCESS: Tout a ete libere sans Garbage Collector ni durées de vie manuelles !\n");
     }
+
+    // 4. Promotion : le resultat survit au rollback du kshetram appele
+    mana phalam = rachaya() ;
+    mana badhakah = [9, 99, 999] ;
+    mudraya("[4] apres rachaya() + encombrement : len = %ld, phalam[3] = %ld (promotion validee !)\n", phalam.dairghyam(), phalam[3]) ;
 
     pratigaccha 0;
 }
