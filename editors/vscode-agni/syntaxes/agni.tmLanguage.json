@@ -20,19 +20,19 @@
     },
     {
       "name": "keyword.control.agni",
-      "match": "\\b(कार्यम्|मान|प्रतिगच्छ|यदि|अन्यथा|यावत्|जाति|परीक्ष|नाडी|असमकालिक|प्रतीक्षस्व|समर्पण|आयात|रूपम्|धर्मः|साधयति|इदम्|क्षेत्रम्|karyam|mana|pratigaccha|yadi|anyatha|yavat|jati|pariksha|nadi|asamakalika|pratikshasva|samarpana|import|aayaata|rupam|dharma|sadhayati|idam|kshetram)\\b"
+      "match": "\\b(कार्यम्|मान|प्रतिगच्छ|त्यज|पुनः|यदि|अन्यथा|यावत्|जाति|परीक्ष|नाडी|असमकालिक|प्रतीक्षस्व|समर्पण|आयात|रूपम्|धर्मः|साधयति|इदम्|क्षेत्रम्|karyam|mana|pratigaccha|tyaj|punah|yadi|anyatha|yavat|jati|pariksha|nadi|asamakalika|pratikshasva|samarpana|import|aayaata|rupam|dharma|sadhayati|idam|kshetram)\\b"
     },
     {
       "name": "storage.type.agni",
-      "match": "\\b(पूर्णाङ्कः|दशांशः|सत्यम्|मिथ्या|शून्यम्|वाक्यम्|श्रेणी|purnanka|dashamsha|satyam|mithya|shunyam|vakyam|shreni)\\b"
+      "match": "\\b(पूर्णाङ्कः|दशांशः|सत्यम्|मिथ्या|शून्यम्|वाक्यम्|श्रेणी|नाडी|प्रतिज्ञा|purnanka|dashamsha|satyam|mithya|shunyam|vakyam|shreni|nadi|pratijna|task)\\b"
     },
     {
       "name": "constant.numeric.agni",
-      "match": "\\b[0-9]+(\\.[0-9]+)?\\b|[०-९]+(\\.[०-९]+)?"
+      "match": "\\b[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?\\b|[०-९]+(\\.[०-९]+)?"
     },
     {
       "name": "keyword.operator.agni",
-      "match": "(\\+|\\-|\\*|\\/|%|==|!=|<=|>=|<|>|=>|::|=|\\|\\||&&)"
+      "match": "(\\+|\\-|\\*|\\/|%|==|!=|<<|>>|<=|>=|<|>|=>|::|=|\\|\\||&&|&|\\||\\^|~)"
     }
   ]
 }

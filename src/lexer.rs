@@ -279,16 +279,14 @@ impl<'a> Lexer<'a> {
 
         // Vérifie s'il y a un point décimal suivi de chiffres
         let mut is_float = false;
-        if self.peek_char() == Some('.') {
-            if let Some(next_c) = self.peek_next_char() {
-                if next_c.is_ascii_digit() || is_devanagari_digit(next_c) {
+        if self.peek_char() == Some('.')
+            && let Some(next_c) = self.peek_next_char()
+                && (next_c.is_ascii_digit() || is_devanagari_digit(next_c)) {
                     is_float = true;
                     s.push('.');
                     self.advance(); // consume '.'
                     self.read_digits(&mut s);
                 }
-            }
-        }
 
         // Notation exponentielle optionnelle (ex. 1e5, 3.14e-2, 2E+3) : un
         // exposant fait du littéral un दशांशः (flottant), avec ou sans point.

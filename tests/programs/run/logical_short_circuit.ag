@@ -1,0 +1,25 @@
+// '&&' / '||' court-circuités : l'opérande droit n'est pas évalué si inutile
+karyam bruyant(v: satyam) -> satyam {
+    mudraya("evalue\n");
+    pratigaccha v;
+}
+
+karyam mukhyam() -> purnanka {
+    mana arr = [1, 2, 3];
+    mana i = 5;
+    // Sans court-circuit, arr[5] paniquerait (index hors limites)
+    yadi (i < arr.len() && arr[i] > 0) {
+        mudraya("faux positif\n");
+    } anyatha {
+        mudraya("garde ok\n");
+    }
+    mana a = mithya && bruyant(satyam);
+    mana b = satyam || bruyant(mithya);
+    mana c = satyam && bruyant(satyam);
+    mudraya("%d %d %d\n", a, b, c);
+    // Opérandes entiers : résultat logique 0 / 1 (et non un ET bit à bit)
+    mana n = 2 && 1;
+    mana m = 0 || 4;
+    mudraya("%ld %ld\n", n, m);
+    pratigaccha 0;
+}

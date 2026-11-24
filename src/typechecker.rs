@@ -368,11 +368,10 @@ impl Env {
     /// courant (l'union des états est sûre).
     fn join_from(&mut self, child: &Env) {
         for (name, info) in self.vars.iter_mut() {
-            if let Some(c) = child.vars.get(name) {
-                if c.decl == info.decl {
+            if let Some(c) = child.vars.get(name)
+                && c.decl == info.decl {
                     info.prov = info.prov.join(c.prov);
                 }
-            }
         }
     }
 
@@ -610,11 +609,10 @@ impl TypeChecker {
             path.push(name.to_string());
             if let Some(info) = tc.structs.get(name) {
                 for f in &info.order {
-                    if let Some(Type::Custom(child)) = info.fields.get(f) {
-                        if tc.structs.contains_key(child) {
+                    if let Some(Type::Custom(child)) = info.fields.get(f)
+                        && tc.structs.contains_key(child) {
                             visit(tc, child, state, path)?;
                         }
-                    }
                 }
             }
             path.pop();
@@ -1015,17 +1013,15 @@ impl TypeChecker {
     }
 
     fn check_not_captured(&self, root: &Option<String>, env: &Env, action: &str) -> Result<(), String> {
-        if let Some(r) = root {
-            if let Some(info) = env.vars.get(r) {
-                if info.captured {
+        if let Some(r) = root
+            && let Some(info) = env.vars.get(r)
+                && info.captured {
                     let shown = if r == IDAM { "इदम् (idam)".to_string() } else { format!("'{}'", r) };
                     return Err(format!(
                         "Erreur de typage : la variable {} est capturée par la tâche असमकालिक et y est en lecture seule ({} interdit)",
                         shown, action
                     ));
                 }
-            }
-        }
         Ok(())
     }
 
@@ -1486,14 +1482,13 @@ impl TypeChecker {
                 }
                 has_wildcard = true;
             } else {
-                if let Some(en) = &arm.enum_name {
-                    if en != &enum_def.name {
+                if let Some(en) = &arm.enum_name
+                    && en != &enum_def.name {
                         return Err(format!(
                             "Erreur de typage : le motif '{}::{}' ne correspond pas au type '{}' de la valeur filtrée",
                             en, arm.variant, enum_def.name
                         ));
                     }
-                }
                 let variant = enum_def.variants.iter().find(|v| v.name == arm.variant).ok_or_else(|| {
                     format!("Variante inconnue '{}' pour la जाति '{}'", arm.variant, enum_def.name)
                 })?;

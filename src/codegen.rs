@@ -1448,6 +1448,37 @@ impl CodeGen {
                     (UnOp::BitNot, other) => Err(format!("L'opérateur '~' ne peut pas s'appliquer au type '{}'", other)),
                 }
             }
+            Expr::Binary { op: op @ (BinOp::And | BinOp::Or), left, right } => {
+                // '&&' / '||' : évaluation court-circuitée (l'opérande droit
+                // n'est évalué que si nécessaire, ex. `i < n && arr[i] > 0`).
+                // Le résultat transite par un alloca i1 hoisté : pas besoin de
+                // connaître le bloc courant pour un phi (l'opérande droit peut
+                // lui-même ouvrir des blocs).
+                let is_and = matches!(op, BinOp::And);
+                let slot = self.alloca(&Type::Satyam);
+                let (l_val, l_ty) = self.generate_expr(left, locals, out)?;
+                let l_bool = self.emit_condition(l_val, &l_ty, out);
+                out.push_str(&format!("  store i1 {}, i1* {}, align 1\n", l_bool, slot));
+                let rhs_lbl = self.new_label(if is_and { "and.rhs" } else { "or.rhs" });
+                let end_lbl = self.new_label(if is_and { "and.end" } else { "or.end" });
+                let (on_true, on_false) = if is_and { (&rhs_lbl, &end_lbl) } else { (&end_lbl, &rhs_lbl) };
+                out.push_str(&format!("  br i1 {}, label %{}, label %{}\n", l_bool, on_true, on_false));
+                out.push_str(&format!("{}:\n", rhs_lbl));
+                let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
+                let r_bool = self.emit_condition(r_val, &r_ty, out);
+                out.push_str(&format!("  store i1 {}, i1* {}, align 1\n", r_bool, slot));
+                out.push_str(&format!("  br label %{}\n{}:\n", end_lbl, end_lbl));
+                let res = self.new_reg();
+                out.push_str(&format!("  {} = load i1, i1* {}, align 1\n", res, slot));
+                if l_ty == Type::Purnanka && r_ty == Type::Purnanka {
+                    // Opérandes entiers : résultat logique 0 / 1 en पूर्णाङ्कः
+                    let ext = self.new_reg();
+                    out.push_str(&format!("  {} = zext i1 {} to i64\n", ext, res));
+                    Ok((ext, Type::Purnanka))
+                } else {
+                    Ok((res, Type::Satyam))
+                }
+            }
             Expr::Binary { op, left, right } => {
                 let (l_val, l_ty) = self.generate_expr(left, locals, out)?;
                 let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
@@ -2554,11 +2585,10 @@ mod tests {
             let body = &rest[body_start..end];
             let mut defined = HashSet::new();
             for l in body.lines() {
-                if let Some(def) = l.trim_start().strip_prefix("%r") {
-                    if let Some(eq) = def.find(" = ") {
+                if let Some(def) = l.trim_start().strip_prefix("%r")
+                    && let Some(eq) = def.find(" = ") {
                         defined.insert(format!("%r{}", &def[..eq]));
                     }
-                }
             }
             let bytes = body.as_bytes();
             let mut i = 0;

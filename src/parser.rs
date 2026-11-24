@@ -405,11 +405,10 @@ impl Parser {
                 }
             };
             let mut t_name = None;
-            if let TokenKind::Ident(_) = self.peek_kind() {
-                if let TokenKind::Ident(n) = self.advance().kind {
+            if let TokenKind::Ident(_) = self.peek_kind()
+                && let TokenKind::Ident(n) = self.advance().kind {
                     t_name = Some(n);
                 }
-            }
             (s_name, t_name)
         } else {
             // StructName sadhayati TraitName
@@ -425,11 +424,10 @@ impl Parser {
             };
             self.expect(&TokenKind::Sadhayati, "attendu 'साधयति' ou 'sadhayati'")?;
             let mut t_name = None;
-            if let TokenKind::Ident(_) = self.peek_kind() {
-                if let TokenKind::Ident(n) = self.advance().kind {
+            if let TokenKind::Ident(_) = self.peek_kind()
+                && let TokenKind::Ident(n) = self.advance().kind {
                     t_name = Some(n);
                 }
-            }
             (s_name, t_name)
         };
 
@@ -843,14 +841,13 @@ impl Parser {
         // Tâche avec poignée : `मान t = असमकालिक { ... };`
         // (annotation optionnelle `मान t: प्रतिज्ञा = ...`).
         if self.check(&TokenKind::Asamakalika) {
-            if let Some(ref t) = ty {
-                if *t != Type::Pratijna {
+            if let Some(ref t) = ty
+                && *t != Type::Pratijna {
                     return Err(format!(
                         "Erreur de type à {}:{} : la variable '{}' reçoit une tâche असमकालिक, son type doit être प्रतिज्ञा (pratijna), pas {}",
                         name_tok.line, name_tok.col, name, t
                     ));
                 }
-            }
             return self.parse_async_with(Some(name));
         }
 
