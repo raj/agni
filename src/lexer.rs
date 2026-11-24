@@ -43,7 +43,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn skip_whitespace_and_comments(&mut self) {
+    fn skip_whitespace_and_comments(&mut self) -> Result<(), String> {
         while let Some(c) = self.peek_char() {
             if c.is_whitespace() {
                 self.advance();
@@ -56,26 +56,38 @@ impl<'a> Lexer<'a> {
                     }
                 }
             } else if c == '/' && self.peek_next_char() == Some('*') {
-                // Commentaire multi-ligne
+                // Commentaire multi-ligne : un '/*' non fermé est une erreur
+                // (sinon tout le reste du fichier disparaîtrait silencieusement).
+                let start_line = self.line;
+                let start_col = self.col;
                 self.advance(); // consume '/'
                 self.advance(); // consume '*'
+                let mut closed = false;
                 while let Some(ch) = self.advance() {
                     if ch == '*' && self.peek_char() == Some('/') {
                         self.advance();
+                        closed = true;
                         break;
                     }
+                }
+                if !closed {
+                    return Err(format!(
+                        "Commentaire multi-ligne '/*' non fermé débutant à {}:{}",
+                        start_line, start_col
+                    ));
                 }
             } else {
                 break;
             }
         }
+        Ok(())
     }
 
     pub fn tokenize(&mut self) -> Result<Vec<Token>, String> {
         let mut tokens = Vec::new();
 
         loop {
-            self.skip_whitespace_and_comments();
+            self.skip_whitespace_and_comments()?;
 
             let token_line = self.line;
             let token_col = self.col;
@@ -94,7 +106,7 @@ impl<'a> Lexer<'a> {
 
             // Nombres (ASCII ou Devanāgarī : ० १ २ ३ ४ ५ ६ ७ ८ ९)
             if c.is_ascii_digit() || is_devanagari_digit(c) {
-                let kind = self.read_number()?;
+                let kind = self.read_number(token_line, token_col)?;
                 tokens.push(Token {
                     kind,
                     line: token_line,
@@ -117,7 +129,13 @@ impl<'a> Lexer<'a> {
             // Identifiants ou Mots-clés (Devanāgarī ou Latin)
             if is_ident_start(c) {
                 let ident = self.read_ident();
-                let kind = match_keyword_or_ident(&ident);
+                // '_' isolé est le joker des bras de परीक्ष (pariksha) ;
+                // '_x', 'a_b' restent des identifiants ordinaires.
+                let kind = if ident == "_" {
+                    TokenKind::Underscore
+                } else {
+                    match_keyword_or_ident(&ident)
+                };
                 tokens.push(Token {
                     kind,
                     line: token_line,
@@ -218,9 +236,10 @@ impl<'a> Lexer<'a> {
                 }
                 '^' => TokenKind::BitXor,
                 '~' => TokenKind::BitNot,
-                '_' => TokenKind::Underscore,
                 '.' => TokenKind::Dot,
-                ';' | '।' | '॥' => TokenKind::Semicolon, // Supporte le danda sanskrit
+                // Le danda '।' (U+0964) et le double danda '॥' (U+0965)
+                // terminent une instruction comme ';' (exclus des identifiants).
+                ';' | '।' | '॥' => TokenKind::Semicolon,
                 _ => {
                     return Err(format!(
                         "Caractère non reconnu '{}' à {}:{}",
@@ -239,16 +258,24 @@ impl<'a> Lexer<'a> {
         Ok(tokens)
     }
 
-    fn read_number(&mut self) -> Result<TokenKind, String> {
-        let mut s = String::new();
+    /// Consomme une suite de chiffres (ASCII ou Devanāgarī) ; renvoie leur nombre.
+    fn read_digits(&mut self, s: &mut String) -> usize {
+        let mut n = 0;
         while let Some(c) = self.peek_char() {
             if c.is_ascii_digit() || is_devanagari_digit(c) {
                 s.push(c);
                 self.advance();
+                n += 1;
             } else {
                 break;
             }
         }
+        n
+    }
+
+    fn read_number(&mut self, line: usize, col: usize) -> Result<TokenKind, String> {
+        let mut s = String::new();
+        self.read_digits(&mut s);
 
         // Vérifie s'il y a un point décimal suivi de chiffres
         let mut is_float = false;
@@ -258,31 +285,24 @@ impl<'a> Lexer<'a> {
                     is_float = true;
                     s.push('.');
                     self.advance(); // consume '.'
-                    while let Some(c) = self.peek_char() {
-                        if c.is_ascii_digit() || is_devanagari_digit(c) {
-                            s.push(c);
-                            self.advance();
-                        } else {
-                            break;
-                        }
-                    }
+                    self.read_digits(&mut s);
                 }
             }
         }
 
-        // Notation exponentielle optionnelle (e.g. 1e5, 3.14e-2)
-        if is_float && (self.peek_char() == Some('e') || self.peek_char() == Some('E')) {
+        // Notation exponentielle optionnelle (ex. 1e5, 3.14e-2, 2E+3) : un
+        // exposant fait du littéral un दशांशः (flottant), avec ou sans point.
+        if self.peek_char() == Some('e') || self.peek_char() == Some('E') {
+            is_float = true;
             s.push(self.advance().unwrap());
             if self.peek_char() == Some('+') || self.peek_char() == Some('-') {
                 s.push(self.advance().unwrap());
             }
-            while let Some(c) = self.peek_char() {
-                if c.is_ascii_digit() || is_devanagari_digit(c) {
-                    s.push(c);
-                    self.advance();
-                } else {
-                    break;
-                }
+            if self.read_digits(&mut s) == 0 {
+                return Err(format!(
+                    "Littéral numérique invalide '{}' à {}:{} : exposant sans chiffres",
+                    s, line, col
+                ));
             }
         }
 
@@ -290,8 +310,19 @@ impl<'a> Lexer<'a> {
             let val = parse_sanskrit_float(&s)?;
             Ok(TokenKind::FloatLit(val))
         } else {
-            let val = parse_sanskrit_number(&s)?;
-            Ok(TokenKind::IntLit(val))
+            let magnitude = parse_sanskrit_number(&s).map_err(|e| format!("{} à {}:{}", e, line, col))?;
+            if magnitude <= i64::MAX as u64 {
+                Ok(TokenKind::IntLit(magnitude as i64))
+            } else if magnitude == i64::MIN.unsigned_abs() {
+                // 9223372036854775808 n'est représentable que précédé d'un
+                // moins unaire (-9223372036854775808 = i64::MIN) : le parser tranche.
+                Ok(TokenKind::IntLitMinMagnitude)
+            } else {
+                Err(format!(
+                    "Littéral entier '{}' hors limites à {}:{} (maximum 9223372036854775807)",
+                    s, line, col
+                ))
+            }
         }
     }
 
@@ -306,6 +337,8 @@ impl<'a> Lexer<'a> {
                 self.advance();
                 return Ok(s);
             } else if c == '\\' {
+                let esc_line = self.line;
+                let esc_col = self.col;
                 self.advance();
                 match self.advance() {
                     Some('n') => s.push('\n'),
@@ -314,7 +347,12 @@ impl<'a> Lexer<'a> {
                     Some('\\') => s.push('\\'),
                     Some('"') => s.push('"'),
                     Some('0') => s.push('\0'),
-                    Some(other) => s.push(other),
+                    Some(other) => {
+                        return Err(format!(
+                            "Séquence d'échappement inconnue '\\{}' à {}:{} (acceptées : \\n \\t \\r \\\\ \\\" \\0)",
+                            other, esc_line, esc_col
+                        ))
+                    }
                     None => return Err(format!("Échappement non terminé à {}:{}", start_line, start_col)),
                 }
             } else {
@@ -344,18 +382,28 @@ fn is_devanagari_digit(c: char) -> bool {
     ('\u{0966}'..='\u{096F}').contains(&c)
 }
 
+/// Danda '।' (U+0964) et double danda '॥' (U+0965) : ponctuation (fin
+/// d'instruction), jamais partie d'un identifiant bien qu'ils soient dans
+/// le bloc Devanāgarī.
+fn is_danda(c: char) -> bool {
+    c == '\u{0964}' || c == '\u{0965}'
+}
+
 fn is_ident_start(c: char) -> bool {
-    c.is_alphabetic() || c == '_' || ('\u{0900}'..='\u{097F}').contains(&c)
+    !is_danda(c) && (c.is_alphabetic() || c == '_' || ('\u{0900}'..='\u{097F}').contains(&c))
 }
 
 fn is_ident_continue(c: char) -> bool {
-    c.is_alphanumeric()
-        || c == '_'
-        || ('\u{0900}'..='\u{097F}').contains(&c)
-        || ('\u{A8E0}'..='\u{A8FF}').contains(&c) // Devanagari Extended
+    !is_danda(c)
+        && (c.is_alphanumeric()
+            || c == '_'
+            || ('\u{0900}'..='\u{097F}').contains(&c)
+            || ('\u{A8E0}'..='\u{A8FF}').contains(&c)) // Devanagari Extended
 }
 
-fn parse_sanskrit_number(s: &str) -> Result<i64, String> {
+/// Magnitude (non signée) d'un littéral entier ; le contrôle des bornes i64
+/// (dont le cas spécial de i64::MIN) est fait par l'appelant.
+fn parse_sanskrit_number(s: &str) -> Result<u64, String> {
     let mut normalized = String::new();
     for c in s.chars() {
         if c.is_ascii_digit() {
@@ -369,8 +417,8 @@ fn parse_sanskrit_number(s: &str) -> Result<i64, String> {
         }
     }
     normalized
-        .parse::<i64>()
-        .map_err(|e| format!("Erreur de conversion de nombre '{}': {}", s, e))
+        .parse::<u64>()
+        .map_err(|_| format!("Littéral entier '{}' hors limites (maximum 9223372036854775807)", s))
 }
 
 fn parse_sanskrit_float(s: &str) -> Result<f64, String> {
@@ -444,5 +492,135 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "मिथ्या" | "mithya" => TokenKind::Mithya,
 
         _ => TokenKind::Ident(ident.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(src: &str) -> Vec<TokenKind> {
+        Lexer::new(src)
+            .tokenize()
+            .unwrap_or_else(|e| panic!("échec du lexer sur {:?} : {}", src, e))
+            .into_iter()
+            .map(|t| t.kind)
+            .collect()
+    }
+
+    fn lex_err(src: &str) -> String {
+        match Lexer::new(src).tokenize() {
+            Ok(toks) => panic!("erreur attendue pour {:?}, obtenu {:?}", src, toks),
+            Err(e) => e,
+        }
+    }
+
+    fn ident(s: &str) -> TokenKind {
+        TokenKind::Ident(s.to_string())
+    }
+
+    // --- 1. Danda ---
+
+    #[test]
+    fn test_danda_terminates_statement() {
+        assert_eq!(
+            kinds("मान क = १० ॥"),
+            vec![TokenKind::Mana, ident("क"), TokenKind::Equal, TokenKind::IntLit(10), TokenKind::Semicolon, TokenKind::Eof]
+        );
+        // Collé à un identifiant ou à une parenthèse, le danda reste un séparateur.
+        assert_eq!(
+            kinds("मुद्रय(\"%ld\\n\", क)॥"),
+            vec![
+                TokenKind::Mudraya,
+                TokenKind::LParen,
+                TokenKind::StringLit("%ld\n".to_string()),
+                TokenKind::Comma,
+                ident("क"),
+                TokenKind::RParen,
+                TokenKind::Semicolon,
+                TokenKind::Eof
+            ]
+        );
+        assert_eq!(kinds("क॥"), vec![ident("क"), TokenKind::Semicolon, TokenKind::Eof]);
+        assert_eq!(kinds("क।ख"), vec![ident("क"), TokenKind::Semicolon, ident("ख"), TokenKind::Eof]);
+    }
+
+    // --- 2. Joker '_' ---
+
+    #[test]
+    fn test_lone_underscore_is_wildcard_token() {
+        assert_eq!(kinds("_"), vec![TokenKind::Underscore, TokenKind::Eof]);
+        assert_eq!(
+            kinds("_ => x"),
+            vec![TokenKind::Underscore, TokenKind::FatArrow, ident("x"), TokenKind::Eof]
+        );
+        assert_eq!(kinds("_x"), vec![ident("_x"), TokenKind::Eof]);
+        assert_eq!(kinds("a_b"), vec![ident("a_b"), TokenKind::Eof]);
+        assert_eq!(kinds("__"), vec![ident("__"), TokenKind::Eof]);
+        assert_eq!(kinds("मूल_कालः"), vec![ident("मूल_कालः"), TokenKind::Eof]);
+    }
+
+    // --- 3. Exposants ---
+
+    #[test]
+    fn test_exponent_without_dot_is_float() {
+        assert_eq!(kinds("1e5"), vec![TokenKind::FloatLit(1e5), TokenKind::Eof]);
+        assert_eq!(kinds("2E-3"), vec![TokenKind::FloatLit(2e-3), TokenKind::Eof]);
+        assert_eq!(kinds("1.5e+2"), vec![TokenKind::FloatLit(150.0), TokenKind::Eof]);
+        assert_eq!(kinds("१e३"), vec![TokenKind::FloatLit(1000.0), TokenKind::Eof]);
+        assert_eq!(kinds("3.25"), vec![TokenKind::FloatLit(3.25), TokenKind::Eof]);
+        // Un point non suivi d'un chiffre n'est pas une partie décimale.
+        assert_eq!(kinds("3.x"), vec![TokenKind::IntLit(3), TokenKind::Dot, ident("x"), TokenKind::Eof]);
+    }
+
+    #[test]
+    fn test_exponent_without_digits_is_error() {
+        for src in ["1.0e", "1e+", "1e", "2E-", "1ex"] {
+            let e = lex_err(src);
+            assert!(e.contains("exposant sans chiffres") && e.contains("1:1"), "{} -> {}", src, e);
+        }
+        // Colonnes comptées en caractères Unicode : 'मान' = म + ा + न (3).
+        let e = lex_err("मान x = 1e+ ;");
+        assert!(e.contains("1:9"), "position attendue 1:9 : {}", e);
+    }
+
+    // --- 4. Commentaires et échappements ---
+
+    #[test]
+    fn test_unclosed_block_comment_is_error() {
+        let e = lex_err("मान क = १ ;\n  /* jamais fermé\n मान ख = २ ;");
+        assert!(e.contains("non fermé") && e.contains("2:3"), "{}", e);
+        // Un commentaire fermé reste ignoré.
+        assert_eq!(kinds("/* ok */ x /**/"), vec![ident("x"), TokenKind::Eof]);
+        assert_eq!(kinds("x /* a * / b */"), vec![ident("x"), TokenKind::Eof]);
+    }
+
+    #[test]
+    fn test_unknown_escape_is_error() {
+        let e = lex_err("\"a\\x\"");
+        assert!(e.contains("échappement inconnue") && e.contains("'\\x'") && e.contains("1:3"), "{}", e);
+        assert_eq!(
+            kinds(r#""\n\t\r\\\"\0""#),
+            vec![TokenKind::StringLit("\n\t\r\\\"\0".to_string()), TokenKind::Eof]
+        );
+    }
+
+    // --- 5. Bornes des entiers ---
+
+    #[test]
+    fn test_integer_literal_bounds() {
+        assert_eq!(kinds("9223372036854775807"), vec![TokenKind::IntLit(i64::MAX), TokenKind::Eof]);
+        assert_eq!(kinds("9223372036854775808"), vec![TokenKind::IntLitMinMagnitude, TokenKind::Eof]);
+        let e = lex_err("9223372036854775809");
+        assert!(e.contains("hors limites") && e.contains("1:1"), "{}", e);
+        let e = lex_err("99999999999999999999999");
+        assert!(e.contains("hors limites"), "{}", e);
+    }
+
+    // --- Mots-clés de types (nadi) ---
+
+    #[test]
+    fn test_nadi_keyword() {
+        assert_eq!(kinds("नाडी nadi"), vec![TokenKind::Nadi, TokenKind::Nadi, TokenKind::Eof]);
     }
 }

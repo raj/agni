@@ -16,6 +16,41 @@ fn token_to_name(tok: &Token) -> Option<String> {
     }
 }
 
+/// Répertoire de la bibliothèque standard (मूल / mūla) : variable
+/// d'environnement `AGNI_STD_DIR`, sinon le dossier `std/` du dépôt.
+fn std_dir() -> PathBuf {
+    match std::env::var_os("AGNI_STD_DIR") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/std")),
+    }
+}
+
+/// Résolution d'un chemin d'आयात (import) :
+/// - chemin absolu : tel quel ;
+/// - préfixe `std/` : relatif au répertoire de la bibliothèque standard ;
+/// - sinon : relatif au répertoire du fichier qui importe (`base_dir`).
+///
+/// Il n'y a PAS de repli sur le répertoire courant : la compilation ne dépend
+/// pas de l'endroit d'où l'on lance `agni`. (Sans `base_dir`, cas des tests
+/// unitaires qui parsent une chaîne, le chemin est pris tel quel.)
+fn resolve_import_path(path_str: &str, base_dir: Option<&Path>) -> PathBuf {
+    resolve_import_path_in(path_str, base_dir, &std_dir())
+}
+
+fn resolve_import_path_in(path_str: &str, base_dir: Option<&Path>, std_dir: &Path) -> PathBuf {
+    let raw_path = Path::new(path_str);
+    if raw_path.is_absolute() {
+        return raw_path.to_path_buf();
+    }
+    if let Some(rest) = path_str.strip_prefix("std/") {
+        return std_dir.join(rest);
+    }
+    match base_dir {
+        Some(base) => base.join(raw_path),
+        None => raw_path.to_path_buf(),
+    }
+}
+
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -207,24 +242,7 @@ impl Parser {
         };
         self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après आयात")?;
 
-        let raw_path = Path::new(&path_str);
-        let resolved_path = if raw_path.is_relative() {
-            let candidate = if let Some(ref base) = self.base_dir {
-                base.join(raw_path)
-            } else {
-                raw_path.to_path_buf()
-            };
-            if candidate.exists() {
-                candidate
-            } else if raw_path.exists() {
-                // Repli sur le répertoire racine du projet / CWD (notamment pour "std/...")
-                raw_path.to_path_buf()
-            } else {
-                candidate
-            }
-        } else {
-            raw_path.to_path_buf()
-        };
+        let resolved_path = resolve_import_path(&path_str, self.base_dir.as_deref());
 
         let canonical = match std::fs::canonicalize(&resolved_path) {
             Ok(p) => p,
@@ -348,35 +366,7 @@ impl Parser {
             };
 
             self.expect(&TokenKind::LParen, "attendu '(' après le nom de méthode")?;
-            let mut params = Vec::new();
-            if !self.check(&TokenKind::RParen) {
-                loop {
-                    let p_tok = self.advance().clone();
-                    let p_name = match p_tok.kind {
-                        TokenKind::Ident(n) => n,
-                        other => {
-                            return Err(format!(
-                                "Paramètre invalide {:?} à {}:{}",
-                                other, p_tok.line, p_tok.col
-                            ))
-                        }
-                    };
-
-                    let mut p_type = Type::Purnanka;
-                    if self.match_token(&TokenKind::Colon) || self.match_token(&TokenKind::Arrow) {
-                        p_type = self.parse_type()?;
-                    }
-
-                    params.push(Param {
-                        name: p_name,
-                        ty: p_type,
-                    });
-
-                    if !self.match_token(&TokenKind::Comma) {
-                        break;
-                    }
-                }
-            }
+            let params = self.parse_params()?;
             self.expect(&TokenKind::RParen, "attendu ')' après les paramètres")?;
 
             let mut return_type = Type::Shunyam;
@@ -482,35 +472,7 @@ impl Parser {
         };
 
         self.expect(&TokenKind::LParen, "attendu '(' après le nom de fonction")?;
-        let mut params = Vec::new();
-        if !self.check(&TokenKind::RParen) {
-            loop {
-                let p_tok = self.advance().clone();
-                let p_name = match p_tok.kind {
-                    TokenKind::Ident(n) => n,
-                    other => {
-                        return Err(format!(
-                            "Paramètre invalide {:?} à {}:{}",
-                            other, p_tok.line, p_tok.col
-                        ))
-                    }
-                };
-
-                let mut p_type = Type::Purnanka;
-                if self.match_token(&TokenKind::Colon) || self.match_token(&TokenKind::Arrow) {
-                    p_type = self.parse_type()?;
-                }
-
-                params.push(Param {
-                    name: p_name,
-                    ty: p_type,
-                });
-
-                if !self.match_token(&TokenKind::Comma) {
-                    break;
-                }
-            }
-        }
+        let params = self.parse_params()?;
         self.expect(&TokenKind::RParen, "attendu ')' après les paramètres")?;
 
         let mut return_type = Type::Shunyam;
@@ -539,9 +501,58 @@ impl Parser {
         })
     }
 
+    /// Liste de paramètres (sans les parenthèses) d'une fonction, d'une méthode
+    /// ou d'une signature de धर्म : chaque paramètre DOIT être annoté avec
+    /// `nom: type` — pas de type par défaut, et `->` est réservé au type de retour.
+    fn parse_params(&mut self) -> Result<Vec<Param>, String> {
+        let mut params = Vec::new();
+        if self.check(&TokenKind::RParen) {
+            return Ok(params);
+        }
+        loop {
+            let p_tok = self.advance().clone();
+            let p_name = match p_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Paramètre invalide {:?} à {}:{}",
+                        other, p_tok.line, p_tok.col
+                    ))
+                }
+            };
+
+            let sep = self.peek().clone();
+            match sep.kind {
+                TokenKind::Colon => {
+                    self.advance();
+                }
+                TokenKind::Arrow => {
+                    return Err(format!(
+                        "Erreur de syntaxe à {}:{} : le type du paramètre '{}' s'écrit avec ':' (ex. '{}: पूर्णाङ्कः') — '->' est réservé au type de retour",
+                        sep.line, sep.col, p_name, p_name
+                    ))
+                }
+                _ => {
+                    return Err(format!(
+                        "Erreur de syntaxe à {}:{} : type obligatoire pour le paramètre '{}' (ex. '{}: पूर्णाङ्कः' / '{}: purnanka')",
+                        p_tok.line, p_tok.col, p_name, p_name, p_name
+                    ))
+                }
+            }
+            let ty = self.parse_type()?;
+            params.push(Param { name: p_name, ty });
+
+            if !self.match_token(&TokenKind::Comma) {
+                break;
+            }
+        }
+        Ok(params)
+    }
+
     fn parse_type(&mut self) -> Result<Type, String> {
         let tok = self.advance().clone();
         match tok.kind {
+            TokenKind::Nadi => Ok(Type::Nadi),
             TokenKind::Purnanka => Ok(Type::Purnanka),
             TokenKind::Dashamsha => Ok(Type::Dashamsha),
             TokenKind::Satyam => Ok(Type::Satyam),
@@ -567,6 +578,7 @@ impl Parser {
                 "satyam" | "bool" | "boolean" | "सत्यम्" => Ok(Type::Satyam),
                 "vakyam" | "string" | "str" | "वाक्यम्" => Ok(Type::Vakya),
                 "shunyam" | "void" | "शून्यम्" => Ok(Type::Shunyam),
+                "pratijna" | "प्रतिज्ञा" | "task" => Ok(Type::Pratijna),
                 "shreni" | "श्रेणी" => {
                     if self.match_token(&TokenKind::LBracket) {
                         let inner = self.parse_type()?;
@@ -722,7 +734,15 @@ impl Parser {
         }
     }
 
+    /// `असमकालिक { ... }` sans poignée : tâche lancée puis jointe
+    /// automatiquement (concurrence structurée).
     fn parse_async(&mut self) -> Result<Statement, String> {
+        self.parse_async_with(None)
+    }
+
+    /// Corps d'un `असमकालिक` ; `task_var` = nom de la poignée pour
+    /// `मान t = असमकालिक { ... };` (type प्रतिज्ञा / pratijna).
+    fn parse_async_with(&mut self, task_var: Option<String>) -> Result<Statement, String> {
         self.advance(); // consume 'asamakalika'
         self.expect(&TokenKind::LBrace, "attendu '{' après 'असमकालिक'")?;
         let mut body = Vec::new();
@@ -737,7 +757,7 @@ impl Parser {
         self.loop_depth = saved_loop_depth;
         self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'असमकालिक'")?;
         self.match_token(&TokenKind::Semicolon);
-        Ok(Statement::Async { task_var: None, body })
+        Ok(Statement::Async { task_var, body })
     }
 
     fn parse_chan_send(&mut self) -> Result<Statement, String> {
@@ -807,11 +827,33 @@ impl Parser {
         };
 
         let mut ty = None;
-        if self.match_token(&TokenKind::Colon) || self.match_token(&TokenKind::Arrow) {
+        if self.check(&TokenKind::Arrow) {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur de syntaxe à {}:{} : l'annotation de type de la variable '{}' s'écrit avec ':' (ex. 'मान {}: पूर्णाङ्कः = ...') — '->' est réservé au type de retour",
+                tok.line, tok.col, name, name
+            ));
+        }
+        if self.match_token(&TokenKind::Colon) {
             ty = Some(self.parse_type()?);
         }
 
         self.expect(&TokenKind::Equal, "attendu '=' pour initialiser la variable")?;
+
+        // Tâche avec poignée : `मान t = असमकालिक { ... };`
+        // (annotation optionnelle `मान t: प्रतिज्ञा = ...`).
+        if self.check(&TokenKind::Asamakalika) {
+            if let Some(ref t) = ty {
+                if *t != Type::Pratijna {
+                    return Err(format!(
+                        "Erreur de type à {}:{} : la variable '{}' reçoit une tâche असमकालिक, son type doit être प्रतिज्ञा (pratijna), pas {}",
+                        name_tok.line, name_tok.col, name, t
+                    ));
+                }
+            }
+            return self.parse_async_with(Some(name));
+        }
+
         let init = self.parse_expr(0)?;
         self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après la déclaration")?;
 
@@ -888,35 +930,53 @@ impl Parser {
         Ok(Statement::Return(expr))
     }
 
-    // Parsing d'expressions avec table de précédence
+    // Parsing d'expressions par précédence (Pratt), alignée sur Rust, du plus
+    // fort au plus faible :
+    //   unaire - ~  >  * / %  >  + -  >  << >>  >  &  >  ^  >  |
+    //   >  comparaisons == != < <= > >= (NON associatives)  >  &&  >  ||
     fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, String> {
-        let mut lhs = self.parse_primary()?;
+        let mut lhs = self.parse_unary()?;
+        // Vrai si `lhs` est une comparaison construite dans CETTE boucle :
+        // `a < b < c` / `a == b == c` sont rejetés (écrire `(a < b) == c`).
+        let mut lhs_is_comparison = false;
 
         loop {
-            let (op, l_bp, r_bp) = match self.peek_kind() {
+            let op_tok = self.peek().clone();
+            let (op, l_bp, r_bp) = match op_tok.kind {
                 TokenKind::LogicalOr => (BinOp::Or, 1, 2),
                 TokenKind::LogicalAnd => (BinOp::And, 3, 4),
-                TokenKind::BitOr => (BinOp::BitOr, 5, 6),
-                TokenKind::BitXor => (BinOp::BitXor, 7, 8),
-                TokenKind::BitAnd => (BinOp::BitAnd, 9, 10),
-                TokenKind::EqualEqual => (BinOp::Eq, 11, 12),
-                TokenKind::BangEqual => (BinOp::Ne, 11, 12),
-                TokenKind::Less => (BinOp::Lt, 13, 14),
-                TokenKind::LessEqual => (BinOp::Le, 13, 14),
-                TokenKind::Greater => (BinOp::Gt, 13, 14),
-                TokenKind::GreaterEqual => (BinOp::Ge, 13, 14),
-                TokenKind::Shl => (BinOp::Shl, 15, 16),
-                TokenKind::Shr => (BinOp::Shr, 15, 16),
-                TokenKind::Plus => (BinOp::Add, 17, 18),
-                TokenKind::Minus => (BinOp::Sub, 17, 18),
-                TokenKind::Star => (BinOp::Mul, 19, 20),
-                TokenKind::Slash => (BinOp::Div, 19, 20),
-                TokenKind::Percent => (BinOp::Mod, 19, 20),
+                TokenKind::EqualEqual => (BinOp::Eq, 5, 6),
+                TokenKind::BangEqual => (BinOp::Ne, 5, 6),
+                TokenKind::Less => (BinOp::Lt, 5, 6),
+                TokenKind::LessEqual => (BinOp::Le, 5, 6),
+                TokenKind::Greater => (BinOp::Gt, 5, 6),
+                TokenKind::GreaterEqual => (BinOp::Ge, 5, 6),
+                TokenKind::BitOr => (BinOp::BitOr, 7, 8),
+                TokenKind::BitXor => (BinOp::BitXor, 9, 10),
+                TokenKind::BitAnd => (BinOp::BitAnd, 11, 12),
+                TokenKind::Shl => (BinOp::Shl, 13, 14),
+                TokenKind::Shr => (BinOp::Shr, 13, 14),
+                TokenKind::Plus => (BinOp::Add, 15, 16),
+                TokenKind::Minus => (BinOp::Sub, 15, 16),
+                TokenKind::Star => (BinOp::Mul, 17, 18),
+                TokenKind::Slash => (BinOp::Div, 17, 18),
+                TokenKind::Percent => (BinOp::Mod, 17, 18),
                 _ => break,
             };
 
             if l_bp < min_bp {
                 break;
+            }
+
+            let is_comparison = matches!(
+                op,
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+            );
+            if is_comparison && lhs_is_comparison {
+                return Err(format!(
+                    "Erreur de syntaxe à {}:{} : les opérateurs de comparaison ne sont pas associatifs ('a < b < c' est interdit) — utilisez des parenthèses ou '&&'",
+                    op_tok.line, op_tok.col
+                ));
             }
 
             self.advance(); // consume operator
@@ -926,9 +986,45 @@ impl Parser {
                 left: Box::new(lhs),
                 right: Box::new(rhs),
             };
+            lhs_is_comparison = is_comparison;
         }
 
         Ok(lhs)
+    }
+
+    /// Opérateurs unaires préfixes `-` et `~` : ils lient plus fort que tout
+    /// opérateur binaire (`-a * b` = `(-a) * b`) mais moins que les suffixes
+    /// (`-a.b` = `-(a.b)`, `-t[i]` = `-(t[i])`). Le moins appliqué à un
+    /// littéral est plié (`-5` → Number(-5)), ce qui permet d'écrire
+    /// `-9223372036854775808` (i64::MIN).
+    fn parse_unary(&mut self) -> Result<Expr, String> {
+        match self.peek_kind() {
+            TokenKind::Minus => {
+                self.advance();
+                if self.check(&TokenKind::IntLitMinMagnitude) {
+                    self.advance();
+                    return Ok(Expr::Number(i64::MIN));
+                }
+                let inner = self.parse_unary()?;
+                match inner {
+                    Expr::Number(n) if n != i64::MIN => Ok(Expr::Number(-n)),
+                    Expr::Float(f) => Ok(Expr::Float(-f)),
+                    other => Ok(Expr::Unary {
+                        op: UnOp::Neg,
+                        expr: Box::new(other),
+                    }),
+                }
+            }
+            TokenKind::BitNot => {
+                self.advance();
+                let inner = self.parse_unary()?;
+                Ok(Expr::Unary {
+                    op: UnOp::BitNot,
+                    expr: Box::new(inner),
+                })
+            }
+            _ => self.parse_primary(),
+        }
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
@@ -1118,26 +1214,10 @@ impl Parser {
                 self.expect(&TokenKind::RParen, "attendu ')' fermante")?;
                 Ok(inner)
             }
-            TokenKind::Minus => {
-                // Moins unaire
-                let inner = self.parse_expr(17)?;
-                match inner {
-                    Expr::Number(n) => Ok(Expr::Number(-n)),
-                    Expr::Float(f) => Ok(Expr::Float(-f)),
-                    other => Ok(Expr::Unary {
-                        op: UnOp::Neg,
-                        expr: Box::new(other),
-                    }),
-                }
-            }
-            TokenKind::BitNot => {
-                // NON bit à bit unaire (~) : même niveau de liaison que le moins unaire
-                let inner = self.parse_expr(17)?;
-                Ok(Expr::Unary {
-                    op: UnOp::BitNot,
-                    expr: Box::new(inner),
-                })
-            }
+            TokenKind::IntLitMinMagnitude => Err(format!(
+                "Littéral entier 9223372036854775808 hors limites à {}:{} (maximum 9223372036854775807 ; seul -9223372036854775808 est représentable)",
+                tok.line, tok.col
+            )),
             other => Err(format!(
                 "Expression attendue, trouvé {:?} à {}:{}",
                 other, tok.line, tok.col
@@ -1217,5 +1297,372 @@ mod tests {
         let _ = std::fs::remove_file(helper_path);
         let _ = std::fs::remove_file(main_path);
         let _ = std::fs::remove_dir(temp_dir);
+    }
+
+    // ---------------------------------------------------------------------
+    // Utilitaires
+    // ---------------------------------------------------------------------
+
+    fn parse(code: &str) -> Result<Program, String> {
+        let tokens = crate::lexer::Lexer::new(code).tokenize()?;
+        Parser::new(tokens).parse_program()
+    }
+
+    fn parse_ok(code: &str) -> Program {
+        parse(code).unwrap_or_else(|e| panic!("échec du parsing de {:?} : {}", code, e))
+    }
+
+    fn parse_err(code: &str) -> String {
+        match parse(code) {
+            Ok(p) => panic!("erreur attendue pour {:?}, obtenu {:?}", code, p),
+            Err(e) => e,
+        }
+    }
+
+    /// Corps de `mukhyam` pour un fragment d'instructions.
+    fn main_body(stmts: &str) -> Vec<Statement> {
+        let prog = parse_ok(&format!("karyam mukhyam() -> purnanka {{ {} }}", stmts));
+        prog.functions.into_iter().next().unwrap().body
+    }
+
+    /// Expression `e` analysée dans `pratigaccha e;`.
+    fn expr(e: &str) -> Expr {
+        match main_body(&format!("pratigaccha {};", e)).pop() {
+            Some(Statement::Return(Some(x))) => x,
+            other => panic!("retour attendu, obtenu {:?}", other),
+        }
+    }
+
+    fn expr_err(e: &str) -> String {
+        parse_err(&format!("karyam mukhyam() -> purnanka {{ pratigaccha {}; }}", e))
+    }
+
+    fn var(n: &str) -> Expr {
+        Expr::Variable(n.to_string())
+    }
+
+    fn bin(op: BinOp, l: Expr, r: Expr) -> Expr {
+        Expr::Binary { op, left: Box::new(l), right: Box::new(r) }
+    }
+
+    fn un(op: UnOp, e: Expr) -> Expr {
+        Expr::Unary { op, expr: Box::new(e) }
+    }
+
+    // --- 1. Danda ---
+
+    #[test]
+    fn test_danda_as_statement_terminator() {
+        let body = main_body("मान क = १० ॥ मुद्रय(\"%ld\\n\", क)॥ प्रतिगच्छ क ।");
+        assert_eq!(body.len(), 3);
+        assert_eq!(
+            body[0],
+            Statement::VarDecl { name: "क".to_string(), ty: None, init: Expr::Number(10) }
+        );
+        assert!(matches!(&body[1], Statement::Expr(Expr::Call { func, args }) if func == "mudraya" && args.len() == 2));
+        assert_eq!(body[2], Statement::Return(Some(var("क"))));
+    }
+
+    // --- 2. Joker '_' ---
+
+    #[test]
+    fn test_wildcard_match_arm() {
+        let body = main_body(
+            "pariksha v { E::a => { mudraya(\"a\"); }, _ => { mudraya(\"autre\"); } }",
+        );
+        match &body[0] {
+            Statement::Match { arms, .. } => {
+                assert_eq!(arms.len(), 2);
+                assert!(!arms[0].is_wildcard);
+                assert!(arms[1].is_wildcard, "'_' doit être un joker : {:?}", arms[1]);
+                assert_eq!(arms[1].enum_name, None);
+            }
+            other => panic!("परीक्ष attendu, obtenu {:?}", other),
+        }
+        // '_x' reste un identifiant ordinaire (nom de variable valide).
+        assert_eq!(
+            main_body("mana _x = 1;")[0],
+            Statement::VarDecl { name: "_x".to_string(), ty: None, init: Expr::Number(1) }
+        );
+    }
+
+    // --- 3. Exposants ---
+
+    #[test]
+    fn test_exponent_literal_in_expression() {
+        assert_eq!(expr("1e5"), Expr::Float(100000.0));
+        assert_eq!(expr("-2.5e-1"), Expr::Float(-0.25));
+        assert!(expr_err("1.0e").contains("exposant sans chiffres"));
+    }
+
+    // --- 4. Erreurs lexicales propagées ---
+
+    #[test]
+    fn test_lexer_errors_reach_parser_entry() {
+        assert!(parse_err("karyam mukhyam() -> purnanka { /* pratigaccha 0; }").contains("non fermé"));
+        assert!(parse_err("karyam mukhyam() -> purnanka { mudraya(\"\\q\"); pratigaccha 0; }")
+            .contains("échappement inconnue"));
+    }
+
+    // --- 5. i64::MIN ---
+
+    #[test]
+    fn test_i64_min_literal() {
+        assert_eq!(expr("-9223372036854775808"), Expr::Number(i64::MIN));
+        assert_eq!(expr("-9223372036854775807"), Expr::Number(-i64::MAX));
+        assert_eq!(
+            expr("-9223372036854775808 + 1"),
+            bin(BinOp::Add, Expr::Number(i64::MIN), Expr::Number(1))
+        );
+        // Double négation : pas de pliage (débordement), reste un moins unaire.
+        assert_eq!(expr("- -9223372036854775808"), un(UnOp::Neg, Expr::Number(i64::MIN)));
+        for e in ["9223372036854775808", "(9223372036854775808)", "-(9223372036854775808)", "1 - 9223372036854775808"] {
+            let err = expr_err(e);
+            assert!(err.contains("hors limites"), "{} -> {}", e, err);
+        }
+    }
+
+    // --- 6. Types obligatoires des paramètres ---
+
+    #[test]
+    fn test_param_type_is_mandatory() {
+        let e = parse_err("karyam f(x) -> purnanka { pratigaccha x; }");
+        assert!(e.contains("type obligatoire") && e.contains("'x'"), "{}", e);
+        let e = parse_err("karyam f(a: purnanka, b) -> purnanka { pratigaccha a; }");
+        assert!(e.contains("type obligatoire") && e.contains("'b'"), "{}", e);
+        // Méthode d'un bloc साधयति
+        let e = parse_err("rupam S { v: purnanka } sadhayati S { karyam m(k) -> purnanka { pratigaccha k; } }");
+        assert!(e.contains("type obligatoire"), "{}", e);
+        // Signature de धर्म
+        let e = parse_err("dharma D { karyam m(k) -> purnanka; }");
+        assert!(e.contains("type obligatoire"), "{}", e);
+    }
+
+    #[test]
+    fn test_arrow_forbidden_for_params_and_vars() {
+        let e = parse_err("karyam f(x -> purnanka) -> purnanka { pratigaccha x; }");
+        assert!(e.contains("'->' est réservé au type de retour"), "{}", e);
+        let e = parse_err("dharma D { karyam m(k -> purnanka) -> purnanka; }");
+        assert!(e.contains("'->' est réservé"), "{}", e);
+        let e = parse_err("karyam mukhyam() -> purnanka { mana x -> purnanka = 1; pratigaccha x; }");
+        assert!(e.contains("'->' est réservé"), "{}", e);
+    }
+
+    #[test]
+    fn test_typed_params_and_return_type() {
+        let prog = parse_ok(
+            "karyam f(a: purnanka, b: dashamsha, c: shreni[vakyam], ch: nadi) -> purnanka { pratigaccha a; }
+             karyam g(x: purnanka): purnanka { pratigaccha x; }
+             dharma D { karyam m(k: purnanka) -> purnanka; }",
+        );
+        let f = &prog.functions[0];
+        let tys: Vec<Type> = f.params.iter().map(|p| p.ty.clone()).collect();
+        assert_eq!(
+            tys,
+            vec![Type::Purnanka, Type::Dashamsha, Type::Shreni(Box::new(Type::Vakya)), Type::Nadi]
+        );
+        assert_eq!(f.return_type, Type::Purnanka);
+        assert_eq!(prog.functions[1].return_type, Type::Purnanka); // ':' toléré pour le retour
+        assert_eq!(prog.traits[0].methods[0].params[0].ty, Type::Purnanka);
+    }
+
+    // --- 7. Précédence ---
+
+    #[test]
+    fn test_bitwise_binds_tighter_than_comparison() {
+        // Rust : a & b == c  ≡  (a & b) == c
+        assert_eq!(
+            expr("a & b == c"),
+            bin(BinOp::Eq, bin(BinOp::BitAnd, var("a"), var("b")), var("c"))
+        );
+        assert_eq!(
+            expr("a | b != 0"),
+            bin(BinOp::Ne, bin(BinOp::BitOr, var("a"), var("b")), Expr::Number(0))
+        );
+        assert_eq!(
+            expr("a ^ b < c"),
+            bin(BinOp::Lt, bin(BinOp::BitXor, var("a"), var("b")), var("c"))
+        );
+        // & > ^ > |
+        assert_eq!(
+            expr("a | b ^ c & d"),
+            bin(BinOp::BitOr, var("a"), bin(BinOp::BitXor, var("b"), bin(BinOp::BitAnd, var("c"), var("d"))))
+        );
+        // << >> plus fort que &, moins fort que + -
+        assert_eq!(
+            expr("a & b << 1 + 2"),
+            bin(
+                BinOp::BitAnd,
+                var("a"),
+                bin(BinOp::Shl, var("b"), bin(BinOp::Add, Expr::Number(1), Expr::Number(2)))
+            )
+        );
+        // comparaisons > && > ||
+        assert_eq!(
+            expr("a < b && c == d || e"),
+            bin(
+                BinOp::Or,
+                bin(
+                    BinOp::And,
+                    bin(BinOp::Lt, var("a"), var("b")),
+                    bin(BinOp::Eq, var("c"), var("d"))
+                ),
+                var("e")
+            )
+        );
+        // Associativité à gauche des opérateurs arithmétiques
+        assert_eq!(
+            expr("a - b - c"),
+            bin(BinOp::Sub, bin(BinOp::Sub, var("a"), var("b")), var("c"))
+        );
+    }
+
+    #[test]
+    fn test_comparisons_are_non_associative() {
+        for e in ["a < b < c", "a == b == c", "a < b == c", "a != b > c", "a <= b >= c", "x && a < b < c"] {
+            let err = expr_err(e);
+            assert!(err.contains("pas associatifs"), "{} -> {}", e, err);
+        }
+        // Parenthèses explicites : autorisé
+        assert_eq!(
+            expr("(a < b) == c"),
+            bin(BinOp::Eq, bin(BinOp::Lt, var("a"), var("b")), var("c"))
+        );
+        assert_eq!(
+            expr("a == (b == c)"),
+            bin(BinOp::Eq, var("a"), bin(BinOp::Eq, var("b"), var("c")))
+        );
+        // Deux comparaisons séparées par && : autorisé
+        assert!(matches!(expr("a < b && b < c"), Expr::Binary { op: BinOp::And, .. }));
+    }
+
+    #[test]
+    fn test_unary_binds_tighter_than_multiplication() {
+        assert_eq!(expr("-a * b"), bin(BinOp::Mul, un(UnOp::Neg, var("a")), var("b")));
+        assert_eq!(expr("~a * b"), bin(BinOp::Mul, un(UnOp::BitNot, var("a")), var("b")));
+        assert_eq!(expr("-a % b"), bin(BinOp::Mod, un(UnOp::Neg, var("a")), var("b")));
+        assert_eq!(expr("a * -b"), bin(BinOp::Mul, var("a"), un(UnOp::Neg, var("b"))));
+        assert_eq!(expr("~-a"), un(UnOp::BitNot, un(UnOp::Neg, var("a"))));
+        // Les suffixes lient plus fort que l'unaire : -a.b ≡ -(a.b), -t[0] ≡ -(t[0])
+        assert_eq!(
+            expr("-a.b"),
+            un(UnOp::Neg, Expr::FieldAccess { object: Box::new(var("a")), field: "b".to_string() })
+        );
+        assert_eq!(
+            expr("-t[0]"),
+            un(UnOp::Neg, Expr::IndexAccess { array: Box::new(var("t")), index: Box::new(Expr::Number(0)) })
+        );
+        // Pliage des littéraux négatifs conservé
+        assert_eq!(expr("-2 * 3"), bin(BinOp::Mul, Expr::Number(-2), Expr::Number(3)));
+        assert_eq!(expr("-१०"), Expr::Number(-10));
+        assert_eq!(expr("-(5)"), Expr::Number(-5));
+        assert_eq!(expr("-1.5"), Expr::Float(-1.5));
+        assert_eq!(expr("- -3"), Expr::Number(3));
+        assert_eq!(expr("1 - -3"), bin(BinOp::Sub, Expr::Number(1), Expr::Number(-3)));
+    }
+
+    // --- 8. Imports ---
+
+    #[test]
+    fn test_import_path_resolution_rules() {
+        let base = Path::new("/projet/src");
+        let std = Path::new("/opt/agni/std");
+        assert_eq!(resolve_import_path_in("util.ag", Some(base), std), PathBuf::from("/projet/src/util.ag"));
+        assert_eq!(resolve_import_path_in("lib/a.ag", Some(base), std), PathBuf::from("/projet/src/lib/a.ag"));
+        assert_eq!(resolve_import_path_in("std/mula.ag", Some(base), std), PathBuf::from("/opt/agni/std/mula.ag"));
+        assert_eq!(resolve_import_path_in("std/io.ag", None, std), PathBuf::from("/opt/agni/std/io.ag"));
+        assert_eq!(resolve_import_path_in("/abs/x.ag", Some(base), std), PathBuf::from("/abs/x.ag"));
+    }
+
+    #[test]
+    fn test_import_std_from_any_directory() {
+        // Un fichier hors du dépôt importe "std/mula.ag" (qui importe lui-même
+        // "std/io.ag", ...) : tout doit être trouvé sans dépendre du CWD.
+        let temp_dir = std::env::temp_dir().join("agni_test_std_import");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let code = "आयात \"std/mula.ag\" ;\nकार्यम् मुख्यम्() -> पूर्णाङ्कः { प्रतिगच्छ मूल_कालः() ; }\n";
+        let tokens = crate::lexer::Lexer::new(code).tokenize().unwrap();
+        let prog = Parser::with_base_dir(tokens, temp_dir.clone())
+            .parse_program()
+            .expect("std/mula.ag doit être résolu dans le répertoire std");
+        for f in ["मूल_कालः", "मूल_सञ्चिका_पठ", "ganita_sqrt", "string_len"] {
+            assert!(prog.functions.iter().any(|x| x.name == f), "fonction {} absente", f);
+        }
+        let _ = std::fs::remove_dir(temp_dir);
+    }
+
+    #[test]
+    fn test_import_relative_to_importing_file_without_cwd_fallback() {
+        let temp_dir = std::env::temp_dir().join("agni_test_rel_import");
+        let sub = temp_dir.join("sub");
+        let _ = std::fs::create_dir_all(&sub);
+        // sub/a.ag importe "b.ag" : résolu dans sub/, pas dans le répertoire du fichier principal.
+        let _ = std::fs::write(sub.join("a.ag"), "आयात \"b.ag\" ;\nकार्यम् क_a() -> पूर्णाङ्कः { प्रतिगच्छ क_b() ; }\n");
+        let _ = std::fs::write(sub.join("b.ag"), "कार्यम् क_b() -> पूर्णाङ्कः { प्रतिगच्छ १ ; }\n");
+        let code = "आयात \"sub/a.ag\" ;\nकार्यम् मुख्यम्() -> पूर्णाङ्कः { प्रतिगच्छ क_a() ; }\n";
+        let tokens = crate::lexer::Lexer::new(code).tokenize().unwrap();
+        let prog = Parser::with_base_dir(tokens, temp_dir.clone()).parse_program().expect("import relatif");
+        assert_eq!(prog.functions.len(), 3);
+
+        // Pas de repli sur le CWD : 'cargo test' s'exécute à la racine du dépôt
+        // où "examples/namaste.ag" existe, mais pas relativement à temp_dir.
+        let code = "आयात \"examples/namaste.ag\" ;\n";
+        let tokens = crate::lexer::Lexer::new(code).tokenize().unwrap();
+        let err = Parser::with_base_dir(tokens, temp_dir.clone()).parse_program().unwrap_err();
+        assert!(err.contains("Impossible d'importer"), "{}", err);
+
+        let _ = std::fs::remove_file(sub.join("a.ag"));
+        let _ = std::fs::remove_file(sub.join("b.ag"));
+        let _ = std::fs::remove_dir(&sub);
+        let _ = std::fs::remove_dir(&temp_dir);
+    }
+
+    // --- 9. Types nadi / pratijna et tâches avec poignée ---
+
+    #[test]
+    fn test_nadi_and_pratijna_types() {
+        let body = main_body(
+            "mana c: nadi = nadi_new(5); mana d: नाडी = c; mana t: pratijna = asamakalika { pratigaccha 1; };",
+        );
+        assert!(matches!(&body[0], Statement::VarDecl { ty: Some(Type::Nadi), .. }));
+        assert!(matches!(&body[1], Statement::VarDecl { ty: Some(Type::Nadi), .. }));
+        for src in ["pratijna", "प्रतिज्ञा", "task"] {
+            let p = parse_ok(&format!("karyam f(x: {}) {{ }}", src));
+            assert_eq!(p.functions[0].params[0].ty, Type::Pratijna, "{}", src);
+        }
+    }
+
+    #[test]
+    fn test_async_with_task_handle() {
+        let body = main_body(
+            "mana t = asamakalika { mana x = 2; pratigaccha x * 3; };
+             mana u: pratijna = asamakalika { pratigaccha; }
+             asamakalika { mudraya(\"x\"); }
+             मान प = असमकालिक { प्रतिगच्छ ५ ; } ;
+             pratigaccha pratikshasva(t);",
+        );
+        match &body[0] {
+            Statement::Async { task_var, body } => {
+                assert_eq!(task_var.as_deref(), Some("t"));
+                assert_eq!(body.len(), 2);
+                assert!(matches!(body[1], Statement::Return(Some(_))));
+            }
+            other => panic!("Async attendu, obtenu {:?}", other),
+        }
+        assert!(matches!(&body[1], Statement::Async { task_var: Some(n), .. } if n == "u"));
+        assert!(matches!(&body[2], Statement::Async { task_var: None, .. }));
+        assert!(matches!(&body[3], Statement::Async { task_var: Some(n), .. } if n == "प"));
+        assert!(matches!(&body[4], Statement::Return(Some(Expr::Await(_)))));
+    }
+
+    #[test]
+    fn test_async_handle_type_mismatch_and_loop_control() {
+        let e = parse_err("karyam mukhyam() -> purnanka { mana t: purnanka = asamakalika { }; pratigaccha 0; }");
+        assert!(e.contains("प्रतिज्ञा"), "{}", e);
+        // tyaj interdit dans le corps d'une tâche, même lancée depuis une boucle
+        let e = parse_err(
+            "karyam mukhyam() -> purnanka { yavat (satyam) { mana t = asamakalika { tyaj; }; } pratigaccha 0; }",
+        );
+        assert!(e.contains("en dehors d'une boucle"), "{}", e);
     }
 }

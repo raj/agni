@@ -13,10 +13,11 @@ karyam mukhyam() -> purnanka {
     mana lekhanam = 4;    // bit 2
     mana nishpadanam = 8; // bit 3
     mana dhvajah = pathitva | lekhanam | nishpadanam;
-    mana lekhan_dattam = (dhvajah & lekhanam) != 0;
+    // & lie plus fort que != (précédence style Rust) : pas de parenthèses nécessaires
+    mana lekhan_dattam = dhvajah & lekhanam != 0;
     mudraya("dhvajah = %ld, lekhan-dattam = %ld\n", dhvajah, lekhan_dattam);
 
-    // Précédence style C : & plus fort que ^, plus fort que |
+    // Précédence style Rust : & plus fort que ^, plus fort que | (et tous trois plus forts que les comparaisons)
     mana shreshthatam = 1 | 2 ^ 6 & 4;
     mudraya("1 | 2 ^ 6 & 4 = %ld\n", shreshthatam);
 

@@ -13,7 +13,22 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 - ⚡ **Compilation 100% Native** : Génère du LLVM IR (`.ll`), assemblé par `llc` et lié par `gcc` en un exécutable binaire autonome.
 - 🕉️ **Bilingue Devanāgarī / Latin** : Vous pouvez programmer en écriture indienne authentique (`कार्यम्`, `मुद्रय`) ou en translittération latine (`karyam`, `mudraya`).
 - 🔢 **Nombres sanskrits & occidentaux** : Supporte à la fois les chiffres devanāgarī (`०`, `१`, `२`, ...) et les chiffres standards (`0`, `1`, `2`, ...).
-- 📜 **Ponctuation sanskrite** : Supporte les doubles dandas sanskrits (`॥` ou `।`) aussi bien que les points-virgules standards (`;`).
+- 📜 **Ponctuation sanskrite** : Le danda `।` et le double danda `॥` terminent une instruction exactement comme `;` (`मान क = १० ॥`, `मुद्रय("%ld\n", क)॥`).
+- 🧱 **Types de valeur** : Les structures (`रूपम्`) et enums (`जाति`) sont copiés à l'affectation, au passage en paramètre et au retour ; les champs de type structure sont embarqués par valeur.
+- 🧵 **Concurrence structurée** : Tâches `असमकालिक` jointes automatiquement en fin de portée, poignées typées `प्रतिज्ञा` / `pratijna`, canaux typés `नाडी` / `nadi`.
+- 🛡️ **Sûreté** : Division par zéro → panic Agni explicite (même en mode optimisé), formats de `मुद्रय` vérifiés à la compilation, analyse d'échappement statique de la pile de données.
+
+---
+
+## 📐 Règles essentielles
+
+- **Paramètres typés obligatoirement** avec `:` (fonctions, méthodes, signatures de `धर्म`) : `कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`. Le type de retour suit `->` ; `->` est refusé pour un paramètre ou une variable (`मान x: purnanka = 1 ;`).
+- **Littéraux** : `1e5`, `2.5e-3`, `१e३` sont des flottants (`दशांशः`) ; un exposant sans chiffres est une erreur. `-9223372036854775808` (i64::MIN) s'écrit directement ; `9223372036854775808` seul est « hors limites ». Un échappement inconnu (`\x`) ou un `/*` non fermé est une erreur avec position.
+- **Joker** : `_ => { … }` capture toutes les variantes restantes d'un `परीक्ष` / `pariksha`.
+- **Précédence (style Rust)**, du plus fort au plus faible : unaire `-` `~` › `* / %` › `+ -` › `<< >>` › `&` › `^` › `|` › comparaisons `== != < <= > >=` › `&&` › `||`. Donc `x & 1 == 1` vaut `(x & 1) == 1`, `-a * b` vaut `(-a) * b`, et les comparaisons ne s'enchaînent pas (`a < b < c` est une erreur de syntaxe).
+- **Imports** : un chemin relatif est résolu depuis le fichier qui importe ; un chemin `std/…` désigne la bibliothèque standard (`$AGNI_STD_DIR`, sinon le dossier `std/` du dépôt). Pas de dépendance au répertoire courant.
+- **Noms réservés** : une fonction utilisateur ne peut pas redéfinir une fonction native (`वर्गमूलम्`, `sanchika_patha`, `parse_int`…, tous alias confondus).
+- **`मुद्रय` / `mudraya`** : le format est une chaîne littérale ; `%d %ld %x…` ⇐ entier ou booléen, `%f %e %g…` ⇐ flottant, `%s` ⇐ chaîne, `%%` ; `*`, `%n`, `%p` interdits ; nombre d'arguments exact.
 
 ---
 
@@ -35,6 +50,31 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 | **`मुद्रय`** | `mudraya` | Affichage standard | `printf` |
 | **`सत्यम्`** | `satyam` | Vrai / Type booléen | `true` / `bool` |
 | **`मिथ्या`** | `mithya` | Faux | `false` |
+| **`रूपम्`** / **`जाति`** | `rupam` / `jati` | Structure / enum (par valeur) | `struct` / `enum` |
+| **`परीक्ष`** | `pariksha` | Filtrage par motif (joker `_`) | `match` |
+| **`असमकालिक`** | `asamakalika` | Tâche asynchrone (jointe en fin de portée) | `thread::scope` + `spawn` |
+| **`प्रतीक्षस्व`** | `pratikshasva` | Attente du résultat d'une tâche | `.join()` / `await` |
+| **`प्रतिज्ञा`** | `pratijna` / `task` | Type poignée de tâche | `ScopedJoinHandle` |
+| **`नाडी`** | `nadi` | Type canal d'entiers | `Sender` / `Receiver` |
+| **`आयात`** | `aayaata` / `import` | Import de module | `mod` / `#include` |
+
+---
+
+## 🧵 Exemple : concurrence structurée (voir `examples/concurrency_latin.ag`)
+
+```text
+karyam mukhyam() -> purnanka {
+    mana ca: nadi = nadi_new(5);              // canal typé
+    asamakalika {                             // tâche sans poignée : jointe en fin de portée
+        preshaya(ca, 777);                    // 'ca' est capturé par valeur, en lecture seule
+    }
+    mana t: pratijna = asamakalika {          // tâche avec poignée
+        pratigaccha 6 * 7;                    // résultat de la tâche (purnanka)
+    };
+    mudraya("%ld %ld\n", svikuru(ca), pratikshasva(t));   // 777 42
+    pratigaccha 0;
+}
+```
 
 ---
 
@@ -48,7 +88,8 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
     मुद्रय("नमस्ते जगत् ! अग्निः प्रज्वलति ॥\n") ;
 
     मान क = १० ;
-    मान ख = २५ ;
+    // Le danda ॥ (ou ।) termine une instruction exactement comme ;
+    मान ख = २५ ॥
     मान योगः = क + ख ;
 
     मुद्रय("क = %ld, ख = %ld\n", क, ख) ;
@@ -94,4 +135,10 @@ cat namaste.ll
 ### 3. Exécuter directement un script
 ```bash
 ./target/release/agnic run examples/ganita.ag
+```
+
+### 4. Bibliothèque standard (`std/`)
+Les imports `"std/…"` (ex. `आयात "std/mula.ag" ;`) sont résolus dans le dossier `std/` du dépôt, quel que soit le répertoire courant. Pour un binaire `agnic` installé ailleurs, indiquez l'emplacement de la bibliothèque standard :
+```bash
+AGNI_STD_DIR=/chemin/vers/agni/std agnic run mon_programme.ag
 ```

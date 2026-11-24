@@ -15,8 +15,8 @@
     मुद्रय("[२] परिवर्तय(३.९९) = %ld, परिवर्तय(-३.९९) = %ld (troncature vers zéro)\n", परिवर्तय(उन्नतः), परिवर्तय(ऋणः)) ;
 
     // ३. Saturage aux bornes (jamais de comportement indéfini, sémantique Rust `as`)
-    मान महान्: दशांशः = १.०e३०० ;
-    मान गहनः: दशांशः = -१.०e३०० ;
+    मान महान्: दशांशः = १e३०० ;  // exposant sans point décimal : littéral दशांशः
+    मान गहनः: दशांशः = -१e३०० ;
     मुद्रय("[३] परिवर्तय(१e३००) = %ld, परिवर्तय(-१e३००) = %ld (saturation MIN/MAX)\n", परिवर्तय(महान्), परिवर्तय(गहनः)) ;
 
     // ४. NaN -> ०

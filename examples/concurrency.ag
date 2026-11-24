@@ -1,11 +1,15 @@
 // 🔥 अग्नि (Agni) - Concurrence Structurée & Canaux (नाडी)
 // Démonstration du modèle Kotlin coroutines & CSP channels
+//
+// Concurrence structurée : toute tâche असमकालिक est JOINTE automatiquement
+// avant la sortie du क्षेत्र / de la fonction qui l'a lancée. Les variables
+// du parent sont capturées par valeur et en LECTURE SEULE dans la tâche.
 
 कार्यम् मुख्यम्() -> पूर्णाङ्कः {
     मुद्रय("=== अग्नि-नाडी-असमकालिक-प्रदर्शनम् (Agni Concurrency & Channels) ===\n") ;
 
-    // १. नाडी निर्माणम् (Création d'un canal avec capacité de 5 messages)
-    मान च = नाडी_नवीन(५) ;
+    // १. नाडी निर्माणम् (Création d'un canal typé avec capacité de 5 messages)
+    मान च: नाडी = नाडी_नवीन(५) ;
     मुद्रय("[१] नाडी निर्मिता (Canal CSP initialisé)\n") ;
 
     // २. असमकालिक-कार्यम् (Lancement d'une tâche asynchrone / coroutine)
@@ -26,7 +30,21 @@
     मान सन्देश२: पूर्णाङ्कः = स्वीकुरु(च) ;
     मुद्रय("  -> प्राप्तः सन्देशः २ : %ld\n", सन्देश२) ;
 
-    यदि (सन्देश१ == ७७७) {
+    // ४. प्रतिज्ञा (poignée de tâche) : la valeur rendue par 'प्रतिगच्छ'
+    //    dans le corps de la tâche est récupérée avec 'प्रतीक्षस्व'.
+    मान कार्यम्_प्रतिज्ञा = असमकालिक {
+        मान योगः = ० ;      // variables locales à la tâche : modifiables
+        मान गणकः = १ ;
+        यावत् (गणकः <= १०) {
+            योगः = योगः + गणकः ;
+            गणकः = गणकः + १ ;
+        }
+        प्रतिगच्छ योगः ;
+    } ;
+    मान फलम् = प्रतीक्षस्व(कार्यम्_प्रतिज्ञा) ;
+    मुद्रय("[३] प्रतिज्ञा-फलम् (1 + ... + 10) = %ld\n", फलम्) ;
+
+    यदि (सन्देश१ == ७७७ && फलम् == ५५) {
         मुद्रय("\n✅ सफलता : नाडी-माध्यमेन सन्देशाः सुरक्षिताः प्राप्ताः (Concurrency 100%% validée) !\n") ;
     }
 

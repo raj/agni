@@ -13,10 +13,11 @@
     मान लेखनम् = ४ ;     // bit 2
     मान निष्पादनम् = ८ ;  // bit 3
     मान ध्वजाः = पठित्वा | लेखनम् | निष्पादनम् ;
-    मान लेखन_दत्तम् = (ध्वजाः & लेखनम्) != ० ;
+    // & lie plus fort que != (précédence style Rust) : pas de parenthèses nécessaires
+    मान लेखन_दत्तम् = ध्वजाः & लेखनम् != ० ;
     मुद्रय("ध्वजाः = %ld, लेखन-दत्तम् = %ld\n", ध्वजाः, लेखन_दत्तम्) ;
 
-    // Précédence style C : & plus fort que ^, plus fort que |
+    // Précédence style Rust : & plus fort que ^, plus fort que | (et tous trois plus forts que les comparaisons)
     मान श्रेष्ठतम् = १ | २ ^ ६ & ४ ;
     मुद्रय("१ | २ ^ ६ & ४ = %ld\n", श्रेष्ठतम्) ;
 
