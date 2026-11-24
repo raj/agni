@@ -1,0 +1,8 @@
+// रूपम् imbriquée par valeur : lecture d'un champ de champ.
+rupam In { a: purnanka, b: purnanka }
+rupam Out { i: In, z: purnanka }
+karyam mukhyam() -> purnanka {
+  mana o = Out { i: In { a: 5, b: 6 }, z: 9 };
+  mudraya("o.i.b=%ld o.i.a=%ld o.z=%ld\n", o.i.b, o.i.a, o.z);
+  pratigaccha 0;
+}

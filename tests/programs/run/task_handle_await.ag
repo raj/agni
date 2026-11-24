@@ -1,0 +1,16 @@
+// Tâche avec poignée (pratijna) + pratikshasva ; deux await = même résultat.
+karyam mukhyam() -> purnanka {
+  mana x = 20;
+  mana t = asamakalika { pratigaccha x + 22; };
+  mana t2: pratijna = asamakalika {
+    mana s = 0;
+    mana i = 1;
+    yavat (i <= 10) { s = s + i; i = i + 1; }
+    pratigaccha s;
+  };
+  mana t3 = asamakalika { pratigaccha; };
+  mana a = pratikshasva(t);
+  mana b = pratikshasva(t);
+  mudraya("%ld %ld %ld %ld\n", a, b, pratikshasva(t2), pratikshasva(t3));
+  pratigaccha 0;
+}

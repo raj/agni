@@ -1,0 +1,8 @@
+// Réaffectation d'une जाति dans une longue boucle : pas d'alloca hors du bloc
+// entry (sinon débordement de pile en -O0).
+jati c { r, g }
+karyam mukhyam() -> purnanka {
+  mana v: c = c::r; mana i = 0;
+  yavat (i < 50000000) { v = c::g; i = i + 1; }
+  mudraya("ok\n"); pratigaccha 0;
+}

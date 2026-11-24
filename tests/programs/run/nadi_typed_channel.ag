@@ -1,0 +1,15 @@
+// Type `nadi` explicite : variable, paramètre et retour de fonction.
+karyam nirmana(cap: purnanka) -> nadi { pratigaccha nadi_new(cap); }
+karyam utpadaka(ch: nadi, n: purnanka) -> shunyam {
+  mana i = 1;
+  yavat (i <= n) { preshaya(ch, i * i); i = i + 1; }
+}
+karyam mukhyam() -> purnanka {
+  mana ch: nadi = nirmana(2);
+  asamakalika { utpadaka(ch, 5); }
+  mana s = 0;
+  mana k = 0;
+  yavat (k < 5) { s = s + svikuru(ch); k = k + 1; }
+  mudraya("somme=%ld\n", s);
+  pratigaccha 0;
+}

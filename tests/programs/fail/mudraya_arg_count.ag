@@ -1,0 +1,2 @@
+// Nombre d'arguments de mudraya différent du nombre de spécifications.
+karyam mukhyam() -> purnanka { mudraya("%ld %ld\n", 1); pratigaccha 0; }

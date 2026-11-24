@@ -1,0 +1,3 @@
+// Une fonction utilisateur ne peut pas porter le nom d'une fonction intégrée.
+karyam vargamulam(x: dashamsha) -> dashamsha { pratigaccha x; }
+karyam mukhyam() -> purnanka { mudraya("%f\n", vargamulam(4.0)); pratigaccha 0; }

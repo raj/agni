@@ -1,0 +1,7 @@
+// Les variables capturées par une tâche sont en lecture seule.
+karyam mukhyam() -> purnanka {
+  mana x = 0;
+  asamakalika { x = 5; }
+  mudraya("%ld\n", x);
+  pratigaccha 0;
+}

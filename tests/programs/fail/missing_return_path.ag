@@ -1,0 +1,2 @@
+karyam f(x: purnanka) -> vakyam { yadi (x > 0) { pratigaccha "pos"; } }
+karyam mukhyam() -> purnanka { mudraya("%s\n", f(-1)); pratigaccha 0; }

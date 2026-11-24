@@ -1,0 +1,3 @@
+// Division par zéro : panic Agni propre (code 1), même en -O2.
+karyam d(a: purnanka, b: purnanka) -> purnanka { pratigaccha a / b; }
+karyam mukhyam() -> purnanka { mana z = anka_patha("0"); mudraya("%ld\n", d(10, z)); pratigaccha 0; }

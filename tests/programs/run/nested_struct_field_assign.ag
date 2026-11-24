@@ -1,0 +1,13 @@
+// Modification d'un champ imbriqué + copie par valeur de la structure englobante.
+rupam In { a: purnanka, b: purnanka }
+rupam Out { i: In, z: purnanka }
+karyam mukhyam() -> purnanka {
+  mana o = Out { i: In { a: 5, b: 6 }, z: 9 };
+  o.i.b = 7;
+  mana o2 = o;
+  o2.i.a = 100;
+  o2.z = 0;
+  mudraya("o: %ld %ld %ld\n", o.i.a, o.i.b, o.z);
+  mudraya("o2: %ld %ld %ld\n", o2.i.a, o2.i.b, o2.z);
+  pratigaccha 0;
+}

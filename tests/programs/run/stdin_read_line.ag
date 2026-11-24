@@ -1,0 +1,7 @@
+// Lecture de stdin (fichier .stdin fourni par le harnais).
+karyam mukhyam() -> purnanka {
+  mana l = patha_pankti();
+  mana n = anka_patha(l);
+  mudraya("%ld\n", n * 2);
+  pratigaccha 0;
+}

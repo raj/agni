@@ -1,0 +1,2 @@
+// anka_patha sur une chaîne non numérique : panic du runtime.
+karyam mukhyam() -> purnanka { mana n = anka_patha("abc"); mudraya("%ld\n", n); pratigaccha 0; }

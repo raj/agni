@@ -1,0 +1,18 @@
+// Jointure structurée : une fonction joint ses tâches avant de retourner, et
+// la sortie d'un क्षेत्र joint les tâches lancées dedans.
+karyam lance(ch: nadi) -> shunyam {
+  asamakalika { virama(30); preshaya(ch, 7); }
+}
+karyam mukhyam() -> purnanka {
+  mana ch: nadi = nadi_new(4);
+  lance(ch);
+  kshetram {
+    asamakalika { virama(10); preshaya(ch, 8); }
+  }
+  preshaya(ch, 9);
+  mana a = svikuru(ch);
+  mana b = svikuru(ch);
+  mana c = svikuru(ch);
+  mudraya("%ld %ld %ld\n", a, b, c);
+  pratigaccha 0;
+}

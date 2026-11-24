@@ -1,0 +1,7 @@
+// Accès hors limites : panic du runtime.
+karyam mukhyam() -> purnanka {
+  mana a = [1, 2, 3];
+  mana i = anka_patha("5");
+  mudraya("%ld\n", a[i]);
+  pratigaccha 0;
+}

@@ -7,7 +7,7 @@ mod token;
 mod typechecker;
 
 use clap::{Parser as ClapParser, Subcommand};
-use compiler::{Compiler, CompilerOptions};
+use compiler::{Compiler, CompilerOptions, OptLevel, exit_code_for};
 use std::path::PathBuf;
 use std::process::exit;
 
@@ -38,9 +38,11 @@ enum Commands {
         #[arg(long)]
         emit_llvm: bool,
 
-        /// Niveau d'optimisation (0, 1, 2, 3, s, z)
-        #[arg(short = 'O', long, default_value = "2")]
-        opt_level: String,
+        /// Niveau d'optimisation (0, 1, 2, 3, s, z). `s` et `z` optimisent le
+        /// runtime pour la taille (gcc -Os) ; llc ne connaissant que -O0..-O3,
+        /// le code Agni est alors compilé en -O2.
+        #[arg(short = 'O', long, default_value = "2", value_parser = OptLevel::parse)]
+        opt_level: OptLevel,
 
         /// Active les contrôles d'overflow arithmétique en mode debug (implicite avec -O 0)
         #[arg(long)]
@@ -75,7 +77,7 @@ fn main() {
             opt_level,
             debug,
         } => {
-            println!("🔥 Compilation d'Agni : {:?} [Opt: -O{}] ...", file, opt_level);
+            println!("🔥 Compilation d'Agni : {:?} [Opt: {}] ...", file, opt_level);
             if debug {
                 println!("🐞 Mode debug : contrôles d'overflow arithmétique activés");
             }
@@ -108,12 +110,18 @@ fn main() {
             }
         }
         Commands::Run { file, debug } => {
+            // `run` n'écrit RIEN sur stdout en dehors de la sortie du programme :
+            // les diagnostics du compilateur vont sur stderr.
             match Compiler::run(&file, debug) {
-                Ok(code) => {
+                Ok(status) => {
+                    let (code, message) = exit_code_for(&status);
+                    if let Some(m) = message {
+                        eprintln!("❌ {} (code de sortie {})", m, code);
+                    }
                     exit(code);
                 }
                 Err(e) => {
-                    eprintln!("❌ Erreur lors de l'exécution : {}", e);
+                    eprintln!("❌ Erreur : {}", e);
                     exit(1);
                 }
             }

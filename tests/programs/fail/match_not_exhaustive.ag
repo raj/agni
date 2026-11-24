@@ -1,0 +1,7 @@
+// परीक्ष non exhaustif (variante g non couverte, pas de joker).
+jati c { r, g }
+karyam mukhyam() -> purnanka {
+  mana v: c = c::r;
+  pariksha v { c::r => { mudraya("r\n"); } }
+  pratigaccha 0;
+}

@@ -1,0 +1,2 @@
+// `%s` exige un वाक्यम्.
+karyam mukhyam() -> purnanka { mana n = 5; mudraya("valeur %s\n", n); pratigaccha 0; }

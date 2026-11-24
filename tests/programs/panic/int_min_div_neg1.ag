@@ -1,0 +1,7 @@
+// i64.MIN / -1 : panic (et non SIGFPE), même en -O2.
+karyam mukhyam() -> purnanka {
+  mana m = anka_patha("-9223372036854775808");
+  mana d = anka_patha("-1");
+  mudraya("%ld\n", m / d);
+  pratigaccha 0;
+}

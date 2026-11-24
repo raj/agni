@@ -1,0 +1,3 @@
+// Le type d'un paramètre est obligatoire.
+karyam f(x) -> purnanka { pratigaccha x; }
+karyam mukhyam() -> purnanka { pratigaccha f(1); }

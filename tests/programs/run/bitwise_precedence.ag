@@ -1,0 +1,12 @@
+// Précédence alignée sur Rust : `&` lie plus fort que `==`.
+karyam mukhyam() -> purnanka {
+  mana a = 4;
+  yadi (a & 1 == 0) { mudraya("pair\n"); } anyatha { mudraya("impair\n"); }
+  mana b = 5;
+  yadi (b & 1 == 0) { mudraya("pair\n"); } anyatha { mudraya("impair\n"); }
+  mudraya("%ld\n", 1 + 2 << 1);
+  mudraya("%ld\n", 2 | 1 ^ 3 & 1);
+  mudraya("%ld\n", 6 & 3 | 8);
+  mudraya("%ld\n", -2 * 3 + 1);
+  pratigaccha 0;
+}

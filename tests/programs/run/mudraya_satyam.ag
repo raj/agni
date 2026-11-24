@@ -1,0 +1,7 @@
+// mudraya avec des valeurs सत्यम् (passées en i64).
+karyam mukhyam() -> purnanka {
+  mana v = satyam;
+  mana f: satyam = 3 > 4;
+  mudraya("%ld %ld %d\n", v, f, 1 < 2);
+  pratigaccha 0;
+}

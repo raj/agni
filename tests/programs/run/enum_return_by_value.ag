@@ -1,0 +1,14 @@
+// Retour d'une जाति par valeur : la valeur doit survivre aux appels suivants
+// (auparavant : pointeur vers la pile de l'appelé, écrasé par clobber()).
+jati opt { asti(purnanka), nasti }
+karyam mk(v: purnanka) -> opt { pratigaccha opt::asti(v); }
+karyam clobber(a: purnanka, b: purnanka, c: purnanka) -> purnanka { mana x = a + b + c; mana y = x * 2; pratigaccha y; }
+karyam mukhyam() -> purnanka {
+  mana o: opt = mk(42);
+  mana z = clobber(1000, 2000, 3000);
+  pariksha o {
+    opt::asti(v) => { mudraya("asti %ld\n", v); },
+    opt::nasti => { mudraya("nasti\n"); }
+  }
+  pratigaccha 0;
+}

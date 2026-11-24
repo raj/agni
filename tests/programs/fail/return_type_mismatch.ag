@@ -1,0 +1,3 @@
+// Type de retour incohérent.
+karyam f() -> purnanka { pratigaccha "texte"; }
+karyam mukhyam() -> purnanka { pratigaccha f(); }

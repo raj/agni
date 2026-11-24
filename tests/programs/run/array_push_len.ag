@@ -1,0 +1,2 @@
+// योजय (push) dans une boucle puis longueur.
+karyam mukhyam() -> purnanka { mana a = [1]; mana i = 0; yavat (i < 3) { a.push(i); i = i + 1; } mudraya("%ld\n", a.len()); pratigaccha 0; }
