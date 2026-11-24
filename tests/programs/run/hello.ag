@@ -1,0 +1,5 @@
+// Programme minimal : sortie et code de retour 0.
+karyam mukhyam() -> purnanka {
+  mudraya("namaste %ld\n", 42);
+  pratigaccha 0;
+}

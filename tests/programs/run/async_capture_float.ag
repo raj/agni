@@ -1,0 +1,9 @@
+// Tâche capturant un canal ; une variable dashamsha du parent reste intacte.
+karyam mukhyam() -> purnanka {
+  mana f = 1.5;
+  mana ca = nadi_new(1);
+  asamakalika { preshaya(ca, 1); }
+  mana r = svikuru(ca);
+  mudraya("%ld %f\n", r, f);
+  pratigaccha 0;
+}

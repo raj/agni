@@ -1,0 +1,12 @@
+// Paramètre रूपम् : l'appelé travaille sur une copie.
+rupam P { x: purnanka, y: purnanka }
+karyam f(p: P) -> purnanka {
+  p.x = 99;
+  pratigaccha p.x + p.y;
+}
+karyam mukhyam() -> purnanka {
+  mana p = P { x: 1, y: 2 };
+  mana r = f(p);
+  mudraya("r=%ld p.x=%ld\n", r, p.x);
+  pratigaccha 0;
+}

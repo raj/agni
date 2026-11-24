@@ -1,0 +1,13 @@
+// Payload रूपम् d'une जाति : copie (modifier l'original ensuite n'a pas d'effet).
+rupam P { x: purnanka, y: purnanka }
+jati Forme { Pt(P), Rien }
+karyam mukhyam() -> purnanka {
+  mana p = P { x: 3, y: 4 };
+  mana f = Forme::Pt(p);
+  p.x = 100;
+  pariksha f {
+    Forme::Pt(q) => { mudraya("Pt(%ld, %ld) p.x=%ld\n", q.x, q.y, p.x); },
+    Forme::Rien => { mudraya("Rien\n"); }
+  }
+  pratigaccha 0;
+}

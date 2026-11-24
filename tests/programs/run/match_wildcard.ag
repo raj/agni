@@ -1,0 +1,9 @@
+// Joker `_` dans परीक्ष.
+jati c { r, g, b }
+karyam mukhyam() -> purnanka {
+  mana v: c = c::g;
+  pariksha v { c::r => { mudraya("r\n"); }, _ => { mudraya("autre\n"); } }
+  mana w: c = c::r;
+  pariksha w { c::r => { mudraya("r\n"); }, _ => { mudraya("autre\n"); } }
+  pratigaccha 0;
+}

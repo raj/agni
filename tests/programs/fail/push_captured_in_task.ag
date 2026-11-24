@@ -1,0 +1,6 @@
+// push sur une श्रेणी capturée par une tâche : interdit.
+karyam mukhyam() -> purnanka {
+  mana a = [1, 2];
+  asamakalika { a.push(3); }
+  pratigaccha 0;
+}

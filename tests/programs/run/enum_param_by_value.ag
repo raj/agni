@@ -1,0 +1,20 @@
+// Paramètre जाति : la réaffectation dans l'appelé n'affecte pas l'appelant.
+jati opt { asti(purnanka), nasti }
+karyam vide(o: opt) -> purnanka {
+  o = opt::nasti;
+  mana r = 0;
+  pariksha o {
+    opt::asti(v) => { r = v; },
+    opt::nasti => { r = -1; }
+  }
+  pratigaccha r;
+}
+karyam mukhyam() -> purnanka {
+  mana o = opt::asti(7);
+  mana r = vide(o);
+  pariksha o {
+    opt::asti(v) => { mudraya("r=%ld o=asti(%ld)\n", r, v); },
+    opt::nasti => { mudraya("r=%ld o=nasti\n", r); }
+  }
+  pratigaccha 0;
+}

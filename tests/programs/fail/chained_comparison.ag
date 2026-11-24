@@ -1,0 +1,6 @@
+// Les comparaisons ne sont pas associatives : `a < b < c` est une erreur.
+karyam mukhyam() -> purnanka {
+  mana a = 1; mana b = 2; mana c = 3;
+  yadi (a < b < c) { mudraya("?\n"); }
+  pratigaccha 0;
+}

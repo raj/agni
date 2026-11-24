@@ -1,0 +1,13 @@
+// Une méthode modifiant `idam` : la mutation est visible chez l'appelant.
+rupam Ganaka { n: purnanka }
+sadhayati Ganaka {
+  karyam vardhaya(d: purnanka) -> shunyam { idam.n = idam.n + d; }
+  karyam mulyam() -> purnanka { pratigaccha idam.n; }
+}
+karyam mukhyam() -> purnanka {
+  mana g = Ganaka { n: 0 };
+  g.vardhaya(1);
+  g.vardhaya(41);
+  mudraya("n=%ld %ld\n", g.n, g.mulyam());
+  pratigaccha 0;
+}

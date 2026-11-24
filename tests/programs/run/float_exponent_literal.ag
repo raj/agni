@@ -1,0 +1,7 @@
+// Littéral flottant avec exposant.
+karyam mukhyam() -> purnanka {
+  mana f = 1e3;
+  mana g: dashamsha = f + 0.5;
+  mudraya("%f %f\n", f, g);
+  pratigaccha 0;
+}

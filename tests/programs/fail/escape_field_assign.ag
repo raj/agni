@@ -1,0 +1,10 @@
+rupam B { s: vakyam }
+karyam mukhyam() -> purnanka {
+  mana b = B { s: "init" };
+  kshetram {
+    b.s = "abc" + "def";
+  }
+  mana junk = "ZZZZZZ" + "YYYYYY";
+  mudraya("b.s=%s (attendu abcdef)\n", b.s);
+  pratigaccha 0;
+}

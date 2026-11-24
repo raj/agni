@@ -1,0 +1,6 @@
+// Une pratijna (poignée de tâche) ne peut pas être un paramètre.
+karyam attend(t: pratijna) -> purnanka { pratigaccha pratikshasva(t); }
+karyam mukhyam() -> purnanka {
+  mana t = asamakalika { pratigaccha 1; };
+  pratigaccha attend(t);
+}

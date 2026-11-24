@@ -1,0 +1,3 @@
+// Une रूपम् récursive par valeur aurait une taille infinie.
+rupam Noeud { v: purnanka, suivant: Noeud }
+karyam mukhyam() -> purnanka { pratigaccha 0; }

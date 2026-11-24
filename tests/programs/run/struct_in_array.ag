@@ -1,0 +1,10 @@
+// रूपम् dans une श्रेणी : `arr[i].x = v` modifie en place, `mana v = arr[i]` copie.
+rupam P { x: purnanka, y: purnanka }
+karyam mukhyam() -> purnanka {
+  mana arr: shreni[P] = [P { x: 1, y: 2 }, P { x: 3, y: 4 }];
+  arr[0].x = 10;
+  mana v = arr[1];
+  v.x = 100;
+  mudraya("%ld %ld %ld %ld v.x=%ld\n", arr[0].x, arr[0].y, arr[1].x, arr[1].y, v.x);
+  pratigaccha 0;
+}

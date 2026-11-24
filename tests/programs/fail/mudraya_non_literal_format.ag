@@ -1,0 +1,2 @@
+// Le format de mudraya doit être un littéral.
+karyam mukhyam() -> purnanka { mana f = "%s\n"; mudraya(f, "x"); pratigaccha 0; }

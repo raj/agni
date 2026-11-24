@@ -1,0 +1,3 @@
+// Idem avec un alias anglais d'une fonction intégrée (parse_int = anka_patha).
+karyam parse_int(s: vakyam) -> purnanka { pratigaccha 0; }
+karyam mukhyam() -> purnanka { pratigaccha parse_int("1"); }

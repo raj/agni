@@ -1,0 +1,9 @@
+karyam mukhyam() -> purnanka {
+  mana s = "init";
+  kshetram {
+    s = vakya_sankhya(12345);
+  }
+  mana junk = "AAAA" + "BBBBBBBB";
+  mudraya("s=%s (attendu 12345)\n", s);
+  pratigaccha 0;
+}

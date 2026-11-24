@@ -1,0 +1,5 @@
+// Une fonction utilisateur nommée comme un symbole C (printf) ne doit pas
+// entrer en collision avec lui (mangling @agni_f.<nom>).
+karyam f() -> purnanka { pratigaccha 1; }
+karyam printf() -> purnanka { pratigaccha 2; }
+karyam mukhyam() -> purnanka { mudraya("x %ld\n", printf() + f()); pratigaccha 0; }

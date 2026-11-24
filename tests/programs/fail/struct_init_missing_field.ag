@@ -1,0 +1,2 @@
+rupam P { x: purnanka, s: vakyam }
+karyam mukhyam() -> purnanka { mana p = P { x: 1 }; mudraya("%ld\n", p.x); pratigaccha 0; }
