@@ -1,18 +1,21 @@
 use crate::ast::*;
 use std::collections::{HashMap, HashSet};
 
+// =========================================================================
+// Signatures enregistrées
+// =========================================================================
+
 #[derive(Debug, Clone)]
 pub struct FunctionSignature {
-    pub _name: String,
-    pub _param_names: Vec<String>,
     pub param_types: Vec<Type>,
     pub return_type: Type,
 }
 
 #[derive(Debug, Clone)]
 pub struct StructTypeInfo {
-    pub _name: String,
     pub fields: HashMap<String, Type>,
+    /// Ordre de déclaration des champs (messages d'erreur déterministes).
+    pub order: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -21,50 +24,421 @@ pub struct MethodTypeInfo {
     pub param_types: Vec<Type>,
 }
 
-/// Contexte d'analyse d'échappement (*escape analysis*) pour les blocs क्षेत्र.
-///
-/// La Data Stack (pile de données) est libérée par un simple retour de pointeur
-/// à la sortie d'un क्षेत्र : toute donnée allouée à l'intérieur (littéral de
-/// श्रेणी, concaténation de वाक्यम्, résultat de योजय / push) ne doit pas
-/// survivre au bloc. Ce contexte maintient, en parallèle de `scope` :
-///   - la profondeur de क्षेत्र courante (0 = corps de fonction, hors क्षेत्र) ;
-///   - la profondeur de déclaration de chaque variable visible ;
-///   - les variables dont la valeur courante est une allocation locale au
-///     क्षेत्र actif.
-#[derive(Debug, Clone, Default)]
-struct EscapeCtx {
-    /// Profondeur de क्षेत्र courante (क्षेत्र imbriqués).
-    depth: usize,
-    /// Profondeur de क्षेत्र à laquelle chaque variable visible a été déclarée.
-    decl_depth: HashMap<String, usize>,
-    /// Variables dont la valeur courante est allouée sur la Data Stack du
-    /// क्षेत्र actif (le pointeur de pile reviendra en arrière à la sortie).
-    local_alloc: HashSet<String>,
-    /// Partagé entre clones (Rc) : mis à vrai dès qu'un 'प्रतिगच्छ' (return)
-    /// retourne une allocation fraîche — sert à calculer la fraîcheur
-    /// interprocédurale de la fonction courante.
-    fresh_flag: std::rc::Rc<std::cell::RefCell<bool>>,
-}
+/// Clé de la variable d'instance des méthodes (इदम् / idam).
+const IDAM: &str = "इदम्";
 
 /// Nom de la méthode d'extension dynamique d'une श्रेणी (योजय / yojaya / push).
 fn is_push_method(method: &str) -> bool {
     method == "yojaya" || method == "योजय" || method == "push"
 }
 
+/// Nom de la méthode de longueur d'une श्रेणी (दीर्घता / dairghyam / len).
+fn is_len_method(method: &str) -> bool {
+    method == "dairghyam" || method == "दीर्घता" || method == "len"
+}
+
+// =========================================================================
+// Fonctions intégrées : table UNIQUE nom(s) → signature
+// =========================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Builtin {
+    Mudraya,
+    SmritiUpayogah,
+    Dairghyam,
+    Parivartaya,
+    AnkaPatha,
+    DashamshaPatha,
+    NadiNew,
+    Vargamulam,
+    Ghatam,
+    Paramamulyam,
+    SanchikaPatha,
+    SanchikaLikha,
+    PathaPankti,
+    Virama,
+    Samarpana,
+    SamayaMili,
+    VakyaDairghyam,
+    VakyaAntarbhavati,
+    VakyaTulana,
+    VakyaSankhya,
+}
+
+/// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
+/// nom de chaque fonction est son nom canonique (latin), cité dans les
+/// messages d'erreur.
+const BUILTINS: &[(&[&str], Builtin)] = &[
+    (&["mudraya", "मुद्रय"], Builtin::Mudraya),
+    (&["smriti_upayogah", "स्मृति_उपयोगः"], Builtin::SmritiUpayogah),
+    (&["dairghyam", "दीर्घता"], Builtin::Dairghyam),
+    (&["parivartaya", "परिवर्तय", "convert"], Builtin::Parivartaya),
+    (&["anka_patha", "अङ्क_पठ", "parse_int"], Builtin::AnkaPatha),
+    (&["dashamsha_patha", "दशांश_पठ", "parse_float"], Builtin::DashamshaPatha),
+    (&["nadi_new", "नाडी_नवीन"], Builtin::NadiNew),
+    (&["vargamulam", "वर्गमूलम्"], Builtin::Vargamulam),
+    (&["ghatam", "घातम्"], Builtin::Ghatam),
+    (&["paramamulyam", "परममूल्यम्"], Builtin::Paramamulyam),
+    (&["sanchika_patha", "सञ्चिका_पठ"], Builtin::SanchikaPatha),
+    (&["sanchika_likha", "सञ्चिका_लिख"], Builtin::SanchikaLikha),
+    (&["patha_pankti", "पठ_पङ्क्ति"], Builtin::PathaPankti),
+    (&["virama", "विराम"], Builtin::Virama),
+    (&["samarpana", "समर्पण"], Builtin::Samarpana),
+    (&["samaya_mili", "समय_मिलि"], Builtin::SamayaMili),
+    (&["vakya_dairghyam", "वाक्य_दीर्घता"], Builtin::VakyaDairghyam),
+    (&["vakya_antarbhavati", "वाक्य_अंतर्भवति"], Builtin::VakyaAntarbhavati),
+    (&["vakya_tulana", "वाक्य_तुलना"], Builtin::VakyaTulana),
+    (&["vakya_sankhya", "वाक्य_संख्या"], Builtin::VakyaSankhya),
+];
+
+/// Recherche une fonction intégrée par n'importe lequel de ses noms ;
+/// renvoie aussi son nom canonique.
+fn lookup_builtin(name: &str) -> Option<(Builtin, &'static str)> {
+    BUILTINS
+        .iter()
+        .find(|(names, _)| names.contains(&name))
+        .map(|(names, b)| (*b, names[0]))
+}
+
+/// Paramètre d'une fonction intégrée.
+#[derive(Debug, Clone)]
+enum ParamSpec {
+    Ty(Type),
+    /// पूर्णाङ्कः ou दशांशः
+    Numeric,
+    /// श्रेणी de n'importe quel type d'élément
+    AnyShreni,
+}
+
+/// Type de retour d'une fonction intégrée.
+#[derive(Debug, Clone)]
+enum RetSpec {
+    Ty(Type),
+    /// पूर्णाङ्कः → दशांशः et inversement (परिवर्तय)
+    SwapNumeric,
+}
+
+struct BuiltinSig {
+    params: Vec<ParamSpec>,
+    ret: RetSpec,
+    /// Le résultat est alloué sur la Data Stack (analyse d'échappement).
+    allocates: bool,
+}
+
+fn builtin_sig(b: Builtin) -> BuiltinSig {
+    use ParamSpec::*;
+    let p = Type::Purnanka;
+    let d = Type::Dashamsha;
+    let v = Type::Vakya;
+    let (params, ret, allocates) = match b {
+        // Traité à part (format littéral + arguments variadiques)
+        Builtin::Mudraya => (vec![], RetSpec::Ty(p), false),
+        Builtin::SmritiUpayogah => (vec![], RetSpec::Ty(p), false),
+        Builtin::Dairghyam => (vec![AnyShreni], RetSpec::Ty(p), false),
+        Builtin::Parivartaya => (vec![Numeric], RetSpec::SwapNumeric, false),
+        Builtin::AnkaPatha => (vec![Ty(v)], RetSpec::Ty(p), false),
+        Builtin::DashamshaPatha => (vec![Ty(v)], RetSpec::Ty(d), false),
+        Builtin::NadiNew => (vec![Ty(p)], RetSpec::Ty(Type::Nadi), false),
+        Builtin::Vargamulam => (vec![Ty(d.clone())], RetSpec::Ty(d), false),
+        Builtin::Ghatam => (vec![Ty(d.clone()), Ty(d.clone())], RetSpec::Ty(d), false),
+        Builtin::Paramamulyam => (vec![Ty(p.clone())], RetSpec::Ty(p), false),
+        Builtin::SanchikaPatha => (vec![Ty(v.clone())], RetSpec::Ty(v), true),
+        Builtin::SanchikaLikha => (vec![Ty(v.clone()), Ty(v)], RetSpec::Ty(p), false),
+        Builtin::PathaPankti => (vec![], RetSpec::Ty(v), true),
+        Builtin::Virama => (vec![Ty(p)], RetSpec::Ty(Type::Shunyam), false),
+        Builtin::Samarpana => (vec![], RetSpec::Ty(Type::Shunyam), false),
+        Builtin::SamayaMili => (vec![], RetSpec::Ty(p), false),
+        Builtin::VakyaDairghyam => (vec![Ty(v)], RetSpec::Ty(p), false),
+        Builtin::VakyaAntarbhavati => (vec![Ty(v.clone()), Ty(v)], RetSpec::Ty(p), false),
+        Builtin::VakyaTulana => (vec![Ty(v.clone()), Ty(v)], RetSpec::Ty(p), false),
+        Builtin::VakyaSankhya => (vec![Ty(p)], RetSpec::Ty(v), true),
+    };
+    BuiltinSig { params, ret, allocates }
+}
+
+fn describe_param_spec(spec: &ParamSpec) -> String {
+    match spec {
+        ParamSpec::Ty(Type::Vakya) => "une chaîne ('वाक्यम्')".to_string(),
+        ParamSpec::Ty(Type::Purnanka) => "un entier ('पूर्णाङ्कः')".to_string(),
+        ParamSpec::Ty(Type::Dashamsha) => "un flottant ('दशांशः')".to_string(),
+        ParamSpec::Ty(other) => format!("de type '{}'", other),
+        ParamSpec::Numeric => "un nombre ('पूर्णाङ्कः' ou 'दशांशः')".to_string(),
+        ParamSpec::AnyShreni => "une श्रेणी (tableau)".to_string(),
+    }
+}
+
+/// Classe d'argument attendue par une spécification de format de मुद्रय.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FmtClass {
+    /// `d i u x X o c` : पूर्णाङ्कः ou सत्यम्
+    Int,
+    /// `f F e E g G a A` : दशांशः
+    Float,
+    /// `s` : वाक्यम्
+    Str,
+}
+
+/// Analyse une chaîne de format printf et renvoie la classe attendue de
+/// chaque argument (contrat : flags / largeur / précision autorisés, `*`,
+/// `%n` et `%p` interdits, `%%` littéral).
+fn parse_printf_format(fmt: &str) -> Result<Vec<(String, FmtClass)>, String> {
+    let chars: Vec<char> = fmt.chars().collect();
+    let mut specs = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '%' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        if i >= chars.len() {
+            return Err("'%' isolé en fin de chaîne de format (utilisez '%%' pour un '%' littéral)".to_string());
+        }
+        if chars[i] == '%' {
+            i += 1;
+            continue;
+        }
+        while i < chars.len() && "-+ #0".contains(chars[i]) {
+            i += 1;
+        }
+        let star_err = || {
+            "la largeur ou la précision '*' n'est pas prise en charge dans un format de मुद्रय".to_string()
+        };
+        if i < chars.len() && chars[i] == '*' {
+            return Err(star_err());
+        }
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i < chars.len() && chars[i] == '.' {
+            i += 1;
+            if i < chars.len() && chars[i] == '*' {
+                return Err(star_err());
+            }
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+        let mut length = String::new();
+        while i < chars.len() && "hlzjLtq".contains(chars[i]) {
+            length.push(chars[i]);
+            i += 1;
+        }
+        if i >= chars.len() {
+            let spec: String = chars[start..].iter().collect();
+            return Err(format!("spécification de format incomplète '{}'", spec));
+        }
+        let conv = chars[i];
+        i += 1;
+        let spec: String = chars[start..i].iter().collect();
+        let class = match conv {
+            'd' | 'i' | 'u' | 'x' | 'X' | 'o' | 'c' => {
+                if !["", "l", "ll", "h", "hh", "z", "j"].contains(&length.as_str()) {
+                    return Err(format!("modificateur de longueur invalide dans '{}'", spec));
+                }
+                FmtClass::Int
+            }
+            'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 'a' | 'A' => {
+                if !["", "l"].contains(&length.as_str()) {
+                    return Err(format!("modificateur de longueur invalide dans '{}'", spec));
+                }
+                FmtClass::Float
+            }
+            's' => {
+                if !length.is_empty() {
+                    return Err(format!("modificateur de longueur invalide dans '{}'", spec));
+                }
+                FmtClass::Str
+            }
+            'n' | 'p' => {
+                return Err(format!("la spécification '{}' est interdite dans un format de मुद्रय", spec));
+            }
+            _ => {
+                return Err(format!("spécification de format inconnue '{}'", spec));
+            }
+        };
+        specs.push((spec, class));
+    }
+    Ok(specs)
+}
+
+// =========================================================================
+// Analyse d'échappement (*escape analysis*) des क्षेत्र
+// =========================================================================
+//
+// « Niveaux » de vie de la Data Stack, vus depuis une fonction :
+//   - niveau 0 : EXTERNE — objets reçus de l'appelant (pointés par les
+//     paramètres, par इदम्) ; ils survivent à la fonction ;
+//   - niveau 1 : corps de la fonction (hors de tout क्षेत्र) ; une allocation
+//     faite ici vit dans la région courante de l'APPELANT (aucun rollback au
+//     retour de fonction) ;
+//   - niveau k+1 : à l'intérieur de k क्षेत्र imbriqués ; libéré à la sortie
+//     du क्षेत्र correspondant.
+//
+// Chaque valeur dont le type « tient » de la Data Stack porte une
+// provenance `Prov` :
+//   - `hi`  : niveau MAXIMAL d'un objet Data Stack atteignable depuis la valeur
+//             (la valeur ne doit pas survivre au niveau `hi`) ;
+//   - `top` : niveau MINIMAL possible de l'objet directement pointé (la
+//             श्रेणी elle-même) — borne de vie du conteneur qu'on modifie
+//             en place (`a[i] = v`) ;
+//   - `all` : niveau MINIMAL possible de n'importe quel objet atteignable.
+//
+// Règle de stockage : stocker une valeur de provenance `v` dans un emplacement
+// dont la durée de vie est le niveau `c` exige `v.hi <= c`. Les emplacements
+// de niveau 0 (objets de l'appelant) sont tolérés pour une valeur de niveau
+// 1 ou externe, mais rendent la fonction « fuyante » (résumé interprocédural) :
+// ses appels sont alors vérifiés au site d'appel.
+
+const INF: usize = usize::MAX;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Prov {
+    hi: usize,
+    top: usize,
+    all: usize,
+}
+
+impl Prov {
+    /// Aucune référence vers la Data Stack (scalaires, littéraux de chaîne).
+    const NONE: Prov = Prov { hi: 0, top: INF, all: INF };
+    /// Référence vers des objets de l'appelant (paramètres, इदम्, captures).
+    const EXTERN: Prov = Prov { hi: 0, top: 0, all: 0 };
+
+    /// Allocation fraîche au niveau `level`.
+    fn fresh(level: usize) -> Prov {
+        Prov { hi: level, top: level, all: level }
+    }
+
+    fn join(self, o: Prov) -> Prov {
+        Prov {
+            hi: self.hi.max(o.hi),
+            top: self.top.min(o.top),
+            all: self.all.min(o.all),
+        }
+    }
+
+    /// Provenance d'une valeur extraite de `self` (champ, élément, retour
+    /// d'appel...) : l'objet extrait peut être n'importe quel objet atteignable.
+    fn inner(self) -> Prov {
+        Prov { hi: self.hi, top: self.all, all: self.all }
+    }
+}
+
+/// Résumé interprocédural d'une fonction / méthode (calculé par point fixe).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Summary {
+    /// Un 'प्रतिगच्छ' retourne une allocation faite par la fonction : un
+    /// appel alloue au niveau courant de l'appelant.
+    fresh: bool,
+    /// Stocke une allocation faite par la fonction dans un objet de
+    /// l'appelant (argument ou इदम्).
+    leak_fresh: bool,
+    /// Stocke une référence reçue (argument / इदम्) dans un objet de
+    /// l'appelant.
+    leak_args: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Callee {
+    Func(String),
+    Method(String, String),
+}
+
+#[derive(Debug, Clone)]
+struct VarInfo {
+    ty: Type,
+    /// Niveau de vie du stockage de la variable (cf. niveaux ci-dessus).
+    decl: usize,
+    prov: Prov,
+    /// Variable capturée par une tâche असमकालिक : lecture seule.
+    captured: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Env {
+    vars: HashMap<String, VarInfo>,
+    /// Niveau courant (1 = corps de fonction).
+    level: usize,
+}
+
+impl Env {
+    /// Fusionne la provenance des variables d'une branche dans l'état
+    /// courant (l'union des états est sûre).
+    fn join_from(&mut self, child: &Env) {
+        for (name, info) in self.vars.iter_mut() {
+            if let Some(c) = child.vars.get(name) {
+                if c.decl == info.decl {
+                    info.prov = info.prov.join(c.prov);
+                }
+            }
+        }
+    }
+
+    fn provs(&self) -> Vec<(String, Prov)> {
+        let mut v: Vec<(String, Prov)> = self.vars.iter().map(|(k, i)| (k.clone(), i.prov)).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
+}
+
+#[derive(Debug, Clone)]
+enum CtxKind {
+    Main,
+    Function(String),
+    Method(String, String),
+    Task,
+}
+
+/// Contexte du corps en cours de vérification (fonction, méthode ou tâche).
+struct FnCtx {
+    kind: CtxKind,
+    ret_type: Type,
+    summary: Summary,
+}
+
+impl FnCtx {
+    fn is_task(&self) -> bool {
+        matches!(self.kind, CtxKind::Task)
+    }
+
+    fn label(&self) -> String {
+        match &self.kind {
+            CtxKind::Main => "मुख्यम्".to_string(),
+            CtxKind::Function(n) => n.clone(),
+            CtxKind::Method(s, m) => format!("{}.{}", s, m),
+            CtxKind::Task => "tâche असमकालिक".to_string(),
+        }
+    }
+}
+
+/// Position d'un type dans le programme (règles de validité).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypePos {
+    Param,
+    Return,
+    Field,
+    Payload,
+    Var,
+    Element,
+}
+
 pub struct TypeChecker {
     functions: HashMap<String, FunctionSignature>,
     structs: HashMap<String, StructTypeInfo>,
     enums: HashMap<String, EnumDef>,
+    traits: HashMap<String, TraitDef>,
     methods: HashMap<(String, String), MethodTypeInfo>,
-    /// Fonctions/méthodes dont un 'प्रतिगच्छ' retourne une allocation fraîche
-    /// de Data Stack (littéral de श्रेणी, concaténation, योजय, appel à une
-    /// autre fonction fraîche...). Calculées par point fixe : un appel à une
-    /// telle fonction alloue au niveau courant et doit respecter l'analyse
-    /// d'échappement des क्षेत्र.
-    fresh_returns: std::collections::HashSet<String>,
-    /// Noms des méthodes (les méthodes ne bénéficient pas de la promotion au
-    /// retour : leurs retours allouants depuis un क्षेत्र restent rejetés).
-    method_names: std::collections::HashSet<String>,
+    /// Résumés interprocéduraux (fraîcheur / fuite), indexés par fonction
+    /// ou par (structure, méthode).
+    summaries: HashMap<Callee, Summary>,
+}
+
+impl Default for TypeChecker {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TypeChecker {
@@ -73,14 +447,29 @@ impl TypeChecker {
             functions: HashMap::new(),
             structs: HashMap::new(),
             enums: HashMap::new(),
+            traits: HashMap::new(),
             methods: HashMap::new(),
-            fresh_returns: std::collections::HashSet::new(),
-            method_names: std::collections::HashSet::new(),
+            summaries: HashMap::new(),
         }
     }
 
     pub fn check(mut self, program: &Program) -> Result<(), String> {
-        // Étape 1 : Enregistrer toutes les structures
+        self.register_types(program)?;
+        self.validate_type_defs(program)?;
+        self.check_recursive_structs(program)?;
+        self.register_traits(program)?;
+        self.register_methods(program)?;
+        self.register_functions(program)?;
+        self.check_bodies_fixpoint(program)?;
+        self.check_return_paths(program)?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------
+    // Enregistrement des déclarations
+    // ---------------------------------------------------------------------
+
+    fn register_types(&mut self, program: &Program) -> Result<(), String> {
         for s in &program.structs {
             if self.structs.contains_key(&s.name) {
                 return Err(format!(
@@ -89,6 +478,7 @@ impl TypeChecker {
                 ));
             }
             let mut fields = HashMap::new();
+            let mut order = Vec::new();
             for f in &s.fields {
                 if fields.contains_key(&f.name) {
                     return Err(format!(
@@ -97,17 +487,11 @@ impl TypeChecker {
                     ));
                 }
                 fields.insert(f.name.clone(), f.ty.clone());
+                order.push(f.name.clone());
             }
-            self.structs.insert(
-                s.name.clone(),
-                StructTypeInfo {
-                    _name: s.name.clone(),
-                    fields,
-                },
-            );
+            self.structs.insert(s.name.clone(), StructTypeInfo { fields, order });
         }
 
-        // Étape 1b : Enregistrer toutes les जाति (enums)
         for e in &program.enums {
             if self.enums.contains_key(&e.name) || self.structs.contains_key(&e.name) {
                 return Err(format!(
@@ -115,25 +499,207 @@ impl TypeChecker {
                     e.name
                 ));
             }
+            let mut seen = HashSet::new();
+            for v in &e.variants {
+                if !seen.insert(&v.name) {
+                    return Err(format!(
+                        "Erreur de typage : variante en double '{}' dans la जाति '{}'",
+                        v.name, e.name
+                    ));
+                }
+            }
             self.enums.insert(e.name.clone(), e.clone());
         }
+        Ok(())
+    }
 
-        // Étape 2 : Enregistrer toutes les méthodes des blocs d'implémentation
+    /// Vérifie qu'un type est bien formé à la position donnée : types
+    /// personnalisés connus, 'शून्यम्' uniquement en retour, 'प्रतिज्ञा'
+    /// uniquement en variable locale.
+    fn validate_type(&self, ty: &Type, pos: TypePos, ctx: &str) -> Result<(), String> {
+        let where_ = if pos == TypePos::Element {
+            format!("un élément de श्रेणी ({})", ctx)
+        } else {
+            ctx.to_string()
+        };
+        match ty {
+            Type::Shunyam => {
+                if pos == TypePos::Return {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Erreur de typage : le type 'शून्यम्' (vide) n'est pas autorisé pour {}",
+                        where_
+                    ))
+                }
+            }
+            Type::Pratijna => {
+                if pos == TypePos::Var {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Erreur de typage : 'प्रतिज्ञा' (pratijna / tâche) n'est utilisable que comme variable locale, pas pour {}",
+                        where_
+                    ))
+                }
+            }
+            Type::Custom(name) => {
+                if self.structs.contains_key(name) || self.enums.contains_key(name) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Erreur de typage : type inconnu '{}' pour {} (ni रूपम् ni जाति déclarée)",
+                        name, where_
+                    ))
+                }
+            }
+            Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
+            Type::Purnanka | Type::Dashamsha | Type::Satyam | Type::Vakya | Type::Nadi => Ok(()),
+        }
+    }
+
+    fn validate_type_defs(&self, program: &Program) -> Result<(), String> {
+        for s in &program.structs {
+            for f in &s.fields {
+                self.validate_type(
+                    &f.ty,
+                    TypePos::Field,
+                    &format!("le champ '{}' de la structure '{}'", f.name, s.name),
+                )?;
+            }
+        }
+        for e in &program.enums {
+            for v in &e.variants {
+                if let Some(ty) = &v.payload_ty {
+                    self.validate_type(
+                        ty,
+                        TypePos::Payload,
+                        &format!("la valeur de la variante '{}::{}'", e.name, v.name),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Une रूपम् embarque ses champs रूपम् PAR VALEUR : un cycle (direct ou
+    /// indirect) donnerait un type de taille infinie. Les जाति et les श्रेणी
+    /// introduisent une indirection (pointeur) et coupent les cycles.
+    fn check_recursive_structs(&self, program: &Program) -> Result<(), String> {
+        fn visit(
+            tc: &TypeChecker,
+            name: &str,
+            state: &mut HashMap<String, u8>,
+            path: &mut Vec<String>,
+        ) -> Result<(), String> {
+            match state.get(name) {
+                Some(2) => return Ok(()),
+                Some(1) => {
+                    let start = path.iter().position(|n| n == name).unwrap_or(0);
+                    let mut cycle: Vec<String> = path[start..].to_vec();
+                    cycle.push(name.to_string());
+                    return Err(format!(
+                        "Erreur de typage : la structure '{}' est récursive par valeur ({}) ; un champ रूपम् est embarqué par valeur, utilisez une श्रेणी ou une जाति pour introduire une indirection",
+                        name,
+                        cycle.join(" -> ")
+                    ));
+                }
+                _ => {}
+            }
+            state.insert(name.to_string(), 1);
+            path.push(name.to_string());
+            if let Some(info) = tc.structs.get(name) {
+                for f in &info.order {
+                    if let Some(Type::Custom(child)) = info.fields.get(f) {
+                        if tc.structs.contains_key(child) {
+                            visit(tc, child, state, path)?;
+                        }
+                    }
+                }
+            }
+            path.pop();
+            state.insert(name.to_string(), 2);
+            Ok(())
+        }
+        let mut state = HashMap::new();
+        for s in &program.structs {
+            let mut path = Vec::new();
+            visit(self, &s.name, &mut state, &mut path)?;
+        }
+        Ok(())
+    }
+
+    fn validate_params(&self, params: &[Param], owner: &str) -> Result<(), String> {
+        let mut seen = HashSet::new();
+        for p in params {
+            if !seen.insert(&p.name) {
+                return Err(format!(
+                    "Erreur de typage : paramètre en double '{}' dans {}",
+                    p.name, owner
+                ));
+            }
+            self.validate_type(
+                &p.ty,
+                TypePos::Param,
+                &format!("le paramètre '{}' de {}", p.name, owner),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn register_traits(&mut self, program: &Program) -> Result<(), String> {
+        for t in &program.traits {
+            if self.traits.contains_key(&t.name) {
+                return Err(format!(
+                    "Erreur de typage : le धर्म (trait) '{}' est déclaré plusieurs fois",
+                    t.name
+                ));
+            }
+            let mut seen = HashSet::new();
+            for m in &t.methods {
+                if !seen.insert(&m.name) {
+                    return Err(format!(
+                        "Erreur de typage : la méthode '{}' est déclarée plusieurs fois dans le धर्म '{}'",
+                        m.name, t.name
+                    ));
+                }
+                let owner = format!("la méthode '{}' du धर्म '{}'", m.name, t.name);
+                self.validate_params(&m.params, &owner)?;
+                self.validate_type(
+                    &m.return_type,
+                    TypePos::Return,
+                    &format!("le type de retour de {}", owner),
+                )?;
+            }
+            self.traits.insert(t.name.clone(), t.clone());
+        }
+        Ok(())
+    }
+
+    fn register_methods(&mut self, program: &Program) -> Result<(), String> {
         for impl_block in &program.impls {
-            if !self.structs.contains_key(&impl_block.struct_name) {
+            let s_name = &impl_block.struct_name;
+            if !self.structs.contains_key(s_name) {
                 return Err(format!(
                     "Erreur de typage : implémentation pour une structure inexistante '{}'",
-                    impl_block.struct_name
+                    s_name
                 ));
             }
             for method in &impl_block.methods {
-                let key = (impl_block.struct_name.clone(), method.name.clone());
+                let key = (s_name.clone(), method.name.clone());
                 if self.methods.contains_key(&key) {
                     return Err(format!(
                         "Erreur de typage : la méthode '{}' est déjà définie pour la structure '{}'",
-                        method.name, impl_block.struct_name
+                        method.name, s_name
                     ));
                 }
+                let owner = format!("la méthode '{}' de '{}'", method.name, s_name);
+                self.validate_params(&method.params, &owner)?;
+                self.validate_type(
+                    &method.return_type,
+                    TypePos::Return,
+                    &format!("le type de retour de {}", owner),
+                )?;
                 self.methods.insert(
                     key,
                     MethodTypeInfo {
@@ -142,9 +708,57 @@ impl TypeChecker {
                     },
                 );
             }
-        }
 
-        // Étape 3 : Collecter et enregistrer toutes les signatures de fonctions globales
+            // Conformité au धर्म (trait) : exactement ses méthodes, avec les
+            // mêmes signatures.
+            if let Some(t_name) = &impl_block.trait_name {
+                let trait_def = self.traits.get(t_name).ok_or_else(|| {
+                    format!(
+                        "Erreur de typage : '{}' साधयति '{}' : le धर्म (trait) '{}' n'est pas déclaré",
+                        s_name, t_name, t_name
+                    )
+                })?;
+                for method in &impl_block.methods {
+                    let sig = trait_def.methods.iter().find(|m| m.name == method.name).ok_or_else(|| {
+                        format!(
+                            "Erreur de typage : la méthode '{}' de '{}' ne fait pas partie du धर्म '{}' (déplacez-la dans un bloc 'साधयति {}' sans trait)",
+                            method.name, s_name, t_name, s_name
+                        )
+                    })?;
+                    let impl_params: Vec<&Type> = method.params.iter().map(|p| &p.ty).collect();
+                    let trait_params: Vec<&Type> = sig.params.iter().map(|p| &p.ty).collect();
+                    if impl_params != trait_params || method.return_type != sig.return_type {
+                        let fmt_sig = |ps: &[&Type], r: &Type| {
+                            format!(
+                                "({}) -> {}",
+                                ps.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "),
+                                r
+                            )
+                        };
+                        return Err(format!(
+                            "Erreur de typage : la signature de la méthode '{}' de '{}' ne correspond pas au धर्म '{}' : attendu {}, trouvé {}",
+                            method.name,
+                            s_name,
+                            t_name,
+                            fmt_sig(&trait_params, &sig.return_type),
+                            fmt_sig(&impl_params, &method.return_type)
+                        ));
+                    }
+                }
+                for sig in &trait_def.methods {
+                    if !impl_block.methods.iter().any(|m| m.name == sig.name) {
+                        return Err(format!(
+                            "Erreur de typage : '{}' साधयति '{}' : la méthode '{}' du धर्म n'est pas implémentée",
+                            s_name, t_name, sig.name
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn register_functions(&mut self, program: &Program) -> Result<(), String> {
         for func in &program.functions {
             if self.functions.contains_key(&func.name) {
                 return Err(format!(
@@ -152,537 +766,873 @@ impl TypeChecker {
                     func.name
                 ));
             }
-
-            let mut param_names = Vec::new();
-            let mut param_types = Vec::new();
-            let mut seen_params = std::collections::HashSet::new();
-
-            for p in &func.params {
-                if !seen_params.insert(&p.name) {
-                    return Err(format!(
-                        "Erreur de typage : paramètre en double '{}' dans la fonction '{}'",
-                        p.name, func.name
-                    ));
-                }
-                param_names.push(p.name.clone());
-                param_types.push(p.ty.clone());
+            if let Some((_, canonical)) = lookup_builtin(&func.name) {
+                return Err(format!(
+                    "Erreur de typage : la fonction '{}' porte le nom d'une fonction intégrée ('{}') ; choisissez un autre nom",
+                    func.name, canonical
+                ));
             }
-
+            let owner = format!("la fonction '{}'", func.name);
+            self.validate_params(&func.params, &owner)?;
+            self.validate_type(
+                &func.return_type,
+                TypePos::Return,
+                &format!("le type de retour de {}", owner),
+            )?;
             self.functions.insert(
                 func.name.clone(),
                 FunctionSignature {
-                    _name: func.name.clone(),
-                    _param_names: param_names,
-                    param_types,
+                    param_types: func.params.iter().map(|p| p.ty.clone()).collect(),
                     return_type: func.return_type.clone(),
                 },
             );
         }
 
-        // Vérifier la présence de la fonction principale (main / mukhyam)
-        if !self.functions.contains_key("main") {
-            return Err("Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme".to_string());
+        let main = program.functions.iter().find(|f| f.name == "main").ok_or_else(|| {
+            "Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme".to_string()
+        })?;
+        if !main.params.is_empty() {
+            return Err("Erreur de typage : la fonction principale 'मुख्यम्' (main) n'accepte aucun paramètre".to_string());
         }
-
-        // Noms des méthodes (pour distinguer le traitement des retours)
-        for impl_block in &program.impls {
-            for method in &impl_block.methods {
-                self.method_names.insert(method.name.clone());
-            }
+        if main.return_type != Type::Purnanka && main.return_type != Type::Shunyam {
+            return Err(format!(
+                "Erreur de typage : la fonction principale 'मुख्यम्' (main) doit retourner 'पूर्णाङ्कः' ou 'शून्यम्', trouvé '{}'",
+                main.return_type
+            ));
         }
-
-        // Étape 4+5 : vérifier les corps en CALCULANT la fraîcheur
-        // interprocédurale par point fixe (un appel à une fonction fraîche
-        // alloue au niveau courant ; la fraîcheur d'une fonction peut dépendre
-        // de celle d'une autre, d'où l'itération jusqu'à stabilisation).
-        const MAX_FRESHNESS_ROUNDS: usize = 8;
-        for _round in 0..MAX_FRESHNESS_ROUNDS {
-            let mut fresh: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-            for impl_block in &program.impls {
-                for method in &impl_block.methods {
-                    let mut scope: HashMap<String, Type> = HashMap::new();
-                    scope.insert(
-                        "इदम्".to_string(),
-                        Type::Custom(impl_block.struct_name.clone()),
-                    );
-                    scope.insert(
-                        "idam".to_string(),
-                        Type::Custom(impl_block.struct_name.clone()),
-                    );
-                    for p in &method.params {
-                        scope.insert(p.name.clone(), p.ty.clone());
-                    }
-                    // Analyse d'échappement : l'instance et les paramètres sont déclarés
-                    // hors de tout क्षेत्र (profondeur 0).
-                    let mut esc = EscapeCtx::default();
-                    esc.decl_depth.insert("इदम्".to_string(), 0);
-                    esc.decl_depth.insert("idam".to_string(), 0);
-                    for p in &method.params {
-                        esc.decl_depth.insert(p.name.clone(), 0);
-                    }
-                    for stmt in &method.body {
-                        self.check_statement(stmt, &mut scope, &method.return_type, &method.name, &mut esc)?;
-                    }
-                    if *esc.fresh_flag.borrow() {
-                        fresh.insert(method.name.clone());
-                    }
-                }
-            }
-
-            for func in &program.functions {
-                if self.check_function(func)? {
-                    fresh.insert(func.name.clone());
-                }
-            }
-
-            if fresh == self.fresh_returns {
-                break;
-            }
-            self.fresh_returns = fresh;
-        }
-
         Ok(())
     }
 
-    /// Vérifie le corps d'une fonction ; retourne vrai si l'un de ses
-    /// 'प्रतिगच्छ' (return) produit une allocation fraîche de Data Stack.
-    fn check_function(&self, func: &Function) -> Result<bool, String> {
-        let mut scope: HashMap<String, Type> = HashMap::new();
+    // ---------------------------------------------------------------------
+    // Corps : point fixe des résumés interprocéduraux
+    // ---------------------------------------------------------------------
 
-        // Insérer les paramètres dans le scope local
-        for p in &func.params {
-            scope.insert(p.name.clone(), p.ty.clone());
+    /// Vérifie tous les corps en calculant les résumés (fraîcheur, fuite)
+    /// par point fixe. Les résumés ne font que croître (monotones) : au plus
+    /// 3 bits par fonction/méthode, d'où la borne sur le nombre de tours.
+    fn check_bodies_fixpoint(&mut self, program: &Program) -> Result<(), String> {
+        let n_methods: usize = program.impls.iter().map(|i| i.methods.len()).sum();
+        let n = program.functions.len() + n_methods;
+        let max_rounds = 3 * n + 2;
+        for _ in 0..max_rounds {
+            let mut new: HashMap<Callee, Summary> = HashMap::new();
+            for impl_block in &program.impls {
+                for method in &impl_block.methods {
+                    let kind = CtxKind::Method(impl_block.struct_name.clone(), method.name.clone());
+                    let s = self.check_callable_body(
+                        &method.params,
+                        &method.body,
+                        &method.return_type,
+                        kind,
+                        Some(&impl_block.struct_name),
+                    )?;
+                    if s != Summary::default() {
+                        new.insert(
+                            Callee::Method(impl_block.struct_name.clone(), method.name.clone()),
+                            s,
+                        );
+                    }
+                }
+            }
+            for func in &program.functions {
+                let kind = if func.name == "main" {
+                    CtxKind::Main
+                } else {
+                    CtxKind::Function(func.name.clone())
+                };
+                let s = self.check_callable_body(&func.params, &func.body, &func.return_type, kind, None)?;
+                if s != Summary::default() {
+                    new.insert(Callee::Func(func.name.clone()), s);
+                }
+            }
+            if new == self.summaries {
+                return Ok(());
+            }
+            self.summaries = new;
         }
-
-        // Analyse d'échappement : les paramètres sont déclarés hors de tout क्षेत्र
-        let mut esc = EscapeCtx::default();
-        for p in &func.params {
-            esc.decl_depth.insert(p.name.clone(), 0);
-        }
-
-        for stmt in &func.body {
-            self.check_statement(stmt, &mut scope, &func.return_type, &func.name, &mut esc)?;
-        }
-
-        Ok(*esc.fresh_flag.borrow())
+        Err(format!(
+            "Erreur interne du typeur : l'analyse interprocédurale d'échappement n'a pas convergé en {} tours",
+            max_rounds
+        ))
     }
 
-    fn check_statement(
+    fn summary_of(&self, callee: &Callee) -> Summary {
+        self.summaries.get(callee).copied().unwrap_or_default()
+    }
+
+    fn check_callable_body(
         &self,
-        stmt: &Statement,
-        scope: &mut HashMap<String, Type>,
+        params: &[Param],
+        body: &[Statement],
         ret_type: &Type,
-        fn_name: &str,
-        esc: &mut EscapeCtx,
+        kind: CtxKind,
+        receiver: Option<&String>,
+    ) -> Result<Summary, String> {
+        let mut env = Env { vars: HashMap::new(), level: 1 };
+        if let Some(s_name) = receiver {
+            // इदम् pointe vers l'objet de l'appelant : stockage EXTERNE.
+            env.vars.insert(
+                IDAM.to_string(),
+                VarInfo {
+                    ty: Type::Custom(s_name.clone()),
+                    decl: 0,
+                    prov: Prov::EXTERN,
+                    captured: false,
+                },
+            );
+        }
+        for p in params {
+            // Le paramètre est une variable locale (niveau 1) dont la valeur
+            // référence des objets de l'appelant.
+            let prov = if self.holds_ds(&p.ty) { Prov::EXTERN } else { Prov::NONE };
+            env.vars.insert(
+                p.name.clone(),
+                VarInfo { ty: p.ty.clone(), decl: 1, prov, captured: false },
+            );
+        }
+        let mut cx = FnCtx { kind, ret_type: ret_type.clone(), summary: Summary::default() };
+        for stmt in body {
+            self.check_statement(stmt, &mut env, &mut cx)?;
+        }
+        Ok(cx.summary)
+    }
+
+    // ---------------------------------------------------------------------
+    // Chemins de retour (une fonction non-void doit toujours retourner)
+    // ---------------------------------------------------------------------
+
+    fn check_return_paths(&self, program: &Program) -> Result<(), String> {
+        for func in &program.functions {
+            if func.name != "main" && func.return_type != Type::Shunyam && !block_terminates(&func.body) {
+                return Err(format!(
+                    "Erreur de typage : la fonction '{}' (type de retour '{}') peut atteindre la fin de son corps sans 'प्रतिगच्छ' (pratigaccha)",
+                    func.name, func.return_type
+                ));
+            }
+        }
+        for impl_block in &program.impls {
+            for m in &impl_block.methods {
+                if m.return_type != Type::Shunyam && !block_terminates(&m.body) {
+                    return Err(format!(
+                        "Erreur de typage : la méthode '{}' de '{}' (type de retour '{}') peut atteindre la fin de son corps sans 'प्रतिगच्छ' (pratigaccha)",
+                        m.name, impl_block.struct_name, m.return_type
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------
+    // Outils sur les types
+    // ---------------------------------------------------------------------
+
+    /// Un type dont les valeurs peuvent référencer la Data Stack (pointeurs
+    /// susceptibles d'être libérés par un rollback de क्षेत्र) : श्रेणी,
+    /// वाक्यम्, रूपम् dont un champ (récursivement) en tient, जाति dont un
+    /// payload en tient ou est une रूपम्/जाति (copie sur la Data Stack).
+    fn holds_ds(&self, ty: &Type) -> bool {
+        self.holds_ds_rec(ty, &mut HashSet::new())
+    }
+
+    fn holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
+        match ty {
+            Type::Shreni(_) | Type::Vakya => true,
+            Type::Custom(name) => {
+                if let Some(e) = self.enums.get(name) {
+                    return e.variants.iter().any(|v| match &v.payload_ty {
+                        Some(Type::Custom(_)) => true,
+                        Some(t) => self.holds_ds_rec(t, visiting),
+                        None => false,
+                    });
+                }
+                if let Some(s) = self.structs.get(name) {
+                    if !visiting.insert(name.clone()) {
+                        return false;
+                    }
+                    let res = s.fields.values().any(|f| self.holds_ds_rec(f, visiting));
+                    visiting.remove(name);
+                    return res;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn is_custom(ty: &Type) -> bool {
+        matches!(ty, Type::Custom(_))
+    }
+
+    /// Compatibilité d'une expression avec un type attendu : égalité, ou
+    /// littéral vide `[]` pour n'importe quelle श्रेणी.
+    fn compatible(expected: &Type, expr: &Expr, actual: &Type) -> bool {
+        expected == actual
+            || (matches!(expected, Type::Shreni(_))
+                && matches!(expr, Expr::ArrayLit(elements) if elements.is_empty()))
+    }
+
+    fn mask(&self, ty: &Type, prov: Prov) -> Prov {
+        if self.holds_ds(ty) {
+            prov
+        } else {
+            Prov::NONE
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Emplacements (cibles d'affectation)
+    // ---------------------------------------------------------------------
+
+    /// Variable racine d'un emplacement `a.b[i].c` (ou इदम्).
+    fn place_root(place: &Expr) -> Option<String> {
+        match place {
+            Expr::Variable(v) => Some(v.clone()),
+            Expr::Idam => Some(IDAM.to_string()),
+            Expr::FieldAccess { object, .. } => Self::place_root(object),
+            Expr::IndexAccess { array, .. } => Self::place_root(array),
+            _ => None,
+        }
+    }
+
+    /// Niveau de vie du stockage d'une valeur रूपम् désignée par `place`
+    /// (là où l'on écrit pour `place.champ = v`).
+    fn place_storage(&self, place: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<usize, String> {
+        match place {
+            Expr::Variable(v) => Ok(env.vars.get(v).map(|i| i.decl).unwrap_or(env.level)),
+            Expr::Idam => Ok(0),
+            // Champ रूपम् embarqué par valeur : même stockage que l'objet.
+            Expr::FieldAccess { object, .. } => self.place_storage(object, env, cx),
+            // Élément रूपम् d'une श्रेणी : copie Data Stack, au moins aussi
+            // durable que la श्रेणी elle-même.
+            Expr::IndexAccess { array, .. } => {
+                let (_, p) = self.check_expr(array, env, cx)?;
+                Ok(p.top.min(env.level))
+            }
+            // Temporaire (résultat d'appel...) : vit au niveau courant.
+            _ => Ok(env.level),
+        }
+    }
+
+    fn check_not_captured(&self, root: &Option<String>, env: &Env, action: &str) -> Result<(), String> {
+        if let Some(r) = root {
+            if let Some(info) = env.vars.get(r) {
+                if info.captured {
+                    let shown = if r == IDAM { "इदम् (idam)".to_string() } else { format!("'{}'", r) };
+                    return Err(format!(
+                        "Erreur de typage : la variable {} est capturée par la tâche असमकालिक et y est en lecture seule ({} interdit)",
+                        shown, action
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Affaiblit la provenance de la variable racine après un stockage d'une
+    /// valeur `v` à l'intérieur de son contenu.
+    fn absorb_into_root(root: &Option<String>, v: Prov, env: &mut Env) {
+        if let Some(r) = root {
+            if r == IDAM {
+                return;
+            }
+            if let Some(info) = env.vars.get_mut(r) {
+                info.prov.hi = info.prov.hi.max(v.hi);
+                info.prov.all = info.prov.all.min(v.all);
+            }
+        }
+    }
+
+    /// Règle de stockage : la valeur `v` est écrite dans un emplacement dont
+    /// la durée de vie est le niveau `c`. `call` : nom de l'appelé quand le
+    /// stockage est effectué par une fonction « fuyante » au site d'appel.
+    fn store_check(
+        &self,
+        v: Prov,
+        c: usize,
+        cx: &mut FnCtx,
+        target: &str,
+        call: Option<&str>,
     ) -> Result<(), String> {
+        let task_err = || match call {
+            Some(f) => format!(
+                "Incohérence d'échappement : dans une tâche असमकालिक, l'appel à '{}' peut stocker une valeur pointant vers la Data Stack dans un objet capturé (visible hors de la tâche)",
+                f
+            ),
+            None => format!(
+                "Incohérence d'échappement : une tâche असमकालिक ne peut pas stocker une valeur pointant vers la Data Stack dans {} (visible hors de la tâche)",
+                target
+            ),
+        };
+        if v.hi > c {
+            if c == 0 && cx.is_task() {
+                return Err(task_err());
+            }
+            if c == 0 && v.hi == 1 {
+                cx.summary.leak_fresh = true;
+            } else {
+                return Err(match call {
+                    Some(f) => format!(
+                        "Incohérence d'échappement : l'appel à '{}' peut stocker une valeur allouée dans le क्षेत्र dans un argument (ou l'objet receveur) qui survit au क्षेत्र ; effectuez l'appel hors du क्षेत्र, ou passez-lui des valeurs déclarées dans le क्षेत्र",
+                        f
+                    ),
+                    None => format!(
+                        "Incohérence d'échappement : la valeur allouée dans le क्षेत्र serait libérée à sa sortie alors que {} lui survit (déclaration hors du क्षेत्र) ; déclarez la श्रेणी / le वाक्यम् dans le क्षेत्र, ou allouez-la à l'extérieur avant d'y entrer",
+                        target
+                    ),
+                });
+            }
+        }
+        if c == 0 && v.all == 0 {
+            if cx.is_task() {
+                return Err(task_err());
+            }
+            cx.summary.leak_args = true;
+        }
+        Ok(())
+    }
+
+    /// Site d'appel d'une fonction / méthode « fuyante » : elle peut stocker
+    /// une allocation (au niveau courant) ou une référence reçue dans les
+    /// objets transmis.
+    fn check_leaky_call(
+        &self,
+        summary: Summary,
+        args: &[Prov],
+        receiver: Option<(Prov, usize)>,
+        env: &Env,
+        cx: &mut FnCtx,
+        label: &str,
+    ) -> Result<(), String> {
+        if !(summary.leak_fresh || summary.leak_args) {
+            return Ok(());
+        }
+        let mut c = INF;
+        let mut args_hi = 0;
+        let mut args_all = INF;
+        for a in args {
+            c = c.min(a.all);
+            args_hi = args_hi.max(a.hi);
+            args_all = args_all.min(a.all);
+        }
+        if let Some((rp, storage)) = receiver {
+            c = c.min(storage).min(rp.all);
+            args_hi = args_hi.max(rp.hi);
+            args_all = args_all.min(rp.all);
+        }
+        if c == INF {
+            return Ok(());
+        }
+        let mut v = Prov::NONE;
+        if summary.leak_fresh {
+            v = v.join(Prov::fresh(env.level));
+        }
+        if summary.leak_args {
+            v.hi = v.hi.max(args_hi);
+            v.all = v.all.min(args_all);
+        }
+        self.store_check(v, c, cx, "", Some(label))
+    }
+
+    // ---------------------------------------------------------------------
+    // Instructions
+    // ---------------------------------------------------------------------
+
+    fn check_block(&self, stmts: &[Statement], env: &mut Env, cx: &mut FnCtx) -> Result<(), String> {
+        for s in stmts {
+            self.check_statement(s, env, cx)?;
+        }
+        Ok(())
+    }
+
+    fn check_condition(&self, cond: &Expr, env: &mut Env, cx: &mut FnCtx, what: &str) -> Result<(), String> {
+        let (cond_ty, _) = self.check_expr(cond, env, cx)?;
+        if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
+            return Err(format!(
+                "La condition d'un {} doit être évaluable en vérité ('सत्यम्' ou nombre), trouvé '{}'",
+                what, cond_ty
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_statement(&self, stmt: &Statement, env: &mut Env, cx: &mut FnCtx) -> Result<(), String> {
         match stmt {
             Statement::VarDecl { name, ty, init } => {
-                let init_ty = self.check_expr(init, scope, esc)?;
+                let (init_ty, init_prov) = self.check_expr(init, env, cx)?;
                 if init_ty == Type::Shunyam {
                     return Err(format!(
                         "Erreur de typage : impossible d'assigner une expression de type 'शून्यम्' (void) à la variable '{}'",
                         name
                     ));
                 }
-
-                // Analyse d'échappement : l'initialisation alloue-t-elle sur la
-                // Data Stack à l'intérieur d'un क्षेत्र ? (à calculer avant que
-                // `init_ty` ne soit déplacée dans le scope)
-                let allocates_on_data_stack = esc.depth > 0
-                    && self.expr_allocates(init, &init_ty, scope, esc);
-
-                if let Some(declared_ty) = ty {
-                    // Littéral vide `[]` accepté pour toute श्रेणी annotée :
-                    // le type d'élément provient alors de l'annotation (pratique
-                    // pour construire dynamiquement via योजय / push).
-                    let empty_shreni_init = matches!(declared_ty, Type::Shreni(_))
-                        && matches!(init, Expr::ArrayLit(elements) if elements.is_empty());
-                    if *declared_ty != init_ty && !empty_shreni_init {
+                let var_ty = if let Some(declared_ty) = ty {
+                    self.validate_type(declared_ty, TypePos::Var, &format!("la variable '{}'", name))?;
+                    if !Self::compatible(declared_ty, init, &init_ty) {
                         return Err(format!(
                             "Incohérence de type pour la variable '{}' : déclarée comme '{}', mais initialisée avec '{}'",
                             name, declared_ty, init_ty
                         ));
                     }
-                    scope.insert(name.clone(), declared_ty.clone());
+                    declared_ty.clone()
                 } else {
-                    scope.insert(name.clone(), init_ty);
-                }
-                // Analyse d'échappement : mémoriser la profondeur de क्षेत्र de la
-                // déclaration, et marquer la valeur comme locale au bloc si elle
-                // vit sur la Data Stack du क्षेत्र actif.
-                esc.decl_depth.insert(name.clone(), esc.depth);
-                if allocates_on_data_stack {
-                    esc.local_alloc.insert(name.clone());
-                }
+                    init_ty
+                };
+                let prov = self.mask(&var_ty, init_prov);
+                env.vars.insert(
+                    name.clone(),
+                    VarInfo { ty: var_ty, decl: env.level, prov, captured: false },
+                );
                 Ok(())
             }
             Statement::Assign { name, expr } => {
-                let var_ty = scope.get(name).cloned().ok_or_else(|| {
-                    format!("Variable non déclarée : '{}'", name)
-                })?;
-                let expr_ty = self.check_expr(expr, scope, esc)?;
-
-                if var_ty != expr_ty {
+                let info = env
+                    .vars
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                self.check_not_captured(&Some(name.clone()), env, "réassignation")?;
+                if info.ty == Type::Pratijna {
                     return Err(format!(
-                        "Incohérence de type lors de l'assignation à '{}' : attendu '{}', trouvé '{}'",
-                        name, var_ty, expr_ty
+                        "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas être réassignée",
+                        name
                     ));
                 }
-
-                // Analyse d'échappement : une valeur allouée dans le क्षेत्र
-                // courant ne doit pas être assignée à une variable déclarée à
-                // l'extérieur, car le rollback à la sortie du bloc la libérerait
-                // sous les pieds de la variable qui lui survit.
-                if let Some(&decl_depth) = esc.decl_depth.get(name) {
-                    let allocates_on_data_stack =
-                        self.expr_allocates(expr, &expr_ty, scope, esc);
-                    if decl_depth < esc.depth && allocates_on_data_stack {
-                        return Err(format!(
-                            "Incohérence d'échappement : la valeur allouée dans le क्षेत्र serait libérée à sa sortie alors que la variable '{}' (déclarée hors du क्षेत्र) lui survit ; déclarez la श्रेणी / le वाक्यम् dans le क्षेत्र, ou allouez-la à l'extérieur avant d'y entrer",
-                            name
-                        ));
-                    }
-                    // La variable vit et meurt avec son क्षेत्र : actualiser le
-                    // suivi de sa valeur courante (allocation locale ou non).
-                    if decl_depth > 0 {
-                        if allocates_on_data_stack {
-                            esc.local_alloc.insert(name.clone());
-                        } else {
-                            esc.local_alloc.remove(name);
-                        }
-                    }
+                let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                if !Self::compatible(&info.ty, expr, &expr_ty) {
+                    return Err(format!(
+                        "Incohérence de type lors de l'assignation à '{}' : attendu '{}', trouvé '{}'",
+                        name, info.ty, expr_ty
+                    ));
+                }
+                let v = self.mask(&info.ty, expr_prov);
+                self.store_check(v, info.decl, cx, &format!("la variable '{}'", name), None)?;
+                if let Some(i) = env.vars.get_mut(name) {
+                    i.prov = v;
                 }
                 Ok(())
             }
             Statement::FieldAssign { object, field, expr } => {
-                let obj_ty = self.check_expr(object, scope, esc)?;
-                match obj_ty {
-                    Type::Custom(ref s_name) => {
-                        let s_info = self.structs.get(s_name).ok_or_else(|| {
-                            format!("Structure inconnue '{}'", s_name)
-                        })?;
-                        let f_ty = s_info.fields.get(field).ok_or_else(|| {
-                            format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
-                        })?;
-                        let expr_ty = self.check_expr(expr, scope, esc)?;
-                        if *f_ty != expr_ty {
-                            return Err(format!(
-                                "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
-                                field, s_name, f_ty, expr_ty
-                            ));
-                        }
-                        Ok(())
-                    }
-                    other => Err(format!(
-                        "Impossible d'assigner le champ '{}' sur un type non-structure '{}'",
-                        field, other
-                    )),
-                }
-            }
-            Statement::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                let cond_ty = self.check_expr(cond, scope, esc)?;
-                if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
-                    return Err(format!(
-                        "La condition d'un 'यदि' (si) doit être évaluable en vérité ('सत्यम्' ou nombre), trouvé '{}'",
-                        cond_ty
-                    ));
-                }
-
-                let mut then_scope = scope.clone();
-                let mut then_esc = esc.clone();
-                for s in then_branch {
-                    self.check_statement(s, &mut then_scope, ret_type, fn_name, &mut then_esc)?;
-                }
-
-                if let Some(else_stmts) = else_branch {
-                    let mut else_scope = scope.clone();
-                    let mut else_esc = esc.clone();
-                    for s in else_stmts {
-                        self.check_statement(s, &mut else_scope, ret_type, fn_name, &mut else_esc)?;
-                    }
-                }
-
-                Ok(())
-            }
-            Statement::While { cond, body } => {
-                let cond_ty = self.check_expr(cond, scope, esc)?;
-                if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
-                    return Err(format!(
-                        "La condition d'un 'यावत्' (tant que) doit être évaluable en vérité, trouvé '{}'",
-                        cond_ty
-                    ));
-                }
-
-                let mut body_scope = scope.clone();
-                let mut body_esc = esc.clone();
-                for s in body {
-                    self.check_statement(s, &mut body_scope, ret_type, fn_name, &mut body_esc)?;
-                }
-
-                Ok(())
-            }
-            Statement::Return(expr_opt) => {
-                let actual_ty = match expr_opt {
-                    Some(e) => self.check_expr(e, scope, esc)?,
-                    None => Type::Shunyam,
-                };
-
-                // Analyse d'échappement + fraîcheur interprocédurale : un
-                // 'प्रतिगच्छ' (return) d'une allocation fraîche marque la
-                // fonction comme « fraîche » (ses résultats allouent au niveau
-                // de l'appelant et doivent respecter l'analyse des क्षेत्र).
-                if let Some(e) = expr_opt {
-                    let escapes = self.expr_allocates(e, &actual_ty, scope, esc)
-                        || matches!(e, Expr::Variable(var) if esc.local_alloc.contains(var));
-                    if escapes && self.type_holds_data_stack(ret_type) {
-                        *esc.fresh_flag.borrow_mut() = true;
-                    }
-
-                    // 'प्रतिगच्छ' restaure les marques de क्षेत्र actives avant
-                    // de sortir. Une श्रेणी ou un वाक्यम् retourné est désormais
-                    // SÛR : le codegen le promeut (copie) au niveau de la pile
-                    // appelante. Les autres types porteurs de Data Stack (une
-                    // रूपम् aux champs श्रेणी/वाक्यम्) restent rejetés.
-                    if esc.depth > 0 && escapes {
-                        let promotable = matches!(ret_type, Type::Shreni(_) | Type::Vakya)
-                            && !self.method_names.contains(fn_name);
-                        if !promotable {
-                            return Err(
-                                "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; seules une श्रेणी ou un वाक्यम् sont promus automatiquement — sortez du क्षेत्र ou retournez une valeur allouée hors du क्षेत्र".to_string(),
-                            );
-                        }
-                    }
-                }
-
-                if fn_name == "main" {
-                    if actual_ty != Type::Purnanka && actual_ty != Type::Shunyam {
+                let (obj_ty, _) = self.check_expr(object, env, cx)?;
+                let s_name = match &obj_ty {
+                    Type::Custom(n) if self.structs.contains_key(n) => n.clone(),
+                    other => {
                         return Err(format!(
-                            "La fonction principale 'मुख्यम्' (main) doit retourner un entier ('पूर्णाङ्कः') ou rien ('शून्यम्'), trouvé '{}'",
-                            actual_ty
-                        ));
+                            "Impossible d'assigner le champ '{}' sur un type non-structure '{}'",
+                            field, other
+                        ))
                     }
-                } else if actual_ty != *ret_type {
+                };
+                let f_ty = self.structs[&s_name].fields.get(field).cloned().ok_or_else(|| {
+                    format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
+                })?;
+                let root = Self::place_root(object);
+                self.check_not_captured(&root, env, "modification de champ")?;
+                let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                if !Self::compatible(&f_ty, expr, &expr_ty) {
                     return Err(format!(
-                        "Incohérence de type pour le retour de la fonction '{}' : attendu '{}', trouvé '{}'",
-                        fn_name, ret_type, actual_ty
+                        "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
+                        field, s_name, f_ty, expr_ty
                     ));
                 }
-
+                let v = self.mask(&f_ty, expr_prov);
+                let c = self.place_storage(object, env, cx)?;
+                let target = match &root {
+                    Some(r) if r == IDAM => format!("le champ '{}' de इदम् (objet de l'appelant)", field),
+                    Some(r) => format!("le champ '{}' de '{}'", field, r),
+                    None => format!("le champ '{}'", field),
+                };
+                self.store_check(v, c, cx, &target, None)?;
+                Self::absorb_into_root(&root, v, env);
                 Ok(())
             }
             Statement::IndexAssign { array, index, expr } => {
-                let arr_ty = self.check_expr(array, scope, esc)?;
-                let idx_ty = self.check_expr(index, scope, esc)?;
+                let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
+                let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if idx_ty != Type::Purnanka {
                     return Err(format!(
                         "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
                         idx_ty
                     ));
                 }
-                match arr_ty {
-                    Type::Shreni(elem_ty) => {
-                        let expr_ty = self.check_expr(expr, scope, esc)?;
-                        if expr_ty != *elem_ty {
-                            return Err(format!(
-                                "Incohérence de type lors de l'assignation dans la श्रेणी : attendu '{}', trouvé '{}'",
-                                elem_ty, expr_ty
-                            ));
-                        }
-                        Ok(())
-                    }
-                    other => Err(format!(
-                        "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
-                        other
-                    )),
-                }
-            }
-            Statement::Scope(stmts) => {
-                let mut scope_copy = scope.clone();
-                // Analyse d'échappement : entrée dans un क्षेत्र — la profondeur
-                // s'accroît et les cartes sont clonées exactement comme `scope`,
-                // de sorte que les déclarations de profondeur supérieure
-                // disparaissent à la sortie du bloc (nettoyage en miroir du
-                // rollback du pointeur de la Data Stack).
-                let mut inner_esc = esc.clone();
-                inner_esc.depth += 1;
-                for s in stmts {
-                    self.check_statement(s, &mut scope_copy, ret_type, fn_name, &mut inner_esc)?;
-                }
-                Ok(())
-            }
-            Statement::Match { expr, arms } => {
-                let expr_ty = self.check_expr(expr, scope, esc)?;
-                let enum_def = match expr_ty {
-                    Type::Custom(ref name) => {
-                        self.enums.get(name).ok_or_else(|| {
-                            format!("Filtrage par motif (परीक्ष) impossible sur le type non-enum '{}'", name)
-                        })?.clone()
-                    }
+                let elem_ty = match arr_ty {
+                    Type::Shreni(elem_ty) => *elem_ty,
                     other => {
                         return Err(format!(
-                            "Filtrage par motif (परीक्ष) impossible sur le type '{}' (attendu une 'जाति')",
+                            "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
                             other
-                        ));
+                        ))
                     }
                 };
-
-                for arm in arms {
-                    let mut arm_scope = scope.clone();
-                    let mut arm_esc = esc.clone();
-                    if !arm.is_wildcard {
-                        let variant = enum_def.variants.iter().find(|v| v.name == arm.variant).ok_or_else(|| {
-                            format!("Variante inconnue '{}' pour la जाति '{}'", arm.variant, enum_def.name)
-                        })?;
-                        if let Some(ref var_name) = arm.bind_var {
-                            let payload_ty = variant.payload_ty.as_ref().ok_or_else(|| {
-                                format!("La variante '{}' ne transporte aucune valeur à lier à '{}'", arm.variant, var_name)
-                            })?;
-                            arm_scope.insert(var_name.clone(), payload_ty.clone());
-                            arm_esc.decl_depth.insert(var_name.clone(), arm_esc.depth);
-                        }
+                let root = Self::place_root(array);
+                self.check_not_captured(&root, env, "modification d'élément")?;
+                let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                if !Self::compatible(&elem_ty, expr, &expr_ty) {
+                    return Err(format!(
+                        "Incohérence de type lors de l'assignation dans la श्रेणी : attendu '{}', trouvé '{}'",
+                        elem_ty, expr_ty
+                    ));
+                }
+                let mut v = self.mask(&elem_ty, expr_prov);
+                if Self::is_custom(&elem_ty) {
+                    // La रूपम्/जाति est recopiée sur la Data Stack.
+                    v = v.join(Prov::fresh(env.level));
+                }
+                let c = arr_prov.top.min(env.level);
+                let target = match &root {
+                    Some(r) if r == IDAM => "un élément d'une श्रेणी de इदम् (objet de l'appelant)".to_string(),
+                    Some(r) => format!("un élément de la श्रेणी '{}'", r),
+                    None => "un élément de la श्रेणी".to_string(),
+                };
+                self.store_check(v, c, cx, &target, None)?;
+                Self::absorb_into_root(&root, v, env);
+                Ok(())
+            }
+            Statement::If { cond, then_branch, else_branch } => {
+                self.check_condition(cond, env, cx, "'यदि' (si)")?;
+                let mut then_env = env.clone();
+                self.check_block(then_branch, &mut then_env, cx)?;
+                env.join_from(&then_env);
+                if let Some(else_stmts) = else_branch {
+                    let mut else_env = env.clone();
+                    self.check_block(else_stmts, &mut else_env, cx)?;
+                    env.join_from(&else_env);
+                }
+                Ok(())
+            }
+            Statement::While { cond, body } => {
+                // Itération jusqu'au point fixe des provenances (l'itération
+                // suivante voit l'état de fin de corps). Treillis fini : la
+                // borne n'est qu'un garde-fou.
+                let mut rounds = 0;
+                loop {
+                    rounds += 1;
+                    if rounds > 1000 {
+                        return Err("Erreur interne du typeur : l'analyse d'échappement d'une boucle 'यावत्' n'a pas convergé".to_string());
                     }
-                    for s in &arm.body {
-                        self.check_statement(s, &mut arm_scope, ret_type, fn_name, &mut arm_esc)?;
+                    let before = env.provs();
+                    self.check_condition(cond, env, cx, "'यावत्' (tant que)")?;
+                    let mut body_env = env.clone();
+                    self.check_block(body, &mut body_env, cx)?;
+                    env.join_from(&body_env);
+                    if env.provs() == before {
+                        break;
                     }
                 }
                 Ok(())
             }
-            Statement::Async { body, .. } => {
-                let mut async_scope = scope.clone();
-                let mut async_esc = esc.clone();
-                for s in body {
-                    self.check_statement(s, &mut async_scope, ret_type, fn_name, &mut async_esc)?;
+            Statement::Return(expr_opt) => self.check_return(expr_opt.as_ref(), env, cx),
+            Statement::Scope(stmts) => {
+                // Entrée dans un क्षेत्र : niveau + 1 ; les déclarations du bloc
+                // disparaissent à la sortie (miroir du rollback de la Data Stack).
+                let mut inner = env.clone();
+                inner.level += 1;
+                self.check_block(stmts, &mut inner, cx)?;
+                env.join_from(&inner);
+                Ok(())
+            }
+            Statement::Match { expr, arms } => self.check_match(expr, arms, env, cx),
+            Statement::Async { task_var, body } => {
+                // Corps de tâche : fonction séparée ; toutes les variables
+                // visibles sont capturées par valeur, en lecture seule, et
+                // référencent des objets EXTERNES à la tâche.
+                let vars = env
+                    .vars
+                    .iter()
+                    .map(|(k, v)| {
+                        let prov = if self.holds_ds(&v.ty) { Prov::EXTERN } else { Prov::NONE };
+                        (k.clone(), VarInfo { ty: v.ty.clone(), decl: 0, prov, captured: true })
+                    })
+                    .collect();
+                let mut task_env = Env { vars, level: 1 };
+                let mut task_cx = FnCtx {
+                    kind: CtxKind::Task,
+                    ret_type: Type::Purnanka,
+                    summary: Summary::default(),
+                };
+                self.check_block(body, &mut task_env, &mut task_cx)?;
+                if let Some(t) = task_var {
+                    env.vars.insert(
+                        t.clone(),
+                        VarInfo { ty: Type::Pratijna, decl: env.level, prov: Prov::NONE, captured: false },
+                    );
                 }
                 Ok(())
             }
             Statement::ChanSend { channel, expr } => {
-                self.check_expr(channel, scope, esc)?;
-                self.check_expr(expr, scope, esc)?;
+                let (ch_ty, _) = self.check_expr(channel, env, cx)?;
+                if ch_ty != Type::Nadi {
+                    return Err(format!(
+                        "Le premier argument de 'प्रेषय' (preshaya) doit être une 'नाडी' (nadi / canal), trouvé '{}'",
+                        ch_ty
+                    ));
+                }
+                let (v_ty, _) = self.check_expr(expr, env, cx)?;
+                if v_ty != Type::Purnanka {
+                    return Err(format!(
+                        "'प्रेषय' (preshaya) n'envoie que des entiers ('पूर्णाङ्कः') dans une नाडी, trouvé '{}'",
+                        v_ty
+                    ));
+                }
                 Ok(())
             }
             // 'त्यज' (break) et 'पुनः' (continue) : le parser garantit déjà
             // qu'ils n'apparaissent qu'à l'intérieur d'une boucle 'यावत्'.
             Statement::Break | Statement::Continue => Ok(()),
             Statement::Expr(e) => {
-                self.check_expr(e, scope, esc)?;
+                self.check_expr(e, env, cx)?;
                 Ok(())
             }
         }
     }
 
-    /// Indique si l'évaluation de `expr` alloue sur la Data Stack (pile de
-    /// données) et serait donc libérée par le rollback à la sortie du क्षेत्र
-    /// courant.
-    ///
-    /// Un type dont les valeurs peuvent vivre sur la Data Stack (pointeurs
-    /// susceptibles d'être libérés par un rollback de क्षेत्र).
-    fn type_holds_data_stack(&self, ty: &Type) -> bool {
-        match ty {
-            Type::Shreni(_) | Type::Vakya => true,
-            Type::Custom(name) => self
-                .structs
-                .get(name)
-                .map(|s| s.fields.values().any(|f| matches!(f, Type::Shreni(_) | Type::Vakya)))
-                .unwrap_or(false),
-            _ => false,
+    fn check_return(&self, expr_opt: Option<&Expr>, env: &mut Env, cx: &mut FnCtx) -> Result<(), String> {
+        let (actual_ty, prov) = match expr_opt {
+            Some(e) => self.check_expr(e, env, cx)?,
+            None => (Type::Shunyam, Prov::NONE),
+        };
+        if expr_opt.is_some() && actual_ty == Type::Shunyam {
+            return Err(format!(
+                "Erreur de typage : 'प्रतिगच्छ' (return) avec une expression de type 'शून्यम्' dans '{}' ; écrivez 'प्रतिगच्छ ;'",
+                cx.label()
+            ));
+        }
+        match &cx.kind {
+            CtxKind::Task => {
+                if expr_opt.is_some() && actual_ty != Type::Purnanka {
+                    return Err(format!(
+                        "Le résultat d'une tâche असमकालिक doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
+                        actual_ty
+                    ));
+                }
+                Ok(())
+            }
+            CtxKind::Main => {
+                if actual_ty != Type::Purnanka && actual_ty != Type::Shunyam {
+                    return Err(format!(
+                        "La fonction principale 'मुख्यम्' (main) doit retourner un entier ('पूर्णाङ्कः') ou rien ('शून्यम्'), trouvé '{}'",
+                        actual_ty
+                    ));
+                }
+                Ok(())
+            }
+            CtxKind::Function(_) | CtxKind::Method(_, _) => {
+                let ret_type = cx.ret_type.clone();
+                let compatible = match expr_opt {
+                    Some(e) => Self::compatible(&ret_type, e, &actual_ty),
+                    None => ret_type == Type::Shunyam,
+                };
+                if !compatible {
+                    let name = match &cx.kind {
+                        CtxKind::Method(_, m) => m.clone(),
+                        _ => cx.label(),
+                    };
+                    return Err(format!(
+                        "Incohérence de type pour le retour de la fonction '{}' : attendu '{}', trouvé '{}'",
+                        name, ret_type, actual_ty
+                    ));
+                }
+                let v = self.mask(&ret_type, prov);
+                // Fraîcheur interprocédurale : un retour qui référence une
+                // allocation de la fonction (niveau >= 1).
+                if v.hi >= 1 {
+                    cx.summary.fresh = true;
+                }
+                // Retour depuis un क्षेत्र d'une valeur allouée dans le
+                // क्षेत्र : seules une श्रेणी d'éléments scalaires ou un
+                // वाक्यम् sont promus (copie superficielle) par le codegen,
+                // et uniquement pour les fonctions.
+                if v.hi >= 2 {
+                    let promotable = !matches!(cx.kind, CtxKind::Method(_, _))
+                        && match &ret_type {
+                            Type::Vakya => true,
+                            Type::Shreni(elem) => !self.holds_ds(elem),
+                            _ => false,
+                        };
+                    if !promotable {
+                        return Err(
+                            "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; seuls un वाक्यम् ou une श्रेणी d'éléments scalaires retournés par une fonction sont promus automatiquement — sortez du क्षेत्र ou retournez une valeur allouée hors du क्षेत्र".to_string(),
+                        );
+                    }
+                }
+                Ok(())
+            }
         }
     }
 
-    /// Allouent sur la pile : les littéraux de श्रेणी `[...]`, la concaténation
-    /// `+` de वाक्यम्, le résultat de योजय / push, l'instanciation d'une रूपम्
-    /// dont un champ vit sur la Data Stack, et les appels à des fonctions ou
-    /// méthodes « fraîches » (dont un retour alloue — analysées par point fixe).
-    /// En revanche, les littéraux de chaînes sont des constantes globales, et
-    /// les appels à des fonctions non fraîches (ex. identité) transmettent des
-    /// pointeurs préexistants : rien à signaler pour eux.
-    fn expr_allocates(
-        &self,
-        expr: &Expr,
-        ty: &Type,
-        scope: &HashMap<String, Type>,
-        esc: &EscapeCtx,
-    ) -> bool {
-        match expr {
-            // Littéral de tableau : vit toujours sur la Data Stack.
-            Expr::ArrayLit(_) => true,
-            // Concaténation de chaînes : alloue un nouveau वाक्यम् sur la pile.
-            Expr::Binary { op: BinOp::Add, .. } => *ty == Type::Vakya,
-            // योजय / push : extension (ou recopie) au sommet de la Data Stack.
-            Expr::MethodCall { object, method, .. } if is_push_method(method) => {
-                matches!(self.check_expr(object, scope, esc), Ok(Type::Shreni(_)))
+    fn check_match(&self, expr: &Expr, arms: &[MatchArm], env: &mut Env, cx: &mut FnCtx) -> Result<(), String> {
+        let (expr_ty, scrut_prov) = self.check_expr(expr, env, cx)?;
+        let enum_def = match &expr_ty {
+            Type::Custom(name) => self.enums.get(name).ok_or_else(|| {
+                format!("Filtrage par motif (परीक्ष) impossible sur le type non-enum '{}'", name)
+            })?,
+            other => {
+                return Err(format!(
+                    "Filtrage par motif (परीक्ष) impossible sur le type '{}' (attendu une 'जाति')",
+                    other
+                ));
             }
-            // Méthode fraîche (retour allouant) : alloue au niveau courant.
-            Expr::MethodCall { method, .. } => {
-                self.fresh_returns.contains(method) && self.type_holds_data_stack(ty)
+        };
+
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut has_wildcard = false;
+        for (i, arm) in arms.iter().enumerate() {
+            let mut arm_env = env.clone();
+            if arm.is_wildcard {
+                if i + 1 != arms.len() {
+                    return Err(
+                        "Erreur de typage : le joker '_' / 'अन्यथा' doit être le dernier bras d'un परीक्ष".to_string(),
+                    );
+                }
+                has_wildcard = true;
+            } else {
+                if let Some(en) = &arm.enum_name {
+                    if en != &enum_def.name {
+                        return Err(format!(
+                            "Erreur de typage : le motif '{}::{}' ne correspond pas au type '{}' de la valeur filtrée",
+                            en, arm.variant, enum_def.name
+                        ));
+                    }
+                }
+                let variant = enum_def.variants.iter().find(|v| v.name == arm.variant).ok_or_else(|| {
+                    format!("Variante inconnue '{}' pour la जाति '{}'", arm.variant, enum_def.name)
+                })?;
+                if !seen.insert(variant.name.as_str()) {
+                    return Err(format!(
+                        "Erreur de typage : la variante '{}::{}' apparaît dans plusieurs bras du परीक्ष",
+                        enum_def.name, arm.variant
+                    ));
+                }
+                if let Some(var_name) = &arm.bind_var {
+                    let payload_ty = variant.payload_ty.as_ref().ok_or_else(|| {
+                        format!(
+                            "La variante '{}' ne transporte aucune valeur à lier à '{}'",
+                            arm.variant, var_name
+                        )
+                    })?;
+                    let prov = self.mask(payload_ty, scrut_prov.inner());
+                    // Un payload रूपम्/जाति est une copie Data Stack : la
+                    // liaison peut la désigner directement.
+                    let decl = if Self::is_custom(payload_ty) {
+                        env.level.min(scrut_prov.all)
+                    } else {
+                        env.level
+                    };
+                    arm_env.vars.insert(
+                        var_name.clone(),
+                        VarInfo { ty: payload_ty.clone(), decl, prov, captured: false },
+                    );
+                }
             }
-            // Fonction fraîche (retour allouant) : alloue au niveau courant.
-            Expr::Call { func, .. } => {
-                self.fresh_returns.contains(func) && self.type_holds_data_stack(ty)
-            }
-            // रूपम् avec au moins un champ श्रेणी/वाक्यम् : ses pointeurs
-            // vivent sur la Data Stack.
-            Expr::StructInit { name, .. } => {
-                self.structs.get(name).map(|s| s.fields.values().any(|f| matches!(f, Type::Shreni(_) | Type::Vakya))).unwrap_or(false)
-            }
-            _ => false,
+            self.check_block(&arm.body, &mut arm_env, cx)?;
+            env.join_from(&arm_env);
         }
+
+        if !has_wildcard {
+            let missing: Vec<&str> = enum_def
+                .variants
+                .iter()
+                .map(|v| v.name.as_str())
+                .filter(|v| !seen.contains(v))
+                .collect();
+            if !missing.is_empty() {
+                return Err(format!(
+                    "Erreur de typage : परीक्ष non exhaustif sur la जाति '{}' : variante(s) non traitée(s) {} (ajoutez un bras, ou un joker '_' / 'अन्यथा')",
+                    enum_def.name,
+                    missing.iter().map(|m| format!("'{}'", m)).collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+        Ok(())
     }
 
-    fn check_expr(
-        &self,
-        expr: &Expr,
-        scope: &HashMap<String, Type>,
-        esc: &EscapeCtx,
-    ) -> Result<Type, String> {
+    // ---------------------------------------------------------------------
+    // Expressions : (type, provenance)
+    // ---------------------------------------------------------------------
+
+    fn check_expr(&self, expr: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<(Type, Prov), String> {
+        let level = env.level;
         match expr {
-            Expr::Number(_) => Ok(Type::Purnanka),
-            Expr::Float(_) => Ok(Type::Dashamsha),
-            Expr::BoolLit(_) => Ok(Type::Satyam),
-            Expr::StringLit(_) => Ok(Type::Vakya),
+            Expr::Number(_) => Ok((Type::Purnanka, Prov::NONE)),
+            Expr::Float(_) => Ok((Type::Dashamsha, Prov::NONE)),
+            Expr::BoolLit(_) => Ok((Type::Satyam, Prov::NONE)),
+            // Les littéraux de chaîne sont des constantes globales.
+            Expr::StringLit(_) => Ok((Type::Vakya, Prov::NONE)),
             Expr::Variable(name) => {
-                scope.get(name).cloned().ok_or_else(|| {
-                    format!("Variable non déclarée : '{}'", name)
-                })
+                let info = env
+                    .vars
+                    .get(name)
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                if info.captured && info.ty == Type::Pratijna {
+                    return Err(format!(
+                        "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas être capturée par une tâche असमकालिक",
+                        name
+                    ));
+                }
+                Ok((info.ty.clone(), self.mask(&info.ty, info.prov)))
             }
             Expr::Idam => {
-                scope.get("इदम्").or_else(|| scope.get("idam")).cloned().ok_or_else(|| {
-                    "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
-                })
+                let info = env
+                    .vars
+                    .get(IDAM)
+                    .ok_or_else(|| "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string())?;
+                Ok((info.ty.clone(), self.mask(&info.ty, Prov::EXTERN)))
             }
             Expr::StructInit { name, fields } => {
                 let s_info = self.structs.get(name).ok_or_else(|| {
-                    format!("Structure non déclarée : '{}'", name)
+                    if self.enums.contains_key(name) {
+                        format!("'{}' est une जाति, pas une रूपम् : instanciez une variante avec '{}::...'", name, name)
+                    } else {
+                        format!("Structure non déclarée : '{}'", name)
+                    }
                 })?;
+                let mut prov = Prov::NONE;
+                let mut seen = HashSet::new();
                 for (f_name, f_expr) in fields {
                     let expected_ty = s_info.fields.get(f_name).ok_or_else(|| {
                         format!("Champ inconnu '{}' pour la structure '{}'", f_name, name)
                     })?;
-                    let actual_ty = self.check_expr(f_expr, scope, esc)?;
-                    if actual_ty != *expected_ty {
+                    if !seen.insert(f_name.as_str()) {
+                        return Err(format!(
+                            "Erreur de typage : champ '{}' initialisé plusieurs fois dans l'instanciation de '{}'",
+                            f_name, name
+                        ));
+                    }
+                    let (actual_ty, f_prov) = self.check_expr(f_expr, env, cx)?;
+                    if !Self::compatible(expected_ty, f_expr, &actual_ty) {
                         return Err(format!(
                             "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
                             f_name, name, expected_ty, actual_ty
                         ));
                     }
+                    prov = prov.join(self.mask(expected_ty, f_prov).inner());
                 }
-                Ok(Type::Custom(name.clone()))
+                let missing: Vec<String> = s_info
+                    .order
+                    .iter()
+                    .filter(|f| !seen.contains(f.as_str()))
+                    .map(|f| format!("'{}'", f))
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(format!(
+                        "Erreur de typage : champ(s) manquant(s) {} dans l'instanciation de la structure '{}'",
+                        missing.join(", "),
+                        name
+                    ));
+                }
+                let ty = Type::Custom(name.clone());
+                let prov = self.mask(&ty, prov);
+                Ok((ty, prov))
             }
             Expr::FieldAccess { object, field } => {
-                let obj_ty = self.check_expr(object, scope, esc)?;
-                match obj_ty {
-                    Type::Custom(ref s_name) => {
-                        let s_info = self.structs.get(s_name).ok_or_else(|| {
-                            format!("Structure inconnue '{}'", s_name)
-                        })?;
-                        let f_ty = s_info.fields.get(field).ok_or_else(|| {
+                let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
+                match &obj_ty {
+                    Type::Custom(s_name) if self.structs.contains_key(s_name) => {
+                        let f_ty = self.structs[s_name].fields.get(field).cloned().ok_or_else(|| {
                             format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
                         })?;
-                        Ok(f_ty.clone())
+                        let p = self.mask(&f_ty, obj_prov.inner());
+                        Ok((f_ty, p))
                     }
                     other => Err(format!(
                         "Accès au champ '{}' sur un type non-structure '{}'",
@@ -690,103 +1640,36 @@ impl TypeChecker {
                     )),
                 }
             }
-            Expr::MethodCall { object, method, args } => {
-                let obj_ty = self.check_expr(object, scope, esc)?;
-                match obj_ty {
-                    Type::Shreni(elem_ty) => {
-                        if method == "dairghyam" || method == "दीर्घता" || method == "len" {
-                            if !args.is_empty() {
-                                return Err(format!(
-                                    "La méthode '{}' sur une श्रेणी n'attend aucun argument",
-                                    method
-                                ));
-                            }
-                            return Ok(Type::Purnanka);
-                        }
-                        if is_push_method(method) {
-                            if args.len() != 1 {
-                                return Err(format!(
-                                    "La méthode '{}' (push) sur une श्रेणी attend exactement un argument",
-                                    method
-                                ));
-                            }
-                            let arg_ty = self.check_expr(&args[0], scope, esc)?;
-                            if arg_ty != *elem_ty {
-                                return Err(format!(
-                                    "Incohérence de type pour l'argument de '{}' : la श्रेणी contient '{}', trouvé '{}'",
-                                    method, elem_ty, arg_ty
-                                ));
-                            }
-                            // Analyse d'échappement : étendre une श्रेणी déclarée
-                            // hors du क्षेत्र courant ferait grandir le tableau
-                            // au-dessus de la marque du bloc ; le rollback libérerait
-                            // l'extension tandis que la श्रेणी lui survit (le
-                            // runtime panique déjà dans ce cas : cette vérification
-                            // statique le devance pour le cas courant).
-                            if let Expr::Variable(obj_name) = object.as_ref() {
-                                if let Some(&decl_depth) = esc.decl_depth.get(obj_name) {
-                                    if decl_depth < esc.depth {
-                                        return Err(format!(
-                                            "Incohérence d'échappement : la méthode '{}' (योजय / push) étend la श्रेणी '{}' déclarée hors du क्षेत्र courant, et l'extension serait libérée au rollback de la sortie du bloc ; déclarez la श्रेणी dans le क्षेत्र, ou effectuez le push hors du क्षेत्र",
-                                            method, obj_name
-                                        ));
-                                    }
-                                }
-                            }
-                            return Ok(Type::Shreni(elem_ty.clone()));
-                        }
-                        Err(format!(
-                            "Méthode inconnue '{}' sur le type श्रेणी",
-                            method
-                        ))
-                    }
-                    Type::Custom(ref s_name) => {
-                        let m_info = self.methods.get(&(s_name.clone(), method.clone())).ok_or_else(|| {
-                            format!("Méthode inconnue '{}' sur la structure '{}'", method, s_name)
-                        })?;
-                        if args.len() != m_info.param_types.len() {
-                            return Err(format!(
-                                "Nombre d'arguments incorrect pour la méthode '{}' de '{}' : attendu {}, trouvé {}",
-                                method, s_name, m_info.param_types.len(), args.len()
-                            ));
-                        }
-                        for (i, (arg, expected_ty)) in args.iter().zip(&m_info.param_types).enumerate() {
-                            let actual_ty = self.check_expr(arg, scope, esc)?;
-                            if actual_ty != *expected_ty {
-                                return Err(format!(
-                                    "Incohérence de type pour l'argument {} de la méthode '{}' : attendu '{}', trouvé '{}'",
-                                    i + 1, method, expected_ty, actual_ty
-                                ));
-                            }
-                        }
-                        Ok(m_info.return_type.clone())
-                    }
-                    other => Err(format!(
-                        "Appel de méthode '{}' sur un type non-structure '{}'",
-                        method, other
-                    )),
-                }
-            }
+            Expr::MethodCall { object, method, args } => self.check_method_call(object, method, args, env, cx),
             Expr::ArrayLit(elements) => {
                 if elements.is_empty() {
-                    Ok(Type::Shreni(Box::new(Type::Purnanka)))
-                } else {
-                    let first_ty = self.check_expr(&elements[0], scope, esc)?;
-                    for (i, elem) in elements.iter().enumerate().skip(1) {
-                        let ty = self.check_expr(elem, scope, esc)?;
-                        if ty != first_ty {
-                            return Err(format!(
-                                "Incohérence de type dans le tableau à l'élément {} : attendu '{}', trouvé '{}'",
-                                i, first_ty, ty
-                            ));
-                        }
-                    }
-                    Ok(Type::Shreni(Box::new(first_ty)))
+                    return Ok((Type::Shreni(Box::new(Type::Purnanka)), Prov::fresh(level)));
                 }
+                let (first_ty, first_prov) = self.check_expr(&elements[0], env, cx)?;
+                if first_ty == Type::Shunyam || first_ty == Type::Pratijna {
+                    return Err(format!(
+                        "Erreur de typage : une श्रेणी ne peut pas contenir de valeurs de type '{}'",
+                        first_ty
+                    ));
+                }
+                let mut prov = Prov::fresh(level).join(self.mask(&first_ty, first_prov).inner());
+                for (i, elem) in elements.iter().enumerate().skip(1) {
+                    let (ty, p) = self.check_expr(elem, env, cx)?;
+                    if !Self::compatible(&first_ty, elem, &ty) {
+                        return Err(format!(
+                            "Incohérence de type dans le tableau à l'élément {} : attendu '{}', trouvé '{}'",
+                            i, first_ty, ty
+                        ));
+                    }
+                    prov = prov.join(self.mask(&first_ty, p).inner());
+                }
+                // Le conteneur lui-même est frais au niveau courant.
+                prov.top = level;
+                Ok((Type::Shreni(Box::new(first_ty)), prov))
             }
             Expr::IndexAccess { array, index } => {
-                let arr_ty = self.check_expr(array, scope, esc)?;
-                let idx_ty = self.check_expr(index, scope, esc)?;
+                let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
+                let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if idx_ty != Type::Purnanka {
                     return Err(format!(
                         "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
@@ -794,7 +1677,10 @@ impl TypeChecker {
                     ));
                 }
                 match arr_ty {
-                    Type::Shreni(elem_ty) => Ok(*elem_ty),
+                    Type::Shreni(elem_ty) => {
+                        let p = self.mask(&elem_ty, arr_prov.inner());
+                        Ok((*elem_ty, p))
+                    }
                     other => Err(format!(
                         "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
                         other
@@ -802,18 +1688,18 @@ impl TypeChecker {
                 }
             }
             Expr::Unary { op, expr } => {
-                let inner_ty = self.check_expr(expr, scope, esc)?;
+                let (inner_ty, _) = self.check_expr(expr, env, cx)?;
                 match op {
                     UnOp::Neg => match inner_ty {
-                        Type::Purnanka => Ok(Type::Purnanka),
-                        Type::Dashamsha => Ok(Type::Dashamsha),
+                        Type::Purnanka => Ok((Type::Purnanka, Prov::NONE)),
+                        Type::Dashamsha => Ok((Type::Dashamsha, Prov::NONE)),
                         other => Err(format!(
                             "Incohérence de type : l'opérateur unaire '-' ne peut pas s'appliquer au type '{}'",
                             other
                         )),
                     },
                     UnOp::BitNot => match inner_ty {
-                        Type::Purnanka => Ok(Type::Purnanka),
+                        Type::Purnanka => Ok((Type::Purnanka, Prov::NONE)),
                         other => Err(format!(
                             "Incohérence de type : l'opérateur unaire '~' (NON bit à bit) s'applique uniquement aux entiers ('पूर्णाङ्कः' / purnanka), trouvé '{}'",
                             other
@@ -822,237 +1708,53 @@ impl TypeChecker {
                 }
             }
             Expr::Binary { op, left, right } => {
-                let left_ty = self.check_expr(left, scope, esc)?;
-                let right_ty = self.check_expr(right, scope, esc)?;
-
-                match op {
-                    BinOp::Add => {
-                        if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
-                            Ok(Type::Purnanka)
-                        } else if left_ty == Type::Dashamsha && right_ty == Type::Dashamsha {
-                            Ok(Type::Dashamsha)
-                        } else if left_ty == Type::Vakya && right_ty == Type::Vakya {
-                            Ok(Type::Vakya)
-                        } else {
-                            Err(format!(
-                                "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
-                                op, left_ty, right_ty
-                            ))
-                        }
-                    }
-                    BinOp::Sub | BinOp::Mul | BinOp::Div => {
-                        if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
-                            Ok(Type::Purnanka)
-                        } else if left_ty == Type::Dashamsha && right_ty == Type::Dashamsha {
-                            Ok(Type::Dashamsha)
-                        } else {
-                            Err(format!(
-                                "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
-                                op, left_ty, right_ty
-                            ))
-                        }
-                    }
-                    BinOp::Mod => {
-                        if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
-                            Ok(Type::Purnanka)
-                        } else {
-                            Err(format!(
-                                "Incohérence de type pour l'opérateur modulo '%' : les deux opérandes doivent être des entiers ('पूर्णाङ्कः'), mais trouvé '{}' et '{}'",
-                                left_ty, right_ty
-                            ))
-                        }
-                    }
-                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
-                        if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
-                            Ok(Type::Purnanka)
-                        } else {
-                            Err(format!(
-                                "Les opérateurs bit à bit s'appliquent uniquement aux entiers ('पूर्णाङ्कः' / purnanka), trouvé '{}' et '{}'",
-                                left_ty, right_ty
-                            ))
-                        }
-                    }
-                    BinOp::Or | BinOp::And => {
-                        if left_ty == Type::Satyam && right_ty == Type::Satyam {
-                            Ok(Type::Satyam)
-                        } else if left_ty == Type::Purnanka && right_ty == Type::Purnanka {
-                            Ok(Type::Purnanka)
-                        } else {
-                            Err(format!(
-                                "Incohérence de type pour l'opérateur logique '{:?}' : attendu 'सत्यम्' ou 'पूर्णाङ्कः', trouvé '{}' et '{}'",
-                                op, left_ty, right_ty
-                            ))
-                        }
-                    }
-                    BinOp::Eq | BinOp::Ne => {
-                        if left_ty == right_ty {
-                            Ok(Type::Satyam)
-                        } else {
-                            Err(format!(
-                                "Incohérence de type pour la comparaison '{:?}' : types incompatibles '{}' et '{}'",
-                                op, left_ty, right_ty
-                            ))
-                        }
-                    }
-                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        if (left_ty == Type::Purnanka && right_ty == Type::Purnanka)
-                            || (left_ty == Type::Dashamsha && right_ty == Type::Dashamsha)
-                        {
-                            Ok(Type::Satyam)
-                        } else {
-                            Err(format!(
-                                "Incohérence de type pour la comparaison '{:?}' : attendu deux nombres de même type ('पूर्णाङ्कः' ou 'दशांशः'), trouvé '{}' et '{}'",
-                                op, left_ty, right_ty
-                            ))
-                        }
-                    }
-                }
+                let (left_ty, _) = self.check_expr(left, env, cx)?;
+                let (right_ty, _) = self.check_expr(right, env, cx)?;
+                let ty = self.check_binary(op, &left_ty, &right_ty)?;
+                // Concaténation de chaînes : nouveau वाक्यम् sur la Data Stack.
+                let prov = if *op == BinOp::Add && ty == Type::Vakya {
+                    Prov::fresh(level)
+                } else {
+                    Prov::NONE
+                };
+                Ok((ty, prov))
             }
             Expr::Call { func, args } => {
-                if func == "mudraya" {
-                    if args.is_empty() {
-                        return Err(
-                            "La fonction 'मुद्रय' (mudraya) attend au moins un argument (chaîne de format)"
-                                .to_string(),
-                        );
-                    }
-                    let fmt_ty = self.check_expr(&args[0], scope, esc)?;
-                    if fmt_ty != Type::Vakya {
-                        return Err(format!(
-                            "Le premier argument de 'मुद्रय' (mudraya) doit être une chaîne de caractères ('वाक्यम्'), trouvé '{}'",
-                            fmt_ty
-                        ));
-                    }
-                    for arg in &args[1..] {
-                        self.check_expr(arg, scope, esc)?;
-                    }
-                    Ok(Type::Purnanka)
-                } else if func == "smriti_upayogah" || func == "स्मृति_उपयोगः" {
-                    if !args.is_empty() {
-                        return Err("La fonction 'smriti_upayogah' n'attend aucun argument".to_string());
-                    }
-                    Ok(Type::Purnanka)
-                } else if func == "dairghyam" || func == "दीर्घता" {
-                    if args.len() != 1 {
-                        return Err("La fonction 'dairghyam' attend exactement un argument (une श्रेणी)".to_string());
-                    }
-                    let arg_ty = self.check_expr(&args[0], scope, esc)?;
-                    match arg_ty {
-                        Type::Shreni(_) => Ok(Type::Purnanka),
-                        other => Err(format!(
-                            "L'argument de 'dairghyam' doit être une श्रेणी (tableau), trouvé '{}'",
-                            other
-                        )),
-                    }
-                } else if func == "parivartaya" || func == "परिवर्तय" || func == "convert" {
-                    if args.len() != 1 {
-                        return Err(
-                            "La fonction 'parivartaya' (परिवर्तय / convert) attend exactement un argument numérique"
-                                .to_string(),
-                        );
-                    }
-                    let arg_ty = self.check_expr(&args[0], scope, esc)?;
-                    match arg_ty {
-                        Type::Purnanka => Ok(Type::Dashamsha),
-                        Type::Dashamsha => Ok(Type::Purnanka),
-                        other => Err(format!(
-                            "La fonction 'parivartaya' convertit un 'पूर्णाङ्कः' (purnanka) en 'दशांशः' (dashamsha) ou inversement, trouvé '{}'",
-                            other
-                        )),
-                    }
-                } else if func == "anka_patha" || func == "अङ्क_पठ" || func == "parse_int" {
-                    if args.len() != 1 {
-                        return Err("La fonction 'अङ्क_पठ' (anka_patha / parse_int) attend exactement un argument (une वाक्यम्)".to_string());
-                    }
-                    let arg_ty = self.check_expr(&args[0], scope, esc)?;
-                    match arg_ty {
-                        Type::Vakya => Ok(Type::Purnanka),
-                        other => Err(format!(
-                            "L'argument de 'अङ्क_पठ' (anka_patha / parse_int) doit être une chaîne ('वाक्यम्'), trouvé '{}'",
-                            other
-                        )),
-                    }
-                } else if func == "dashamsha_patha" || func == "दशांश_पठ" || func == "parse_float" {
-                    if args.len() != 1 {
-                        return Err("La fonction 'दशांश_पठ' (dashamsha_patha / parse_float) attend exactement un argument (une वाक्यम्)".to_string());
-                    }
-                    let arg_ty = self.check_expr(&args[0], scope, esc)?;
-                    match arg_ty {
-                        Type::Vakya => Ok(Type::Dashamsha),
-                        other => Err(format!(
-                            "L'argument de 'दशांश_पठ' (dashamsha_patha / parse_float) doit être une chaîne ('वाक्यम्'), trouvé '{}'",
-                            other
-                        )),
-                    }
-                } else if func == "nadi_new" || func == "नाडी_नवीन" {
-                    Ok(Type::Purnanka)
-                } else if func == "vargamulam" || func == "वर्गमूलम्" {
-                    Ok(Type::Dashamsha)
-                } else if func == "ghatam" || func == "घातम्" {
-                    Ok(Type::Dashamsha)
-                } else if func == "paramamulyam" || func == "परममूल्यम्" {
-                    Ok(Type::Purnanka)
-                } else if func == "sanchika_patha" || func == "सञ्चिका_पठ" {
-                    Ok(Type::Vakya)
-                } else if func == "sanchika_likha" || func == "सञ्चिका_लिख" {
-                    Ok(Type::Purnanka)
-                } else if func == "patha_pankti" || func == "पठ_पङ्क्ति" {
-                    Ok(Type::Vakya)
-                } else if func == "virama" || func == "विराम" {
-                    Ok(Type::Shunyam)
-                } else if func == "samarpana" || func == "समर्पण" {
-                    Ok(Type::Shunyam)
-                } else if func == "samaya_mili" || func == "समय_मिलि" {
-                    Ok(Type::Purnanka)
-                } else if func == "vakya_dairghyam" || func == "वाक्य_दीर्घता" {
-                    if args.len() != 1 {
-                        return Err("La fonction 'vakya_dairghyam' attend 1 argument".to_string());
-                    }
-                    Ok(Type::Purnanka)
-                } else if func == "vakya_antarbhavati" || func == "वाक्य_अंतर्भवति" {
-                    if args.len() != 2 {
-                        return Err("La fonction 'vakya_antarbhavati' attend 2 arguments".to_string());
-                    }
-                    Ok(Type::Purnanka)
-                } else if func == "vakya_tulana" || func == "वाक्य_तुलना" {
-                    if args.len() != 2 {
-                        return Err("La fonction 'vakya_tulana' attend 2 arguments".to_string());
-                    }
-                    Ok(Type::Purnanka)
-                } else if func == "vakya_sankhya" || func == "वाक्य_संख्या" {
-                    if args.len() != 1 {
-                        return Err("La fonction 'vakya_sankhya' attend 1 argument".to_string());
-                    }
-                    Ok(Type::Vakya)
-                } else {
-                    let sig = self.functions.get(func).cloned().ok_or_else(|| {
-                        format!("Fonction non déclarée : '{}'", func)
-                    })?;
-
-                    if args.len() != sig.param_types.len() {
-                        return Err(format!(
-                            "Nombre d'arguments incorrect pour l'appel à la fonction '{}' : attendu {}, trouvé {}",
-                            func,
-                            sig.param_types.len(),
-                            args.len()
-                        ));
-                    }
-
-                    for (i, (arg, expected_ty)) in args.iter().zip(&sig.param_types).enumerate() {
-                        let actual_ty = self.check_expr(arg, scope, esc)?;
-                        if actual_ty != *expected_ty {
-                            return Err(format!(
-                                "Incohérence de type pour l'argument {} de la fonction '{}' : attendu '{}', trouvé '{}'",
-                                i + 1,
-                                func,
-                                expected_ty,
-                                actual_ty
-                            ));
-                        }
-                    }
-
-                    Ok(sig.return_type.clone())
+                if let Some((b, canonical)) = lookup_builtin(func) {
+                    return self.check_builtin_call(b, func, canonical, args, env, cx);
                 }
+                let sig = self
+                    .functions
+                    .get(func)
+                    .ok_or_else(|| format!("Fonction non déclarée : '{}'", func))?;
+                if args.len() != sig.param_types.len() {
+                    return Err(format!(
+                        "Nombre d'arguments incorrect pour l'appel à la fonction '{}' : attendu {}, trouvé {}",
+                        func,
+                        sig.param_types.len(),
+                        args.len()
+                    ));
+                }
+                let mut ds_args = Vec::new();
+                for (i, (arg, expected_ty)) in args.iter().zip(&sig.param_types).enumerate() {
+                    let (actual_ty, p) = self.check_expr(arg, env, cx)?;
+                    if !Self::compatible(expected_ty, arg, &actual_ty) {
+                        return Err(format!(
+                            "Incohérence de type pour l'argument {} de la fonction '{}' : attendu '{}', trouvé '{}'",
+                            i + 1,
+                            func,
+                            expected_ty,
+                            actual_ty
+                        ));
+                    }
+                    if self.holds_ds(expected_ty) {
+                        ds_args.push(p);
+                    }
+                }
+                let summary = self.summary_of(&Callee::Func(func.clone()));
+                self.check_leaky_call(summary, &ds_args, None, env, cx, func)?;
+                let prov = self.call_result_prov(&sig.return_type, summary, &ds_args, None, level);
+                Ok((sig.return_type.clone(), prov))
             }
             Expr::EnumVariant { enum_name, variant, payload } => {
                 let enum_def = self.enums.get(enum_name).ok_or_else(|| {
@@ -1061,14 +1763,20 @@ impl TypeChecker {
                 let v = enum_def.variants.iter().find(|v| &v.name == variant).ok_or_else(|| {
                     format!("Variante inconnue '{}' pour la जाति '{}'", variant, enum_name)
                 })?;
+                let mut prov = Prov::NONE;
                 match (&v.payload_ty, payload) {
                     (Some(expected), Some(actual_expr)) => {
-                        let actual = self.check_expr(actual_expr, scope, esc)?;
-                        if actual != *expected {
+                        let (actual, p) = self.check_expr(actual_expr, env, cx)?;
+                        if !Self::compatible(expected, actual_expr, &actual) {
                             return Err(format!(
                                 "Incohérence de type pour la variante '{}::{}' : attendu '{}', trouvé '{}'",
                                 enum_name, variant, expected, actual
                             ));
+                        }
+                        prov = self.mask(expected, p).inner();
+                        if Self::is_custom(expected) {
+                            // Payload रूपम्/जाति : copie allouée sur la Data Stack.
+                            prov = prov.join(Prov::fresh(level));
                         }
                     }
                     (None, None) => {}
@@ -1085,18 +1793,466 @@ impl TypeChecker {
                         ));
                     }
                 }
-                Ok(Type::Custom(enum_name.clone()))
+                let ty = Type::Custom(enum_name.clone());
+                let prov = self.mask(&ty, prov);
+                Ok((ty, prov))
             }
             Expr::Await(e) => {
-                self.check_expr(e, scope, esc)?;
-                Ok(Type::Purnanka)
+                let (t, _) = self.check_expr(e, env, cx)?;
+                if t != Type::Pratijna {
+                    return Err(format!(
+                        "'प्रतीक्षस्व' (pratikshasva / await) attend une 'प्रतिज्ञा' (tâche lancée par 'मान t = असमकालिक {{ ... }}'), trouvé '{}'",
+                        t
+                    ));
+                }
+                Ok((Type::Purnanka, Prov::NONE))
             }
             Expr::ChanRecv(ch) => {
-                self.check_expr(ch, scope, esc)?;
-                Ok(Type::Purnanka)
+                let (t, _) = self.check_expr(ch, env, cx)?;
+                if t != Type::Nadi {
+                    return Err(format!(
+                        "'स्वीकुरु' (svikuru) attend une 'नाडी' (nadi / canal), trouvé '{}'",
+                        t
+                    ));
+                }
+                Ok((Type::Purnanka, Prov::NONE))
             }
         }
     }
+
+    fn check_binary(&self, op: &BinOp, left_ty: &Type, right_ty: &Type) -> Result<Type, String> {
+        let both = |t: Type| *left_ty == t && *right_ty == t;
+        match op {
+            BinOp::Add => {
+                if both(Type::Purnanka) {
+                    Ok(Type::Purnanka)
+                } else if both(Type::Dashamsha) {
+                    Ok(Type::Dashamsha)
+                } else if both(Type::Vakya) {
+                    Ok(Type::Vakya)
+                } else {
+                    Err(format!(
+                        "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
+                        op, left_ty, right_ty
+                    ))
+                }
+            }
+            BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                if both(Type::Purnanka) {
+                    Ok(Type::Purnanka)
+                } else if both(Type::Dashamsha) {
+                    Ok(Type::Dashamsha)
+                } else {
+                    Err(format!(
+                        "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
+                        op, left_ty, right_ty
+                    ))
+                }
+            }
+            BinOp::Mod => {
+                if both(Type::Purnanka) {
+                    Ok(Type::Purnanka)
+                } else {
+                    Err(format!(
+                        "Incohérence de type pour l'opérateur modulo '%' : les deux opérandes doivent être des entiers ('पूर्णाङ्कः'), mais trouvé '{}' et '{}'",
+                        left_ty, right_ty
+                    ))
+                }
+            }
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                if both(Type::Purnanka) {
+                    Ok(Type::Purnanka)
+                } else {
+                    Err(format!(
+                        "Les opérateurs bit à bit s'appliquent uniquement aux entiers ('पूर्णाङ्कः' / purnanka), trouvé '{}' et '{}'",
+                        left_ty, right_ty
+                    ))
+                }
+            }
+            BinOp::Or | BinOp::And => {
+                if both(Type::Satyam) {
+                    Ok(Type::Satyam)
+                } else if both(Type::Purnanka) {
+                    Ok(Type::Purnanka)
+                } else {
+                    Err(format!(
+                        "Incohérence de type pour l'opérateur logique '{:?}' : attendu 'सत्यम्' ou 'पूर्णाङ्कः', trouvé '{}' et '{}'",
+                        op, left_ty, right_ty
+                    ))
+                }
+            }
+            BinOp::Eq | BinOp::Ne => {
+                if left_ty != right_ty {
+                    return Err(format!(
+                        "Incohérence de type pour la comparaison '{:?}' : types incompatibles '{}' et '{}'",
+                        op, left_ty, right_ty
+                    ));
+                }
+                match left_ty {
+                    Type::Purnanka | Type::Dashamsha | Type::Satyam | Type::Vakya => Ok(Type::Satyam),
+                    other => Err(format!(
+                        "Erreur de typage : la comparaison '{:?}' n'est pas définie pour le type '{}' (seuls 'पूर्णाङ्कः', 'दशांशः', 'सत्यम्' et 'वाक्यम्' sont comparables ; comparez champ par champ ou avec परीक्ष)",
+                        op, other
+                    )),
+                }
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if both(Type::Purnanka) || both(Type::Dashamsha) {
+                    Ok(Type::Satyam)
+                } else {
+                    Err(format!(
+                        "Incohérence de type pour la comparaison '{:?}' : attendu deux nombres de même type ('पूर्णाङ्कः' ou 'दशांशः'), trouvé '{}' et '{}'",
+                        op, left_ty, right_ty
+                    ))
+                }
+            }
+        }
+    }
+
+    /// Provenance du résultat d'un appel : peut référencer n'importe quel
+    /// objet atteignable depuis les arguments (et le receveur), plus une
+    /// allocation au niveau courant si l'appelé est « frais ».
+    fn call_result_prov(
+        &self,
+        ret: &Type,
+        summary: Summary,
+        args: &[Prov],
+        receiver: Option<Prov>,
+        level: usize,
+    ) -> Prov {
+        if !self.holds_ds(ret) {
+            return Prov::NONE;
+        }
+        let mut p = Prov { hi: 0, top: level, all: level };
+        for a in args.iter().chain(receiver.iter()) {
+            p = p.join(a.inner());
+        }
+        if summary.fresh {
+            p.hi = p.hi.max(level);
+        }
+        p
+    }
+
+    fn check_method_call(
+        &self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), String> {
+        let level = env.level;
+        let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
+        match &obj_ty {
+            Type::Shreni(elem_ty) => {
+                if is_len_method(method) {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "La méthode '{}' sur une श्रेणी n'attend aucun argument",
+                            method
+                        ));
+                    }
+                    return Ok((Type::Purnanka, Prov::NONE));
+                }
+                if is_push_method(method) {
+                    if args.len() != 1 {
+                        return Err(format!(
+                            "La méthode '{}' (push) sur une श्रेणी attend exactement un argument",
+                            method
+                        ));
+                    }
+                    let (arg_ty, arg_prov) = self.check_expr(&args[0], env, cx)?;
+                    if !Self::compatible(elem_ty, &args[0], &arg_ty) {
+                        return Err(format!(
+                            "Incohérence de type pour l'argument de '{}' : la श्रेणी contient '{}', trouvé '{}'",
+                            method, elem_ty, arg_ty
+                        ));
+                    }
+                    let mut xp = self.mask(elem_ty, arg_prov);
+                    if Self::is_custom(elem_ty) {
+                        xp = xp.join(Prov::fresh(level));
+                    }
+                    // Extension (en place au sommet de la Data Stack) ou
+                    // recopie : le résultat vit au niveau courant.
+                    let new_prov = Prov {
+                        hi: level.max(obj_prov.hi).max(xp.hi),
+                        top: level,
+                        all: level.min(obj_prov.all).min(xp.all),
+                    };
+                    // Le pointeur étendu est réécrit dans son conteneur
+                    // d'origine : c'est un stockage dans `object`.
+                    let root = Self::place_root(object);
+                    if root.is_some() {
+                        self.check_not_captured(&root, env, "योजय / push")?;
+                    }
+                    match object {
+                        Expr::Variable(obj_name) => {
+                            let decl = env.vars.get(obj_name).map(|i| i.decl).unwrap_or(level);
+                            if decl < level {
+                                return Err(format!(
+                                    "Incohérence d'échappement : la méthode '{}' (योजय / push) étend la श्रेणी '{}' déclarée hors du क्षेत्र courant, et l'extension serait libérée au rollback de la sortie du bloc ; déclarez la श्रेणी dans le क्षेत्र, ou effectuez le push hors du क्षेत्र",
+                                    method, obj_name
+                                ));
+                            }
+                            if let Some(info) = env.vars.get_mut(obj_name) {
+                                info.prov = new_prov;
+                            }
+                        }
+                        Expr::FieldAccess { object: inner, field } => {
+                            let c = self.place_storage(inner, env, cx)?;
+                            self.store_check(
+                                new_prov,
+                                c,
+                                cx,
+                                &format!("le champ '{}' étendu par '{}' (योजय / push)", field, method),
+                                None,
+                            )?;
+                            Self::absorb_into_root(&root, new_prov, env);
+                        }
+                        Expr::IndexAccess { array, .. } => {
+                            let (_, ap) = self.check_expr(array, env, cx)?;
+                            self.store_check(
+                                new_prov,
+                                ap.top.min(level),
+                                cx,
+                                &format!("l'élément de श्रेणी étendu par '{}' (योजय / push)", method),
+                                None,
+                            )?;
+                            Self::absorb_into_root(&root, new_prov, env);
+                        }
+                        _ => {}
+                    }
+                    return Ok((obj_ty.clone(), new_prov));
+                }
+                Err(format!("Méthode inconnue '{}' sur le type श्रेणी", method))
+            }
+            Type::Custom(s_name) if self.structs.contains_key(s_name) => {
+                let m_info = self
+                    .methods
+                    .get(&(s_name.clone(), method.to_string()))
+                    .ok_or_else(|| format!("Méthode inconnue '{}' sur la structure '{}'", method, s_name))?;
+                if args.len() != m_info.param_types.len() {
+                    return Err(format!(
+                        "Nombre d'arguments incorrect pour la méthode '{}' de '{}' : attendu {}, trouvé {}",
+                        method,
+                        s_name,
+                        m_info.param_types.len(),
+                        args.len()
+                    ));
+                }
+                let mut ds_args = Vec::new();
+                for (i, (arg, expected_ty)) in args.iter().zip(&m_info.param_types).enumerate() {
+                    let (actual_ty, p) = self.check_expr(arg, env, cx)?;
+                    if !Self::compatible(expected_ty, arg, &actual_ty) {
+                        return Err(format!(
+                            "Incohérence de type pour l'argument {} de la méthode '{}' : attendu '{}', trouvé '{}'",
+                            i + 1,
+                            method,
+                            expected_ty,
+                            actual_ty
+                        ));
+                    }
+                    if self.holds_ds(expected_ty) {
+                        ds_args.push(p);
+                    }
+                }
+                let summary = self.summary_of(&Callee::Method(s_name.clone(), method.to_string()));
+                let receiver = if self.holds_ds(&obj_ty) {
+                    let storage = if summary.leak_fresh || summary.leak_args {
+                        self.place_storage(object, env, cx)?
+                    } else {
+                        level
+                    };
+                    Some((obj_prov, storage))
+                } else {
+                    None
+                };
+                self.check_leaky_call(
+                    summary,
+                    &ds_args,
+                    receiver,
+                    env,
+                    cx,
+                    &format!("{}.{}", s_name, method),
+                )?;
+                let prov = self.call_result_prov(
+                    &m_info.return_type,
+                    summary,
+                    &ds_args,
+                    receiver.map(|r| r.0),
+                    level,
+                );
+                Ok((m_info.return_type.clone(), prov))
+            }
+            other => Err(format!(
+                "Appel de méthode '{}' sur un type non-structure '{}'",
+                method, other
+            )),
+        }
+    }
+
+    fn check_builtin_call(
+        &self,
+        b: Builtin,
+        func: &str,
+        canonical: &str,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), String> {
+        let shown = if func == canonical {
+            format!("'{}'", func)
+        } else {
+            format!("'{}' ({})", func, canonical)
+        };
+        if b == Builtin::Mudraya {
+            return self.check_mudraya(args, env, cx);
+        }
+        let sig = builtin_sig(b);
+        if args.len() != sig.params.len() {
+            let expected = match sig.params.len() {
+                0 => "n'attend aucun argument".to_string(),
+                1 => format!("attend exactement un argument ({})", describe_param_spec(&sig.params[0])),
+                n => format!(
+                    "attend exactement {} arguments ({})",
+                    n,
+                    sig.params.iter().map(describe_param_spec).collect::<Vec<_>>().join(", ")
+                ),
+            };
+            return Err(format!(
+                "La fonction intégrée {} {}, trouvé {}",
+                shown,
+                expected,
+                args.len()
+            ));
+        }
+        let mut arg_types = Vec::new();
+        for (i, (arg, spec)) in args.iter().zip(&sig.params).enumerate() {
+            let (t, _) = self.check_expr(arg, env, cx)?;
+            let ok = match spec {
+                ParamSpec::Ty(expected) => *expected == t,
+                ParamSpec::Numeric => t == Type::Purnanka || t == Type::Dashamsha,
+                ParamSpec::AnyShreni => matches!(t, Type::Shreni(_)),
+            };
+            if !ok {
+                let detail = if b == Builtin::Parivartaya {
+                    " — elle convertit un 'पूर्णाङ्कः' (purnanka) en 'दशांशः' (dashamsha) ou inversement"
+                } else {
+                    ""
+                };
+                return Err(format!(
+                    "L'argument {} de la fonction intégrée {} doit être {}, trouvé '{}'{}",
+                    i + 1,
+                    shown,
+                    describe_param_spec(spec),
+                    t,
+                    detail
+                ));
+            }
+            arg_types.push(t);
+        }
+        let ret = match sig.ret {
+            RetSpec::Ty(t) => t,
+            RetSpec::SwapNumeric => {
+                if arg_types[0] == Type::Purnanka {
+                    Type::Dashamsha
+                } else {
+                    Type::Purnanka
+                }
+            }
+        };
+        let prov = if sig.allocates { Prov::fresh(env.level) } else { Prov::NONE };
+        Ok((ret, prov))
+    }
+
+    /// मुद्रय : le format doit être un littéral, vérifié contre les arguments.
+    fn check_mudraya(&self, args: &[Expr], env: &mut Env, cx: &mut FnCtx) -> Result<(Type, Prov), String> {
+        let fmt = match args.first() {
+            Some(Expr::StringLit(s)) => s,
+            Some(_) => {
+                return Err(
+                    "Le premier argument de 'मुद्रय' (mudraya) doit être une chaîne de format LITTÉRALE (vérifiée à la compilation)"
+                        .to_string(),
+                )
+            }
+            None => {
+                return Err(
+                    "La fonction 'मुद्रय' (mudraya) attend au moins un argument (chaîne de format)".to_string(),
+                )
+            }
+        };
+        let specs = parse_printf_format(fmt)
+            .map_err(|e| format!("Format de 'मुद्रय' (mudraya) invalide : {}", e))?;
+        let rest = &args[1..];
+        if specs.len() != rest.len() {
+            return Err(format!(
+                "Nombre d'arguments incorrect pour 'मुद्रय' (mudraya) : le format attend {} argument(s), trouvé {}",
+                specs.len(),
+                rest.len()
+            ));
+        }
+        for (i, (arg, (spec, class))) in rest.iter().zip(&specs).enumerate() {
+            let (t, _) = self.check_expr(arg, env, cx)?;
+            let ok = match class {
+                FmtClass::Int => t == Type::Purnanka || t == Type::Satyam,
+                FmtClass::Float => t == Type::Dashamsha,
+                FmtClass::Str => t == Type::Vakya,
+            };
+            if !ok {
+                let expected = match class {
+                    FmtClass::Int => "'पूर्णाङ्कः' ou 'सत्यम्'",
+                    FmtClass::Float => "'दशांशः'",
+                    FmtClass::Str => "'वाक्यम्'",
+                };
+                return Err(format!(
+                    "Incohérence de type pour l'argument {} de 'मुद्रय' (mudraya) : la spécification '{}' attend {}, trouvé '{}'",
+                    i + 1,
+                    spec,
+                    expected,
+                    t
+                ));
+            }
+        }
+        Ok((Type::Purnanka, Prov::NONE))
+    }
+}
+
+// =========================================================================
+// Analyse de flux : un bloc atteint-il toujours un 'प्रतिगच्छ' ?
+// =========================================================================
+
+fn block_terminates(stmts: &[Statement]) -> bool {
+    stmts.iter().any(stmt_terminates)
+}
+
+fn stmt_terminates(stmt: &Statement) -> bool {
+    match stmt {
+        Statement::Return(_) => true,
+        Statement::If { then_branch, else_branch: Some(else_branch), .. } => {
+            block_terminates(then_branch) && block_terminates(else_branch)
+        }
+        Statement::Scope(body) => block_terminates(body),
+        // Le typeur garantit l'exhaustivité du परीक्ष.
+        Statement::Match { arms, .. } => !arms.is_empty() && arms.iter().all(|a| block_terminates(&a.body)),
+        // Seule une boucle infinie littérale sans 'त्यज' qui la cible ne
+        // rend jamais la main.
+        Statement::While { cond: Expr::BoolLit(true), body } => !block_breaks(body),
+        _ => false,
+    }
+}
+
+/// Le bloc contient-il un 'त्यज' (break) ciblant la boucle englobante ?
+fn block_breaks(stmts: &[Statement]) -> bool {
+    stmts.iter().any(|s| match s {
+        Statement::Break => true,
+        Statement::If { then_branch, else_branch, .. } => {
+            block_breaks(then_branch) || else_branch.as_ref().map(|e| block_breaks(e)).unwrap_or(false)
+        }
+        Statement::Scope(body) => block_breaks(body),
+        Statement::Match { arms, .. } => arms.iter().any(|a| block_breaks(&a.body)),
+        // Les boucles imbriquées et les corps de tâches ont leurs propres cibles.
+        _ => false,
+    })
 }
 
 #[cfg(test)]
@@ -1112,6 +2268,874 @@ mod tests {
         let program = parser.parse_program()?;
         let typechecker = TypeChecker::new();
         typechecker.check(&program)
+    }
+
+    // ----- Aides pour la syntaxe pas encore prise en charge par le parser -----
+    //
+    // `NADI_T` / `PRATIJNA_T` (types fictifs) deviennent `Type::Nadi` /
+    // `Type::Pratijna`, et la séquence `mana TASKVAR_t = 0; asamakalika {...}`
+    // devient `Statement::Async { task_var: Some("t"), .. }` (forme produite
+    // par le parser pour `mana t = asamakalika { ... };`).
+
+    fn subst_ty(t: &mut Type) {
+        match t {
+            Type::Custom(n) if n == "NADI_T" => *t = Type::Nadi,
+            Type::Custom(n) if n == "PRATIJNA_T" => *t = Type::Pratijna,
+            Type::Shreni(e) => subst_ty(e),
+            _ => {}
+        }
+    }
+
+    fn rewrite_stmts(stmts: &mut Vec<Statement>) {
+        for s in stmts.iter_mut() {
+            match s {
+                Statement::VarDecl { ty: Some(t), .. } => subst_ty(t),
+                Statement::If { then_branch, else_branch, .. } => {
+                    rewrite_stmts(then_branch);
+                    if let Some(e) = else_branch {
+                        rewrite_stmts(e);
+                    }
+                }
+                Statement::While { body, .. } | Statement::Scope(body) | Statement::Async { body, .. } => {
+                    rewrite_stmts(body)
+                }
+                Statement::Match { arms, .. } => {
+                    for a in arms.iter_mut() {
+                        rewrite_stmts(&mut a.body);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        let mut pending: Option<String> = None;
+        for s in stmts.drain(..) {
+            match s {
+                Statement::VarDecl { ref name, .. } if name.starts_with("TASKVAR_") => {
+                    pending = Some(name["TASKVAR_".len()..].to_string());
+                }
+                Statement::Async { task_var: None, body } if pending.is_some() => {
+                    out.push(Statement::Async { task_var: pending.take(), body });
+                }
+                other => out.push(other),
+            }
+        }
+        *stmts = out;
+    }
+
+    fn rewrite_fn(f: &mut Function) {
+        for p in f.params.iter_mut() {
+            subst_ty(&mut p.ty);
+        }
+        subst_ty(&mut f.return_type);
+        rewrite_stmts(&mut f.body);
+    }
+
+    fn parse_ext_and_check(code: &str) -> Result<(), String> {
+        let mut lexer = Lexer::new(code);
+        let tokens = lexer.tokenize()?;
+        let mut parser = Parser::new(tokens);
+        let mut program = parser.parse_program()?;
+        for s in program.structs.iter_mut() {
+            for f in s.fields.iter_mut() {
+                subst_ty(&mut f.ty);
+            }
+        }
+        for e in program.enums.iter_mut() {
+            for v in e.variants.iter_mut() {
+                if let Some(t) = v.payload_ty.as_mut() {
+                    subst_ty(t);
+                }
+            }
+        }
+        for t in program.traits.iter_mut() {
+            for m in t.methods.iter_mut() {
+                for p in m.params.iter_mut() {
+                    subst_ty(&mut p.ty);
+                }
+                subst_ty(&mut m.return_type);
+            }
+        }
+        for i in program.impls.iter_mut() {
+            for m in i.methods.iter_mut() {
+                rewrite_fn(m);
+            }
+        }
+        for f in program.functions.iter_mut() {
+            rewrite_fn(f);
+        }
+        TypeChecker::new().check(&program)
+    }
+
+    #[track_caller]
+    fn ok(code: &str) {
+        if let Err(e) = parse_ext_and_check(code) {
+            panic!("programme rejeté à tort : {}", e);
+        }
+    }
+
+    #[track_caller]
+    fn err(code: &str, needles: &[&str]) {
+        match parse_ext_and_check(code) {
+            Ok(()) => panic!("programme accepté à tort (attendu : {:?})", needles),
+            Err(e) => {
+                for n in needles {
+                    assert!(e.contains(n), "message {:?} ne contient pas {:?}", e, n);
+                }
+            }
+        }
+    }
+
+    const ESC: &str = "Incohérence d'échappement";
+
+    // ===== A. Analyse d'échappement =====
+
+    #[test]
+    fn test_a1_alias_of_local_rejected() {
+        // t_alias.ag
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana outer = [0, 0, 0];
+              kshetram { mana t = [7, 8, 9]; outer = t; }
+              pratigaccha outer[0];
+            }"#,
+            &[ESC, "'outer'"],
+        );
+    }
+
+    #[test]
+    fn test_a1_alias_inside_kshetram_valid() {
+        ok(r#"karyam mukhyam() -> purnanka {
+              mana outer = [0];
+              kshetram { mana t = [7, 8, 9]; mana u = t; u = outer; t = u; mana x = t[0]; }
+              pratigaccha 0;
+            }"#);
+    }
+
+    #[test]
+    fn test_a1_alias_through_nested_kshetram_rejected() {
+        // La provenance d'une variable modifiée dans un क्षेत्र imbriqué
+        // remonte au bloc englobant.
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana o = [0];
+              kshetram {
+                mana t = [7];
+                mana y = o;
+                kshetram { y = t; }
+                o = y;
+              }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'o'"],
+        );
+    }
+
+    #[test]
+    fn test_a1_alias_through_branch_and_loop_rejected() {
+        // Branche : la variable devient locale dans le 'yadi'.
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana o = [0];
+              mana c = 1;
+              kshetram {
+                mana t = [7];
+                mana y = o;
+                yadi (c > 0) { y = t; }
+                o = y;
+              }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'o'"],
+        );
+        // Boucle : l'itération suivante voit l'état de fin de corps.
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana o = [0];
+              mana i = 0;
+              kshetram {
+                mana t = [7];
+                mana y = o;
+                yavat (i < 2) { o = y; y = t; i = i + 1; }
+              }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'o'"],
+        );
+    }
+
+    #[test]
+    fn test_a2_allocating_builtins_rejected() {
+        // t_builtin_esc.ag
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana s = "init";
+              kshetram { s = vakya_sankhya(12345); }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'s'"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana s = "init";
+              kshetram { s = sanchika_patha("/tmp/x"); }
+              pratigaccha 0;
+            }"#,
+            &[ESC],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana s = "init";
+              kshetram { s = patha_pankti(); }
+              pratigaccha 0;
+            }"#,
+            &[ESC],
+        );
+    }
+
+    #[test]
+    fn test_a2_non_allocating_builtins_valid() {
+        ok(r#"karyam mukhyam() -> purnanka {
+              mana n = 0;
+              kshetram { mana s = vakya_sankhya(42); n = vakya_dairghyam(s); }
+              pratigaccha n;
+            }"#);
+    }
+
+    #[test]
+    fn test_a3_field_and_index_assign_rejected() {
+        // t_field_esc.ag
+        err(
+            r#"rupam B { s: vakyam }
+            karyam mukhyam() -> purnanka {
+              mana b = B { s: "init" };
+              kshetram { b.s = "abc" + "def"; }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'s'", "'b'"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana outer = ["a"];
+              kshetram { outer[0] = "a" + "b"; }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'outer'"],
+        );
+        // Écriture à travers un alias de la श्रेणी extérieure.
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana outer = ["a"];
+              kshetram { mana a = outer; a[0] = "a" + "b"; }
+              pratigaccha 0;
+            }"#,
+            &[ESC],
+        );
+    }
+
+    #[test]
+    fn test_a3_push_on_field_or_element_rejected() {
+        err(
+            r#"rupam B { arr: shreni[purnanka] }
+            karyam mukhyam() -> purnanka {
+              mana b = B { arr: [1] };
+              kshetram { b.arr.push(2); }
+              pratigaccha 0;
+            }"#,
+            &[ESC],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana m: shreni[shreni[purnanka]] = [[1]];
+              kshetram { m[0].push(2); }
+              pratigaccha 0;
+            }"#,
+            &[ESC],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana outer: shreni[vakyam] = [];
+              kshetram { outer.yojaya("a" + "b"); }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "योजय", "'outer'"],
+        );
+    }
+
+    #[test]
+    fn test_a3_local_mutations_valid() {
+        ok(r#"rupam B { s: vakyam, arr: shreni[purnanka] }
+            karyam mukhyam() -> purnanka {
+              mana outer = ["x"];
+              mana b = B { s: "a", arr: [1] };
+              kshetram {
+                outer[0] = "lit";
+                b.s = "lit";
+                mana lb = B { s: "a", arr: [1] };
+                lb.s = "c" + "d";
+                lb.arr.push(3);
+                mana la = ["a"];
+                la[0] = "e" + "f";
+                la.push("g" + "h");
+              }
+              b.s = b.s + "!";
+              b.arr.push(2);
+              outer[0] = outer[0] + "!";
+              pratigaccha 0;
+            }"#);
+    }
+
+    #[test]
+    fn test_a4_call_returning_argument_rejected() {
+        err(
+            r#"karyam ident(a: shreni[purnanka]) -> shreni[purnanka] { pratigaccha a; }
+            karyam mukhyam() -> purnanka {
+              mana outer = [0];
+              kshetram { mana t = [7]; outer = ident(t); }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'outer'"],
+        );
+    }
+
+    #[test]
+    fn test_a4_field_and_element_of_local_rejected() {
+        err(
+            r#"rupam S { s: vakyam }
+            karyam mukhyam() -> purnanka {
+              mana outer = "x";
+              kshetram { mana ls = S { s: "a" + "b" }; outer = ls.s; }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'outer'"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana outer = "x";
+              kshetram { mana la = ["a" + "b"]; outer = la[0]; }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "'outer'"],
+        );
+        // Un scalaire extrait d'une valeur locale n'échappe pas.
+        ok(r#"karyam mukhyam() -> purnanka {
+              mana outer = 0;
+              kshetram { mana la = [4, 5]; outer = la[0]; }
+              pratigaccha outer;
+            }"#);
+    }
+
+    #[test]
+    fn test_a4_fresh_through_variable_at_function_level() {
+        // Le retour d'une variable allouée par la fonction (hors क्षेत्र)
+        // rend la fonction « fraîche ».
+        err(
+            r#"karyam f() -> shreni[purnanka] { mana a = [1, 2]; pratigaccha a; }
+            karyam mukhyam() -> purnanka {
+              mana outer = [0];
+              kshetram { outer = f(); }
+              pratigaccha 0;
+            }"#,
+            &[ESC],
+        );
+    }
+
+    #[test]
+    fn test_a4_interprocedural_store_into_argument() {
+        // Une fonction qui stocke une allocation dans la श्रेणी reçue...
+        let callee = r#"karyam remplir(a: shreni[vakyam]) -> shunyam { a[0] = "x" + "y"; }"#;
+        // ... est sûre au niveau de la fonction appelante,
+        ok(&format!(
+            r#"{} karyam mukhyam() -> purnanka {{ mana o = ["a"]; remplir(o); pratigaccha 0; }}"#,
+            callee
+        ));
+        // ... mais pas dans un क्षेत्र avec une श्रेणी extérieure.
+        err(
+            &format!(
+                r#"{} karyam mukhyam() -> purnanka {{ mana o = ["a"]; kshetram {{ remplir(o); }} pratigaccha 0; }}"#,
+                callee
+            ),
+            &[ESC, "remplir"],
+        );
+        // Méthode qui stocke son argument dans इदम्.
+        let setter = r#"rupam P { nama: vakyam }
+            sadhayati P { karyam set(n: vakyam) -> shunyam { idam.nama = n; } }"#;
+        ok(&format!(
+            r#"{} karyam mukhyam() -> purnanka {{ mana p = P {{ nama: "a" }}; kshetram {{ p.set("lit"); }} pratigaccha 0; }}"#,
+            setter
+        ));
+        err(
+            &format!(
+                r#"{} karyam mukhyam() -> purnanka {{ mana p = P {{ nama: "a" }}; kshetram {{ p.set("x" + "y"); }} pratigaccha 0; }}"#,
+                setter
+            ),
+            &[ESC, "P.set"],
+        );
+    }
+
+    #[test]
+    fn test_a5_long_freshness_chain_converges() {
+        // 12 fonctions chaînées : au-delà des 8 tours de l'ancienne borne.
+        let mut src = String::from(
+            "karyam f12() -> shreni[purnanka] { pratigaccha [1]; }\n",
+        );
+        for i in (1..12).rev() {
+            src.push_str(&format!(
+                "karyam f{}() -> shreni[purnanka] {{ pratigaccha f{}(); }}\n",
+                i,
+                i + 1
+            ));
+        }
+        let rejected = format!(
+            "{}karyam mukhyam() -> purnanka {{ mana o = [0]; kshetram {{ o = f1(); }} pratigaccha 0; }}",
+            src
+        );
+        err(&rejected, &[ESC]);
+        let accepted = format!(
+            "{}karyam mukhyam() -> purnanka {{ mana o = [0]; kshetram {{ mana l = f1(); }} o = f1(); pratigaccha 0; }}",
+            src
+        );
+        ok(&accepted);
+    }
+
+    #[test]
+    fn test_a6_method_freshness_indexed_by_struct() {
+        // Deux méthodes 'get' homonymes : seule celle de 'Frais' alloue.
+        let defs = r#"rupam Garde { s: vakyam }
+            rupam Frais { n: purnanka }
+            sadhayati Garde { karyam get() -> vakyam { pratigaccha idam.s; } }
+            sadhayati Frais { karyam get() -> vakyam { pratigaccha "a" + "b"; } }"#;
+        ok(&format!(
+            r#"{} karyam mukhyam() -> purnanka {{
+              mana g = Garde {{ s: "x" }}; mana o = "o";
+              kshetram {{ o = g.get(); }}
+              pratigaccha 0; }}"#,
+            defs
+        ));
+        err(
+            &format!(
+                r#"{} karyam mukhyam() -> purnanka {{
+                  mana f = Frais {{ n: 1 }}; mana o = "o";
+                  kshetram {{ o = f.get(); }}
+                  pratigaccha 0; }}"#,
+                defs
+            ),
+            &[ESC],
+        );
+    }
+
+    #[test]
+    fn test_a7_struct_returns() {
+        // Retour par valeur hors क्षेत्र : permis.
+        ok(r#"rupam P { s: vakyam }
+            karyam mk() -> P { mana p = P { s: "a" + "b" }; pratigaccha p; }
+            karyam mukhyam() -> purnanka { mana p = mk(); pratigaccha 0; }"#);
+        // Retour depuis un क्षेत्र d'une रूपम् ne référençant que des
+        // littéraux : rien de local, permis.
+        ok(r#"rupam P { s: vakyam }
+            karyam mk() -> P { kshetram { pratigaccha P { s: "lit" }; } }
+            karyam mukhyam() -> purnanka { mana p = mk(); pratigaccha 0; }"#);
+        // जाति portant une copie Data Stack allouée dans le क्षेत्र : rejeté.
+        err(
+            r#"rupam P { x: purnanka }
+            jati E { a(P), b }
+            karyam mk() -> E { kshetram { pratigaccha E::a(P { x: 1 }); } }
+            karyam mukhyam() -> purnanka { mana e = mk(); pratigaccha 0; }"#,
+            &[ESC, "प्रतिगच्छ"],
+        );
+        // Une méthode n'est pas promue.
+        err(
+            r#"rupam P { x: purnanka }
+            sadhayati P { karyam s() -> vakyam { kshetram { pratigaccha "a" + "b"; } } }
+            karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
+            &[ESC],
+        );
+        // Une श्रेणी de वाक्यम् n'est promue que superficiellement : rejeté.
+        err(
+            r#"karyam mk() -> shreni[vakyam] { kshetram { pratigaccha ["a" + "b"]; } }
+            karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
+            &[ESC],
+        );
+    }
+
+    // ===== B. Programmes qui cassaient llc ou plantaient =====
+
+    #[test]
+    fn test_b8_struct_init_fields() {
+        // t_missing_field.ag
+        err(
+            r#"rupam P { x: purnanka, s: vakyam }
+            karyam mukhyam() -> purnanka { mana p = P { x: 1 }; pratigaccha p.x; }"#,
+            &["manquant", "'s'", "'P'"],
+        );
+        err(
+            r#"rupam P { x: purnanka }
+            karyam mukhyam() -> purnanka { mana p = P { x: 1, x: 2 }; pratigaccha 0; }"#,
+            &["plusieurs fois", "'x'"],
+        );
+        err(
+            r#"rupam P { x: purnanka }
+            karyam mukhyam() -> purnanka { mana p = P { x: 1, y: 2 }; pratigaccha 0; }"#,
+            &["Champ inconnu 'y'"],
+        );
+        ok(r#"rupam P { x: purnanka, s: vakyam }
+            karyam mukhyam() -> purnanka { mana p = P { s: "a", x: 1 }; pratigaccha p.x; }"#);
+    }
+
+    #[test]
+    fn test_b9_missing_return() {
+        // t_noret.ag
+        err(
+            r#"karyam f(x: purnanka) -> vakyam { yadi (x > 0) { pratigaccha "pos"; } }
+            karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
+            &["'f'", "sans 'प्रतिगच्छ'"],
+        );
+        err(
+            r#"karyam f(x: purnanka) -> purnanka {
+              yavat (satyam) { yadi (x > 0) { tyaj; } pratigaccha 1; }
+            }
+            karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
+            &["'f'"],
+        );
+        err(
+            r#"rupam P { x: purnanka }
+            sadhayati P { karyam get() -> purnanka { yadi (idam.x > 0) { pratigaccha 1; } } }
+            karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
+            &["méthode 'get'"],
+        );
+        ok(r#"jati E { a(purnanka), b }
+            karyam f(x: purnanka) -> purnanka {
+              yadi (x > 0) { pratigaccha 1; } anyatha { pratigaccha 2; }
+            }
+            karyam g(e: E) -> purnanka {
+              pariksha e { E::a(v) => { pratigaccha v; }, E::b => { pratigaccha 0; } }
+            }
+            karyam h(x: purnanka) -> purnanka {
+              yavat (satyam) { yavat (x > 0) { tyaj; } kshetram { pratigaccha x; } }
+            }
+            karyam k() -> purnanka { kshetram { pratigaccha 3; } }
+            karyam v(x: purnanka) -> shunyam { yadi (x > 0) { pratigaccha; } }
+            karyam mukhyam() -> purnanka { mudraya("x\n"); }"#);
+    }
+
+    #[test]
+    fn test_b10_match_checks() {
+        let e = "jati c { r, g, b }\n";
+        // Non exhaustif.
+        err(
+            &format!(
+                "{} karyam mukhyam() -> purnanka {{ mana v: c = c::g; pariksha v {{ c::r => {{ }}, c::g => {{ }} }} pratigaccha 0; }}",
+                e
+            ),
+            &["non exhaustif", "'b'"],
+        );
+        // Joker : exhaustif (t_wild.ag avec 'anyatha').
+        ok(&format!(
+            "{} karyam mukhyam() -> purnanka {{ mana v: c = c::g; pariksha v {{ c::r => {{ }}, anyatha => {{ }} }} pratigaccha 0; }}",
+            e
+        ));
+        // Bras dupliqué.
+        err(
+            &format!(
+                "{} karyam mukhyam() -> purnanka {{ mana v: c = c::g; pariksha v {{ c::r => {{ }}, r => {{ }}, anyatha => {{ }} }} pratigaccha 0; }}",
+                e
+            ),
+            &["plusieurs bras"],
+        );
+        // Joker pas en dernier.
+        err(
+            &format!(
+                "{} karyam mukhyam() -> purnanka {{ mana v: c = c::g; pariksha v {{ anyatha => {{ }}, c::r => {{ }} }} pratigaccha 0; }}",
+                e
+            ),
+            &["dernier bras"],
+        );
+        // Motif d'une autre जाति.
+        err(
+            &format!(
+                "{} jati d {{ r, g, b }} karyam mukhyam() -> purnanka {{ mana v: c = c::g; pariksha v {{ d::r => {{ }}, anyatha => {{ }} }} pratigaccha 0; }}",
+                e
+            ),
+            &["'d::r'", "'c'"],
+        );
+        // Liaison sur une variante sans valeur ; variante à valeur sans liaison.
+        err(
+            r#"jati o { a(purnanka), n }
+            karyam mukhyam() -> purnanka { mana v = o::n; pariksha v { o::a(x) => { }, o::n(y) => { } } pratigaccha 0; }"#,
+            &["ne transporte aucune valeur"],
+        );
+        ok(r#"jati o { a(purnanka), n }
+            karyam mukhyam() -> purnanka { mana v = o::n; pariksha v { o::a => { }, o::n => { } } pratigaccha 0; }"#);
+    }
+
+    #[test]
+    fn test_b11_traits() {
+        let s = "rupam S { x: purnanka }\n";
+        err(
+            &format!("{} S sadhayati Inconnu {{ karyam m() -> purnanka {{ pratigaccha 1; }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s),
+            &["'Inconnu'", "n'est pas déclaré"],
+        );
+        let t = "dharma T { karyam m(a: purnanka) -> purnanka; karyam n() -> shunyam; }\n";
+        // Méthode manquante.
+        err(
+            &format!("{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s, t),
+            &["'n'", "pas implémentée"],
+        );
+        // Type de paramètre différent.
+        err(
+            &format!("{}{} S sadhayati T {{ karyam m(a: dashamsha) -> purnanka {{ pratigaccha 1; }} karyam n() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s, t),
+            &["signature", "'m'"],
+        );
+        // Type de retour différent.
+        err(
+            &format!("{}{} S sadhayati T {{ karyam m(a: purnanka) -> vakyam {{ pratigaccha \"a\"; }} karyam n() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s, t),
+            &["signature", "'m'"],
+        );
+        // Méthode supplémentaire dans un bloc de trait.
+        err(
+            &format!("{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} karyam n() -> shunyam {{ }} karyam z() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s, t),
+            &["'z'", "ne fait pas partie"],
+        );
+        // Conforme + bloc libre.
+        ok(&format!("{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} karyam n() -> shunyam {{ }} }} sadhayati S {{ karyam z() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ mana s = S {{ x: 1 }}; s.z(); pratigaccha s.m(2); }}", s, t));
+    }
+
+    #[test]
+    fn test_b12_builtins_table() {
+        for name in ["vargamulam", "वर्गमूलम्", "convert", "sanchika_patha", "nadi_new"] {
+            err(
+                &format!("karyam {}(x: dashamsha) -> dashamsha {{ pratigaccha x; }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", name),
+                &["fonction intégrée"],
+            );
+        }
+        err("karyam mukhyam() -> purnanka { virama(); pratigaccha 0; }", &["exactement un argument"]);
+        err("karyam mukhyam() -> purnanka { mana r = vargamulam(4); pratigaccha 0; }", &["दशांशः"]);
+        err("karyam mukhyam() -> purnanka { mana r = ghatam(2.0); pratigaccha 0; }", &["exactement 2 arguments"]);
+        err("karyam mukhyam() -> purnanka { mana r = sanchika_likha(\"p\", 3); pratigaccha 0; }", &["L'argument 2", "वाक्यम्"]);
+        err("karyam mukhyam() -> purnanka { mana r = samaya_mili(1); pratigaccha 0; }", &["n'attend aucun argument"]);
+        err("karyam mukhyam() -> purnanka { mana r = vakya_sankhya(\"x\"); pratigaccha 0; }", &["पूर्णाङ्कः"]);
+        err("karyam mukhyam() -> purnanka { mana r = dairghyam(5); pratigaccha 0; }", &["श्रेणी"]);
+        ok(r#"karyam mukhyam() -> purnanka {
+              mana a = [1, 2];
+              mana l = dairghyam(a) + paramamulyam(-3) + vakya_tulana("a", "b") + smriti_upayogah();
+              mana d: dashamsha = ghatam(vargamulam(2.0), 3.0) + parse_float("1.5");
+              mana i: purnanka = convert(d) + parse_int("3");
+              virama(1);
+              pratigaccha 0;
+            }"#);
+    }
+
+    #[test]
+    fn test_b13_mudraya_format() {
+        // t_printf.ag
+        err(r#"karyam mukhyam() -> purnanka { mudraya("%s\n", 42); pratigaccha 0; }"#, &["'%s'", "वाक्यम्"]);
+        err(r#"karyam mukhyam() -> purnanka { mana f = "%ld"; mudraya(f, 1); pratigaccha 0; }"#, &["LITTÉRALE"]);
+        err(r#"karyam mukhyam() -> purnanka { mudraya("%ld %ld\n", 1); pratigaccha 0; }"#, &["attend 2", "trouvé 1"]);
+        err(r#"karyam mukhyam() -> purnanka { mudraya("x\n", 1); pratigaccha 0; }"#, &["attend 0"]);
+        err(r#"karyam mukhyam() -> purnanka { mudraya("%n", 1); pratigaccha 0; }"#, &["interdite"]);
+        err(r#"karyam mukhyam() -> purnanka { mudraya("%*d", 1, 2); pratigaccha 0; }"#, &["'*'"]);
+        err(r#"karyam mukhyam() -> purnanka { mudraya("%f", 1); pratigaccha 0; }"#, &["दशांशः"]);
+        err(r#"karyam mukhyam() -> purnanka { mudraya("%d", 1.5); pratigaccha 0; }"#, &["पूर्णाङ्कः"]);
+        err(r#"karyam mukhyam() -> purnanka { mudraya("%lld%", 1); pratigaccha 0; }"#, &["fin de chaîne"]);
+        err(r#"karyam mukhyam() -> purnanka { mudraya("%hs", "a"); pratigaccha 0; }"#, &["longueur"]);
+        ok(r#"karyam mukhyam() -> purnanka {
+              mudraya("%-5ld|%05.2f|%s|%%|%x|%d|%c|%lf|%e\n", 42, 3.14, "ok", 255, satyam, 65, 1.0, 2.0);
+              pratigaccha 0;
+            }"#);
+    }
+
+    #[test]
+    fn test_b14_channels_typed() {
+        // t_await.ag
+        err("karyam mukhyam() -> purnanka { mana r = svikuru(12345); pratigaccha r; }", &["नाडी"]);
+        err("karyam mukhyam() -> purnanka { preshaya(5, 1); pratigaccha 0; }", &["नाडी"]);
+        err("karyam mukhyam() -> purnanka { mana c = nadi_new(1); preshaya(c, 1.5); pratigaccha 0; }", &["entiers"]);
+        err("karyam mukhyam() -> purnanka { mana c = nadi_new(1); mana x: purnanka = c; pratigaccha 0; }", &["Incohérence de type"]);
+        // t_async_float.ag + type explicite
+        ok(r#"karyam envoyer(c: NADI_T, v: purnanka) -> shunyam { preshaya(c, v); }
+            karyam mukhyam() -> purnanka {
+              mana f = 1.5;
+              mana ca: NADI_T = nadi_new(1);
+              asamakalika { envoyer(ca, 1); }
+              mana r = svikuru(ca);
+              mudraya("%ld %f\n", r, f);
+              pratigaccha 0;
+            }"#);
+    }
+
+    #[test]
+    fn test_b14_tasks_and_await() {
+        ok(r#"karyam travail(x: purnanka) -> vakyam {
+              mana TASKVAR_t = 0;
+              asamakalika { yadi (x > 0) { pratigaccha x * 2; } pratigaccha; }
+              mana r: purnanka = pratikshasva(t) + pratikshasva(t);
+              mana t2: PRATIJNA_T = t;
+              pratigaccha vakya_sankhya(r + pratikshasva(t2));
+            }
+            karyam mukhyam() -> purnanka {
+              kshetram {
+                mana loc = [1, 2, 3];
+                mana TASKVAR_u = 0;
+                asamakalika { pratigaccha loc[0]; }
+                mudraya("%ld\n", pratikshasva(u));
+              }
+              pratigaccha 0;
+            }"#);
+        err("karyam mukhyam() -> purnanka { mana r = pratikshasva(3); pratigaccha 0; }", &["प्रतिज्ञा"]);
+        err(
+            "karyam mukhyam() -> purnanka { asamakalika { pratigaccha 1.5; } pratigaccha 0; }",
+            &["पूर्णाङ्कः"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { asamakalika { pratigaccha \"x\"; } pratigaccha 0; }",
+            &["résultat d'une tâche"],
+        );
+    }
+
+    #[test]
+    fn test_b14_task_captures_read_only() {
+        err(
+            "karyam mukhyam() -> purnanka { mana x = 1; asamakalika { x = 2; } pratigaccha 0; }",
+            &["capturée", "'x'"],
+        );
+        err(
+            r#"rupam P { x: purnanka }
+            karyam mukhyam() -> purnanka { mana p = P { x: 1 }; asamakalika { p.x = 2; } pratigaccha 0; }"#,
+            &["capturée", "'p'"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana a = [1]; asamakalika { a[0] = 2; } pratigaccha 0; }",
+            &["capturée", "'a'"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana a = [1]; asamakalika { a.push(2); } pratigaccha 0; }",
+            &["capturée", "'a'"],
+        );
+        err(
+            r#"rupam P { x: purnanka }
+            sadhayati P { karyam m() -> shunyam { asamakalika { idam.x = 3; } } }
+            karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
+            &["capturée", "इदम्"],
+        );
+        // Stockage d'une allocation de la tâche dans un objet capturé (via alias).
+        err(
+            r#"karyam mukhyam() -> purnanka {
+              mana a = ["x"];
+              asamakalika { mana b = a; b[0] = "y" + "z"; }
+              pratigaccha 0;
+            }"#,
+            &[ESC, "tâche"],
+        );
+        // Variables déclarées dans le corps : libres.
+        ok(r#"karyam mukhyam() -> purnanka {
+              mana a = [1];
+              asamakalika { mana b = [a[0]]; b[0] = 5; b.push(6); mana s = "x" + "y"; s = s + "z"; }
+              pratigaccha 0;
+            }"#);
+    }
+
+    #[test]
+    fn test_b14_pratijna_only_local() {
+        let main = "karyam mukhyam() -> purnanka { pratigaccha 0; }";
+        err(&format!("karyam f(t: PRATIJNA_T) -> shunyam {{ }} {}", main), &["variable locale"]);
+        err(&format!("karyam f() -> PRATIJNA_T {{ mana TASKVAR_t = 0; asamakalika {{ }} pratigaccha t; }} {}", main), &["variable locale"]);
+        err(&format!("rupam S {{ t: PRATIJNA_T }} {}", main), &["variable locale"]);
+        err(&format!("karyam f(a: shreni[PRATIJNA_T]) -> shunyam {{ }} {}", main), &["élément de श्रेणी"]);
+        err(&format!("jati E {{ a(PRATIJNA_T) }} {}", main), &["variable locale"]);
+        err(
+            "karyam mukhyam() -> purnanka { mana TASKVAR_t = 0; asamakalika { } mana TASKVAR_u = 0; asamakalika { } t = u; pratigaccha 0; }",
+            &["réassignée"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana TASKVAR_t = 0; asamakalika { } mana l = [t]; pratigaccha 0; }",
+            &["श्रेणी"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana TASKVAR_t = 0; asamakalika { } asamakalika { mana r = pratikshasva(t); } pratigaccha 0; }",
+            &["capturée", "'t'"],
+        );
+    }
+
+    #[test]
+    fn test_b15_recursive_and_unknown_types() {
+        let main = "karyam mukhyam() -> purnanka { pratigaccha 0; }";
+        err(&format!("rupam N {{ v: purnanka, next: N }} {}", main), &["récursive par valeur", "N -> N"]);
+        err(&format!("rupam A {{ b: B }} rupam B {{ c: C }} rupam C {{ a: A }} {}", main), &["récursive par valeur"]);
+        // Indirection par श्रेणी ou par जाति : permis.
+        ok(&format!(
+            "rupam N {{ v: purnanka, enfants: shreni[N] }} jati L {{ cons(Cell), nil }} rupam Cell {{ v: purnanka, suite: L }} {}",
+            main
+        ));
+        err(&format!("karyam f(x: Inconnu) -> shunyam {{ }} {}", main), &["type inconnu 'Inconnu'"]);
+        err(&format!("karyam f() -> Inconnu {{ pratigaccha 0; }} {}", main), &["type inconnu"]);
+        err(&format!("rupam S {{ x: Inconnu }} {}", main), &["type inconnu"]);
+        err(&format!("jati E {{ a(Inconnu) }} {}", main), &["type inconnu"]);
+        err("karyam mukhyam() -> purnanka { mana x: Inconnu = 1; pratigaccha 0; }", &["type inconnu"]);
+        err("karyam mukhyam() -> purnanka { mana x: shreni[Inconnu] = []; pratigaccha 0; }", &["type inconnu"]);
+    }
+
+    #[test]
+    fn test_b16_equality_types() {
+        let defs = "rupam P { x: purnanka } jati E { a, b }\n";
+        for (decl, cmp) in [
+            ("mana p = P { x: 1 }; mana q = P { x: 1 };", "p == q"),
+            ("mana p = E::a; mana q = E::b;", "p != q"),
+            ("mana p = [1]; mana q = [1];", "p == q"),
+            ("mana p = nadi_new(1); mana q = nadi_new(1);", "p == q"),
+        ] {
+            err(
+                &format!("{} karyam mukhyam() -> purnanka {{ {} yadi ({}) {{ }} pratigaccha 0; }}", defs, decl, cmp),
+                &["n'est pas définie"],
+            );
+        }
+        ok(r#"karyam mukhyam() -> purnanka {
+              yadi ("a" == "b" || 1 != 2 || 1.0 == 2.0 || satyam == mithya) { }
+              pratigaccha 0;
+            }"#);
+    }
+
+    #[test]
+    fn test_b17_condition_types() {
+        err(r#"karyam mukhyam() -> purnanka { yadi ("x") { } pratigaccha 0; }"#, &["condition", "यदि"]);
+        err(
+            "rupam P { x: purnanka } karyam mukhyam() -> purnanka { mana p = P { x: 1 }; yavat (p) { } pratigaccha 0; }",
+            &["condition", "यावत्"],
+        );
+        ok("karyam mukhyam() -> purnanka { yadi (1) { } yavat (0.0) { } yadi (satyam) { } pratigaccha 0; }");
+    }
+
+    #[test]
+    fn test_b18_void_and_main_misuse() {
+        err("karyam f() -> shunyam { pratigaccha virama(1); } karyam mukhyam() -> purnanka { pratigaccha 0; }", &["शून्यम्"]);
+        err("karyam mukhyam() -> purnanka { pratigaccha virama(1); }", &["शून्यम्"]);
+        err("karyam mukhyam() -> purnanka { mana a = [virama(1)]; pratigaccha 0; }", &["शून्यम्"]);
+        err("karyam f(x: shunyam) -> shunyam { } karyam mukhyam() -> purnanka { pratigaccha 0; }", &["शून्यम्"]);
+        err("karyam mukhyam(x: purnanka) -> purnanka { pratigaccha 0; }", &["aucun paramètre"]);
+        err("karyam mukhyam() -> vakyam { pratigaccha \"x\"; }", &["मुख्यम्"]);
+        err("karyam f() -> purnanka { pratigaccha; } karyam mukhyam() -> purnanka { pratigaccha 0; }", &["Incohérence de type pour le retour"]);
+    }
+
+    #[test]
+    fn test_reproductions_accepted() {
+        // t_enum_ret.ag, t_struct_ret.ag, t_nested.ag
+        ok(r#"jati opt { asti(purnanka), nasti }
+            karyam mk(v: purnanka) -> opt { pratigaccha opt::asti(v); }
+            karyam mukhyam() -> purnanka {
+              mana o: opt = mk(42);
+              pariksha o { opt::asti(v) => { mudraya("asti %ld\n", v); }, opt::nasti => { mudraya("nasti\n"); } }
+              pratigaccha 0;
+            }"#);
+        ok(r#"rupam P { x: purnanka, y: purnanka }
+            karyam mk(v: purnanka) -> P { mana p = P { x: v, y: v }; pratigaccha p; }
+            karyam mukhyam() -> purnanka { mana p: P = mk(42); mudraya("x=%ld y=%ld\n", p.x, p.y); pratigaccha 0; }"#);
+        ok(r#"rupam In { a: purnanka, b: purnanka }
+            rupam Out { i: In, z: purnanka }
+            karyam mukhyam() -> purnanka {
+              mana o = Out { i: In { a: 5, b: 6 }, z: 9 };
+              o.i.b = 7;
+              mudraya("o.i.b=%ld\n", o.i.b);
+              pratigaccha 0;
+            }"#);
     }
 
     #[test]
@@ -1584,15 +3608,15 @@ mod tests {
 
     #[test]
     fn test_escape_return_ds_struct_from_kshetram_still_rejected() {
-        // Une रूपम् dont un champ vit sur la Data Stack n'est pas promue :
-        // son retour depuis un क्षेत्र reste rejeté.
+        // Une रूपम् dont un champ référence la Data Stack du क्षेत्र n'est pas
+        // promue : son retour depuis un क्षेत्र reste rejeté.
         let code = r#"
         रूपम् व्यक्तिः {
             नाम: वाक्यम्
         }
         कार्यम् रचय() -> व्यक्तिः {
             क्षेत्र {
-                प्रतिगच्छ व्यक्तिः { नाम: "अग्निः" } ;
+                प्रतिगच्छ व्यक्तिः { नाम: "अग्निः" + "!" } ;
             }
         }
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
