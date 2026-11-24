@@ -157,13 +157,20 @@
 <li><a href="#s6-push">Push dynamique (योजय)</a></li>
 <li><a href="#s6-mem">Où vivent les tableaux</a></li>
 </ul></li>
-<li class="lvl1"><a href="#s7">7. Structures (रूपम्)</a></li>
+<li class="lvl1"><a href="#s7">7. Structures (रूपम्)</a>
+<ul>
+<li><a href="#s7-valeur">Sémantique par valeur</a></li>
+</ul></li>
 <li class="lvl1"><a href="#s8">8. Méthodes et traits (साधयति, धर्म)</a></li>
 <li class="lvl1"><a href="#s9">9. Enums et filtrage (जाति, परीक्ष)</a></li>
 <li class="lvl1"><a href="#s10">10. Fonctions (कार्यम्)</a></li>
 <li class="lvl1"><a href="#s11">11. Contrôle de flux</a></li>
 <li class="lvl1"><a href="#s12">12. Modèle mémoire (Data Stack)</a></li>
-<li class="lvl1"><a href="#s13">13. Concurrence (असमकालिक, नाडी)</a></li>
+<li class="lvl1"><a href="#s13">13. Concurrence (असमकालिक, नाडी)</a>
+<ul>
+<li><a href="#s13-pratijna">Tâches avec poignée (प्रतिज्ञा)</a></li>
+<li><a href="#s13-structure">Concurrence structurée</a></li>
+</ul></li>
 <li class="lvl1"><a href="#s14">14. Modules et stdlib (आयात, मूल)</a></li>
 <li class="lvl1"><a href="#s15">15. Affichage (मुद्रय)</a></li>
 <li class="lvl1"><a href="#s16">16. Compilation et ligne de commande</a></li>
@@ -199,9 +206,13 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <span class="cm">/* commentaire
    en bloc */</span></code></pre>
 
+<p>Un commentaire <code>/*</code> jamais refermé est une <strong>erreur de compilation</strong> qui indique la ligne et la colonne de son ouverture (il ne « mange » plus silencieusement la fin du fichier). Les commentaires en bloc ne s'imbriquent pas.</p>
+
 <h3 id="s1-ident">Identifiants bilingues</h3>
 
 <p>Un identifiant est soit latin <code>[A-Za-z_][A-Za-z0-9_]*</code>, soit une suite de caractères devanāgarī. Les deux familles se mélangent&nbsp;: <code>मान x_val: पूर्णाङ्कः = p.x ;</code> est valide. Les identifiants latins peuvent contenir des tirets bas&nbsp;: <code>vritta_kshetra</code>.</p>
+
+<p>Deux exceptions&nbsp;: le tiret bas <strong>seul</strong> <code>_</code> n'est pas un identifiant mais le joker des bras de <code>परीक्ष</code> (<a href="#s9">section 9</a>) — <code>_x</code> et <code>a_b</code> restent des identifiants ordinaires&nbsp;; et les dandas <code>।</code> / <code>॥</code>, bien qu'appartenant au bloc Unicode devanāgarī, ne font <strong>jamais</strong> partie d'un identifiant&nbsp;: <code>क॥</code> se lit <code>क</code> suivi d'un danda.</p>
 
 <h3 id="s1-nombres">Nombres</h3>
 
@@ -216,15 +227,23 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 
 <p><code>१०</code> et <code>10</code> désignent la même valeur. Le moins unaire est accepté&nbsp;: <code>-४२</code>.</p>
 
-<p><strong>Flottants</strong> (<code>दशांशः</code> / <code>dashamsha</code>) avec un point décimal, dans les deux écritures&nbsp;: <code>3.14159</code>, <code>१.५</code>, <code>4.0</code>.</p>
+<p>Un littéral entier doit tenir dans un <code>i64</code>&nbsp;: au plus <code>9223372036854775807</code>. La valeur minimale <code>i64::MIN</code> s'écrit <code>-9223372036854775808</code> — le moins unaire appliqué directement au littéral est replié en une seule constante. Le littéral <code>9223372036854775808</code> sans moins (ou entre parenthèses, <code>-(9223372036854775808)</code>) et tout littéral plus grand sont des erreurs «&nbsp;hors limites&nbsp;».</p>
+
+<p><strong>Flottants</strong> (<code>दशांशः</code> / <code>dashamsha</code>) avec un point décimal et/ou un exposant, dans les deux écritures&nbsp;: <code>3.14159</code>, <code>१.५</code>, <code>4.0</code>, <code>1e5</code>, <code>2.5e-3</code>, <code>6.02E+23</code>, <code>१e३</code>. Un exposant suffit à faire du littéral un flottant (<code>1e5</code> vaut <code>100000.0</code>). Un exposant sans chiffres (<code>1.0e</code>, <code>1e+</code>) est une erreur de compilation. Un point non suivi d'un chiffre n'est pas une partie décimale&nbsp;: <code>3.</code> n'est pas un flottant.</p>
 
 <h3 id="s1-danda">Instructions et dandas</h3>
 
-<p>Une instruction d'expression se termine par <code>;</code>, ou par la <strong>punctuation sanskrite</strong> équivalente&nbsp;: le danda simple <code>।</code> ou double <code>॥</code>. Les trois sont interchangeables. Une instruction qui se termine par un bloc (<code>यदि</code>, <code>यावत्</code>, <code>परीक्ष</code>, <code>क्षेत्र</code>, <code>असमकालिक</code>) n'a pas besoin de terminateur&nbsp;; un <code>;</code> parasite après l'accolade est toléré.</p>
+<p>Une instruction d'expression se termine par <code>;</code>, ou par la <strong>ponctuation sanskrite</strong> équivalente&nbsp;: le danda simple <code>।</code> (U+0964) ou double <code>॥</code> (U+0965). Les trois sont interchangeables, avec ou sans espace avant&nbsp;:</p>
+
+<pre><code><span class="kw">मान</span> क = १० ॥
+<span class="kw">मुद्रय</span>(<span class="st">"%ld\n"</span>, क)॥
+<span class="kw">प्रतिगच्छ</span> ० ।</code></pre>
+
+<p>Une instruction qui se termine par un bloc (<code>यदि</code>, <code>यावत्</code>, <code>परीक्ष</code>, <code>क्षेत्र</code>, <code>असमकालिक</code>) n'a pas besoin de terminateur&nbsp;; un <code>;</code> parasite après l'accolade est toléré.</p>
 
 <h3 id="s1-chaines">Chaînes et échappements</h3>
 
-<p>Les chaînes sont délimitées par <code>"…"</code> et supportent les échappements <code>\n \t \r \\ \" \0</code>. Tout autre séquentiel <code>\x</code> laisse le caractère tel quel. Les chaînes sont UTF-8 natif&nbsp;:</p>
+<p>Les chaînes sont délimitées par <code>"…"</code> et supportent les échappements <code>\n \t \r \\ \" \0</code>. Toute autre séquence (<code>\x</code>, <code>\q</code>…) est une <strong>erreur de compilation</strong> qui donne la position de la barre oblique inverse. Les chaînes sont UTF-8 natif&nbsp;:</p>
 
 <pre><code><span class="kw">mudraya</span>(<span class="st">"नमस्ते जगत् !\n"</span>) ;</code></pre>
 
@@ -232,7 +251,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 
 <h2 id="s2"><span class="num">2.</span>Types</h2>
 
-<p>Agni a sept types, tous utilisables dans les annotations, les champs, les paramètres et les éléments de tableaux&nbsp;:</p>
+<p>Agni a les types suivants, utilisables dans les annotations, les champs, les paramètres et les éléments de tableaux (sauf <code>प्रतिज्ञा</code>, voir plus bas)&nbsp;:</p>
 
 <table>
 <thead><tr><th>Type</th><th>Devanāgarī</th><th>Latin (alias)</th><th>Représentation</th></tr></thead>
@@ -243,11 +262,15 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <tr><td>Chaîne UTF-8</td><td><code>वाक्यम्</code></td><td><code>vakyam</code> (<code>string</code>, <code>str</code>)</td><td><code>i8*</code></td></tr>
 <tr><td>Vide (retour uniquement)</td><td><code>शून्यम्</code></td><td><code>shunyam</code> (<code>void</code>)</td><td>—</td></tr>
 <tr><td>Tableau dynamique</td><td><code>श्रेणी[T]</code></td><td><code>shreni[T]</code> (ou <code>[T]</code>)</td><td><code>i64*</code> (Data Stack)</td></tr>
-<tr><td>Type utilisateur</td><td><code>रूपम्</code> (struct), <code>जाति</code> (enum)</td><td>nom de la structure / enum</td><td>pointeur</td></tr>
+<tr><td>Canal d'entiers</td><td><code>नाडी</code></td><td><code>nadi</code></td><td><code>i8*</code> (poignée runtime)</td></tr>
+<tr><td>Poignée de tâche</td><td><code>प्रतिज्ञा</code></td><td><code>pratijna</code> (<code>task</code>)</td><td><code>i8*</code> (variable locale uniquement)</td></tr>
+<tr><td>Type utilisateur</td><td><code>रूपम्</code> (struct), <code>जाति</code> (enum)</td><td>nom de la structure / enum</td><td><strong>valeur</strong> (<code>%struct.X</code>, <code>%enum.X</code>)</td></tr>
 </tbody>
 </table>
 
 <p>Le tableau <code>श्रेणी</code> est générique&nbsp;: <code>T</code> peut être n'importe quel type, y compris un autre tableau (<code>shreni[shreni[purnanka]]</code>). Un <code>shreni</code> nu sans <code>[T]</code> vaut <code>shreni[purnanka]</code>.</p>
+
+<p>Les <code>रूपम्</code> et <code>जाति</code> ont une <strong>sémantique de valeur</strong> (copie)&nbsp;: affectation, passage en paramètre et retour copient la valeur (<a href="#s7">section 7</a>). Une <code>प्रतिज्ञा</code> n'existe que comme variable locale initialisée par <code>असमकालिक</code> (<a href="#s13">section 13</a>).</p>
 
 <div class="note">Il n'y a pas de <code>char</code>, pas d'entiers 8/16/32 bits, pas de non-signés, pas de tuples, ni de conversions implicites entre types numériques — la conversion explicite <code>परिवर्तय</code> (<a href="#s4">section 4</a>) est le seul pont.</div>
 
@@ -262,38 +285,48 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <span class="kw">mana</span> p: bindu = bindu { x: १०, y: २० } ; <span class="cm">// structure</span>
 <span class="kw">mana</span> khali: <span class="kw">shreni</span>[<span class="kw">vakyam</span>] = [] ;        <span class="cm">// tableau vide typé par l'annotation</span></code></pre>
 
+<p>L'annotation s'écrit toujours avec <code>:</code>&nbsp;; <code>-&gt;</code> est réservé au type de retour des fonctions et <code>mana x -&gt; purnanka = 1 ;</code> est une erreur de syntaxe.</p>
+
 <p>Les variables sont mutables et se réassignent avec <code>=</code>. Chaque déclaration doit initialiser. Le littéral vide <code>[]</code> n'est accepté qu'avec une annotation <code>shreni[T]</code>&nbsp;: sans élément, le type vient de l'annotation.</p>
 
 <hr>
 
 <h2 id="s4"><span class="num">4.</span>Scalaires et opérateurs</h2>
 
-<p>Les opérateurs binaires, du moins prioritaire au plus prioritaire&nbsp;:</p>
+<p>Les opérateurs binaires, du moins prioritaire au plus prioritaire (précédence <strong>alignée sur Rust</strong>)&nbsp;:</p>
 
 <table>
 <thead><tr><th>Opérateurs</th><th>Règles de types</th><th>Résultat</th></tr></thead>
 <tbody>
 <tr><td><code>||</code></td><td><code>satyam</code> ou <code>purnanka</code> (non-nul)</td><td>type des opérandes</td></tr>
 <tr><td><code>&amp;&amp;</code></td><td><code>satyam</code> ou <code>purnanka</code></td><td>type des opérandes</td></tr>
+<tr><td><code>== != &lt; &lt;= &gt; &gt;=</code> (non associatifs)</td><td><code>== !=</code> : même type des deux côtés (chaînes incluses) ; <code>&lt; &lt;= &gt; &gt;=</code> : <code>purnanka</code> ou <code>dashamsha</code> homogènes</td><td><code>satyam</code></td></tr>
 <tr><td><code>|</code></td><td><code>purnanka</code> homogènes (OU bit à bit)</td><td><code>purnanka</code></td></tr>
 <tr><td><code>^</code></td><td><code>purnanka</code> homogènes (OU exclusif)</td><td><code>purnanka</code></td></tr>
 <tr><td><code>&amp;</code></td><td><code>purnanka</code> homogènes (ET bit à bit)</td><td><code>purnanka</code></td></tr>
-<tr><td><code>== !=</code></td><td>même type des deux côtés (chaînes incluses)</td><td><code>satyam</code></td></tr>
-<tr><td><code>&lt; &lt;= &gt; &gt;=</code></td><td><code>purnanka</code> ou <code>dashamsha</code> homogènes</td><td><code>satyam</code></td></tr>
 <tr><td><code>&lt;&lt; &gt;&gt;</code></td><td><code>purnanka</code> homogènes (compteur masqué à 63, <code>&gt;&gt;</code> arithmétique)</td><td><code>purnanka</code></td></tr>
 <tr><td><code>+ -</code></td><td><code>purnanka</code>, <code>dashamsha</code> ; <code>+</code> concatène les <code>vakyam</code></td><td>type des opérandes</td></tr>
 <tr><td><code>* / %</code></td><td><code>purnanka</code> et <code>dashamsha</code> ; <code>%</code> entiers uniquement</td><td>type des opérandes</td></tr>
+<tr><td>unaires <code>-x ~x</code></td><td><code>-</code> : entiers et flottants ; <code>~</code> : entiers</td><td>type de l'opérande</td></tr>
 </tbody>
 </table>
 
+<p>Les opérateurs binaires d'un même niveau sont associatifs à gauche (<code>a - b - c</code> = <code>(a - b) - c</code>), <strong>sauf les comparaisons</strong> qui ne s'enchaînent pas&nbsp;: <code>a &lt; b &lt; c</code>, <code>a == b == c</code> ou <code>a &lt; b == c</code> sont des erreurs de syntaxe — écrivez <code>a &lt; b &amp;&amp; b &lt; c</code> ou parenthésez explicitement <code>(a &lt; b) == c</code>.</p>
+
+<p>Les opérateurs unaires lient plus fort que tous les opérateurs binaires&nbsp;: <code>-a * b</code> vaut <code>(-a) * b</code> et <code>~x &amp; m</code> vaut <code>(~x) &amp; m</code>. Ils lient en revanche moins fort que les suffixes&nbsp;: <code>-p.x</code> vaut <code>-(p.x)</code>, <code>-t[0]</code> vaut <code>-(t[0])</code>. Le moins unaire appliqué à un littéral est replié à la compilation (<code>-2 * 3</code> → <code>(-2) * 3</code>).</p>
+
 <p>Le moins unaire s'applique aux entiers et flottants, le NON bit à bit <code>~x</code> aux entiers uniquement (<code>xor -1</code>). Il n'y a <strong>pas</strong> d'opérateur logique <code>!</code>, pas d'assignation composée (<code>+=</code>), pas d'incrémentation. Une condition <code>यदि</code> accepte <code>satyam</code>, <code>purnanka</code> (non-nul = vrai) et <code>dashamsha</code> (non-nul = vrai).</p>
+
+<p><strong>Division entière.</strong> <code>/</code> et <code>%</code> sur des <code>purnanka</code> vérifient <strong>toujours</strong> (y compris en mode optimisé) la division par zéro et le cas <code>i64::MIN / -1</code>&nbsp;: le programme s'arrête avec un panic Agni explicite (code de sortie 1) au lieu d'un comportement indéfini&nbsp;:</p>
+
+<pre class="output">🔥 [अग्नि-प्रमाद / Agni Panic] : Division par zéro</pre>
 
 <h3>Opérateurs bit à bit</h3>
 
-<p><code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> s'appliquent uniquement aux <code>पूर्णाङ्कः</code>, avec la précédence du C (<code>==</code> lie plus fort que <code>&amp;</code> : écrivez <code>(x &amp; 1) == 1</code>, pas <code>x &amp; 1 == 1</code>). Les compteurs de décalage sont masqués à 63 bits (sémantique Rust : <code>1 &lt;&lt; 64</code> vaut 1, jamais de poison LLVM) et <code>&gt;&gt;</code> est un décalage <strong>arithmétique</strong> qui conserve le signe&nbsp;:</p>
+<p><code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> s'appliquent uniquement aux <code>पूर्णाङ्कः</code>, avec la précédence de Rust&nbsp;: <code>&amp;</code>, <code>^</code> et <code>|</code> lient plus fort que les comparaisons, donc <code>x &amp; 1 == 1</code> signifie bien <code>(x &amp; 1) == 1</code> (contrairement au C). Les compteurs de décalage sont masqués à 63 bits (sémantique Rust : <code>1 &lt;&lt; 64</code> vaut 1, jamais de poison LLVM) et <code>&gt;&gt;</code> est un décalage <strong>arithmétique</strong> qui conserve le signe&nbsp;:</p>
 
 <pre><code><span class="kw">mana</span> drapeaux = 1 | 4 | 8 ;          <span class="cm">// 13 : drapeaux combinés</span>
-<span class="kw">yadi</span> ((drapeaux &amp; 4) != 0) { ... }     <span class="cm">// test du bit 2</span>
+<span class="kw">yadi</span> (drapeaux &amp; 4 != 0) { ... }       <span class="cm">// test du bit 2 : (drapeaux &amp; 4) != 0</span>
 <span class="kw">mana</span> champ = (492 &gt;&gt; 4) &amp; 15 ;      <span class="cm">// extraction d'un champ de 4 bits : 14</span>
 <span class="kw">mana</span> double = 21 &lt;&lt; 1 ;              <span class="cm">// 42</span>
 <span class="kw">mana</span> moitie = -8 &gt;&gt; 1 ;             <span class="cm">// -4 : ashr conserve le signe</span>
@@ -306,14 +339,14 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <pre><code><span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
     <span class="kw">mana</span> bhagah: <span class="kw">dashamsha</span> = <span class="fu">parivartaya</span>(22) / <span class="fu">parivartaya</span>(7) ;  <span class="cm">// 3.142857 : division réelle</span>
     <span class="kw">mana</span> purnam: <span class="kw">purnanka</span> = <span class="fu">parivartaya</span>(3.99) ;          <span class="cm">// 3 : troncature vers zéro</span>
-    <span class="kw">mana</span> mahan: <span class="kw">purnanka</span> = <span class="fu">parivartaya</span>(1.0e300) ;       <span class="cm">// 9223372036854775807 : saturation MAX</span>
+    <span class="kw">mana</span> mahan: <span class="kw">purnanka</span> = <span class="fu">parivartaya</span>(1e300) ;         <span class="cm">// 9223372036854775807 : saturation MAX</span>
     <span class="kw">mudraya</span>(<span class="st">"%f %ld %ld\n"</span>, bhagah, purnam, mahan) ;
     <span class="kw">pratigaccha</span> ० ;
 }</code></pre>
 <pre class="output">3.142857 3 9223372036854775807</pre>
 
 <pre><code><span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
-    <span class="kw">mana</span> yogah = 10 + 5 * 2 ;          <span class="cm">// précédence C habituelle : 20</span>
+    <span class="kw">mana</span> yogah = 10 + 5 * 2 ;          <span class="cm">// précédence habituelle : 20</span>
     <span class="kw">mana</span> shesham = 17 % 5 ;            <span class="cm">// 2, entiers uniquement</span>
     <span class="kw">mana</span> bada = yogah &gt; 15 &amp;&amp; shesham == 2 ;  <span class="cm">// satyam</span>
     <span class="kw">mudraya</span>(<span class="st">"%ld %ld %ld\n"</span>, yogah, shesham, bada) ;
@@ -409,6 +442,33 @@ ankani[0] = 100 ;                           <span class="cm">// écriture</span>
 }</code></pre>
 <pre class="output">10 20</pre>
 
+<h3 id="s7-valeur">Sémantique par valeur</h3>
+
+<p>Une variable <code>रूपम्</code> (comme une variable <code>जाति</code>) <strong>possède</strong> sa valeur&nbsp;: <code>mana q = p ;</code> et <code>q = p ;</code> <strong>copient</strong> tous les champs, et modifier <code>q</code> ne touche pas <code>p</code>. Un champ de type <code>रूपम्</code> / <code>जाति</code> est <strong>embarqué par valeur</strong> dans la structure englobante (pas de pointeur caché)&nbsp;; un type récursif par valeur (directement ou via un autre type) est donc rejeté par le compilateur.</p>
+
+<ul>
+<li><strong>Paramètres</strong> : l'appelé reçoit une copie — ses modifications ne sont pas visibles chez l'appelant. Seul <code>इदम्</code> / <code>idam</code> dans une méthode désigne l'objet de l'appelant (comme <code>&amp;mut self</code>)&nbsp;: <code>idam.x = 5 ;</code> modifie bien l'instance.</li>
+<li><strong>Retour</strong> : une fonction ou une méthode qui retourne une <code>रूपम्</code> / <code>जाति</code> la rend <strong>par valeur</strong>&nbsp;; l'appelant reçoit sa propre copie, valide indépendamment des variables locales de l'appelé.</li>
+<li><strong>Tableaux et variantes</strong> : stocker une <code>रूपम्</code> / <code>जाति</code> dans une <code>श्रेणी</code> ou dans la valeur associée d'une variante en fait une copie sur la Data Stack&nbsp;; <code>mana v = t[i] ;</code> copie l'élément, tandis que <code>t[i].x = 5 ;</code> le modifie en place.</li>
+</ul>
+
+<pre><code><span class="kw">rupam</span> antah { b: <span class="kw">purnanka</span> }
+<span class="kw">rupam</span> bahya { i: antah, n: <span class="kw">purnanka</span> }      <span class="cm">// i est embarqué par valeur</span>
+
+<span class="kw">karyam</span> nirmaya(v: <span class="kw">purnanka</span>) -&gt; bahya {
+    <span class="kw">mana</span> o = bahya { i: antah { b: v }, n: 1 } ;
+    <span class="kw">pratigaccha</span> o ;                           <span class="cm">// retour par valeur</span>
+}
+
+<span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> o = nirmaya(5) ;
+    <span class="kw">mana</span> prati = o ;                          <span class="cm">// copie</span>
+    o.i.b = 6 ;
+    <span class="kw">mudraya</span>(<span class="st">"%ld %ld\n"</span>, o.i.b, prati.i.b) ;
+    <span class="kw">pratigaccha</span> 0 ;
+}</code></pre>
+<pre class="output">6 5</pre>
+
 <hr>
 
 <h2 id="s8"><span class="num">8.</span>Méthodes et traits (साधयति, धर्म)</h2>
@@ -429,6 +489,8 @@ bindu <span class="kw">sadhayati</span> pradarshaka {
 p.darshaya() ;</code></pre>
 
 <p>La forme <code>bindu साधयति pradarshaka { … }</code> lie la structure au trait ; les deux noms sont interchangeables entre écritures. Le compilateur vérifie l'arité et les types des arguments de méthode.</p>
+
+<p>Comme pour les fonctions (<a href="#s10">section 10</a>), chaque paramètre d'une méthode <em>et</em> d'une signature de <code>धर्म</code> doit être typé avec <code>:</code>&nbsp;: <code>karyam sthapaya(nava_x: purnanka) ;</code>. <code>इदम्</code> n'est pas déclaré dans la liste des paramètres.</p>
 
 <hr>
 
@@ -457,7 +519,14 @@ p.darshaya() ;</code></pre>
 }</code></pre>
 <pre class="output">valeur : 42</pre>
 
-<p>Un bras peut utiliser le motif générique <code>_</code> ou <code>अन्यथा</code>. Les variantes unitaires fonctionnent sans parenthèses (<code>वर्णः::हरित</code>).</p>
+<p>Un bras peut utiliser le <strong>joker</strong> <code>_</code> (ou <code>अन्यथा</code> / <code>anyatha</code>), qui capture toutes les variantes non listées. Les variantes unitaires fonctionnent sans parenthèses (<code>वर्णः::हरित</code>)&nbsp;:</p>
+
+<pre><code><span class="kw">pariksha</span> ranga {
+    varnah::rakta =&gt; { <span class="kw">mudraya</span>(<span class="st">"rouge\n"</span>) ; },
+    _ =&gt; { <span class="kw">mudraya</span>(<span class="st">"autre\n"</span>) ; }
+}</code></pre>
+
+<p>Comme les <code>रूपम्</code>, les valeurs <code>जाति</code> ont une sémantique de valeur (copie à l'affectation, au passage en paramètre et au retour — voir <a href="#s7-valeur">section 7</a>).</p>
 
 <hr>
 
@@ -474,7 +543,16 @@ p.darshaya() ;</code></pre>
     <span class="kw">pratigaccha</span> sankhya * kramagunitam(sankhya - 1) ;   <span class="cm">// récursivité</span>
 }</code></pre>
 
+<p><strong>Paramètres typés obligatoirement.</strong> Chaque paramètre s'écrit <code>nom: type</code> — il n'y a pas de type par défaut, et <code>-&gt;</code> n'est pas accepté pour un paramètre (il est réservé au type de retour). La règle vaut pour les fonctions, les méthodes et les signatures de <code>धर्म</code>&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> gunaya(ka: <span class="kw">purnanka</span>, kha) -&gt; <span class="kw">purnanka</span> { ... }   <span class="cm">// kha n'a pas de type</span></code></pre>
+<pre class="output">❌ Erreur de vérification : Erreur de syntaxe à 1:29 : type obligatoire pour le paramètre 'kha' (ex. 'kha: पूर्णाङ्कः' / 'kha: purnanka')</pre>
+
+<p>Le type de retour suit <code>-&gt;</code> (<code>:</code> est toléré)&nbsp;; sans type de retour, la fonction retourne <code>शून्यम्</code>. Une fonction qui retourne une valeur doit le faire sur tous les chemins.</p>
+
 <p>Le point d'entrée est <code>कार्यम् मुख्यम्()</code> (<code>karyam mukhyam()</code> ou <code>karyam main()</code>), de retour <code>पूर्णाङ्कः</code>. Une fonction qui ne rend rien retourne <code>शून्यम्</code>. Les appels imbriqués (<code>gunaya(gunaya(2, 3), 4)</code>) et la récursivité sont vérifiés statiquement (arité, types, existence).</p>
+
+<p><strong>Noms réservés.</strong> Une fonction utilisateur ne peut pas porter le nom d'une fonction native (<a href="#b">annexe B</a>), ni d'aucun de ses alias devanāgarī, latin ou anglais&nbsp;: <code>karyam vargamulam(x: dashamsha) -&gt; dashamsha</code> ou <code>कार्यम् सञ्चिका_पठ(…)</code> sont rejetés. La bibliothèque standard enveloppe donc les natives sous des noms préfixés (<code>मूल_सञ्चिका_पठ</code>, <code>file_read</code>…).</p>
 
 <hr>
 
@@ -550,10 +628,10 @@ p.darshaya() ;</code></pre>
 
 <h2 id="s13"><span class="num">13.</span>Concurrence (असमकालिक, नाडी)</h2>
 
-<p>Modèle à la Kotlin coroutines / canaux CSP. Un bloc <code>असमकालिक</code> / <code>asamakalika</code> lance une tâche asynchrone&nbsp;; un canal se crée avec <code>नाडी_नवीन</code> / <code>nadi_new(capacité)</code>&nbsp;:</p>
+<p>Modèle à la Kotlin coroutines / canaux CSP, en <strong>concurrence structurée</strong>. Un bloc <code>असमकालिक</code> / <code>asamakalika</code> lance une tâche asynchrone&nbsp;; un canal (type <code>नाडी</code> / <code>nadi</code>) se crée avec <code>नाडी_नवीन</code> / <code>nadi_new(capacité)</code>&nbsp;:</p>
 
 <pre><code><span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
-    <span class="kw">mana</span> ca = nadi_new(5) ;              <span class="cm">// canal de capacité 5 (नाडी_नवीन)</span>
+    <span class="kw">mana</span> ca: <span class="kw">nadi</span> = nadi_new(5) ;        <span class="cm">// canal de capacité 5 (नाडी_नवीन)</span>
 
     <span class="kw">asamakalika</span> {                        <span class="cm">// coroutine</span>
         virama(50) ;                    <span class="cm">// pause 50 ms (विराम)</span>
@@ -568,14 +646,37 @@ p.darshaya() ;</code></pre>
 }</code></pre>
 <pre class="output">777 999</pre>
 
+<h3 id="s13-pratijna">Tâches avec poignée (प्रतिज्ञा)</h3>
+
+<p>Une tâche peut rendre un résultat&nbsp;: déclarée avec <code>मान</code>, elle produit une poignée de type <code>प्रतिज्ञा</code> / <code>pratijna</code> (alias <code>task</code>, annotation optionnelle), que <code>प्रतीक्षस्व</code> / <code>pratikshasva</code> attend. Le corps renvoie un <code>purnanka</code> avec <code>pratigaccha</code> (<code>pratigaccha ;</code> seul vaut 0) — ce retour termine la <em>tâche</em>, pas la fonction englobante, et son type est indépendant du type de retour de celle-ci&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> t: pratijna = <span class="kw">asamakalika</span> {      <span class="cm">// ou : mana t = asamakalika { … } ;</span>
+    <span class="kw">mana</span> yogah = 0 ;                     <span class="cm">// variables propres à la tâche : modifiables</span>
+    <span class="kw">mana</span> i = 1 ;
+    <span class="kw">yavat</span> (i &lt;= 10) { yogah = yogah + i ; i = i + 1 ; }
+    <span class="kw">pratigaccha</span> yogah ;
+} ;
+<span class="kw">mana</span> phalam = <span class="kw">pratikshasva</span>(t) ;        <span class="cm">// 55 ; attendre deux fois rend le même résultat</span></code></pre>
+
+<p>Une <code>प्रतिज्ञा</code> n'est utilisable que comme <strong>variable locale</strong>&nbsp;: elle ne peut être ni paramètre, ni type de retour, ni champ, ni élément de <code>श्रेणी</code>, ni valeur de variante&nbsp;; elle n'est pas réassignable et ne peut pas être capturée par une autre tâche.</p>
+
+<h3 id="s13-structure">Concurrence structurée</h3>
+
+<ul>
+<li><strong>Jointure automatique.</strong> Aucune tâche ne survit à la portée qui l'a lancée&nbsp;: à la sortie d'un <code>क्षेत्र</code> (y compris par <code>त्यज</code>, <code>पुनः</code> ou <code>प्रतिगच्छ</code>) et avant chaque retour de la fonction (ou de la tâche) qui l'a lancée, toutes les tâches lancées depuis sont <strong>jointes</strong>. Une tâche sans poignée (<code>asamakalika { … }</code> nu) est donc lancée puis attendue au plus tard à la fin de sa portée&nbsp;; <code>mukhyam</code> joint aussi ses tâches avant de terminer le programme.</li>
+<li><strong>Captures par valeur, en lecture seule.</strong> Le corps voit toutes les variables visibles au point de lancement, copiées par valeur (pour une <code>रूपम्</code> / <code>जाति</code>, l'accès se fait sur la variable du parent, toujours vivante grâce à la jointure). Une variable capturée — y compris <code>इदम्</code> — ne peut pas être modifiée dans la tâche&nbsp;: affectation, affectation de champ ou d'élément et <code>योजय</code> sont rejetés à la compilation. Pour communiquer, utilisez une <code>नाडी</code> ou le résultat de la tâche.</li>
+<li><strong>Pas de saut hors de la tâche.</strong> <code>त्यज</code> / <code>पुनः</code> sont interdits dans le corps (même si la tâche est lancée depuis une boucle).</li>
+</ul>
+
 <table>
 <thead><tr><th>Primitive</th><th>Devanāgarī</th><th>Rôle</th></tr></thead>
 <tbody>
-<tr><td><code>asamakalika { … }</code></td><td><code>असमकालिक</code></td><td>Lance une tâche asynchrone</td></tr>
-<tr><td><code>nadi_new(n)</code></td><td><code>नाडी_नवीन(n)</code></td><td>Crée un canal de capacité <code>n</code></td></tr>
-<tr><td><code>preshaya(ch, v) ;</code></td><td><code>प्रेषय(च, v)</code></td><td>Envoie la valeur <code>v</code> dans le canal</td></tr>
+<tr><td><code>asamakalika { … }</code></td><td><code>असमकालिक</code></td><td>Lance une tâche asynchrone (jointe en fin de portée)</td></tr>
+<tr><td><code>mana t = asamakalika { … } ;</code></td><td><code>मान t = असमकालिक { … } ;</code></td><td>Lance une tâche et garde sa poignée <code>pratijna</code></td></tr>
+<tr><td><code>nadi_new(n)</code></td><td><code>नाडी_नवीन(n)</code></td><td>Crée un canal (<code>nadi</code>) de capacité <code>n</code></td></tr>
+<tr><td><code>preshaya(ch, v) ;</code></td><td><code>प्रेषय(च, v)</code></td><td>Envoie la valeur <code>v</code> (<code>purnanka</code>) dans le canal</td></tr>
 <tr><td><code>svikuru(ch)</code></td><td><code>स्वीकुरु(च)</code></td><td>Reçoit (expression, retourne un <code>purnanka</code>)</td></tr>
-<tr><td><code>pratikshasva(t)</code></td><td><code>प्रतीक्षस्व(t)</code></td><td>Await sur une tâche</td></tr>
+<tr><td><code>pratikshasva(t)</code></td><td><code>प्रतीक्षस्व(t)</code></td><td>Attend la tâche <code>t: pratijna</code> et retourne son résultat <code>purnanka</code></td></tr>
 <tr><td><code>virama(ms)</code></td><td><code>विराम(ms)</code></td><td>Pause de <code>ms</code> millisecondes</td></tr>
 <tr><td><code>samarpana()</code></td><td><code>समर्पण()</code></td><td>Cède la main à l'ordonnanceur</td></tr>
 </tbody>
@@ -585,9 +686,20 @@ p.darshaya() ;</code></pre>
 
 <h2 id="s14"><span class="num">14.</span>Modules et stdlib (आयात, मूल)</h2>
 
-<p>L'import se fait avec <code>आयात</code> / <code>aayaata</code> / <code>import</code>, chemin relatif entre guillemets. Les imports sont dédupliqués et les imports circulaires sont détectés&nbsp;:</p>
+<p>L'import se fait avec <code>आयात</code> / <code>aayaata</code> / <code>import</code>, chemin entre guillemets. Les imports sont dédupliqués et les imports circulaires sont détectés&nbsp;:</p>
 
-<pre><code><span class="kw">aayaata</span> <span class="st">"std/mula.ag"</span> ;</code></pre>
+<pre><code><span class="kw">aayaata</span> <span class="st">"std/mula.ag"</span> ;          <span class="cm">// bibliothèque standard</span>
+<span class="kw">aayaata</span> <span class="st">"outils/ganana.ag"</span> ;     <span class="cm">// relatif au fichier courant</span></code></pre>
+
+<p>Résolution des chemins&nbsp;:</p>
+
+<ul>
+<li>un chemin <strong>relatif</strong> est résolu par rapport au répertoire du <strong>fichier qui contient l'<code>आयात</code></strong> (un module importé résout ses propres imports depuis son répertoire)&nbsp;;</li>
+<li>un chemin qui commence par <code>std/</code> désigne la bibliothèque standard&nbsp;: il est résolu dans le répertoire indiqué par la variable d'environnement <code>AGNI_STD_DIR</code>, ou à défaut dans le dossier <code>std/</code> des sources du compilateur&nbsp;;</li>
+<li>un chemin absolu est utilisé tel quel.</li>
+</ul>
+
+<p>Il n'y a <strong>aucun repli sur le répertoire courant</strong>&nbsp;: un programme compile de la même façon quel que soit l'endroit d'où l'on lance <code>agnic</code>.</p>
 
 <p>La bibliothèque standard <strong>Mūla</strong> (मूल) regroupe mathématiques, chaînes, système et E/S fichiers. Chaque fonction existe en devanāgarī et en alias latin&nbsp;:</p>
 
@@ -603,21 +715,35 @@ p.darshaya() ;</code></pre>
 <tr><td><code>मूल_कालः()</code></td><td><code>vyavastha_time_ms()</code></td><td>horloge en millisecondes</td></tr>
 <tr><td><code>मूल_विश्राम(ms)</code></td><td><code>vyavastha_sleep(ms)</code></td><td>pause</td></tr>
 <tr><td><code>मूल_समर्पण()</code></td><td><code>vyavastha_yield()</code></td><td>cède la main</td></tr>
-<tr><td><code>सञ्चिका_लिख(chemin, txt)</code></td><td><code>file_write(path, txt)</code></td><td>écrit un fichier</td></tr>
-<tr><td><code>सञ्चिका_पठ(chemin)</code></td><td><code>file_read(path)</code></td><td>lit un fichier</td></tr>
-<tr><td><code>पठ_पङ्क्ति()</code></td><td><code>read_line()</code></td><td>lit une ligne au clavier</td></tr>
+<tr><td><code>मूल_सञ्चिका_लिख(chemin, txt)</code></td><td><code>file_write(path, txt)</code></td><td>écrit un fichier</td></tr>
+<tr><td><code>मूल_सञ्चिका_पठ(chemin)</code></td><td><code>file_read(path)</code></td><td>lit un fichier</td></tr>
+<tr><td><code>मूल_पठ_पङ्क्ति()</code></td><td><code>read_line()</code></td><td>lit une ligne au clavier</td></tr>
 </tbody>
 </table>
+
+<p>Les enveloppes portent le préfixe <code>मूल_</code> car une fonction utilisateur ne peut pas redéfinir une fonction native (<code>सञ्चिका_पठ</code>, <code>पठ_पङ्क्ति</code>… restent appelables directement, sans import).</p>
 
 <hr>
 
 <h2 id="s15"><span class="num">15.</span>Affichage (मुद्रय)</h2>
 
-<p><code>मुद्रय</code> / <code>mudraya</code> est l'affichage standard, à formats <code>printf</code>. Le premier argument est toujours une chaîne&nbsp;:</p>
+<p><code>मुद्रय</code> / <code>mudraya</code> est l'affichage standard, à formats <code>printf</code>. Le premier argument doit être une <strong>chaîne littérale</strong> (pas une variable)&nbsp;: le compilateur analyse le format et vérifie chaque spécification contre l'argument correspondant&nbsp;:</p>
 
 <pre><code><span class="kw">mudraya</span>(<span class="st">"entier = %ld, flottant = %f, chaine = %s\n"</span>, n, x, s) ;
 <span class="kw">mudraya</span>(<span class="st">"arrondi = %.2f, cent = 100%%\n"</span>, 3.14159) ;</code></pre>
 <pre class="output">arrondi = 3.14, cent = 100%</pre>
+
+<table>
+<thead><tr><th>Spécifications</th><th>Argument attendu</th></tr></thead>
+<tbody>
+<tr><td><code>%d %i %u %x %X %o %c</code> (modificateurs <code>l ll h hh z j</code> optionnels)</td><td><code>purnanka</code> ou <code>satyam</code> (affiché 0 / 1)</td></tr>
+<tr><td><code>%f %F %e %E %g %G %a %A</code> (<code>l</code> toléré)</td><td><code>dashamsha</code></td></tr>
+<tr><td><code>%s</code></td><td><code>vakyam</code></td></tr>
+<tr><td><code>%%</code></td><td>aucun (affiche <code>%</code>)</td></tr>
+</tbody>
+</table>
+
+<p>Drapeaux, largeur et précision sont autorisés (<code>%-8ld</code>, <code>%08.3f</code>). La largeur ou précision dynamique <code>*</code>, ainsi que <code>%n</code> et <code>%p</code>, sont interdits. Le nombre d'arguments doit correspondre <strong>exactement</strong> au nombre de spécifications&nbsp;; toute incohérence est une erreur de compilation.</p>
 
 <hr>
 
@@ -632,7 +758,7 @@ agnic compile exemple.ag --debug          <span class="cm"># instrumentation : o
 agnic check exemple.ag                    <span class="cm"># vérifie syntaxe + typage + échappement, sans binaire</span>
 agnic run exemple.ag                      <span class="cm"># compile et exécute</span></code></pre>
 
-<p>Les erreurs statiques (lexing, parsing, typage, échappement) s'affichent en français avec ligne et colonne ; les erreurs dynamiques prennent la forme <code>🔥 [अग्नि-प्रमाद / Agni Panic]</code>. En mode debug (<code>--debug</code> ou <code>-O 0</code>), les débordements d'entiers (<code>+ - *</code>), la division par zéro et les cas <code>i64.MIN / -1</code> et <code>-i64.MIN</code> paniquent avec un message explicite&nbsp;; en mode optimisé, l'arithmétique entière boucle silencieusement (sémantique wrap).</p>
+<p>Les erreurs statiques (lexing, parsing, typage, échappement) s'affichent en français avec ligne et colonne ; les erreurs dynamiques prennent la forme <code>🔥 [अग्नि-प्रमाद / Agni Panic]</code>. La division et le modulo entiers par zéro, ainsi que <code>i64::MIN / -1</code>, paniquent <strong>dans tous les modes</strong>, optimisé compris. En mode debug (<code>--debug</code> ou <code>-O 0</code>), les débordements d'entiers (<code>+ - *</code>) et <code>-i64::MIN</code> paniquent aussi avec un message explicite&nbsp;; en mode optimisé, ces opérations bouclent silencieusement (sémantique wrap).</p>
 
 <hr>
 
@@ -670,11 +796,14 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <tr><td><code>श्रेणी</code></td><td><code>shreni</code></td><td>—</td><td>Tableau</td></tr>
 <tr><td><code>असमकालिक</code></td><td><code>asamakalika</code></td><td><code>async</code></td><td>Tâche asynchrone</td></tr>
 <tr><td><code>प्रतीक्षस्व</code></td><td><code>pratikshasva</code></td><td><code>await</code></td><td>Await</td></tr>
-<tr><td><code>नाडी</code></td><td><code>nadi</code></td><td>—</td><td>Canal</td></tr>
+<tr><td><code>नाडी</code></td><td><code>nadi</code></td><td>—</td><td>Type canal</td></tr>
+<tr><td><code>प्रतिज्ञा</code></td><td><code>pratijna</code></td><td><code>task</code></td><td>Type poignée de tâche (nom de type, pas un mot réservé)</td></tr>
 <tr><td><code>प्रेषय</code></td><td><code>preshaya</code></td><td>—</td><td>Envoi de canal</td></tr>
 <tr><td><code>स्वीकुरु</code></td><td><code>svikuru</code></td><td>—</td><td>Réception de canal</td></tr>
 <tr><td><code>समर्पण</code></td><td><code>samarpana</code></td><td>—</td><td>Céder la main</td></tr>
 <tr><td><code>आयात</code></td><td><code>aayaata</code></td><td><code>import</code></td><td>Import de module</td></tr>
+<tr><td><code>_</code></td><td><code>_</code></td><td>—</td><td>Joker d'un bras de परीक्ष</td></tr>
+<tr><td><code>। ॥</code></td><td><code>;</code></td><td>—</td><td>Fin d'instruction (danda)</td></tr>
 </tbody>
 </table>
 
@@ -682,7 +811,7 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 
 <h2 id="b">Annexe B. Fonctions natives</h2>
 
-<p>Fonctions du runtime reconnaissables par le compilateur, sans import&nbsp;:</p>
+<p>Fonctions du runtime reconnaissables par le compilateur, sans import. Leurs noms (et tous leurs alias) sont <strong>réservés</strong>&nbsp;: une fonction utilisateur ne peut pas les redéfinir. <code>मुद्रय</code> / <code>mudraya</code> (format littéral vérifié, <a href="#s15">section 15</a>) est décrite à part&nbsp;:</p>
 
 <table>
 <thead><tr><th>Devanāgarī</th><th>Latin</th><th>Type</th></tr></thead>
@@ -697,6 +826,8 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <tr><td><code>वाक्य_दीर्घता(s)</code></td><td><code>vakya_dairghyam(s)</code></td><td><code>-&gt; purnanka</code> : longueur de chaîne</td></tr>
 <tr><td><code>वाक्य_अंतर्भवति(s, sub)</code></td><td><code>vakya_antarbhavati(s, sub)</code></td><td><code>-&gt; purnanka</code> : contient ?</td></tr>
 <tr><td><code>वाक्य_संख्या(n)</code></td><td><code>vakya_sankhya(n)</code></td><td><code>-&gt; vakyam</code> : entier → chaîne</td></tr>
+<tr><td><code>वाक्य_तुलना(a, b)</code></td><td><code>vakya_tulana(a, b)</code></td><td><code>-&gt; purnanka</code> : comparaison de chaînes (&lt; 0, 0, &gt; 0 comme <code>strcmp</code>)</td></tr>
+<tr><td><code>पठ_पङ्क्ति()</code></td><td><code>patha_pankti()</code></td><td><code>-&gt; vakyam</code> : lit une ligne au clavier</td></tr>
 <tr><td><code>अङ्क_पठ(s)</code></td><td><code>anka_patha(s)</code> / <code>parse_int(s)</code></td><td><code>-&gt; purnanka</code> : chaîne → entier (strict, panic si illisible)</td></tr>
 <tr><td><code>दशांश_पठ(s)</code></td><td><code>dashamsha_patha(s)</code> / <code>parse_float(s)</code></td><td><code>-&gt; dashamsha</code> : chaîne → flottant (strict, panic si illisible)</td></tr>
 <tr><td><code>समय_मिलि()</code></td><td><code>samaya_mili()</code></td><td><code>-&gt; purnanka</code> : horloge ms</td></tr>
@@ -716,8 +847,9 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <li>Pas de <code>char</code>, d'entiers étroits (8/16/32), de non-signés ; conversions numériques explicites uniquement (परिवर्तय).</li>
 <li>Pas d'opérateur <code>!</code> logique, pas d'assignation composée.</li>
 <li>Pas de <code>for</code> — boucle <code>यावत्</code> avec <code>त्यज</code> / <code>पुनः</code>.</li>
-<li>Débordement arithmétique : détecté uniquement en mode debug (<code>--debug</code> / <code>-O 0</code>) ; wrap silencieux sinon.</li>
-<li>Les canaux transportent des <code>purnanka</code> uniquement.</li>
+<li>Débordement arithmétique (<code>+ - *</code>) : détecté uniquement en mode debug (<code>--debug</code> / <code>-O 0</code>) ; wrap silencieux sinon. La division par zéro panique toujours.</li>
+<li>Les canaux transportent des <code>purnanka</code> uniquement, et une tâche ne rend qu'un <code>purnanka</code>.</li>
+<li>Une <code>प्रतिज्ञा</code> est une variable locale uniquement ; les variables capturées par une tâche sont en lecture seule.</li>
 </ul>
 
 <p style="margin-top:3rem;color:var(--muted);font-size:0.85rem">🔥 Agni — référence générée pour la version 0.1.0 du compilateur <code>agnic</code>.</p>
