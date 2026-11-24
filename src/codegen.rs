@@ -416,7 +416,7 @@ impl CodeGen {
     /// de जाति, environnement de tâche) : bitcast pour les flottants, zext
     /// pour les booléens, ptrtoint pour les pointeurs, et pour une रूपम् /
     /// जाति un pointeur vers une COPIE sur la Data Stack.
-    fn to_slot(&mut self, val: &str, ty: &Type, out: &mut String) -> Result<String, String> {
+    fn emit_to_slot(&mut self, val: &str, ty: &Type, out: &mut String) -> Result<String, String> {
         let r = self.new_reg();
         match ty {
             Type::Purnanka => return Ok(val.to_string()),
@@ -438,9 +438,9 @@ impl CodeGen {
         Ok(r)
     }
 
-    /// Lecture symétrique de `to_slot` : pour une रूपम् / जाति, renvoie le
+    /// Lecture symétrique de `emit_to_slot` : pour une रूपम् / जाति, renvoie le
     /// pointeur vers la valeur stockée (modifiable en place).
-    fn from_slot(&mut self, raw: &str, ty: &Type, out: &mut String) -> Result<String, String> {
+    fn emit_from_slot(&mut self, raw: &str, ty: &Type, out: &mut String) -> Result<String, String> {
         let r = self.new_reg();
         match ty {
             Type::Purnanka => return Ok(raw.to_string()),
@@ -458,7 +458,7 @@ impl CodeGen {
     }
 
     /// Conversion d'une condition (यदि / यावत्) en i1.
-    fn to_bool(&mut self, val: String, ty: &Type, out: &mut String) -> String {
+    fn emit_condition(&mut self, val: String, ty: &Type, out: &mut String) -> String {
         match ty {
             Type::Satyam => val,
             Type::Dashamsha => {
@@ -761,23 +761,24 @@ impl CodeGen {
         //    valeur vit sur la Data Stack, la copier au niveau de la pile
         //    appelante. agni_*_promote restaure lui-même le pointeur au niveau
         //    d'entrée : pas de restauration par marque dans ce cas.
-        if self.ctx.kind == FnKind::Normal && has_val && !self.ctx.scope_stack.is_empty() {
-            if let (Some((entry_top, marks0)), Some(v)) = (self.ctx.fn_entry.clone(), ret_val.as_ref()) {
-                let promote = match ret_type {
-                    Type::Shreni(_) => Some(("i64*", "agni_array_promote")),
-                    Type::Vakya => Some(("i8*", "agni_vakya_promote")),
-                    _ => None,
-                };
-                if let Some((pty, func)) = promote {
-                    let p = self.new_reg();
-                    out.push_str(&format!(
-                        "  {} = call {} @{}({} {}, i64 {}, i64 {})\n",
-                        p, pty, func, pty, v, entry_top, marks0
-                    ));
-                    out.push_str(&format!("  ret {} {}\n", pty, p));
-                    return Ok(());
-                }
-            }
+        let promote = match ret_type {
+            Type::Shreni(_) => Some(("i64*", "agni_array_promote")),
+            Type::Vakya => Some(("i8*", "agni_vakya_promote")),
+            _ => None,
+        };
+        if self.ctx.kind == FnKind::Normal
+            && has_val
+            && !self.ctx.scope_stack.is_empty()
+            && let (Some((entry_top, marks0)), Some(v), Some((pty, func))) =
+                (self.ctx.fn_entry.clone(), ret_val.as_ref(), promote)
+        {
+            let p = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call {} @{}({} {}, i64 {}, i64 {})\n",
+                p, pty, func, pty, v, entry_top, marks0
+            ));
+            out.push_str(&format!("  ret {} {}\n", pty, p));
+            return Ok(());
         }
 
         // 4. Rollback des क्षेत्र actifs puis retour
@@ -827,7 +828,7 @@ impl CodeGen {
             }
             Statement::If { cond, then_branch, else_branch } => {
                 let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
-                let cond_bool = self.to_bool(cond_val, &cond_ty, out);
+                let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
 
                 let then_lbl = self.new_label("then");
                 let else_lbl = self.new_label("else");
@@ -868,7 +869,7 @@ impl CodeGen {
                 out.push_str(&format!("  br label %{}\n", cond_lbl));
                 out.push_str(&format!("{}:\n", cond_lbl));
                 let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
-                let cond_bool = self.to_bool(cond_val, &cond_ty, out);
+                let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
                 out.push_str(&format!(
                     "  br i1 {}, label %{}, label %{}\n",
                     cond_bool, body_lbl, end_lbl
@@ -932,7 +933,7 @@ impl CodeGen {
                 let (arr_val, _) = self.generate_expr(array, locals, out)?;
                 let (idx_val, _) = self.generate_expr(index, locals, out)?;
                 let (val, val_ty) = self.generate_expr(expr, locals, out)?;
-                let val_i64 = self.to_slot(&val, &val_ty, out)?;
+                let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
                 out.push_str(&format!(
                     "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
                     arr_val, idx_val, val_i64
@@ -951,11 +952,11 @@ impl CodeGen {
                 Ok(false)
             }
             Statement::Expr(e) => {
-                if let Expr::MethodCall { object, method, args } = e {
-                    if is_push_method(method) {
-                        self.generate_push_statement(object, args, locals, out)?;
-                        return Ok(false);
-                    }
+                if let Expr::MethodCall { object, method, args } = e
+                    && is_push_method(method)
+                {
+                    self.generate_push_statement(object, args, locals, out)?;
+                    return Ok(false);
                 }
                 self.generate_expr(e, locals, out)?;
                 Ok(false)
@@ -1080,7 +1081,7 @@ impl CodeGen {
                 ));
                 let raw = self.new_reg();
                 out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", raw, payload_ptr));
-                let val = self.from_slot(&raw, payload_ty, out)?;
+                let val = self.emit_from_slot(&raw, payload_ty, out)?;
                 let slot = self.alloca(payload_ty);
                 self.store_value(payload_ty, &val, &slot, out)?;
                 arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
@@ -1152,7 +1153,7 @@ impl CodeGen {
         out.push_str(&format!("  {} = bitcast i8* {} to i64*\n", env_i64, env_raw));
         for (i, (addr, ty)) in slots.iter().enumerate() {
             let val = self.load_value(ty, addr, out);
-            let raw = self.to_slot(&val, ty, out)?;
+            let raw = self.emit_to_slot(&val, ty, out)?;
             let slot_ptr = self.new_reg();
             out.push_str(&format!(
                 "  {} = getelementptr inbounds i64, i64* {}, i64 {}\n",
@@ -1176,7 +1177,7 @@ impl CodeGen {
                 ));
                 let raw = cg.new_reg();
                 t_out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", raw, slot_ptr));
-                let val = cg.from_slot(&raw, ty, t_out)?;
+                let val = cg.emit_from_slot(&raw, ty, t_out)?;
                 let addr = match ty {
                     // Pointeur vers la copie Data Stack : stockage de la variable
                     Type::Custom(_) => val,
@@ -1233,7 +1234,7 @@ impl CodeGen {
             return Err("La méthode 'योजय' (yojaya / push) attend exactement un argument".to_string());
         }
         let (val, val_ty) = self.generate_expr(&args[0], locals, out)?;
-        let val_i64 = self.to_slot(&val, &val_ty, out)?;
+        let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
         let new_reg = self.new_reg();
         out.push_str(&format!(
             "  {} = call i64* @agni_array_push(i64* {}, i64 {})\n",
@@ -1459,7 +1460,7 @@ impl CodeGen {
                 let mut elem_ty = Type::Purnanka;
                 for (i, elem) in elements.iter().enumerate() {
                     let (val, val_ty) = self.generate_expr(elem, locals, out)?;
-                    let val_i64 = self.to_slot(&val, &val_ty, out)?;
+                    let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
                     out.push_str(&format!(
                         "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
                         arr_reg, i, val_i64
@@ -1483,7 +1484,7 @@ impl CodeGen {
                     raw, arr_val, idx_val
                 ));
                 // Élément रूपम् / जाति : pointeur vers la copie Data Stack (en place)
-                let v = self.from_slot(&raw, &elem_ty, out)?;
+                let v = self.emit_from_slot(&raw, &elem_ty, out)?;
                 Ok((v, elem_ty))
             }
             Expr::EnumVariant { enum_name, variant, payload } => {
@@ -1499,7 +1500,7 @@ impl CodeGen {
                 let payload_val = match payload {
                     Some(p) => {
                         let (val, ty) = self.generate_expr(p, locals, out)?;
-                        self.to_slot(&val, &ty, out)?
+                        self.emit_to_slot(&val, &ty, out)?
                     }
                     None => "0".to_string(),
                 };
@@ -1684,19 +1685,10 @@ impl CodeGen {
         Ok((res, res_ty))
     }
 
-    /// Évalue l'argument `i` d'une fonction intégrée.
-    fn builtin_arg(&mut self, func: &str, args: &[Expr], i: usize, locals: &Locals, out: &mut String) -> Result<String, String> {
-        let e = args
-            .get(i)
-            .ok_or_else(|| format!("La fonction intégrée '{}' attend au moins {} argument(s)", func, i + 1))?;
-        Ok(self.generate_expr(e, locals, out)?.0)
-    }
-
     /// Appel d'une fonction intégrée `@agni_*` du runtime : chaque argument
-    /// a le type LLVM donné dans `arg_tys`.
+    /// a le type LLVM donné dans `arg_tys` (arité garantie par le typechecker).
     fn call_runtime(
         &mut self,
-        func: &str,
         runtime_fn: &str,
         ret: Type,
         arg_tys: &[&str],
@@ -1706,7 +1698,10 @@ impl CodeGen {
     ) -> Result<(String, Type), String> {
         let mut parts = Vec::new();
         for (i, ty) in arg_tys.iter().enumerate() {
-            let v = self.builtin_arg(func, args, i, locals, out)?;
+            let e = args.get(i).ok_or_else(|| {
+                format!("Erreur interne : argument {} manquant pour '{}'", i + 1, runtime_fn)
+            })?;
+            let (v, _) = self.generate_expr(e, locals, out)?;
             parts.push(format!("{} {}", ty, v));
         }
         if ret == Type::Shunyam {
@@ -1727,7 +1722,7 @@ impl CodeGen {
     fn generate_call(&mut self, func: &str, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
         use Type::*;
         let rt = |cg: &mut Self, f: &str, ret: Type, tys: &[&str], out: &mut String| {
-            cg.call_runtime(func, f, ret, tys, args, locals, out)
+            cg.call_runtime(f, ret, tys, args, locals, out)
         };
         match func {
             "mudraya" => self.generate_mudraya(args, locals, out),
