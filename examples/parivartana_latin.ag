@@ -15,8 +15,8 @@ karyam mukhyam() -> purnanka {
     mudraya("[2] parivartaya(3.99) = %ld, parivartaya(-3.99) = %ld (troncature vers zero)\n", parivartaya(unnatah), parivartaya(rnah)) ;
 
     // 3. Saturation aux bornes (jamais de comportement indefini, semantique Rust `as`)
-    mana mahan: dashamsha = 1.0e300 ;
-    mana gahanah: dashamsha = -1.0e300 ;
+    mana mahan: dashamsha = 1e300 ;  // exposant sans point décimal : littéral dashamsha
+    mana gahanah: dashamsha = -1e300 ;
     mudraya("[3] parivartaya(1e300) = %ld, parivartaya(-1e300) = %ld (saturation MIN/MAX)\n", parivartaya(mahan), parivartaya(gahanah)) ;
 
     // 4. NaN -> 0

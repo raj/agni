@@ -54,5 +54,17 @@ karyam mukhyam() -> purnanka {
         }
     }
 
+    // 3. Joker '_' : capture toutes les variantes non listées
+    mana akasha: varnah = varnah::nila;
+    mudraya("\n[4] pariksha akasha (nila) avec joker _ :\n");
+    pariksha akasha {
+        varnah::rakta => {
+            mudraya("  -> rakta-varnah (Rouge)\n");
+        },
+        _ => {
+            mudraya("  -> anya-varnah (autre couleur, via _)\n");
+        }
+    }
+
     pratigaccha 0;
 }

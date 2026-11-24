@@ -1,5 +1,8 @@
 // 🔥 मूल (Mūla) - Bibliothèque Standard officielle du langage Agni
 // Regroupe E/S, Mathématiques, Système et Chaînes de caractères.
+// Les chemins préfixés par "std/" sont résolus dans le répertoire de la
+// bibliothèque standard (variable AGNI_STD_DIR, sinon le dossier std/ du
+// dépôt), quel que soit le répertoire courant ou le fichier qui importe.
 
 आयात "std/io.ag" ;
 आयात "std/ganita.ag" ;

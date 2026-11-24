@@ -1,11 +1,15 @@
 // concurrency_latin.ag - Version en translittération latine
 // Concurrence Structurée & Canaux (nadi) : modèle Kotlin coroutines & CSP channels
+//
+// Concurrence structurée : toute tâche asamakalika est JOINTE automatiquement
+// avant la sortie du kshetra / de la fonction qui l'a lancée. Les variables
+// du parent sont capturées par valeur et en LECTURE SEULE dans la tâche.
 
 karyam mukhyam() -> purnanka {
     mudraya("=== Agni-nadi-asamakalika-pradarshanam (Agni Concurrency & Channels) ===\n");
 
-    // 1. nadi-nirmanam (Création d'un canal avec capacité de 5 messages)
-    mana ca = nadi_new(5);
+    // 1. nadi-nirmanam (Création d'un canal typé avec capacité de 5 messages)
+    mana ca: nadi = nadi_new(5);
     mudraya("[1] nadi nirmita (Canal CSP initialisé)\n");
 
     // 2. asamakalika-karyam (Lancement d'une tâche asynchrone / coroutine)
@@ -26,7 +30,21 @@ karyam mukhyam() -> purnanka {
     mana sandesha2: purnanka = svikuru(ca);
     mudraya("  -> praptah sandeshah 2 : %ld\n", sandesha2);
 
-    yadi (sandesha1 == 777) {
+    // 4. pratijna (poignée de tâche) : la valeur rendue par 'pratigaccha'
+    //    dans le corps de la tâche est récupérée avec 'pratikshasva'.
+    mana t: pratijna = asamakalika {
+        mana yogah = 0;      // variables locales à la tâche : modifiables
+        mana i = 1;
+        yavat (i <= 10) {
+            yogah = yogah + i;
+            i = i + 1;
+        }
+        pratigaccha yogah;
+    };
+    mana phalam = pratikshasva(t);
+    mudraya("[3] pratijna-phalam (1 + ... + 10) = %ld\n", phalam);
+
+    yadi (sandesha1 == 777 && phalam == 55) {
         mudraya("\n Safalata : nadi-madhyamena sandeshah surakshitah praptah (Concurrency 100%% validée) !\n");
     }
 
