@@ -47,6 +47,10 @@ pub enum TokenKind {
     // Identifiants & Littéraux
     Ident(String),
     IntLit(i64),
+    /// Le littéral 9223372036854775808 (= |i64::MIN|) : valide uniquement
+    /// comme opérande d'un moins unaire (-9223372036854775808) ; seul, il
+    /// est rejeté par le parser (hors limites).
+    IntLitMinMagnitude,
     FloatLit(f64),
     StringLit(String),
 
@@ -65,7 +69,7 @@ pub enum TokenKind {
     GreaterEqual,// >=
     FatArrow,   // =>
     DoubleColon,// ::
-    Underscore, // _
+    Underscore, // _ (isolé : joker des bras de परीक्ष)
     LogicalOr,  // ||
     LogicalAnd, // &&
     BitAnd,     // & (ET bit à bit)
