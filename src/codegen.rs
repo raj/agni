@@ -1,5 +1,5 @@
 use crate::ast::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub struct FnSig {
@@ -21,6 +21,15 @@ pub struct MethodInfo {
     pub params: Vec<Param>,
 }
 
+/// Variables visibles : nom Agni -> (adresse du stockage, type).
+///
+/// L'adresse est TOUJOURS un pointeur vers le stockage de la variable :
+/// - scalaires / pointeurs : un alloca `T*` contenant la valeur ;
+/// - रूपम् / जाति : un pointeur `%struct.X*` / `%enum.X*` vers la valeur
+///   elle-même (alloca de l'agrégat, `%arg.idam`, ou copie Data Stack
+///   capturée par une tâche).
+type Locals = HashMap<String, (String, Type)>;
+
 /// Labels d'une boucle 'यावत्' (while) en cours de génération, utilisés par
 /// 'त्यज' (tyaj / break) et 'पुनः' (punah / continue).
 #[derive(Debug, Clone)]
@@ -29,14 +38,62 @@ struct LoopLabels {
     cond_label: String,
     /// Label de sortie de boucle (cible de 'त्यज').
     end_label: String,
-    /// Profondeur de self.scope_stack à l'entrée de la boucle : les marques de
-    /// क्षेत्र ouverts dans le corps doivent être restaurées avant de sauter.
+    /// Profondeur de la pile des क्षेत्र à l'entrée de la boucle : les marques
+    /// des क्षेत्र ouverts dans le corps doivent être restaurées avant de sauter.
     entry_scope_depth: usize,
 }
 
+/// Nature de la fonction LLVM en cours de génération (détermine la forme du
+/// `ret` : `i32` pour main, `i8*` pour un corps de tâche असमकालिक).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FnKind {
+    Main,
+    Normal,
+    Task,
+}
+
+/// État propre à UNE fonction LLVM. Sauvegardé / remplacé / restauré autour
+/// de la génération d'un corps de tâche (fonction séparée générée au milieu
+/// de sa fonction parente) : rien ne doit fuiter de l'une à l'autre.
+#[derive(Debug)]
+struct FnCtx {
+    kind: FnKind,
+    /// Type Agni de `pratigaccha` (पूर्णाङ्कः pour un corps de tâche).
+    ret_type: Type,
+    reg_counter: usize,
+    /// Marques (registres) des क्षेत्र actifs, du plus externe au plus interne.
+    scope_stack: Vec<String>,
+    /// Boucles 'यावत्' en cours de génération (pour 'त्यज' / 'पुनः').
+    loop_stack: Vec<LoopLabels>,
+    /// Allocas hoistés dans le bloc 'entry' (jamais d'alloca ailleurs : un
+    /// alloca dans un corps de boucle épuiserait la pile d'appels).
+    pending_allocas: Vec<String>,
+    /// Promotion au retour : (sommet de Data Stack, profondeur des marques) à
+    /// l'entrée, quand le type de retour vit sur la Data Stack (श्रेणी / वाक्यम्).
+    fn_entry: Option<(String, String)>,
+    /// Jointure structurée : registre de `agni_task_mark()` à l'entrée, quand
+    /// le corps lance au moins une tâche असमकालिक.
+    task_mark: Option<String>,
+}
+
+impl FnCtx {
+    fn new(kind: FnKind, ret_type: Type) -> Self {
+        Self {
+            kind,
+            ret_type,
+            reg_counter: 0,
+            scope_stack: Vec::new(),
+            loop_stack: Vec::new(),
+            pending_allocas: Vec::new(),
+            fn_entry: None,
+            task_mark: None,
+        }
+    }
+}
+
 pub struct CodeGen {
-    /// Mode debug : émission des contrôles arithmétiques (débordement i64,
-    /// division par zéro) autour des opérations sur पूर्णाङ्कः.
+    /// Mode debug : émission des contrôles de débordement (+ - * et négation)
+    /// sur les पूर्णाङ्कः. La division est TOUJOURS vérifiée.
     debug_checks: bool,
     /// Vrai dès qu'un intrinsic d'arithmétique vérifiée a été émis (pour ne
     /// déclarer les @llvm.s*.with.overflow que s'ils sont réellement utilisés).
@@ -44,23 +101,14 @@ pub struct CodeGen {
     strings: Vec<String>,
     string_map: HashMap<String, usize>,
     label_counter: usize,
-    reg_counter: usize,
+    task_counter: usize,
     struct_map: HashMap<String, StructInfo>,
     enum_map: HashMap<String, EnumDef>,
     method_map: HashMap<(String, String), MethodInfo>,
+    fn_sigs: HashMap<String, FnSig>,
+    /// Fonctions de tâches (corps असमकालिक), émises après les autres.
     aux_functions: String,
-    scope_stack: Vec<String>,
-    /// Pile des boucles 'यावत्' en cours de génération (pour 'त्यज' / 'पुनः').
-    loop_stack: Vec<LoopLabels>,
-    /// Allocas de variables en attente d'être hoistés vers le bloc 'entry' de
-    /// la fonction en cours de génération (une declaration dans un corps de
-    /// boucle émettrait sinon un alloca par itération et épuiserait la pile
-    /// d'appels).
-    pending_allocas: Vec<String>,
-    /// Pour la promotion au retour : registres (sommet de pile à l'entrée,
-    /// profondeur des marques à l'entrée) de la fonction courante, quand son
-    /// type de retour est une श्रेणी ou un वाक्यम् (données de la Data Stack).
-    fn_entry: Option<(String, String)>,
+    ctx: FnCtx,
 }
 
 impl CodeGen {
@@ -71,21 +119,19 @@ impl CodeGen {
             strings: Vec::new(),
             string_map: HashMap::new(),
             label_counter: 0,
-            reg_counter: 0,
+            task_counter: 0,
             struct_map: HashMap::new(),
             enum_map: HashMap::new(),
             method_map: HashMap::new(),
+            fn_sigs: HashMap::new(),
             aux_functions: String::new(),
-            scope_stack: Vec::new(),
-            loop_stack: Vec::new(),
-            pending_allocas: Vec::new(),
-            fn_entry: None,
+            ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
         }
     }
 
     fn new_reg(&mut self) -> String {
-        self.reg_counter += 1;
-        format!("%r{}", self.reg_counter)
+        self.ctx.reg_counter += 1;
+        format!("%r{}", self.ctx.reg_counter)
     }
 
     fn new_label(&mut self, prefix: &str) -> String {
@@ -129,15 +175,10 @@ impl CodeGen {
         // 2. Enregistrer toutes les méthodes des blocs d'implémentation
         for impl_block in &program.impls {
             for method in &impl_block.methods {
-                let mangled_name = format!(
-                    "agni_fn_{}_{}",
-                    sanitize_ident(&impl_block.struct_name),
-                    sanitize_ident(&method.name)
-                );
                 self.method_map.insert(
                     (impl_block.struct_name.clone(), method.name.clone()),
                     MethodInfo {
-                        mangled_name,
+                        mangled_name: method_symbol(&impl_block.struct_name, &method.name),
                         return_type: method.return_type.clone(),
                         params: method.params.clone(),
                     },
@@ -146,9 +187,8 @@ impl CodeGen {
         }
 
         // 3. Collecte des signatures de toutes les fonctions globales
-        let mut fn_sigs: HashMap<String, FnSig> = HashMap::new();
         for function in &program.functions {
-            fn_sigs.insert(
+            self.fn_sigs.insert(
                 function.name.clone(),
                 FnSig {
                     params: function.params.iter().map(|p| p.ty.clone()).collect(),
@@ -162,83 +202,42 @@ impl CodeGen {
         // 4. Générer toutes les méthodes
         for impl_block in &program.impls {
             for method in &impl_block.methods {
-                self.generate_method(&impl_block.struct_name, method, &fn_sigs, &mut fn_output)?;
+                let text = self.generate_method(&impl_block.struct_name, method)?;
+                fn_output.push_str(&text);
             }
         }
 
         // 5. Générer toutes les fonctions globales
         for function in &program.functions {
-            self.generate_function(function, &fn_sigs, &mut fn_output)?;
+            let text = self.generate_function(function)?;
+            fn_output.push_str(&text);
         }
 
-        // Assemblage final du fichier .ll
+        // Assemblage final du fichier .ll (pas de `target triple` : llc
+        // utilise la cible de l'hôte).
         let mut full_ll = String::new();
         full_ll.push_str("; ModuleID = 'agni'\n");
-        full_ll.push_str("source_filename = \"agni\"\n");
-        full_ll.push_str("target triple = \"x86_64-unknown-linux-gnu\"\n\n");
+        full_ll.push_str("source_filename = \"agni\"\n\n");
 
         // Déclarations externes libc (printf, fflush) et runtime Agni (Goose Data Stack)
-        full_ll.push_str("declare i32 @printf(i8*, ...)\n");
-        full_ll.push_str("declare i32 @fflush(i8*)\n");
-        full_ll.push_str("declare void @agni_init()\n");
-        full_ll.push_str("declare i64 @agni_stack_save()\n");
-        full_ll.push_str("declare void @agni_stack_restore(i64)\n");
-        full_ll.push_str("declare i8* @agni_stack_alloc(i64)\n");
-        full_ll.push_str("declare i64 @agni_stack_used()\n");
-        full_ll.push_str("declare i64 @agni_mark_depth()\n");
-        full_ll.push_str("declare i64* @agni_array_promote(i64*, i64, i64)\n");
-        full_ll.push_str("declare i8* @agni_vakya_promote(i8*, i64, i64)\n");
-        full_ll.push_str("declare void @agni_bounds_check(i64, i64)\n");
-        full_ll.push_str("declare i8* @agni_string_concat(i8*, i8*)\n");
-        full_ll.push_str("declare i64* @agni_array_new(i64)\n");
-        full_ll.push_str("declare i64 @agni_array_len(i64*)\n");
-        full_ll.push_str("declare i64 @agni_array_get(i64*, i64)\n");
-        full_ll.push_str("declare void @agni_array_set(i64*, i64, i64)\n");
-        full_ll.push_str("declare i64* @agni_array_push(i64*, i64)\n");
-        full_ll.push_str("declare void @agni_panic(i8*)\n");
-        full_ll.push_str("declare i8* @agni_task_spawn(i8*, i8*)\n");
-        full_ll.push_str("declare i64 @agni_task_await(i8*)\n");
-        full_ll.push_str("declare i8* @agni_nadi_new(i64)\n");
-        full_ll.push_str("declare void @agni_nadi_send(i8*, i64)\n");
-        full_ll.push_str("declare i64 @agni_nadi_recv(i8*)\n");
-        full_ll.push_str("declare double @agni_vargamulam(double)\n");
-        full_ll.push_str("declare double @agni_ghatam(double, double)\n");
-        full_ll.push_str("declare i64 @agni_paramamulyam(i64)\n");
-        full_ll.push_str("declare void @agni_virama(i64)\n");
-        full_ll.push_str("declare void @agni_samarpana()\n");
-        full_ll.push_str("declare i64 @agni_samaya_mili()\n");
-        full_ll.push_str("declare i8* @agni_sanchika_patha(i8*)\n");
-        full_ll.push_str("declare i64 @agni_sanchika_likha(i8*, i8*)\n");
-        full_ll.push_str("declare i8* @agni_patha_pankti()\n");
-        full_ll.push_str("declare i64 @agni_vakya_dairghyam(i8*)\n");
-        full_ll.push_str("declare i64 @agni_vakya_antarbhavati(i8*, i8*)\n");
-        full_ll.push_str("declare i64 @agni_vakya_tulana(i8*, i8*)\n");
-        full_ll.push_str("declare i8* @agni_vakya_sankhya(i64)\n");
-        full_ll.push_str("declare i64 @agni_anka_patha(i8*)\n");
-        full_ll.push_str("declare double @agni_dashamsha_patha(i8*)\n");
-        full_ll.push_str("declare i8* @agni_env_alloc(i64)\n");
-        full_ll.push_str("declare void @agni_env_free(i8*)\n\n");
+        full_ll.push_str(RUNTIME_DECLS);
+        full_ll.push('\n');
 
         // Intrinsic LLVM d'arithmétique vérifiée (mode debug uniquement) :
         // chaque appel retourne { résultat, bit de débordement }.
-        if self.debug_checks && self.used_overflow_intrinsics {
+        if self.used_overflow_intrinsics {
             full_ll.push_str("declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n");
             full_ll.push_str("declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n");
             full_ll.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n\n");
         }
 
-        // Déclarations des types de structures
+        // Déclarations des types de structures : les champs रूपम् / जाति sont
+        // EMBARQUÉS par valeur (`%struct.Out = type { %struct.In, i64 }`).
         for s in &program.structs {
-            let s_info = &self.struct_map[&s.name];
-            let field_tys: Vec<String> = s_info
-                .fields
-                .iter()
-                .map(|(_, ty)| self.llvm_field_type(ty))
-                .collect();
-            let struct_ty_str = format!("%struct.{}", sanitize_ident(&s.name));
+            let field_tys: Vec<String> = s.fields.iter().map(|f| self.llvm_type(&f.ty)).collect();
             full_ll.push_str(&format!(
                 "{} = type {{ {} }}\n",
-                struct_ty_str,
+                struct_type_name(&s.name),
                 field_tys.join(", ")
             ));
         }
@@ -246,10 +245,9 @@ impl CodeGen {
             full_ll.push('\n');
         }
 
-        // Déclarations des types d'énumérations (जाति)
+        // Déclarations des types d'énumérations (जाति) : { tag, payload }
         for e in &program.enums {
-            let enum_ty_str = format!("%enum.{}", sanitize_ident(&e.name));
-            full_ll.push_str(&format!("{} = type {{ i64, i64 }}\n", enum_ty_str));
+            full_ll.push_str(&format!("{} = type {{ i64, i64 }}\n", enum_type_name(&e.name)));
         }
         if !program.enums.is_empty() {
             full_ll.push('\n');
@@ -274,599 +272,575 @@ impl CodeGen {
         Ok(full_ll)
     }
 
-    fn llvm_field_type(&self, ty: &Type) -> String {
+    // =====================================================================
+    // Types LLVM
+    // =====================================================================
+
+    fn is_enum(&self, name: &str) -> bool {
+        self.enum_map.contains_key(name)
+    }
+
+    /// Type LLVM nommé d'une रूपम् (`%struct.X`) ou d'une जाति (`%enum.X`).
+    fn custom_ty(&self, name: &str) -> String {
+        if self.is_enum(name) {
+            enum_type_name(name)
+        } else {
+            struct_type_name(name)
+        }
+    }
+
+    /// Type LLVM d'une VALEUR Agni (variables, champs, retours).
+    fn llvm_type(&self, ty: &Type) -> String {
         match ty {
             Type::Purnanka => "i64".to_string(),
             Type::Dashamsha => "double".to_string(),
             Type::Satyam => "i1".to_string(),
             Type::Vakya => "i8*".to_string(),
             Type::Shunyam => "void".to_string(),
-            Type::Custom(name) => {
-                if self.enum_map.contains_key(name) {
-                    format!("%enum.{}*", sanitize_ident(name))
-                } else {
-                    format!("%struct.{}*", sanitize_ident(name))
-                }
-            }
+            Type::Custom(name) => self.custom_ty(name),
             Type::Shreni(_) => "i64*".to_string(),
             Type::Nadi | Type::Pratijna => "i8*".to_string(),
         }
     }
 
-    fn generate_method(
-        &mut self,
-        struct_name: &str,
-        f: &Function,
-        fn_sigs: &HashMap<String, FnSig>,
-        out: &mut String,
-    ) -> Result<(), String> {
-        self.reg_counter = 0;
-
-        let ret_ty = self.llvm_field_type(&f.return_type);
-        let fn_name = format!(
-            "agni_fn_{}_{}",
-            sanitize_ident(struct_name),
-            sanitize_ident(&f.name)
-        );
-        let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
-
-        // Début du texte de cette méthode dans `out` (hoisting des allocas).
-        let fn_out_start = out.len();
-
-        // Premier paramètre : pointeur sur l'instance courante (%arg.idam)
-        let mut param_strs = vec![format!("{}* %arg.idam", struct_ty_str)];
-        for p in &f.params {
-            let ty_str = self.llvm_field_type(&p.ty);
-            param_strs.push(format!("{} %arg.{}", ty_str, sanitize_ident(&p.name)));
+    /// Type LLVM d'un PARAMÈTRE : les रूपम् / जाति sont passées par pointeur
+    /// (l'appelé copie à l'entrée), le reste par valeur.
+    fn llvm_param_type(&self, ty: &Type) -> String {
+        match ty {
+            Type::Custom(_) => format!("{}*", self.llvm_type(ty)),
+            _ => self.llvm_type(ty),
         }
+    }
 
-        out.push_str(&format!(
-            "define {} @{}({}) {{\n",
-            ret_ty,
-            fn_name,
-            param_strs.join(", ")
-        ));
-        out.push_str("entry:\n");
-        self.scope_stack.clear();
-        self.loop_stack.clear();
-        self.fn_entry = None;
-
-        // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
-        // retourne une valeur vivant sur la Data Stack (श्रेणी / वाक्यम्).
-        if matches!(f.return_type, Type::Shreni(_) | Type::Vakya) {
-            let entry_top = self.new_reg();
-            out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
-            let marks0 = self.new_reg();
-            out.push_str(&format!("  {} = call i64 @agni_mark_depth()\n", marks0));
-            self.fn_entry = Some((entry_top, marks0));
+    /// Valeur nulle bien typée (retour par défaut d'une fonction non-void).
+    fn default_value(ty: &Type) -> &'static str {
+        match ty {
+            Type::Purnanka | Type::Satyam => "0",
+            Type::Dashamsha => "0.0",
+            Type::Vakya | Type::Shreni(_) | Type::Nadi | Type::Pratijna => "null",
+            Type::Custom(_) => "zeroinitializer",
+            Type::Shunyam => "",
         }
+    }
 
-        let mut locals: HashMap<String, (String, Type)> = HashMap::new();
+    // =====================================================================
+    // Briques de génération partagées
+    // =====================================================================
 
-        // Enregistrer 'इदम्' et 'idam' comme pointeur direct sur l'objet
-        locals.insert(
-            "इदम्".to_string(),
-            (
-                "%arg.idam".to_string(),
-                Type::Custom(struct_name.to_string()),
-            ),
-        );
-        locals.insert(
-            "idam".to_string(),
-            (
-                "%arg.idam".to_string(),
-                Type::Custom(struct_name.to_string()),
-            ),
-        );
+    /// Alloca hoisté dans le bloc 'entry' de la fonction courante.
+    fn alloca(&mut self, ty: &Type) -> String {
+        let reg = self.new_reg();
+        let ty_str = self.llvm_type(ty);
+        self.ctx
+            .pending_allocas
+            .push(format!("  {} = alloca {}, align {}\n", reg, ty_str, llvm_align(ty)));
+        reg
+    }
 
-        for p in &f.params {
-            let alloca_reg = self.new_reg();
-            let ty_str = self.llvm_field_type(&p.ty);
-            let align = llvm_align(&p.ty);
-            out.push_str(&format!(
-                "  {} = alloca {}, align {}\n",
-                alloca_reg, ty_str, align
-            ));
-            out.push_str(&format!(
-                "  store {} %arg.{}, {}* {}, align {}\n",
-                ty_str,
-                sanitize_ident(&p.name),
-                ty_str,
-                alloca_reg,
-                align
-            ));
-            locals.insert(p.name.clone(), (alloca_reg, p.ty.clone()));
-        }
+    /// Copie d'une valeur रूपम् / जाति (agrégat) de `src` vers `dst` (pointeurs).
+    /// Chargement/stockage d'agrégat : alignement ABI implicite (un champ
+    /// embarqué peut être moins aligné que l'alloca de 8).
+    fn emit_copy(&mut self, ty_str: &str, src: &str, dst: &str, out: &mut String) {
+        let v = self.new_reg();
+        out.push_str(&format!("  {} = load {}, {}* {}\n", v, ty_str, ty_str, src));
+        out.push_str(&format!("  store {} {}, {}* {}\n", ty_str, v, ty_str, dst));
+    }
 
-        let mut terminated = false;
-        for stmt in &f.body {
-            terminated = self.generate_statement(stmt, &mut locals, false, &f.return_type, fn_sigs, out)?;
-            if terminated {
-                break;
+    /// Stocke une valeur Agni à l'adresse `dst`. Pour une रूपम् / जाति, `val`
+    /// est un pointeur et la valeur est COPIÉE (sémantique par valeur).
+    fn store_value(&mut self, ty: &Type, val: &str, dst: &str, out: &mut String) -> Result<(), String> {
+        match ty {
+            Type::Custom(_) => {
+                let ty_str = self.llvm_type(ty);
+                self.emit_copy(&ty_str, val, dst, out);
+            }
+            Type::Shunyam => {
+                return Err("Impossible de stocker une valeur 'शून्यम्' (shunyam / vide)".to_string())
+            }
+            _ => {
+                let ty_str = self.llvm_type(ty);
+                out.push_str(&format!(
+                    "  store {} {}, {}* {}, align {}\n",
+                    ty_str,
+                    val,
+                    ty_str,
+                    dst,
+                    llvm_align(ty)
+                ));
             }
         }
-
-        if !terminated {
-            match f.return_type {
-                Type::Purnanka => out.push_str("  ret i64 0\n"),
-                Type::Dashamsha => out.push_str("  ret double 0.0\n"),
-                Type::Satyam => out.push_str("  ret i1 0\n"),
-                Type::Vakya => out.push_str("  ret i8* null\n"),
-                Type::Shunyam => out.push_str("  ret void\n"),
-                Type::Custom(ref name) => {
-                    out.push_str(&format!("  ret %struct.{}* null\n", sanitize_ident(name)));
-                }
-                Type::Shreni(_) => out.push_str("  ret i64* null\n"),
-                Type::Nadi | Type::Pratijna => out.push_str("  ret i8* null\n"),
-            }
-        }
-
-        out.push_str("}\n\n");
-
-        // Hoisting des allocas de variables vers le bloc 'entry' de CETTE
-        // méthode (elles ne doivent pas fuiter vers la fonction suivante).
-        let allocas = std::mem::take(&mut self.pending_allocas);
-        splice_allocas_after_entry(out, fn_out_start, &allocas);
-        self.fn_entry = None;
         Ok(())
     }
 
-    fn generate_function(
-        &mut self,
-        f: &Function,
-        fn_sigs: &HashMap<String, FnSig>,
-        out: &mut String,
-    ) -> Result<(), String> {
-        self.reg_counter = 0;
-        self.scope_stack.clear();
-        self.loop_stack.clear();
-        let is_main = f.name == "main";
-
-        let ret_ty = if is_main {
-            "i32".to_string()
-        } else {
-            self.llvm_field_type(&f.return_type)
-        };
-
-        let fn_name = if is_main {
-            "main".to_string()
-        } else {
-            sanitize_symbol_name(&f.name)
-        };
-
-        let mut param_strs = Vec::new();
-        for p in &f.params {
-            let ty_str = self.llvm_field_type(&p.ty);
-            param_strs.push(format!("{} %arg.{}", ty_str, sanitize_ident(&p.name)));
+    /// Lit la valeur d'une variable. Pour une रूपम् / जाति, la « valeur » est
+    /// le pointeur vers son stockage (aucune copie ici).
+    fn load_value(&mut self, ty: &Type, addr: &str, out: &mut String) -> String {
+        match ty {
+            Type::Custom(_) => addr.to_string(),
+            _ => {
+                let ty_str = self.llvm_type(ty);
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load {}, {}* {}, align {}\n",
+                    r,
+                    ty_str,
+                    ty_str,
+                    addr,
+                    llvm_align(ty)
+                ));
+                r
+            }
         }
+    }
 
-        // Début du texte de cette fonction dans `out` (pour le hoisting final
-        // des allocas de variables vers le bloc 'entry').
-        let fn_out_start = out.len();
-        out.push_str(&format!("define {} @{}({}) {{\n", ret_ty, fn_name, param_strs.join(", ")));
-        out.push_str("entry:\n");
-        if is_main {
+    /// Copie une रूपम् / जाति sur la Data Stack (agni_stack_alloc) et renvoie
+    /// le pointeur typé de la copie (stockage dans un créneau i64).
+    fn copy_to_data_stack(&mut self, name: &str, src: &str, out: &mut String) -> String {
+        let ty_str = self.custom_ty(name);
+        let size_ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr {}, {}* null, i32 1\n",
+            size_ptr, ty_str, ty_str
+        ));
+        let size = self.new_reg();
+        out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", size, ty_str, size_ptr));
+        let raw = self.new_reg();
+        out.push_str(&format!("  {} = call i8* @agni_stack_alloc(i64 {})\n", raw, size));
+        let dst = self.new_reg();
+        out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", dst, raw, ty_str));
+        self.emit_copy(&ty_str, src, &dst, out);
+        dst
+    }
+
+    /// Convertit une valeur Agni en créneau i64 (éléments de श्रेणी, payload
+    /// de जाति, environnement de tâche) : bitcast pour les flottants, zext
+    /// pour les booléens, ptrtoint pour les pointeurs, et pour une रूपम् /
+    /// जाति un pointeur vers une COPIE sur la Data Stack.
+    fn emit_to_slot(&mut self, val: &str, ty: &Type, out: &mut String) -> Result<String, String> {
+        let r = self.new_reg();
+        match ty {
+            Type::Purnanka => return Ok(val.to_string()),
+            Type::Dashamsha => out.push_str(&format!("  {} = bitcast double {} to i64\n", r, val)),
+            Type::Satyam => out.push_str(&format!("  {} = zext i1 {} to i64\n", r, val)),
+            Type::Vakya | Type::Nadi | Type::Pratijna | Type::Shreni(_) => {
+                let ty_str = self.llvm_type(ty);
+                out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", r, ty_str, val));
+            }
+            Type::Custom(name) => {
+                let copy = self.copy_to_data_stack(name, val, out);
+                let ty_str = self.custom_ty(name);
+                out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", r, ty_str, copy));
+            }
+            Type::Shunyam => {
+                return Err("Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être stockée".to_string())
+            }
+        }
+        Ok(r)
+    }
+
+    /// Lecture symétrique de `emit_to_slot` : pour une रूपम् / जाति, renvoie le
+    /// pointeur vers la valeur stockée (modifiable en place).
+    fn emit_from_slot(&mut self, raw: &str, ty: &Type, out: &mut String) -> Result<String, String> {
+        let r = self.new_reg();
+        match ty {
+            Type::Purnanka => return Ok(raw.to_string()),
+            Type::Dashamsha => out.push_str(&format!("  {} = bitcast i64 {} to double\n", r, raw)),
+            Type::Satyam => out.push_str(&format!("  {} = trunc i64 {} to i1\n", r, raw)),
+            Type::Vakya | Type::Nadi | Type::Pratijna | Type::Shreni(_) | Type::Custom(_) => {
+                let ty_str = self.llvm_param_type(ty);
+                out.push_str(&format!("  {} = inttoptr i64 {} to {}\n", r, raw, ty_str));
+            }
+            Type::Shunyam => {
+                return Err("Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être lue".to_string())
+            }
+        }
+        Ok(r)
+    }
+
+    /// Conversion d'une condition (यदि / यावत्) en i1.
+    fn emit_condition(&mut self, val: String, ty: &Type, out: &mut String) -> String {
+        match ty {
+            Type::Satyam => val,
+            Type::Dashamsha => {
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = fcmp one double {}, 0.0\n", r, val));
+                r
+            }
+            _ => {
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", r, val));
+                r
+            }
+        }
+    }
+
+    /// Adresse du champ `field` d'une रूपम् pointée par `obj_ptr`.
+    fn field_ptr(
+        &mut self,
+        obj_ptr: &str,
+        struct_name: &str,
+        field: &str,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
+        let info = self
+            .struct_map
+            .get(struct_name)
+            .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?;
+        let idx = *info
+            .field_indices
+            .get(field)
+            .ok_or_else(|| format!("Champ inconnu '{}' sur structure '{}'", field, struct_name))?;
+        let f_ty = info.fields[idx].1.clone();
+        let st = struct_type_name(struct_name);
+        let r = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+            r, st, st, obj_ptr, idx
+        ));
+        Ok((r, f_ty))
+    }
+
+    /// Évalue une expression de type रूपम् et renvoie (pointeur, nom).
+    fn generate_struct_ptr(&mut self, expr: &Expr, locals: &Locals, out: &mut String) -> Result<(String, String), String> {
+        let (p, ty) = self.generate_expr(expr, locals, out)?;
+        match ty {
+            Type::Custom(name) if self.struct_map.contains_key(&name) => Ok((p, name)),
+            other => Err(format!("L'expression n'est pas une रूपम् (structure) : {}", other)),
+        }
+    }
+
+    /// Émet un appel de fonction / méthode Agni. Un résultat रूपम् / जाति
+    /// (agrégat LLVM) est stocké dans un alloca temporaire hoisté, dont le
+    /// pointeur est renvoyé.
+    fn emit_call(&mut self, symbol: &str, ret_ty: &Type, args: &[String], out: &mut String) -> (String, Type) {
+        match ret_ty {
+            Type::Shunyam => {
+                out.push_str(&format!("  call void @{}({})\n", symbol, args.join(", ")));
+                ("0".to_string(), Type::Shunyam)
+            }
+            Type::Custom(name) => {
+                let ty_str = self.custom_ty(name);
+                let v = self.new_reg();
+                out.push_str(&format!("  {} = call {} @{}({})\n", v, ty_str, symbol, args.join(", ")));
+                let tmp = self.alloca(ret_ty);
+                out.push_str(&format!("  store {} {}, {}* {}\n", ty_str, v, ty_str, tmp));
+                (tmp, ret_ty.clone())
+            }
+            _ => {
+                let ty_str = self.llvm_type(ret_ty);
+                let v = self.new_reg();
+                out.push_str(&format!("  {} = call {} @{}({})\n", v, ty_str, symbol, args.join(", ")));
+                (v, ret_ty.clone())
+            }
+        }
+    }
+
+    /// Évalue les arguments d'un appel selon les types de paramètres déclarés.
+    fn generate_args(
+        &mut self,
+        args: &[Expr],
+        param_tys: &[Type],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<Vec<String>, String> {
+        let mut parts = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let (val, actual_ty) = self.generate_expr(a, locals, out)?;
+            let ty = param_tys.get(i).unwrap_or(&actual_ty).clone();
+            parts.push(format!("{} {}", self.llvm_param_type(&ty), val));
+        }
+        Ok(parts)
+    }
+
+    fn generate_block(&mut self, stmts: &[Statement], locals: &mut Locals, out: &mut String) -> Result<bool, String> {
+        for s in stmts {
+            if self.generate_statement(s, locals, out)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn emit_stack_restores(&self, from_depth: usize, out: &mut String) {
+        for mark in self.ctx.scope_stack[from_depth..].iter().rev() {
+            out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
+        }
+    }
+
+    // =====================================================================
+    // Fonctions, méthodes, prologues et épilogues
+    // =====================================================================
+
+    /// Génère le texte complet d'une fonction LLVM. Le contexte de fonction
+    /// est isolé (sauvegardé puis restauré), ce qui permet de générer un corps
+    /// de tâche au milieu de sa fonction parente. `prologue` lie les
+    /// paramètres (ou l'environnement capturé) dans `locals`.
+    fn emit_function<F>(
+        &mut self,
+        signature: String,
+        kind: FnKind,
+        ret_type: &Type,
+        body: &[Statement],
+        prologue: F,
+    ) -> Result<String, String>
+    where
+        F: FnOnce(&mut Self, &mut Locals, &mut String) -> Result<(), String>,
+    {
+        let saved = std::mem::replace(&mut self.ctx, FnCtx::new(kind, ret_type.clone()));
+        let result = self.emit_function_in_ctx(signature, body, prologue);
+        self.ctx = saved;
+        result
+    }
+
+    fn emit_function_in_ctx<F>(&mut self, signature: String, body: &[Statement], prologue: F) -> Result<String, String>
+    where
+        F: FnOnce(&mut Self, &mut Locals, &mut String) -> Result<(), String>,
+    {
+        let mut out = String::new();
+        let mut locals = Locals::new();
+
+        if self.ctx.kind == FnKind::Main {
             out.push_str("  call void @agni_init()\n");
         }
-        self.fn_entry = None;
 
         // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
         // retourne une valeur vivant sur la Data Stack (श्रेणी / वाक्यम्).
-        if !is_main && matches!(f.return_type, Type::Shreni(_) | Type::Vakya) {
+        if self.ctx.kind == FnKind::Normal && matches!(self.ctx.ret_type, Type::Shreni(_) | Type::Vakya) {
             let entry_top = self.new_reg();
             out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
             let marks0 = self.new_reg();
             out.push_str(&format!("  {} = call i64 @agni_mark_depth()\n", marks0));
-            self.fn_entry = Some((entry_top, marks0));
+            self.ctx.fn_entry = Some((entry_top, marks0));
         }
 
-        let mut locals: HashMap<String, (String, Type)> = HashMap::new();
-
-        for p in &f.params {
-            let alloca_reg = self.new_reg();
-            let ty_str = self.llvm_field_type(&p.ty);
-            let align = llvm_align(&p.ty);
-            out.push_str(&format!("  {} = alloca {}, align {}\n", alloca_reg, ty_str, align));
-            out.push_str(&format!(
-                "  store {} %arg.{}, {}* {}, align {}\n",
-                ty_str,
-                sanitize_ident(&p.name),
-                ty_str,
-                alloca_reg,
-                align
-            ));
-            locals.insert(p.name.clone(), (alloca_reg, p.ty.clone()));
+        // Concurrence structurée : toute tâche lancée par ce corps est jointe
+        // avant chaque `ret` (agni_task_join_from).
+        if contains_async(body) {
+            let tm = self.new_reg();
+            out.push_str(&format!("  {} = call i64 @agni_task_mark()\n", tm));
+            self.ctx.task_mark = Some(tm);
         }
 
-        let mut terminated = false;
-        for stmt in &f.body {
-            terminated = self.generate_statement(stmt, &mut locals, is_main, &f.return_type, fn_sigs, out)?;
-            if terminated {
-                break;
-            }
+        prologue(self, &mut locals, &mut out)?;
+
+        if !self.generate_block(body, &mut locals, &mut out)? {
+            self.emit_return(None, &mut out)?;
         }
 
-        if !terminated {
-            if is_main {
-                out.push_str("  ret i32 0\n");
-            } else {
-                match f.return_type {
-                    Type::Purnanka => out.push_str("  ret i64 0\n"),
-                    Type::Dashamsha => out.push_str("  ret double 0.0\n"),
-                    Type::Satyam => out.push_str("  ret i1 0\n"),
-                    Type::Vakya => out.push_str("  ret i8* null\n"),
-                    Type::Shunyam => out.push_str("  ret void\n"),
-                    Type::Custom(ref name) => {
-                        out.push_str(&format!("  ret %struct.{}* null\n", sanitize_ident(name)));
-                    }
-                    Type::Shreni(_) => out.push_str("  ret i64* null\n"),
-                    Type::Nadi | Type::Pratijna => out.push_str("  ret i8* null\n"),
-                }
-            }
+        let allocas: String = self.ctx.pending_allocas.concat();
+        Ok(format!("{} {{\nentry:\n{}{}}}\n\n", signature, allocas, out))
+    }
+
+    /// Lie les paramètres `%arg.<i>` à des variables locales. Une रूपम् /
+    /// जाति reçue par pointeur est COPIÉE dans un alloca local (par valeur).
+    fn bind_params(&mut self, params: &[Param], locals: &mut Locals, out: &mut String) -> Result<(), String> {
+        for (i, p) in params.iter().enumerate() {
+            let slot = self.alloca(&p.ty);
+            self.store_value(&p.ty, &format!("%arg.{}", i), &slot, out)?;
+            locals.insert(p.name.clone(), (slot, p.ty.clone()));
         }
-
-        out.push_str("}\n\n");
-
-        // Hoisting : les allocas de variables (émis dans pending_allocas par
-        // Statement::VarDecl) sont insérés au bloc 'entry', qui domine tous
-        // les autres — une declaration dans un corps de boucle n'épuise plus
-        // la pile d'appels à chaque itération.
-        let allocas = std::mem::take(&mut self.pending_allocas);
-        splice_allocas_after_entry(out, fn_out_start, &allocas);
         Ok(())
     }
 
-    fn resolve_struct_pointer(
-        &mut self,
-        expr: &Expr,
-        locals: &HashMap<String, (String, Type)>,
-        fn_sigs: &HashMap<String, FnSig>,
-        out: &mut String,
-    ) -> Result<(String, String), String> {
-        match expr {
-            Expr::Variable(name) => {
-                let (reg, ty) = locals
-                    .get(name)
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
-                match ty {
-                    Type::Custom(s_name) => Ok((reg.clone(), s_name.clone())),
-                    other => Err(format!(
-                        "La variable '{}' n'est pas une structure ({:?})",
-                        name, other
-                    )),
-                }
-            }
-            Expr::Idam => {
-                let (reg, ty) = locals
-                    .get("इदम्")
-                    .or_else(|| locals.get("idam"))
-                    .ok_or_else(|| {
-                        "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
-                    })?;
-                match ty {
-                    Type::Custom(s_name) => Ok((reg.clone(), s_name.clone())),
-                    other => Err(format!("'इदम्' n'est pas une structure ({:?})", other)),
-                }
-            }
-            Expr::StructInit { name, .. } => {
-                let (ptr, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                Ok((ptr, name.clone()))
-            }
-            Expr::EnumVariant { enum_name, .. } => {
-                let (ptr, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                Ok((ptr, enum_name.clone()))
-            }
-            Expr::IndexAccess { .. } => {
-                let (ptr, ty) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                match ty {
-                    Type::Custom(sname) => Ok((ptr, sname)),
-                    other => Err(format!("L'élément du tableau n'est pas une structure ({:?})", other)),
-                }
-            }
-            Expr::FieldAccess { object, field } => {
-                let (inner_ptr, inner_sname) =
-                    self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
-                let inner_info = self
-                    .struct_map
-                    .get(&inner_sname)
-                    .ok_or_else(|| format!("Structure inconnue '{}'", inner_sname))?
-                    .clone();
-                let idx = inner_info
-                    .field_indices
-                    .get(field)
-                    .ok_or_else(|| format!("Champ inconnu '{}' sur '{}'", field, inner_sname))?;
-                let field_ty = &inner_info.fields[*idx].1;
-                match field_ty {
-                    Type::Custom(nested_sname) => {
-                        let struct_ty_str = format!("%struct.{}", sanitize_ident(&inner_sname));
-                        let f_ptr = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                            f_ptr, struct_ty_str, struct_ty_str, inner_ptr, idx
-                        ));
-                        Ok((f_ptr, nested_sname.clone()))
-                    }
-                    other => Err(format!(
-                        "Le champ '{}' n'est pas une structure ({:?})",
-                        field, other
-                    )),
-                }
-            }
-            _ => Err(format!(
-                "Impossible de résoudre le pointeur d'objet pour {:?}",
-                expr
-            )),
-        }
+    fn param_list(&self, params: &[Param]) -> Vec<String> {
+        params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("{} %arg.{}", self.llvm_param_type(&p.ty), i))
+            .collect()
     }
 
-    fn generate_statement(
-        &mut self,
-        stmt: &Statement,
-        locals: &mut HashMap<String, (String, Type)>,
-        is_main: bool,
-        ret_type: &Type,
-        fn_sigs: &HashMap<String, FnSig>,
-        out: &mut String,
-    ) -> Result<bool, String> {
+    fn generate_method(&mut self, struct_name: &str, f: &Function) -> Result<String, String> {
+        // Premier paramètre : pointeur sur l'instance de l'appelant (इदम् / idam),
+        // NON copié (mutations visibles, comme `&mut self`).
+        let self_ty = self.custom_ty(struct_name);
+        let mut params = vec![format!("{}* %arg.idam", self_ty)];
+        params.extend(self.param_list(&f.params));
+        let signature = format!(
+            "define {} @{}({})",
+            self.llvm_type(&f.return_type),
+            method_symbol(struct_name, &f.name),
+            params.join(", ")
+        );
+        let self_type = Type::Custom(struct_name.to_string());
+        self.emit_function(signature, FnKind::Normal, &f.return_type, &f.body, |cg, locals, out| {
+            for name in IDAM_NAMES {
+                locals.insert(name.to_string(), ("%arg.idam".to_string(), self_type.clone()));
+            }
+            cg.bind_params(&f.params, locals, out)
+        })
+    }
+
+    fn generate_function(&mut self, f: &Function) -> Result<String, String> {
+        let (signature, kind) = if f.name == "main" {
+            ("define i32 @main()".to_string(), FnKind::Main)
+        } else {
+            (
+                format!(
+                    "define {} @{}({})",
+                    self.llvm_type(&f.return_type),
+                    function_symbol(&f.name),
+                    self.param_list(&f.params).join(", ")
+                ),
+                FnKind::Normal,
+            )
+        };
+        self.emit_function(signature, kind, &f.return_type, &f.body, |cg, locals, out| {
+            if kind == FnKind::Main {
+                Ok(())
+            } else {
+                cg.bind_params(&f.params, locals, out)
+            }
+        })
+    }
+
+    /// Épilogue unique de toutes les fonctions (main, fonctions, méthodes,
+    /// tâches) : calcul de la valeur, jointure des tâches, promotion ou
+    /// restauration des क्षेत्र, `ret`. `val = None` : `pratigaccha ;` ou
+    /// retour par défaut en fin de corps.
+    fn emit_return(&mut self, val: Option<(String, Type)>, out: &mut String) -> Result<(), String> {
+        let ret_type = self.ctx.ret_type.clone();
+        let has_val = val.is_some();
+
+        // 1. Valeur de retour (chargée AVANT toute restauration : elle peut
+        //    vivre dans la zone de Data Stack libérée par le rollback).
+        let (ret_llvm, ret_val): (String, Option<String>) = match self.ctx.kind {
+            FnKind::Main => {
+                let v = match val {
+                    Some((v, Type::Purnanka)) => {
+                        let r = self.new_reg();
+                        out.push_str(&format!("  {} = trunc i64 {} to i32\n", r, v));
+                        r
+                    }
+                    _ => "0".to_string(),
+                };
+                ("i32".to_string(), Some(v))
+            }
+            FnKind::Task => {
+                // Résultat de la tâche : पूर्णाङ्कः transporté dans le i8* de retour
+                let v = match val {
+                    Some((v, Type::Purnanka)) => {
+                        let r = self.new_reg();
+                        out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", r, v));
+                        r
+                    }
+                    _ => "null".to_string(),
+                };
+                ("i8*".to_string(), Some(v))
+            }
+            FnKind::Normal => match &ret_type {
+                Type::Shunyam => ("void".to_string(), None),
+                Type::Custom(_) => {
+                    let ty_str = self.llvm_type(&ret_type);
+                    let v = match val {
+                        Some((p, _)) => {
+                            let r = self.new_reg();
+                            out.push_str(&format!("  {} = load {}, {}* {}\n", r, ty_str, ty_str, p));
+                            r
+                        }
+                        None => "zeroinitializer".to_string(),
+                    };
+                    (ty_str, Some(v))
+                }
+                other => {
+                    let v = val
+                        .map(|(v, _)| v)
+                        .unwrap_or_else(|| Self::default_value(other).to_string());
+                    (self.llvm_type(other), Some(v))
+                }
+            },
+        };
+
+        // 2. Jointure des tâches lancées par ce corps (avant toute promotion
+        //    ou libération de Data Stack qu'elles pourraient encore lire).
+        if let Some(tm) = &self.ctx.task_mark {
+            out.push_str(&format!("  call void @agni_task_join_from(i64 {})\n", tm));
+        }
+
+        // 3. Promotion au retour : si des क्षेत्र sont encore actifs et que la
+        //    valeur vit sur la Data Stack, la copier au niveau de la pile
+        //    appelante. agni_*_promote restaure lui-même le pointeur au niveau
+        //    d'entrée : pas de restauration par marque dans ce cas.
+        let promote = match ret_type {
+            Type::Shreni(_) => Some(("i64*", "agni_array_promote")),
+            Type::Vakya => Some(("i8*", "agni_vakya_promote")),
+            _ => None,
+        };
+        if self.ctx.kind == FnKind::Normal
+            && has_val
+            && !self.ctx.scope_stack.is_empty()
+            && let (Some((entry_top, marks0)), Some(v), Some((pty, func))) =
+                (self.ctx.fn_entry.clone(), ret_val.as_ref(), promote)
+        {
+            let p = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call {} @{}({} {}, i64 {}, i64 {})\n",
+                p, pty, func, pty, v, entry_top, marks0
+            ));
+            out.push_str(&format!("  ret {} {}\n", pty, p));
+            return Ok(());
+        }
+
+        // 4. Rollback des क्षेत्र actifs puis retour
+        self.emit_stack_restores(0, out);
+        match ret_val {
+            Some(v) => out.push_str(&format!("  ret {} {}\n", ret_llvm, v)),
+            None => out.push_str("  ret void\n"),
+        }
+        Ok(())
+    }
+
+    // =====================================================================
+    // Instructions
+    // =====================================================================
+
+    fn generate_statement(&mut self, stmt: &Statement, locals: &mut Locals, out: &mut String) -> Result<bool, String> {
         match stmt {
             Statement::VarDecl { name, ty, init } => {
-                if let Expr::StructInit { name: struct_name, fields } = init {
-                    let s_info = self
-                        .struct_map
-                        .get(struct_name)
-                        .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
-                        .clone();
-                    let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
-                    let alloca_reg = self.new_reg();
-                    self.pending_allocas.push(format!(
-                        "  {} = alloca {}, align 8\n",
-                        alloca_reg, struct_ty_str
+                let (val, init_ty) = self.generate_expr(init, locals, out)?;
+                let var_ty = ty.clone().unwrap_or(init_ty);
+                if var_ty == Type::Shunyam {
+                    return Err(format!(
+                        "La variable '{}' ne peut pas recevoir une valeur 'शून्यम्' (shunyam / vide)",
+                        name
                     ));
-
-                    for (idx, (f_name, f_ty)) in s_info.fields.iter().enumerate() {
-                        let f_expr = fields.iter().find(|(n, _)| n == f_name).map(|(_, e)| e);
-                        let (val, _) = if let Some(e) = f_expr {
-                            self.generate_expr(e, locals, fn_sigs, out)?
-                        } else {
-                            ("0".to_string(), f_ty.clone())
-                        };
-                        let f_ptr = self.new_reg();
-                        let f_ty_str = self.llvm_field_type(f_ty);
-                        let align = llvm_align(f_ty);
-                        out.push_str(&format!(
-                            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                            f_ptr, struct_ty_str, struct_ty_str, alloca_reg, idx
-                        ));
-                        out.push_str(&format!(
-                            "  store {} {}, {}* {}, align {}\n",
-                            f_ty_str, val, f_ty_str, f_ptr, align
-                        ));
-                    }
-                    locals.insert(name.clone(), (alloca_reg, Type::Custom(struct_name.clone())));
-                    Ok(false)
-                } else {
-                    let (init_val, init_ty) = self.generate_expr(init, locals, fn_sigs, out)?;
-                    let var_ty = ty.clone().unwrap_or(init_ty);
-
-                    if let Type::Custom(ref struct_name) = var_ty {
-                        if self.enum_map.contains_key(struct_name) {
-                            let ty_str = format!("%enum.{}*", sanitize_ident(struct_name));
-                            let alloca_reg = self.new_reg();
-                            self.pending_allocas.push(format!("  {} = alloca {}, align 8\n", alloca_reg, ty_str));
-                            out.push_str(&format!(
-                                "  store {} {}, {}* {}, align 8\n",
-                                ty_str, init_val, ty_str, alloca_reg
-                            ));
-                            locals.insert(name.clone(), (alloca_reg, var_ty));
-                            Ok(false)
-                        } else {
-                            let s_info = self
-                                .struct_map
-                                .get(struct_name)
-                                .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
-                                .clone();
-                            let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
-                            let alloca_reg = self.new_reg();
-                            self.pending_allocas.push(format!(
-                                "  {} = alloca {}, align 8\n",
-                                alloca_reg, struct_ty_str
-                            ));
-
-                            let (src_ptr, _) = self.resolve_struct_pointer(init, locals, fn_sigs, out)?;
-                            for (idx, (_, f_ty)) in s_info.fields.iter().enumerate() {
-                                let f_ty_str = self.llvm_field_type(f_ty);
-                                let align = llvm_align(f_ty);
-                                let src_f_ptr = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                                    src_f_ptr, struct_ty_str, struct_ty_str, src_ptr, idx
-                                ));
-                                let val_reg = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = load {}, {}* {}, align {}\n",
-                                    val_reg, f_ty_str, f_ty_str, src_f_ptr, align
-                                ));
-                                let dst_f_ptr = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                                    dst_f_ptr, struct_ty_str, struct_ty_str, alloca_reg, idx
-                                ));
-                                out.push_str(&format!(
-                                    "  store {} {}, {}* {}, align {}\n",
-                                    f_ty_str, val_reg, f_ty_str, dst_f_ptr, align
-                                ));
-                            }
-                            locals.insert(name.clone(), (alloca_reg, var_ty));
-                            Ok(false)
-                        }
-                    } else {
-                        let ty_str = self.llvm_field_type(&var_ty);
-                        let align = llvm_align(&var_ty);
-                        let alloca_reg = self.new_reg();
-                        self.pending_allocas.push(format!("  {} = alloca {}, align {}\n", alloca_reg, ty_str, align));
-                        out.push_str(&format!(
-                            "  store {} {}, {}* {}, align {}\n",
-                            ty_str, init_val, ty_str, alloca_reg, align
-                        ));
-                        locals.insert(name.clone(), (alloca_reg, var_ty));
-                        Ok(false)
-                    }
                 }
+                let slot = self.alloca(&var_ty);
+                self.store_value(&var_ty, &val, &slot, out)?;
+                locals.insert(name.clone(), (slot, var_ty));
+                Ok(false)
             }
             Statement::Assign { name, expr } => {
-                let (alloca_reg, var_ty) = locals
+                let (slot, var_ty) = locals
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
-
-                if let Type::Custom(ref struct_name) = var_ty {
-                    if self.enum_map.contains_key(struct_name) {
-                        let (val, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                        let ty_str = format!("%enum.{}*", sanitize_ident(struct_name));
-                        out.push_str(&format!(
-                            "  store {} {}, {}* {}, align 8\n",
-                            ty_str, val, ty_str, alloca_reg
-                        ));
-                        return Ok(false);
-                    }
-                    let s_info = self
-                        .struct_map
-                        .get(struct_name)
-                        .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
-                        .clone();
-                    let struct_ty_str = format!("%struct.{}", sanitize_ident(struct_name));
-
-                    if let Expr::StructInit { name: s_name, fields } = expr {
-                        if s_name != struct_name {
-                            return Err(format!(
-                                "Type de structure incompatible : attendu '{}', trouvé '{}'",
-                                struct_name, s_name
-                            ));
-                        }
-                        for (idx, (f_name, f_ty)) in s_info.fields.iter().enumerate() {
-                            let f_expr = fields.iter().find(|(n, _)| n == f_name).map(|(_, e)| e);
-                            let (val, _) = if let Some(e) = f_expr {
-                                self.generate_expr(e, locals, fn_sigs, out)?
-                            } else {
-                                ("0".to_string(), f_ty.clone())
-                            };
-                            let f_ptr = self.new_reg();
-                            let f_ty_str = self.llvm_field_type(f_ty);
-                            let align = llvm_align(f_ty);
-                            out.push_str(&format!(
-                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                                f_ptr, struct_ty_str, struct_ty_str, alloca_reg, idx
-                            ));
-                            out.push_str(&format!(
-                                "  store {} {}, {}* {}, align {}\n",
-                                f_ty_str, val, f_ty_str, f_ptr, align
-                            ));
-                        }
-                    } else {
-                        let (src_ptr, _) = self.resolve_struct_pointer(expr, locals, fn_sigs, out)?;
-                        for (idx, (_, f_ty)) in s_info.fields.iter().enumerate() {
-                            let f_ty_str = self.llvm_field_type(f_ty);
-                            let align = llvm_align(f_ty);
-                            let src_f_ptr = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                                src_f_ptr, struct_ty_str, struct_ty_str, src_ptr, idx
-                            ));
-                            let val_reg = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = load {}, {}* {}, align {}\n",
-                                val_reg, f_ty_str, f_ty_str, src_f_ptr, align
-                            ));
-                            let dst_f_ptr = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                                dst_f_ptr, struct_ty_str, struct_ty_str, alloca_reg, idx
-                            ));
-                            out.push_str(&format!(
-                                "  store {} {}, {}* {}, align {}\n",
-                                f_ty_str, val_reg, f_ty_str, dst_f_ptr, align
-                            ));
-                        }
-                    }
-                    Ok(false)
-                } else {
-                    let (val, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                    let ty_str = self.llvm_field_type(&var_ty);
-                    let align = llvm_align(&var_ty);
-                    out.push_str(&format!(
-                        "  store {} {}, {}* {}, align {}\n",
-                        ty_str, val, ty_str, alloca_reg, align
-                    ));
-                    Ok(false)
-                }
+                let (val, _) = self.generate_expr(expr, locals, out)?;
+                self.store_value(&var_ty, &val, &slot, out)?;
+                Ok(false)
             }
             Statement::FieldAssign { object, field, expr } => {
-                let (obj_ptr, struct_name) =
-                    self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
-                let s_info = self
-                    .struct_map
-                    .get(&struct_name)
-                    .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
-                    .clone();
-                let idx = s_info
-                    .field_indices
-                    .get(field)
-                    .ok_or_else(|| format!("Champ inconnu '{}' sur structure '{}'", field, struct_name))?;
-                let f_ty = &s_info.fields[*idx].1;
-                let f_ty_str = self.llvm_field_type(f_ty);
-                let align = llvm_align(f_ty);
-                let struct_ty_str = format!("%struct.{}", sanitize_ident(&struct_name));
-
-                let (val, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                let f_ptr = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                    f_ptr, struct_ty_str, struct_ty_str, obj_ptr, idx
-                ));
-                out.push_str(&format!(
-                    "  store {} {}, {}* {}, align {}\n",
-                    f_ty_str, val, f_ty_str, f_ptr, align
-                ));
+                let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
+                let (val, _) = self.generate_expr(expr, locals, out)?;
+                let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                self.store_value(&f_ty, &val, &f_ptr, out)?;
                 Ok(false)
             }
             Statement::If { cond, then_branch, else_branch } => {
-                let (cond_val, cond_ty) = self.generate_expr(cond, locals, fn_sigs, out)?;
-                let cond_bool = if cond_ty == Type::Satyam {
-                    cond_val
-                } else if cond_ty == Type::Dashamsha {
-                    let cmp_reg = self.new_reg();
-                    out.push_str(&format!("  {} = fcmp one double {}, 0.0\n", cmp_reg, cond_val));
-                    cmp_reg
-                } else {
-                    let cmp_reg = self.new_reg();
-                    out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", cmp_reg, cond_val));
-                    cmp_reg
-                };
+                let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
+                let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
 
                 let then_lbl = self.new_label("then");
                 let else_lbl = self.new_label("else");
                 let merge_lbl = self.new_label("merge");
-
-                if else_branch.is_some() {
-                    out.push_str(&format!(
-                        "  br i1 {}, label %{}, label %{}\n",
-                        cond_bool, then_lbl, else_lbl
-                    ));
-                } else {
-                    out.push_str(&format!(
-                        "  br i1 {}, label %{}, label %{}\n",
-                        cond_bool, then_lbl, merge_lbl
-                    ));
-                }
+                let false_target = if else_branch.is_some() { &else_lbl } else { &merge_lbl };
+                out.push_str(&format!(
+                    "  br i1 {}, label %{}, label %{}\n",
+                    cond_bool, then_lbl, false_target
+                ));
 
                 out.push_str(&format!("{}:\n", then_lbl));
-                let mut then_term = false;
-                for s in then_branch {
-                    then_term = self.generate_statement(s, locals, is_main, ret_type, fn_sigs, out)?;
-                    if then_term {
-                        break;
-                    }
-                }
+                let then_term = self.generate_block(then_branch, locals, out)?;
                 if !then_term {
                     out.push_str(&format!("  br label %{}\n", merge_lbl));
                 }
@@ -874,12 +848,7 @@ impl CodeGen {
                 let mut else_term = false;
                 if let Some(else_stmts) = else_branch {
                     out.push_str(&format!("{}:\n", else_lbl));
-                    for s in else_stmts {
-                        else_term = self.generate_statement(s, locals, is_main, ret_type, fn_sigs, out)?;
-                        if else_term {
-                            break;
-                        }
-                    }
+                    else_term = self.generate_block(else_stmts, locals, out)?;
                     if !else_term {
                         out.push_str(&format!("  br label %{}\n", merge_lbl));
                     }
@@ -899,579 +868,388 @@ impl CodeGen {
 
                 out.push_str(&format!("  br label %{}\n", cond_lbl));
                 out.push_str(&format!("{}:\n", cond_lbl));
-
-                let (cond_val, cond_ty) = self.generate_expr(cond, locals, fn_sigs, out)?;
-                let cond_bool = if cond_ty == Type::Satyam {
-                    cond_val
-                } else if cond_ty == Type::Dashamsha {
-                    let cmp_reg = self.new_reg();
-                    out.push_str(&format!("  {} = fcmp one double {}, 0.0\n", cmp_reg, cond_val));
-                    cmp_reg
-                } else {
-                    let cmp_reg = self.new_reg();
-                    out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", cmp_reg, cond_val));
-                    cmp_reg
-                };
-
+                let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
+                let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
                 out.push_str(&format!(
                     "  br i1 {}, label %{}, label %{}\n",
                     cond_bool, body_lbl, end_lbl
                 ));
 
                 out.push_str(&format!("{}:\n", body_lbl));
-                // Enregistrer les labels de cette boucle pour 'त्यज' / 'पुनः'
-                // avant de générer le corps (entry_scope_depth capture les
-                // क्षेत्र déjà ouverts, à ne PAS restaurer au moment du saut).
-                self.loop_stack.push(LoopLabels {
+                // Labels de cette boucle pour 'त्यज' / 'पुनः' (entry_scope_depth
+                // capture les क्षेत्र déjà ouverts, à ne PAS restaurer au saut).
+                self.ctx.loop_stack.push(LoopLabels {
                     cond_label: cond_lbl.clone(),
                     end_label: end_lbl.clone(),
-                    entry_scope_depth: self.scope_stack.len(),
+                    entry_scope_depth: self.ctx.scope_stack.len(),
                 });
-                let mut body_term = false;
-                for s in body {
-                    body_term = self.generate_statement(s, locals, is_main, ret_type, fn_sigs, out)?;
-                    if body_term {
-                        break;
-                    }
-                }
-                self.loop_stack.pop();
-                if !body_term {
+                let body_term = self.generate_block(body, locals, out);
+                self.ctx.loop_stack.pop();
+                if !body_term? {
                     out.push_str(&format!("  br label %{}\n", cond_lbl));
                 }
 
                 out.push_str(&format!("{}:\n", end_lbl));
                 Ok(false)
             }
-            Statement::Break => {
-                let loop_info = self.loop_stack.last().cloned().ok_or_else(|| {
-                    "Erreur interne : 'त्यज' (tyaj / break) rencontré en dehors de toute boucle 'यावत्' (while)".to_string()
+            Statement::Break | Statement::Continue => {
+                let is_break = matches!(stmt, Statement::Break);
+                let loop_info = self.ctx.loop_stack.last().cloned().ok_or_else(|| {
+                    format!(
+                        "Erreur interne : '{}' rencontré en dehors de toute boucle 'यावत्' (while)",
+                        if is_break { "त्यज (tyaj / break)" } else { "पुनः (punah / continue)" }
+                    )
                 })?;
                 // Rollback des क्षेत्र ouverts dans le corps de la boucle
                 // (du plus profond au plus externe) avant de sauter.
-                for mark in self.scope_stack[loop_info.entry_scope_depth..].iter().rev() {
-                    out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
-                }
-                out.push_str(&format!("  br label %{}\n", loop_info.end_label));
-                Ok(true)
-            }
-            Statement::Continue => {
-                let loop_info = self.loop_stack.last().cloned().ok_or_else(|| {
-                    "Erreur interne : 'पुनः' (punah / continue) rencontré en dehors de toute boucle 'यावत्' (while)".to_string()
-                })?;
-                // Même rollback que 'त्यज' : les क्षेत्र du corps doivent être
-                // quittés proprement avant de ré-évaluer la condition.
-                for mark in self.scope_stack[loop_info.entry_scope_depth..].iter().rev() {
-                    out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
-                }
-                out.push_str(&format!("  br label %{}\n", loop_info.cond_label));
+                self.emit_stack_restores(loop_info.entry_scope_depth, out);
+                let target = if is_break { loop_info.end_label } else { loop_info.cond_label };
+                out.push_str(&format!("  br label %{}\n", target));
                 Ok(true)
             }
             Statement::Return(expr_opt) => {
-                if is_main {
-                    let ret_val = if let Some(e) = expr_opt {
-                        let (v, v_ty) = self.generate_expr(e, locals, fn_sigs, out)?;
-                        if v_ty == Type::Purnanka {
-                            let trunc_reg = self.new_reg();
-                            out.push_str(&format!("  {} = trunc i64 {} to i32\n", trunc_reg, v));
-                            trunc_reg
-                        } else {
-                            "0".to_string()
-                        }
-                    } else {
-                        "0".to_string()
-                    };
-                    for mark in self.scope_stack.iter().rev() {
-                        out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
-                    }
-                    out.push_str(&format!("  ret i32 {}\n", ret_val));
-                } else if let Some(e) = expr_opt {
-                    let (v, _) = self.generate_expr(e, locals, fn_sigs, out)?;
-                    let ty_str = self.llvm_field_type(ret_type);
-
-                    // Promotion au retour : si des क्षेत्र sont encore actifs et
-                    // que la valeur vit sur la Data Stack, la copier au niveau
-                    // de la pile appelante AVANT le ret (sinon le rollback des
-                    // blocs libérerait la valeur retournée). agni_*_promote
-                    // restaure lui-même le pointeur au niveau d'entrée : ne pas
-                    // réémettre les restaurations par marque ici.
-                    let promotable = matches!(ret_type, Type::Shreni(_) | Type::Vakya);
-                    if !self.scope_stack.is_empty() && promotable {
-                        if let Some((entry_top, marks0)) = self.fn_entry.clone() {
-                            let ret_val = match ret_type {
-                                Type::Shreni(_) => {
-                                    let p = self.new_reg();
-                                    out.push_str(&format!(
-                                        "  {} = call i64* @agni_array_promote(i64* {}, i64 {}, i64 {})\n",
-                                        p, v, entry_top, marks0
-                                    ));
-                                    p
-                                }
-                                _ => {
-                                    let p = self.new_reg();
-                                    out.push_str(&format!(
-                                        "  {} = call i8* @agni_vakya_promote(i8* {}, i64 {}, i64 {})\n",
-                                        p, v, entry_top, marks0
-                                    ));
-                                    p
-                                }
-                            };
-                            out.push_str(&format!("  ret {} {}\n", ty_str, ret_val));
-                            return Ok(true);
-                        }
-                    }
-
-                    for mark in self.scope_stack.iter().rev() {
-                        out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
-                    }
-                    out.push_str(&format!("  ret {} {}\n", ty_str, v));
-                } else {
-                    for mark in self.scope_stack.iter().rev() {
-                        out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark));
-                    }
-                    out.push_str("  ret void\n");
-                }
+                let val = match expr_opt {
+                    Some(e) => Some(self.generate_expr(e, locals, out)?),
+                    None => None,
+                };
+                self.emit_return(val, out)?;
                 Ok(true)
             }
             Statement::Scope(stmts) => {
                 let mark_reg = self.new_reg();
                 out.push_str(&format!("  {} = call i64 @agni_stack_save()\n", mark_reg));
-                self.scope_stack.push(mark_reg.clone());
+                self.ctx.scope_stack.push(mark_reg.clone());
 
                 let mut scope_locals = locals.clone();
-                let mut terminated = false;
-                for s in stmts {
-                    terminated = self.generate_statement(s, &mut scope_locals, is_main, ret_type, fn_sigs, out)?;
-                    if terminated {
-                        break;
-                    }
-                }
-
-                self.scope_stack.pop();
+                let terminated = self.generate_block(stmts, &mut scope_locals, out);
+                self.ctx.scope_stack.pop();
+                let terminated = terminated?;
                 if !terminated {
                     out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark_reg));
                 }
                 Ok(terminated)
             }
             Statement::IndexAssign { array, index, expr } => {
-                let (arr_val, _) = self.generate_expr(array, locals, fn_sigs, out)?;
-                let (idx_val, _) = self.generate_expr(index, locals, fn_sigs, out)?;
-                let (val, val_ty) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                let val_i64 = self.coerce_to_i64_slot(val, &val_ty, out);
-
+                let (arr_val, _) = self.generate_expr(array, locals, out)?;
+                let (idx_val, _) = self.generate_expr(index, locals, out)?;
+                let (val, val_ty) = self.generate_expr(expr, locals, out)?;
+                let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
                 out.push_str(&format!(
                     "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
                     arr_val, idx_val, val_i64
                 ));
                 Ok(false)
             }
-            Statement::Match { expr, arms } => {
-                let (enum_ptr, enum_ty) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                let enum_name = match enum_ty {
-                    Type::Custom(ref n) => n.clone(),
-                    _ => return Err("Match attend une जाति (enum)".to_string()),
-                };
-                let enum_def = self.enum_map.get(&enum_name).ok_or_else(|| {
-                    format!("जाति inconnue '{}'", enum_name)
-                })?.clone();
-
-                let enum_ty_str = format!("%enum.{}", sanitize_ident(&enum_name));
-                let tag_ptr = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
-                    tag_ptr, enum_ty_str, enum_ty_str, enum_ptr
-                ));
-                let tag_val = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = load i64, i64* {}, align 8\n",
-                    tag_val, tag_ptr
-                ));
-
-                let default_lbl = self.new_label("match.default");
-                let merge_lbl = self.new_label("match.merge");
-
-                let mut case_labels = Vec::new();
-                let mut switch_cases = Vec::new();
-
-                for (idx, _arm) in arms.iter().enumerate() {
-                    let case_lbl = self.new_label(&format!("match.case{}", idx));
-                    case_labels.push(case_lbl.clone());
-                }
-
-                for (arm, case_lbl) in arms.iter().zip(&case_labels) {
-                    if !arm.is_wildcard {
-                        if let Some((v_idx, _)) = enum_def.variants.iter().enumerate().find(|(_, v)| v.name == arm.variant) {
-                            switch_cases.push(format!("i64 {}, label %{}", v_idx, case_lbl));
-                        }
-                    }
-                }
-
-                out.push_str(&format!(
-                    "  switch i64 {}, label %{} [ {} ]\n",
-                    tag_val,
-                    default_lbl,
-                    switch_cases.join(" ")
-                ));
-
-                let mut all_terminated = true;
-
-                for (arm, case_lbl) in arms.iter().zip(&case_labels) {
-                    out.push_str(&format!("{}:\n", case_lbl));
-                    let mut arm_locals = locals.clone();
-
-                    if !arm.is_wildcard {
-                        if let Some((_, v)) = enum_def.variants.iter().enumerate().find(|(_, v)| v.name == arm.variant) {
-                            if let (Some(var_name), Some(payload_ty)) = (&arm.bind_var, &v.payload_ty) {
-                                let payload_ptr = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
-                                    payload_ptr, enum_ty_str, enum_ty_str, enum_ptr
-                                ));
-                                let raw_payload = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = load i64, i64* {}, align 8\n",
-                                    raw_payload, payload_ptr
-                                ));
-
-                                let (cast_val, p_ty_str) = match payload_ty {
-                                    Type::Purnanka => (raw_payload, "i64".to_string()),
-                                    Type::Dashamsha => {
-                                        let b_reg = self.new_reg();
-                                        out.push_str(&format!("  {} = bitcast i64 {} to double\n", b_reg, raw_payload));
-                                        (b_reg, "double".to_string())
-                                    }
-                                    Type::Satyam => {
-                                        let t_reg = self.new_reg();
-                                        out.push_str(&format!("  {} = trunc i64 {} to i1\n", t_reg, raw_payload));
-                                        (t_reg, "i1".to_string())
-                                    }
-                                    Type::Vakya => {
-                                        let p_reg = self.new_reg();
-                                        out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", p_reg, raw_payload));
-                                        (p_reg, "i8*".to_string())
-                                    }
-                                    _ => (raw_payload, "i64".to_string()),
-                                };
-
-                                let alloca_reg = self.new_reg();
-                                out.push_str(&format!("  {} = alloca {}, align 8\n", alloca_reg, p_ty_str));
-                                out.push_str(&format!("  store {} {}, {}* {}, align 8\n", p_ty_str, cast_val, p_ty_str, alloca_reg));
-                                arm_locals.insert(var_name.clone(), (alloca_reg, payload_ty.clone()));
-                            }
-                        }
-                    }
-
-                    let mut term = false;
-                    for s in &arm.body {
-                        term = self.generate_statement(s, &mut arm_locals, is_main, ret_type, fn_sigs, out)?;
-                        if term {
-                            break;
-                        }
-                    }
-                    if !term {
-                        all_terminated = false;
-                        out.push_str(&format!("  br label %{}\n", merge_lbl));
-                    }
-                }
-
-                out.push_str(&format!("{}:\n", default_lbl));
-                let wildcard_arm = arms.iter().find(|a| a.is_wildcard);
-                if let Some(w_arm) = wildcard_arm {
-                    let mut w_locals = locals.clone();
-                    let mut term = false;
-                    for s in &w_arm.body {
-                        term = self.generate_statement(s, &mut w_locals, is_main, ret_type, fn_sigs, out)?;
-                        if term {
-                            break;
-                        }
-                    }
-                    if !term {
-                        all_terminated = false;
-                        out.push_str(&format!("  br label %{}\n", merge_lbl));
-                    }
-                } else {
-                    out.push_str(&format!("  br label %{}\n", merge_lbl));
-                    all_terminated = false;
-                }
-
-                if !all_terminated {
-                    out.push_str(&format!("{}:\n", merge_lbl));
-                    Ok(false)
-                } else {
-                    Ok(true)
-                }
-            }
-            Statement::Async { body, .. } => {
-                let task_fn_name = format!("agni_async_task_{}", self.label_counter);
-                self.label_counter += 1;
-
-                let env_count = locals.len().max(1);
-                let env_bytes = env_count * 8;
-                let env_raw_ptr = self.new_reg();
-                out.push_str(&format!("  {} = call i8* @agni_env_alloc(i64 {})\n", env_raw_ptr, env_bytes));
-                let env_ptr_i64 = self.new_reg();
-                out.push_str(&format!("  {} = bitcast i8* {} to i64*\n", env_ptr_i64, env_raw_ptr));
-
-                let mut env_names: Vec<(String, Type)> = Vec::new();
-                for (idx, (name, (reg, ty))) in locals.iter().enumerate() {
-                    let ty_str = self.llvm_field_type(ty);
-                    let align = llvm_align(ty);
-                    let loaded_val = self.new_reg();
-                    out.push_str(&format!("  {} = load {}, {}* {}, align {}\n", loaded_val, ty_str, ty_str, reg, align));
-                    let cast_val = match ty {
-                        Type::Purnanka => loaded_val,
-                        Type::Vakya | Type::Custom(_) | Type::Shreni(_) => {
-                            let p2i = self.new_reg();
-                            out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", p2i, ty_str, loaded_val));
-                            p2i
-                        }
-                        _ => loaded_val,
-                    };
-                    let slot_ptr = self.new_reg();
-                    out.push_str(&format!("  {} = getelementptr inbounds i64, i64* {}, i32 {}\n", slot_ptr, env_ptr_i64, idx));
-                    out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", cast_val, slot_ptr));
-                    env_names.push((name.clone(), ty.clone()));
-                }
-
-                let mut task_fn_str = format!("define i8* @{}(i8* %raw_arg) {{\nentry:\n", task_fn_name);
-                let env_cast = "%env_cast";
-                task_fn_str.push_str(&format!("  {} = bitcast i8* %raw_arg to i64*\n", env_cast));
-
-                let mut async_locals: HashMap<String, (String, Type)> = HashMap::new();
-                for (idx, (name, ty)) in env_names.iter().enumerate() {
-                    let slot_ptr = format!("%slot.{}", idx);
-                    task_fn_str.push_str(&format!("  {} = getelementptr inbounds i64, i64* {}, i32 {}\n", slot_ptr, env_cast, idx));
-                    let raw_val = format!("%raw.{}", idx);
-                    task_fn_str.push_str(&format!("  {} = load i64, i64* {}, align 8\n", raw_val, slot_ptr));
-
-                    let ty_str = self.llvm_field_type(ty);
-                    let (cast_val, final_ty_str) = match ty {
-                        Type::Purnanka => (raw_val, "i64".to_string()),
-                        Type::Vakya => {
-                            let i2p = format!("%i2p.{}", idx);
-                            task_fn_str.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", i2p, raw_val));
-                            (i2p, "i8*".to_string())
-                        }
-                        Type::Custom(sname) => {
-                            let i2p = format!("%i2p.{}", idx);
-                            let target_ty = if self.enum_map.contains_key(sname) {
-                                format!("%enum.{}*", sanitize_ident(sname))
-                            } else {
-                                format!("%struct.{}*", sanitize_ident(sname))
-                            };
-                            task_fn_str.push_str(&format!("  {} = inttoptr i64 {} to {}\n", i2p, raw_val, target_ty));
-                            (i2p, target_ty)
-                        }
-                        Type::Shreni(_) => {
-                            let i2p = format!("%i2p.{}", idx);
-                            task_fn_str.push_str(&format!("  {} = inttoptr i64 {} to i64*\n", i2p, raw_val));
-                            (i2p, "i64*".to_string())
-                        }
-                        _ => (raw_val, ty_str),
-                    };
-
-                    let alloca_reg = format!("%var.{}", sanitize_ident(name));
-                    task_fn_str.push_str(&format!("  {} = alloca {}, align 8\n", alloca_reg, final_ty_str));
-                    task_fn_str.push_str(&format!("  store {} {}, {}* {}, align 8\n", final_ty_str, cast_val, final_ty_str, alloca_reg));
-                    async_locals.insert(name.clone(), (alloca_reg, ty.clone()));
-                }
-
-                // Libérer immédiatement l'environnement heap une fois déballé dans la pile locale du worker
-                task_fn_str.push_str("  call void @agni_env_free(i8* %raw_arg)\n");
-
-                // Corps de la tâche : isoler les allocas de CETTE fonction
-                // (imbrication async possible dans une fonction en cours).
-                let saved_pending = std::mem::take(&mut self.pending_allocas);
-                for s in body {
-                    self.generate_statement(s, &mut async_locals, false, &Type::Shunyam, fn_sigs, &mut task_fn_str)?;
-                }
-                let async_allocas = std::mem::replace(&mut self.pending_allocas, saved_pending);
-                splice_allocas_after_entry(&mut task_fn_str, 0, &async_allocas);
-                task_fn_str.push_str("  ret i8* null\n}\n\n");
-                self.aux_functions.push_str(&task_fn_str);
-
-                out.push_str(&format!(
-                    "  call i8* @agni_task_spawn(i8* bitcast (i8* (i8*)* @{} to i8*), i8* {})\n",
-                    task_fn_name, env_raw_ptr
-                ));
+            Statement::Match { expr, arms } => self.generate_match(expr, arms, locals, out),
+            Statement::Async { task_var, body } => {
+                self.generate_async(task_var.as_deref(), body, locals, out)?;
                 Ok(false)
             }
             Statement::ChanSend { channel, expr } => {
-                let (ch_val, _) = self.generate_expr(channel, locals, fn_sigs, out)?;
-                let (val, _) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                let ch_ptr = self.new_reg();
-                out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", ch_ptr, ch_val));
-                out.push_str(&format!(
-                    "  call void @agni_nadi_send(i8* {}, i64 {})\n",
-                    ch_ptr, val
-                ));
+                let ch = self.generate_channel(channel, locals, out)?;
+                let (val, _) = self.generate_expr(expr, locals, out)?;
+                out.push_str(&format!("  call void @agni_nadi_send(i8* {}, i64 {})\n", ch, val));
                 Ok(false)
             }
             Statement::Expr(e) => {
-                // Push dynamique (योजय) en position d'instruction : réécriture du
-                // pointeur (déplacé en cas de recopie) dans le conteneur d'origine.
-                if let Expr::MethodCall { object, method, args } = e {
-                    if method == "yojaya" || method == "योजय" || method == "push" {
-                        let (new_ptr, _) = self.generate_shreni_push(object, args, locals, fn_sigs, out)?;
-                        match object.as_ref() {
-                            // Variable locale : stockage du pointeur étendu dans l'alloca
-                            Expr::Variable(name) => {
-                                let (alloca_reg, var_ty) = locals
-                                    .get(name)
-                                    .cloned()
-                                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
-                                if !matches!(var_ty, Type::Shreni(_)) {
-                                    return Err(format!(
-                                        "La méthode 'योजय' (push) cible une variable non-tableau : '{}'",
-                                        name
-                                    ));
-                                }
-                                out.push_str(&format!(
-                                    "  store i64* {}, i64** {}, align 8\n",
-                                    new_ptr, alloca_reg
-                                ));
-                            }
-                            // Case de tableau imbriqué : réécriture via agni_array_set
-                            Expr::IndexAccess { array, index } => {
-                                let (outer_val, _) = self.generate_expr(array, locals, fn_sigs, out)?;
-                                let (idx_val, _) = self.generate_expr(index, locals, fn_sigs, out)?;
-                                let p2i_reg = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = ptrtoint i64* {} to i64\n",
-                                    p2i_reg, new_ptr
-                                ));
-                                out.push_str(&format!(
-                                    "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
-                                    outer_val, idx_val, p2i_reg
-                                ));
-                            }
-                            // Champ de structure : stockage dans le créneau du champ
-                            Expr::FieldAccess { object: f_obj, field } => {
-                                let (obj_ptr, struct_name) =
-                                    self.resolve_struct_pointer(f_obj, locals, fn_sigs, out)?;
-                                let s_info = self
-                                    .struct_map
-                                    .get(&struct_name)
-                                    .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
-                                    .clone();
-                                let idx = s_info
-                                    .field_indices
-                                    .get(field)
-                                    .ok_or_else(|| {
-                                        format!("Champ inconnu '{}' sur structure '{}'", field, struct_name)
-                                    })?;
-                                let f_ty = s_info.fields[*idx].1.clone();
-                                if !matches!(f_ty, Type::Shreni(_)) {
-                                    return Err(format!(
-                                        "Le champ '{}' n'est pas une श्रेणी (tableau)",
-                                        field
-                                    ));
-                                }
-                                let struct_ty_str = format!("%struct.{}", sanitize_ident(&struct_name));
-                                let f_ptr = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                                    f_ptr, struct_ty_str, struct_ty_str, obj_ptr, idx
-                                ));
-                                out.push_str(&format!(
-                                    "  store i64* {}, i64** {}, align 8\n",
-                                    new_ptr, f_ptr
-                                ));
-                            }
-                            other => {
-                                return Err(format!(
-                                    "Le push ('योजय') en instruction doit cibler une variable, une case de tableau ou un champ ; cible non supportée : {:?}",
-                                    other
-                                ));
-                            }
-                        }
-                        return Ok(false);
-                    }
+                if let Expr::MethodCall { object, method, args } = e
+                    && is_push_method(method)
+                {
+                    self.generate_push_statement(object, args, locals, out)?;
+                    return Ok(false);
                 }
-                self.generate_expr(e, locals, fn_sigs, out)?;
+                self.generate_expr(e, locals, out)?;
                 Ok(false)
             }
         }
     }
 
-    /// Convertit une valeur LLVM quelconque en créneau i64 (format de stockage
-    /// universel des éléments de श्रेणी / structures plates) : bitcast pour les
-    /// flottants, zext pour les booléens, ptrtoint pour les pointeurs.
-    fn coerce_to_i64_slot(&mut self, val: String, val_ty: &Type, out: &mut String) -> String {
-        match val_ty {
-            Type::Purnanka => val,
-            Type::Dashamsha => {
-                let bit_reg = self.new_reg();
-                out.push_str(&format!("  {} = bitcast double {} to i64\n", bit_reg, val));
-                bit_reg
+    /// Push dynamique (योजय) en position d'instruction : réécriture du
+    /// pointeur (déplacé en cas de recopie) dans le conteneur d'origine.
+    fn generate_push_statement(&mut self, object: &Expr, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(), String> {
+        let (new_ptr, _) = self.generate_shreni_push(object, args, locals, out)?;
+        match object {
+            // Variable locale : stockage du pointeur étendu dans l'alloca
+            Expr::Variable(name) => {
+                let (slot, var_ty) = locals
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                if !matches!(var_ty, Type::Shreni(_)) {
+                    return Err(format!(
+                        "La méthode 'योजय' (push) cible une variable non-tableau : '{}'",
+                        name
+                    ));
+                }
+                out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", new_ptr, slot));
             }
-            Type::Satyam => {
-                let zext_reg = self.new_reg();
-                out.push_str(&format!("  {} = zext i1 {} to i64\n", zext_reg, val));
-                zext_reg
+            // Case de tableau imbriqué : réécriture via agni_array_set
+            Expr::IndexAccess { array, index } => {
+                let (outer_val, _) = self.generate_expr(array, locals, out)?;
+                let (idx_val, _) = self.generate_expr(index, locals, out)?;
+                let p2i = self.new_reg();
+                out.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", p2i, new_ptr));
+                out.push_str(&format!(
+                    "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
+                    outer_val, idx_val, p2i
+                ));
             }
-            Type::Vakya => {
-                let p2i_reg = self.new_reg();
-                out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i_reg, val));
-                p2i_reg
+            // Champ de structure : stockage dans le créneau du champ
+            Expr::FieldAccess { object: f_obj, field } => {
+                let (obj_ptr, struct_name) = self.generate_struct_ptr(f_obj, locals, out)?;
+                let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                if !matches!(f_ty, Type::Shreni(_)) {
+                    return Err(format!("Le champ '{}' n'est pas une श्रेणी (tableau)", field));
+                }
+                out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", new_ptr, f_ptr));
             }
-            Type::Custom(sname) => {
-                let p2i_reg = self.new_reg();
-                let struct_ty = format!("%struct.{}*", sanitize_ident(sname));
-                out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", p2i_reg, struct_ty, val));
-                p2i_reg
-            }
-            Type::Shreni(_) => {
-                let p2i_reg = self.new_reg();
-                out.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", p2i_reg, val));
-                p2i_reg
-            }
-            Type::Shunyam => "0".to_string(),
-            Type::Nadi | Type::Pratijna => {
-                let p2i_reg = self.new_reg();
-                out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i_reg, val));
-                p2i_reg
+            other => {
+                return Err(format!(
+                    "Le push ('योजय') en instruction doit cibler une variable, une case de tableau ou un champ ; cible non supportée : {:?}",
+                    other
+                ));
             }
         }
+        Ok(())
+    }
+
+    /// परीक्ष (pariksha / match) : switch sur l'étiquette. Le premier bras
+    /// joker (`_` / अन्यथा) reçoit tous les cas non traités par les bras qui
+    /// le précèdent ; les bras suivants sont inatteignables et ignorés.
+    fn generate_match(&mut self, expr: &Expr, arms: &[MatchArm], locals: &Locals, out: &mut String) -> Result<bool, String> {
+        let (enum_ptr, enum_ty) = self.generate_expr(expr, locals, out)?;
+        let enum_name = match enum_ty {
+            Type::Custom(ref n) if self.is_enum(n) => n.clone(),
+            other => return Err(format!("परीक्ष (match) attend une जाति (enum), trouvé {}", other)),
+        };
+        let enum_def = self.enum_map[&enum_name].clone();
+        let enum_ty_str = enum_type_name(&enum_name);
+
+        let tag_ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+            tag_ptr, enum_ty_str, enum_ty_str, enum_ptr
+        ));
+        let tag_val = self.new_reg();
+        out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", tag_val, tag_ptr));
+
+        // Bras effectivement générés : (bras, index de variante, label)
+        let mut planned: Vec<(&MatchArm, usize, String)> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut wildcard: Option<&MatchArm> = None;
+        for arm in arms {
+            if arm.is_wildcard {
+                wildcard = Some(arm);
+                break;
+            }
+            let v_idx = enum_def
+                .variants
+                .iter()
+                .position(|v| v.name == arm.variant)
+                .ok_or_else(|| format!("Variante inconnue '{}' pour la जाति '{}'", arm.variant, enum_name))?;
+            // Une variante déjà traitée ne peut plus être atteinte
+            if seen.insert(v_idx) {
+                let lbl = self.new_label(&format!("match.case{}", v_idx));
+                planned.push((arm, v_idx, lbl));
+            }
+        }
+
+        let default_lbl = self.new_label("match.default");
+        let merge_lbl = self.new_label("match.merge");
+        let cases: Vec<String> = planned
+            .iter()
+            .map(|(_, idx, lbl)| format!("i64 {}, label %{}", idx, lbl))
+            .collect();
+        out.push_str(&format!(
+            "  switch i64 {}, label %{} [ {} ]\n",
+            tag_val,
+            default_lbl,
+            cases.join(" ")
+        ));
+
+        let mut all_terminated = true;
+        for (arm, v_idx, lbl) in &planned {
+            out.push_str(&format!("{}:\n", lbl));
+            let mut arm_locals = locals.clone();
+            let variant = &enum_def.variants[*v_idx];
+            if let (Some(var_name), Some(payload_ty)) = (&arm.bind_var, &variant.payload_ty) {
+                // Liaison par valeur du payload dans un alloca hoisté
+                let payload_ptr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
+                    payload_ptr, enum_ty_str, enum_ty_str, enum_ptr
+                ));
+                let raw = self.new_reg();
+                out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", raw, payload_ptr));
+                let val = self.emit_from_slot(&raw, payload_ty, out)?;
+                let slot = self.alloca(payload_ty);
+                self.store_value(payload_ty, &val, &slot, out)?;
+                arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
+            }
+            if !self.generate_block(&arm.body, &mut arm_locals, out)? {
+                all_terminated = false;
+                out.push_str(&format!("  br label %{}\n", merge_lbl));
+            }
+        }
+
+        out.push_str(&format!("{}:\n", default_lbl));
+        match wildcard {
+            Some(w_arm) => {
+                let mut w_locals = locals.clone();
+                if !self.generate_block(&w_arm.body, &mut w_locals, out)? {
+                    all_terminated = false;
+                    out.push_str(&format!("  br label %{}\n", merge_lbl));
+                }
+            }
+            None => {
+                all_terminated = false;
+                out.push_str(&format!("  br label %{}\n", merge_lbl));
+            }
+        }
+
+        if all_terminated {
+            Ok(true)
+        } else {
+            out.push_str(&format!("{}:\n", merge_lbl));
+            Ok(false)
+        }
+    }
+
+    /// असमकालिक (asamakalika) : le corps devient une fonction `i8* (i8*)`
+    /// recevant un environnement (créneaux i64) des variables capturées PAR
+    /// VALEUR. Une रूपम् / जाति capturée est copiée sur la Data Stack du
+    /// parent (instantané ; valide car la tâche est jointe avant le rollback
+    /// de cette zone). Les प्रतिज्ञा ne sont jamais capturées.
+    fn generate_async(&mut self, task_var: Option<&str>, body: &[Statement], locals: &mut Locals, out: &mut String) -> Result<(), String> {
+        // Variables capturées : celles du parent référencées dans le corps,
+        // triées par nom (IR déterministe), dédupliquées par stockage
+        // (इदम् / idam partagent le même pointeur).
+        let mut used = HashSet::new();
+        collect_names_in_block(body, &mut used);
+        let captured: BTreeMap<&String, &(String, Type)> = locals
+            .iter()
+            .filter(|(n, (_, ty))| used.contains(n.as_str()) && *ty != Type::Pratijna)
+            .collect();
+        let mut slots: Vec<(String, Type)> = Vec::new();
+        let mut name_slots: Vec<(String, usize)> = Vec::new();
+        for (name, (addr, ty)) in captured {
+            let idx = match slots.iter().position(|(a, _)| a == addr) {
+                Some(i) => i,
+                None => {
+                    slots.push((addr.clone(), ty.clone()));
+                    slots.len() - 1
+                }
+            };
+            name_slots.push((name.clone(), idx));
+        }
+
+        let env_raw = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i8* @agni_env_alloc(i64 {})\n",
+            env_raw,
+            slots.len().max(1) * 8
+        ));
+        let env_i64 = self.new_reg();
+        out.push_str(&format!("  {} = bitcast i8* {} to i64*\n", env_i64, env_raw));
+        for (i, (addr, ty)) in slots.iter().enumerate() {
+            let val = self.load_value(ty, addr, out);
+            let raw = self.emit_to_slot(&val, ty, out)?;
+            let slot_ptr = self.new_reg();
+            out.push_str(&format!(
+                "  {} = getelementptr inbounds i64, i64* {}, i64 {}\n",
+                slot_ptr, env_i64, i
+            ));
+            out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", raw, slot_ptr));
+        }
+
+        let task_name = format!("agni_task.{}", self.task_counter);
+        self.task_counter += 1;
+        let signature = format!("define internal i8* @{}(i8* %env)", task_name);
+        let task_text = self.emit_function(signature, FnKind::Task, &Type::Purnanka, body, |cg, t_locals, t_out| {
+            let env = cg.new_reg();
+            t_out.push_str(&format!("  {} = bitcast i8* %env to i64*\n", env));
+            let mut addrs = Vec::new();
+            for (i, (_, ty)) in slots.iter().enumerate() {
+                let slot_ptr = cg.new_reg();
+                t_out.push_str(&format!(
+                    "  {} = getelementptr inbounds i64, i64* {}, i64 {}\n",
+                    slot_ptr, env, i
+                ));
+                let raw = cg.new_reg();
+                t_out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", raw, slot_ptr));
+                let val = cg.emit_from_slot(&raw, ty, t_out)?;
+                let addr = match ty {
+                    // Pointeur vers la copie Data Stack : stockage de la variable
+                    Type::Custom(_) => val,
+                    _ => {
+                        let a = cg.alloca(ty);
+                        cg.store_value(ty, &val, &a, t_out)?;
+                        a
+                    }
+                };
+                addrs.push(addr);
+            }
+            for (name, idx) in &name_slots {
+                t_locals.insert(name.clone(), (addrs[*idx].clone(), slots[*idx].1.clone()));
+            }
+            // L'environnement (heap) est déballé : libération immédiate
+            t_out.push_str("  call void @agni_env_free(i8* %env)\n");
+            Ok(())
+        })?;
+        self.aux_functions.push_str(&task_text);
+
+        let handle = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i8* @agni_task_spawn(i8* bitcast (i8* (i8*)* @{} to i8*), i8* {})\n",
+            handle, task_name, env_raw
+        ));
+        if let Some(t) = task_var {
+            let slot = self.alloca(&Type::Pratijna);
+            out.push_str(&format!("  store i8* {}, i8** {}, align 8\n", handle, slot));
+            locals.insert(t.to_string(), (slot, Type::Pratijna));
+        }
+        Ok(())
+    }
+
+    /// Évalue une expression de type नाडी (canal) : pointeur `i8*`.
+    fn generate_channel(&mut self, expr: &Expr, locals: &Locals, out: &mut String) -> Result<String, String> {
+        let (ch, ty) = self.generate_expr(expr, locals, out)?;
+        if ty != Type::Nadi {
+            return Err(format!("Un canal नाडी (nadi) est attendu, trouvé {}", ty));
+        }
+        Ok(ch)
     }
 
     /// Génère l'appel au push dynamique (योजय / yojaya / push) sur une श्रेणी.
     /// Retourne le registre du tableau étendu (nouveau pointeur en cas de recopie).
-    fn generate_shreni_push(
-        &mut self,
-        object: &Expr,
-        args: &[Expr],
-        locals: &HashMap<String, (String, Type)>,
-        fn_sigs: &HashMap<String, FnSig>,
-        out: &mut String,
-    ) -> Result<(String, Type), String> {
-        let (obj_val, obj_ty) = self.generate_expr(object, locals, fn_sigs, out)?;
-        let elem_ty = match obj_ty {
-            Type::Shreni(e) => *e,
-            other => {
-                return Err(format!(
-                    "La méthode 'योजय' (yojaya / push) s'applique à une श्रेणी (tableau), trouvé '{}'",
-                    other
-                ))
-            }
-        };
-        if args.len() != 1 {
-            return Err(
-                "La méthode 'योजय' (yojaya / push) attend exactement un argument".to_string(),
-            );
+    fn generate_shreni_push(&mut self, object: &Expr, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
+        let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
+        if !matches!(obj_ty, Type::Shreni(_)) {
+            return Err(format!(
+                "La méthode 'योजय' (yojaya / push) s'applique à une श्रेणी (tableau), trouvé '{}'",
+                obj_ty
+            ));
         }
-        let (val, val_ty) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-        let val_i64 = self.coerce_to_i64_slot(val, &val_ty, out);
+        if args.len() != 1 {
+            return Err("La méthode 'योजय' (yojaya / push) attend exactement un argument".to_string());
+        }
+        let (val, val_ty) = self.generate_expr(&args[0], locals, out)?;
+        let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
         let new_reg = self.new_reg();
         out.push_str(&format!(
             "  {} = call i64* @agni_array_push(i64* {}, i64 {})\n",
             new_reg, obj_val, val_i64
         ));
-        Ok((new_reg, Type::Shreni(Box::new(elem_ty))))
+        Ok((new_reg, obj_ty))
     }
 
+    // =====================================================================
+    // Arithmétique vérifiée
+    // =====================================================================
+
     /// Émet un appel de panique runtime (🔥 अग्नि-प्रमाद) suivi de `unreachable`.
-    /// Doit être appelé à l'intérieur d'un bloc de débordement dédié.
-    fn emit_debug_panic(&mut self, msg: &str, out: &mut String) {
+    /// Doit être appelé à l'intérieur d'un bloc de panique dédié.
+    fn emit_panic(&mut self, msg: &str, out: &mut String) {
         let idx = self.get_or_create_string(msg);
         let (_, byte_len) = escape_llvm_string(msg);
         out.push_str(&format!(
@@ -1483,133 +1261,87 @@ impl CodeGen {
         out.push_str("  unreachable\n");
     }
 
-    /// Arithmétique 64 bits vérifiée (mode debug) pour les पूर्णाङ्कः :
-    /// - `+ - *` : intrinsics `@llvm.s*.with.overflow.i64`, le résultat est le
-    ///   champ 0 de la paire ; si le bit de débordement (champ 1) est levé, on
-    ///   branche vers un bloc de panique puis `unreachable`, sinon vers le bloc
-    ///   de continuation où se poursuit la génération.
-    /// - `/ %` : contrôle explicite de la division par zéro puis du cas
-    ///   i64.MIN / -1 (piège matériel idiv) ; l'opération réelle (sdiv/srem)
-    ///   est ensuite émise normalement par l'appelant dans le bloc de suite.
-    ///
-    /// Retourne `Some(registre_résultat)` quand l'opération est déjà calculée
-    /// (add/sub/mul), `None` sinon (div/mod : seuls les gardes sont émis, et
-    /// pour les autres opérateurs aucun contrôle n'est requis).
-    fn generate_checked_i64_binop(
-        &mut self,
-        op: &BinOp,
-        l_val: &str,
-        r_val: &str,
-        out: &mut String,
-    ) -> Result<Option<String>, String> {
-        match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                let (intrinsic, op_label) = match op {
-                    BinOp::Add => ("llvm.sadd.with.overflow.i64", "addition"),
-                    BinOp::Sub => ("llvm.ssub.with.overflow.i64", "soustraction"),
-                    _ => ("llvm.smul.with.overflow.i64", "multiplication"),
-                };
-                self.used_overflow_intrinsics = true;
-                let pair_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = call {{ i64, i1 }} @{}(i64 {}, i64 {})\n",
-                    pair_reg, intrinsic, l_val, r_val
-                ));
-                let val_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = extractvalue {{ i64, i1 }} {}, 0\n",
-                    val_reg, pair_reg
-                ));
-                let ov_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = extractvalue {{ i64, i1 }} {}, 1\n",
-                    ov_reg, pair_reg
-                ));
-                let ovf_lbl = self.new_label("ovf");
-                let cont_lbl = self.new_label("cont");
-                out.push_str(&format!(
-                    "  br i1 {}, label %{}, label %{}\n",
-                    ov_reg, ovf_lbl, cont_lbl
-                ));
-                out.push_str(&format!("{}:\n", ovf_lbl));
-                self.emit_debug_panic(
-                    &format!(
-                        "Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites",
-                        op_label
-                    ),
-                    out,
-                );
-                out.push_str(&format!("{}:\n", cont_lbl));
-                Ok(Some(val_reg))
-            }
-            BinOp::Div | BinOp::Mod => {
-                let op_label = if matches!(op, BinOp::Div) {
-                    "division"
-                } else {
-                    "modulo"
-                };
-
-                // 1. Division par zéro
-                let zero_reg = self.new_reg();
-                out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", zero_reg, r_val));
-                let div0_lbl = self.new_label("div0");
-                let dz_ok_lbl = self.new_label("div.ok");
-                out.push_str(&format!(
-                    "  br i1 {}, label %{}, label %{}\n",
-                    zero_reg, div0_lbl, dz_ok_lbl
-                ));
-                out.push_str(&format!("{}:\n", div0_lbl));
-                self.emit_debug_panic(
-                    &format!("Division par zéro : {} de पूर्णाङ्कः (i64)", op_label),
-                    out,
-                );
-                out.push_str(&format!("{}:\n", dz_ok_lbl));
-
-                // 2. Débordement i64.MIN / -1 (et i64.MIN % -1) : trap idiv
-                let min_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = icmp eq i64 {}, -9223372036854775808\n",
-                    min_reg, l_val
-                ));
-                let neg1_reg = self.new_reg();
-                out.push_str(&format!("  {} = icmp eq i64 {}, -1\n", neg1_reg, r_val));
-                let bad_div_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = and i1 {}, {}\n",
-                    bad_div_reg, min_reg, neg1_reg
-                ));
-                let ovf_lbl = self.new_label("ovf");
-                let cont_lbl = self.new_label("cont");
-                out.push_str(&format!(
-                    "  br i1 {}, label %{}, label %{}\n",
-                    bad_div_reg, ovf_lbl, cont_lbl
-                ));
-                out.push_str(&format!("{}:\n", ovf_lbl));
-                self.emit_debug_panic(
-                    &format!(
-                        "Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites (i64.MIN / -1)",
-                        op_label
-                    ),
-                    out,
-                );
-                out.push_str(&format!("{}:\n", cont_lbl));
-                Ok(None)
-            }
-            _ => Ok(None),
-        }
+    /// Branche vers un bloc de panique si `cond` (i1) est vrai ; la génération
+    /// se poursuit dans le bloc de continuation.
+    fn emit_panic_if(&mut self, cond: &str, msg: &str, out: &mut String) {
+        let panic_lbl = self.new_label("panic");
+        let cont_lbl = self.new_label("cont");
+        out.push_str(&format!("  br i1 {}, label %{}, label %{}\n", cond, panic_lbl, cont_lbl));
+        out.push_str(&format!("{}:\n", panic_lbl));
+        self.emit_panic(msg, out);
+        out.push_str(&format!("{}:\n", cont_lbl));
     }
 
-    fn generate_expr(
-        &mut self,
-        expr: &Expr,
-        locals: &HashMap<String, (String, Type)>,
-        fn_sigs: &HashMap<String, FnSig>,
-        out: &mut String,
-    ) -> Result<(String, Type), String> {
+    /// `+ - *` vérifiés (mode debug) via `@llvm.s*.with.overflow.i64`.
+    fn generate_checked_add_sub_mul(&mut self, op: &BinOp, l_val: &str, r_val: &str, out: &mut String) -> String {
+        let (intrinsic, op_label) = match op {
+            BinOp::Add => ("llvm.sadd.with.overflow.i64", "addition"),
+            BinOp::Sub => ("llvm.ssub.with.overflow.i64", "soustraction"),
+            _ => ("llvm.smul.with.overflow.i64", "multiplication"),
+        };
+        self.used_overflow_intrinsics = true;
+        let pair = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call {{ i64, i1 }} @{}(i64 {}, i64 {})\n",
+            pair, intrinsic, l_val, r_val
+        ));
+        let val = self.new_reg();
+        out.push_str(&format!("  {} = extractvalue {{ i64, i1 }} {}, 0\n", val, pair));
+        let ov = self.new_reg();
+        out.push_str(&format!("  {} = extractvalue {{ i64, i1 }} {}, 1\n", ov, pair));
+        self.emit_panic_if(
+            &ov,
+            &format!("Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites", op_label),
+            out,
+        );
+        val
+    }
+
+    /// `/ %` sur पूर्णाङ्कः : gardes TOUJOURS émises (release inclus) contre la
+    /// division par zéro et i64.MIN / -1 (comportement indéfini en LLVM,
+    /// SIGFPE sur x86), puis sdiv / srem.
+    fn generate_checked_div(&mut self, op: &BinOp, l_val: &str, r_val: &str, out: &mut String) -> String {
+        let (op_label, instr) = if matches!(op, BinOp::Div) {
+            ("division", "sdiv")
+        } else {
+            ("modulo", "srem")
+        };
+        let zero = self.new_reg();
+        out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", zero, r_val));
+        self.emit_panic_if(&zero, &format!("Division par zéro : {} de पूर्णाङ्कः (i64)", op_label), out);
+
+        let is_min = self.new_reg();
+        out.push_str(&format!("  {} = icmp eq i64 {}, -9223372036854775808\n", is_min, l_val));
+        let is_neg1 = self.new_reg();
+        out.push_str(&format!("  {} = icmp eq i64 {}, -1\n", is_neg1, r_val));
+        let bad = self.new_reg();
+        out.push_str(&format!("  {} = and i1 {}, {}\n", bad, is_min, is_neg1));
+        self.emit_panic_if(
+            &bad,
+            &format!(
+                "Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites (i64.MIN / -1)",
+                op_label
+            ),
+            out,
+        );
+
+        let res = self.new_reg();
+        out.push_str(&format!("  {} = {} i64 {}, {}\n", res, instr, l_val, r_val));
+        res
+    }
+
+    // =====================================================================
+    // Expressions
+    // =====================================================================
+
+    /// Évalue une expression. Pour une valeur रूपम् / जाति, renvoie un
+    /// POINTEUR vers son stockage (variable, champ, élément, ou temporaire
+    /// hoisté) : le consommateur copie s'il doit posséder la valeur.
+    fn generate_expr(&mut self, expr: &Expr, locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
         match expr {
             Expr::Number(val) => Ok((val.to_string(), Type::Purnanka)),
             Expr::Float(val) => Ok((format_llvm_float(*val), Type::Dashamsha)),
-            Expr::BoolLit(b) => Ok((if *b { "1".to_string() } else { "0".to_string() }, Type::Satyam)),
+            Expr::BoolLit(b) => Ok((if *b { "1" } else { "0" }.to_string(), Type::Satyam)),
             Expr::StringLit(s) => {
                 let idx = self.get_or_create_string(s);
                 let (_, byte_len) = escape_llvm_string(s);
@@ -1624,814 +1356,656 @@ impl CodeGen {
                 Ok((ptr_reg, Type::Vakya))
             }
             Expr::Variable(name) => {
-                let (alloca_reg, var_ty) = locals
+                let (addr, var_ty) = locals
                     .get(name)
+                    .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
-                match var_ty {
-                    Type::Custom(c_name) => {
-                        if self.struct_map.contains_key(c_name) {
-                            Ok((alloca_reg.clone(), var_ty.clone()))
-                        } else {
-                            let ty_str = format!("%enum.{}*", sanitize_ident(c_name));
-                            let load_reg = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = load {}, {}* {}, align 8\n",
-                                load_reg, ty_str, ty_str, alloca_reg
-                            ));
-                            Ok((load_reg, var_ty.clone()))
-                        }
-                    }
-                    _ => {
-                        let ty_str = self.llvm_field_type(var_ty);
-                        let align = llvm_align(var_ty);
-                        let load_reg = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = load {}, {}* {}, align {}\n",
-                            load_reg, ty_str, ty_str, alloca_reg, align
-                        ));
-                        Ok((load_reg, var_ty.clone()))
-                    }
-                }
+                let v = self.load_value(&var_ty, &addr, out);
+                Ok((v, var_ty))
             }
             Expr::Idam => {
-                let (reg, ty) = locals
-                    .get("इदम्")
-                    .or_else(|| locals.get("idam"))
-                    .ok_or_else(|| {
-                        "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
-                    })?;
+                let (reg, ty) = IDAM_NAMES
+                    .iter()
+                    .find_map(|n| locals.get(*n))
+                    .ok_or_else(|| "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string())?;
                 Ok((reg.clone(), ty.clone()))
             }
             Expr::StructInit { name, fields } => {
-                let s_info = self
+                let info = self
                     .struct_map
                     .get(name)
                     .ok_or_else(|| format!("Structure inconnue '{}'", name))?
                     .clone();
-                let struct_ty_str = format!("%struct.{}", sanitize_ident(name));
-                let tmp_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = alloca {}, align 8\n",
-                    tmp_reg, struct_ty_str
-                ));
-
-                for (idx, (f_name, f_ty)) in s_info.fields.iter().enumerate() {
-                    let f_expr = fields.iter().find(|(n, _)| n == f_name).map(|(_, e)| e);
-                    let (val, _) = if let Some(e) = f_expr {
-                        self.generate_expr(e, locals, fn_sigs, out)?
-                    } else {
-                        ("0".to_string(), f_ty.clone())
-                    };
-                    let f_ptr = self.new_reg();
-                    let f_ty_str = self.llvm_field_type(f_ty);
-                    let align = llvm_align(f_ty);
-                    out.push_str(&format!(
-                        "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                        f_ptr, struct_ty_str, struct_ty_str, tmp_reg, idx
-                    ));
-                    out.push_str(&format!(
-                        "  store {} {}, {}* {}, align {}\n",
-                        f_ty_str, val, f_ty_str, f_ptr, align
-                    ));
+                let s_ty = Type::Custom(name.clone());
+                let tmp = self.alloca(&s_ty);
+                // Champs manquants (rejetés par le typechecker) : mise à zéro
+                if info.fields.iter().any(|(f, _)| !fields.iter().any(|(n, _)| n == f)) {
+                    let ty_str = self.llvm_type(&s_ty);
+                    out.push_str(&format!("  store {} zeroinitializer, {}* {}\n", ty_str, ty_str, tmp));
                 }
-                Ok((tmp_reg, Type::Custom(name.clone())))
+                // Évaluation dans l'ordre du source
+                for (f_name, f_expr) in fields {
+                    let (val, _) = self.generate_expr(f_expr, locals, out)?;
+                    let (f_ptr, f_ty) = self.field_ptr(&tmp, name, f_name, out)?;
+                    self.store_value(&f_ty, &val, &f_ptr, out)?;
+                }
+                Ok((tmp, s_ty))
             }
             Expr::FieldAccess { object, field } => {
-                let (obj_ptr, struct_name) =
-                    self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
-                let s_info = self
-                    .struct_map
-                    .get(&struct_name)
-                    .ok_or_else(|| format!("Structure inconnue '{}'", struct_name))?
-                    .clone();
-                let idx = s_info
-                    .field_indices
-                    .get(field)
-                    .ok_or_else(|| format!("Champ inconnu '{}' sur structure '{}'", field, struct_name))?;
-                let f_ty = &s_info.fields[*idx].1;
-                let f_ty_str = self.llvm_field_type(f_ty);
-                let align = llvm_align(f_ty);
-                let struct_ty_str = format!("%struct.{}", sanitize_ident(&struct_name));
-
-                let f_ptr = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-                    f_ptr, struct_ty_str, struct_ty_str, obj_ptr, idx
-                ));
-                match f_ty {
-                    Type::Custom(_) => Ok((f_ptr, f_ty.clone())),
-                    _ => {
-                        let val_reg = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = load {}, {}* {}, align {}\n",
-                            val_reg, f_ty_str, f_ty_str, f_ptr, align
-                        ));
-                        Ok((val_reg, f_ty.clone()))
-                    }
-                }
+                let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
+                let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                // Champ रूपम् / जाति embarqué : son adresse est sa valeur
+                let v = self.load_value(&f_ty, &f_ptr, out);
+                Ok((v, f_ty))
             }
             Expr::MethodCall { object, method, args } => {
-                if method == "dairghyam" || method == "दीर्घता" || method == "len" {
-                    let (obj_val, obj_ty) = self.generate_expr(object, locals, fn_sigs, out)?;
+                if is_len_method(method) {
+                    let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
                     if let Type::Shreni(_) = obj_ty {
                         let len_reg = self.new_reg();
                         out.push_str(&format!("  {} = call i64 @agni_array_len(i64* {})\n", len_reg, obj_val));
                         return Ok((len_reg, Type::Purnanka));
                     }
+                    return self.generate_method_call(obj_val, obj_ty, method, args, locals, out);
                 }
-                if method == "yojaya" || method == "योजय" || method == "push" {
+                if is_push_method(method) {
                     // Push dynamique : étend la श्रेणी et retourne le tableau étendu
-                    return self.generate_shreni_push(object, args, locals, fn_sigs, out);
+                    return self.generate_shreni_push(object, args, locals, out);
                 }
-                let (obj_ptr, struct_name) =
-                    self.resolve_struct_pointer(object, locals, fn_sigs, out)?;
-                let m_info = self
-                    .method_map
-                    .get(&(struct_name.clone(), method.clone()))
-                    .ok_or_else(|| {
-                        format!(
-                            "Méthode inconnue '{}' sur structure '{}'",
-                            method, struct_name
-                        )
-                    })?
-                    .clone();
-
-                let fn_name = m_info.mangled_name;
-                let struct_ty_str = format!("%struct.{}", sanitize_ident(&struct_name));
-
-                let mut arg_parts = vec![format!("{}* {}", struct_ty_str, obj_ptr)];
-                for (i, arg) in args.iter().enumerate() {
-                    let (val, arg_ty) = self.generate_expr(arg, locals, fn_sigs, out)?;
-                    let param_ty = m_info.params.get(i).map(|p| &p.ty).unwrap_or(&arg_ty);
-                    let ty_str = self.llvm_field_type(param_ty);
-                    arg_parts.push(format!("{} {}", ty_str, val));
-                }
-
-                let ret_ty_str = self.llvm_field_type(&m_info.return_type);
-                match m_info.return_type {
-                    Type::Shunyam => {
-                        out.push_str(&format!(
-                            "  call void @{}({})\n",
-                            fn_name,
-                            arg_parts.join(", ")
-                        ));
-                        Ok(("0".to_string(), Type::Shunyam))
-                    }
-                    _ => {
-                        let call_reg = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = call {} @{}({})\n",
-                            call_reg,
-                            ret_ty_str,
-                            fn_name,
-                            arg_parts.join(", ")
-                        ));
-                        Ok((call_reg, m_info.return_type.clone()))
-                    }
-                }
+                let (obj_ptr, obj_ty) = self.generate_expr(object, locals, out)?;
+                self.generate_method_call(obj_ptr, obj_ty, method, args, locals, out)
             }
             Expr::Unary { op, expr } => {
-                let (val, ty) = self.generate_expr(expr, locals, fn_sigs, out)?;
-                match op {
-                    UnOp::Neg => match ty {
-                        Type::Purnanka => {
-                            // Mode debug : -i64.MIN déborde (aucun opposé positif)
-                            if self.debug_checks {
-                                let min_reg = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = icmp eq i64 {}, -9223372036854775808\n",
-                                    min_reg, val
-                                ));
-                                let ovf_lbl = self.new_label("ovf");
-                                let cont_lbl = self.new_label("cont");
-                                out.push_str(&format!(
-                                    "  br i1 {}, label %{}, label %{}\n",
-                                    min_reg, ovf_lbl, cont_lbl
-                                ));
-                                out.push_str(&format!("{}:\n", ovf_lbl));
-                                self.emit_debug_panic(
-                                    "Débordement arithmétique : négation de पूर्णाङ्कः (i64) hors limites (-i64.MIN)",
-                                    out,
-                                );
-                                out.push_str(&format!("{}:\n", cont_lbl));
-                            }
-                            let res_reg = self.new_reg();
-                            out.push_str(&format!("  {} = sub i64 0, {}\n", res_reg, val));
-                            Ok((res_reg, Type::Purnanka))
+                let (val, ty) = self.generate_expr(expr, locals, out)?;
+                match (op, &ty) {
+                    (UnOp::Neg, Type::Purnanka) => {
+                        // Mode debug : -i64.MIN déborde (aucun opposé positif)
+                        if self.debug_checks {
+                            let is_min = self.new_reg();
+                            out.push_str(&format!("  {} = icmp eq i64 {}, -9223372036854775808\n", is_min, val));
+                            self.emit_panic_if(
+                                &is_min,
+                                "Débordement arithmétique : négation de पूर्णाङ्कः (i64) hors limites (-i64.MIN)",
+                                out,
+                            );
                         }
-                        Type::Dashamsha => {
-                            let res_reg = self.new_reg();
-                            out.push_str(&format!("  {} = fsub double -0.0, {}\n", res_reg, val));
-                            Ok((res_reg, Type::Dashamsha))
-                        }
-                        other => Err(format!(
-                            "L'opérateur '-' ne peut pas s'appliquer au type '{:?}'",
-                            other
-                        )),
-                    },
-                    UnOp::BitNot => match ty {
-                        // Complément à un : ~x == x ^ -1 (tous les bits inversés)
-                        Type::Purnanka => {
-                            let res_reg = self.new_reg();
-                            out.push_str(&format!("  {} = xor i64 {}, -1\n", res_reg, val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        other => Err(format!(
-                            "L'opérateur '~' ne peut pas s'appliquer au type '{:?}'",
-                            other
-                        )),
-                    },
+                        let r = self.new_reg();
+                        out.push_str(&format!("  {} = sub i64 0, {}\n", r, val));
+                        Ok((r, Type::Purnanka))
+                    }
+                    (UnOp::Neg, Type::Dashamsha) => {
+                        let r = self.new_reg();
+                        out.push_str(&format!("  {} = fneg double {}\n", r, val));
+                        Ok((r, Type::Dashamsha))
+                    }
+                    // Complément à un : ~x == x ^ -1 (tous les bits inversés)
+                    (UnOp::BitNot, Type::Purnanka) => {
+                        let r = self.new_reg();
+                        out.push_str(&format!("  {} = xor i64 {}, -1\n", r, val));
+                        Ok((r, Type::Purnanka))
+                    }
+                    (UnOp::Neg, other) => Err(format!("L'opérateur '-' ne peut pas s'appliquer au type '{}'", other)),
+                    (UnOp::BitNot, other) => Err(format!("L'opérateur '~' ne peut pas s'appliquer au type '{}'", other)),
                 }
             }
             Expr::Binary { op, left, right } => {
-                let (l_val, l_ty) = self.generate_expr(left, locals, fn_sigs, out)?;
-                let (r_val, r_ty) = self.generate_expr(right, locals, fn_sigs, out)?;
-                let res_reg = self.new_reg();
-
-                if l_ty == Type::Vakya && r_ty == Type::Vakya {
-                    match op {
-                        BinOp::Add => {
-                            out.push_str(&format!(
-                                "  {} = call i8* @agni_string_concat(i8* {}, i8* {})\n",
-                                res_reg, l_val, r_val
-                            ));
-                            return Ok((res_reg, Type::Vakya));
-                        }
-                        BinOp::Eq => {
-                            let cmp_reg = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = call i64 @agni_vakya_tulana(i8* {}, i8* {})\n",
-                                cmp_reg, l_val, r_val
-                            ));
-                            out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", res_reg, cmp_reg));
-                            return Ok((res_reg, Type::Satyam));
-                        }
-                        BinOp::Ne => {
-                            let cmp_reg = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = call i64 @agni_vakya_tulana(i8* {}, i8* {})\n",
-                                cmp_reg, l_val, r_val
-                            ));
-                            out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", res_reg, cmp_reg));
-                            return Ok((res_reg, Type::Satyam));
-                        }
-                        _ => return Err(format!("Opération binaire non supportée sur वाक्यम् : {:?}", op)),
-                    }
-                }
-
-                if l_ty == Type::Dashamsha || r_ty == Type::Dashamsha {
-                    match op {
-                        BinOp::Add => {
-                            out.push_str(&format!("  {} = fadd double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Dashamsha))
-                        }
-                        BinOp::Sub => {
-                            out.push_str(&format!("  {} = fsub double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Dashamsha))
-                        }
-                        BinOp::Mul => {
-                            out.push_str(&format!("  {} = fmul double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Dashamsha))
-                        }
-                        BinOp::Div => {
-                            out.push_str(&format!("  {} = fdiv double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Dashamsha))
-                        }
-                        BinOp::Mod => {
-                            Err("L'opérateur modulo '%' n'est pas supporté sur les flottants ('दशांशः')".to_string())
-                        }
-                        BinOp::Eq => {
-                            out.push_str(&format!("  {} = fcmp oeq double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Ne => {
-                            out.push_str(&format!("  {} = fcmp one double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Lt => {
-                            out.push_str(&format!("  {} = fcmp olt double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Le => {
-                            out.push_str(&format!("  {} = fcmp ole double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Gt => {
-                            out.push_str(&format!("  {} = fcmp ogt double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Ge => {
-                            out.push_str(&format!("  {} = fcmp oge double {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Or | BinOp::And => Err("Opérateurs logiques non supportés sur les flottants".to_string()),
-                        BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
-                            Err("Les opérateurs bit à bit ne sont pas supportés sur les flottants ('दशांशः')".to_string())
-                        }
-                    }
-                } else if l_ty == Type::Satyam || r_ty == Type::Satyam {
-                    match op {
-                        BinOp::Or => {
-                            out.push_str(&format!("  {} = or i1 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::And => {
-                            out.push_str(&format!("  {} = and i1 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Eq => {
-                            out.push_str(&format!("  {} = icmp eq i1 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Ne => {
-                            out.push_str(&format!("  {} = icmp ne i1 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        _ => Err("Opération non supportée sur les booléens".to_string()),
-                    }
-                } else {
-                    // Mode debug : arithmétique पूर्णाङ्कः vérifiée (débordement,
-                    // division par zéro). Pour + - *, le résultat vérifié est
-                    // directement retourné ; pour / %, seules les gardes sont
-                    // émises et l'opération réelle suit dans le bloc cont.
-                    if self.debug_checks {
-                        if let Some(val_reg) =
-                            self.generate_checked_i64_binop(op, &l_val, &r_val, out)?
-                        {
-                            return Ok((val_reg, Type::Purnanka));
-                        }
-                    }
-                    match op {
-                        BinOp::Or => {
-                            out.push_str(&format!("  {} = or i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::And => {
-                            out.push_str(&format!("  {} = and i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::BitOr => {
-                            out.push_str(&format!("  {} = or i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::BitAnd => {
-                            out.push_str(&format!("  {} = and i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::BitXor => {
-                            out.push_str(&format!("  {} = xor i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::Shl => {
-                            // LLVM rend poison si le compteur >= 64 : masquage à la
-                            // Rust (cnt & 63), aucun débordement possible ensuite
-                            let masked_reg = self.new_reg();
-                            out.push_str(&format!("  {} = and i64 {}, 63\n", masked_reg, r_val));
-                            out.push_str(&format!("  {} = shl i64 {}, {}\n", res_reg, l_val, masked_reg));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::Shr => {
-                            // Décalage arithmétique (propage le bit de signe) pour le
-                            // पूर्णाङ्कः signé ; compteur masqué (cnt & 63) façon Rust
-                            let masked_reg = self.new_reg();
-                            out.push_str(&format!("  {} = and i64 {}, 63\n", masked_reg, r_val));
-                            out.push_str(&format!("  {} = ashr i64 {}, {}\n", res_reg, l_val, masked_reg));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::Add => {
-                            out.push_str(&format!("  {} = add i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::Sub => {
-                            out.push_str(&format!("  {} = sub i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::Mul => {
-                            out.push_str(&format!("  {} = mul i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::Div => {
-                            out.push_str(&format!("  {} = sdiv i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::Mod => {
-                            out.push_str(&format!("  {} = srem i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Purnanka))
-                        }
-                        BinOp::Eq => {
-                            out.push_str(&format!("  {} = icmp eq i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Ne => {
-                            out.push_str(&format!("  {} = icmp ne i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Lt => {
-                            out.push_str(&format!("  {} = icmp slt i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Le => {
-                            out.push_str(&format!("  {} = icmp sle i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Gt => {
-                            out.push_str(&format!("  {} = icmp sgt i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                        BinOp::Ge => {
-                            out.push_str(&format!("  {} = icmp sge i64 {}, {}\n", res_reg, l_val, r_val));
-                            Ok((res_reg, Type::Satyam))
-                        }
-                    }
-                }
+                let (l_val, l_ty) = self.generate_expr(left, locals, out)?;
+                let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
+                self.generate_binary(op, &l_val, &l_ty, &r_val, &r_ty, out)
             }
-            Expr::Call { func, args } => {
-                if func == "mudraya" {
-                    if args.is_empty() {
-                        return Err("mudraya() attend au moins une chaîne de format".to_string());
-                    }
-                    let (fmt_val, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let mut arg_parts = vec![format!("i8* {}", fmt_val)];
-
-                    for arg in &args[1..] {
-                        let (val, ty) = self.generate_expr(arg, locals, fn_sigs, out)?;
-                        match ty {
-                            Type::Dashamsha => {
-                                arg_parts.push(format!("double {}", val));
-                            }
-                            Type::Satyam => {
-                                let zext_reg = self.new_reg();
-                                out.push_str(&format!("  {} = zext i1 {} to i32\n", zext_reg, val));
-                                arg_parts.push(format!("i32 {}", zext_reg));
-                            }
-                            Type::Vakya => {
-                                arg_parts.push(format!("i8* {}", val));
-                            }
-                            _ => {
-                                arg_parts.push(format!("i64 {}", val));
-                            }
-                        }
-                    }
-
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!(
-                        "  {} = call i32 (i8*, ...) @printf({})\n",
-                        call_reg,
-                        arg_parts.join(", ")
-                    ));
-                    out.push_str("  call i32 @fflush(i8* null)\n");
-                    Ok((call_reg, Type::Purnanka))
-                } else if func == "smriti_upayogah" || func == "स्मृति_उपयोगः" {
-                    let used_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", used_reg));
-                    Ok((used_reg, Type::Purnanka))
-                } else if func == "dairghyam" || func == "दीर्घता" {
-                    let (arr_val, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let len_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_array_len(i64* {})\n", len_reg, arr_val));
-                    Ok((len_reg, Type::Purnanka))
-                } else if func == "nadi_new" || func == "नाडी_नवीन" {
-                    let (cap_val, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i8* @agni_nadi_new(i64 {})\n", call_reg, cap_val));
-                    let p2i = self.new_reg();
-                    out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i, call_reg));
-                    Ok((p2i, Type::Purnanka))
-                } else if func == "vargamulam" || func == "वर्गमूलम्" {
-                    let (v, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call double @agni_vargamulam(double {})\n", call_reg, v));
-                    Ok((call_reg, Type::Dashamsha))
-                } else if func == "ghatam" || func == "घातम्" {
-                    let (b, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let (e, _) = self.generate_expr(&args[1], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call double @agni_ghatam(double {}, double {})\n", call_reg, b, e));
-                    Ok((call_reg, Type::Dashamsha))
-                } else if func == "paramamulyam" || func == "परममूल्यम्" {
-                    let (v, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_paramamulyam(i64 {})\n", call_reg, v));
-                    Ok((call_reg, Type::Purnanka))
-                } else if func == "parivartaya" || func == "परिवर्तय" || func == "convert" {
-                    let (v, ty) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    match ty {
-                        Type::Purnanka => {
-                            // पूर्णाङ्कः -> दशांशः : conversion exacte (tout i64 est représentable en f64 proche)
-                            let res = self.new_reg();
-                            out.push_str(&format!("  {} = sitofp i64 {} to double\n", res, v));
-                            Ok((res, Type::Dashamsha))
-                        }
-                        Type::Dashamsha => {
-                            // दशांशः -> पूर्णाङ्कः : troncature vers zéro avec saturation aux bornes
-                            // (sémantique Rust `as` : NaN -> 0, hors bornes -> MIN/MAX, jamais de UB)
-                            let trunc_reg = self.new_reg();
-                            out.push_str(&format!("  {} = fptosi double {} to i64\n", trunc_reg, v));
-                            // NaN : seul NaN est != de lui-même
-                            let nan_reg = self.new_reg();
-                            out.push_str(&format!("  {} = fcmp une double {}, {}\n", nan_reg, v, v));
-                            let nan_sel = self.new_reg();
-                            out.push_str(&format!("  {} = select i1 {}, i64 0, i64 {}\n", nan_sel, nan_reg, trunc_reg));
-                            // Borne basse : -2^63 est exactement représentable, en dessous -> MIN
-                            let under_reg = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = fcmp olt double {}, -9.223372036854775808e18\n",
-                                under_reg, v
-                            ));
-                            let min_sel = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = select i1 {}, i64 -9223372036854775808, i64 {}\n",
-                                min_sel, under_reg, nan_sel
-                            ));
-                            // Borne haute : 2^63 (le premier f64 au-dessus de i64.MAX) et au-delà -> MAX
-                            let over_reg = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = fcmp oge double {}, 9.223372036854775808e18\n",
-                                over_reg, v
-                            ));
-                            let res = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = select i1 {}, i64 9223372036854775807, i64 {}\n",
-                                res, over_reg, min_sel
-                            ));
-                            Ok((res, Type::Purnanka))
-                        }
-                        other => Err(format!(
-                            "La fonction 'parivartaya' convertit un 'पूर्णाङ्कः' (purnanka) en 'दशांशः' (dashamsha) ou inversement, trouvé '{:?}'",
-                            other
-                        )),
-                    }
-                } else if func == "anka_patha" || func == "अङ्क_पठ" || func == "parse_int" {
-                    let (v, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_anka_patha(i8* {})\n", call_reg, v));
-                    Ok((call_reg, Type::Purnanka))
-                } else if func == "dashamsha_patha" || func == "दशांश_पठ" || func == "parse_float" {
-                    let (v, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!(
-                        "  {} = call double @agni_dashamsha_patha(i8* {})\n",
-                        call_reg, v
-                    ));
-                    Ok((call_reg, Type::Dashamsha))
-                } else if func == "sanchika_patha" || func == "सञ्चिका_पठ" {
-                    let (p, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i8* @agni_sanchika_patha(i8* {})\n", call_reg, p));
-                    Ok((call_reg, Type::Vakya))
-                } else if func == "sanchika_likha" || func == "सञ्चिका_लिख" {
-                    let (p, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let (c, _) = self.generate_expr(&args[1], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_sanchika_likha(i8* {}, i8* {})\n", call_reg, p, c));
-                    Ok((call_reg, Type::Purnanka))
-                } else if func == "patha_pankti" || func == "पठ_पङ्क्ति" {
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i8* @agni_patha_pankti()\n", call_reg));
-                    Ok((call_reg, Type::Vakya))
-                } else if func == "virama" || func == "विराम" {
-                    let (ms, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    out.push_str(&format!("  call void @agni_virama(i64 {})\n", ms));
-                    Ok(("0".to_string(), Type::Shunyam))
-                } else if func == "samarpana" || func == "समर्पण" {
-                    out.push_str("  call void @agni_samarpana()\n");
-                    Ok(("0".to_string(), Type::Shunyam))
-                } else if func == "samaya_mili" || func == "समय_मिलि" {
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_samaya_mili()\n", call_reg));
-                    Ok((call_reg, Type::Purnanka))
-                } else if func == "vakya_dairghyam" || func == "वाक्य_दीर्घता" {
-                    let (s, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_vakya_dairghyam(i8* {})\n", call_reg, s));
-                    Ok((call_reg, Type::Purnanka))
-                } else if func == "vakya_antarbhavati" || func == "वाक्य_अंतर्भवति" {
-                    let (h, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let (n, _) = self.generate_expr(&args[1], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_vakya_antarbhavati(i8* {}, i8* {})\n", call_reg, h, n));
-                    Ok((call_reg, Type::Purnanka))
-                } else if func == "vakya_tulana" || func == "वाक्य_तुलना" {
-                    let (s1, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let (s2, _) = self.generate_expr(&args[1], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i64 @agni_vakya_tulana(i8* {}, i8* {})\n", call_reg, s1, s2));
-                    Ok((call_reg, Type::Purnanka))
-                } else if func == "vakya_sankhya" || func == "वाक्य_संख्या" {
-                    let (n, _) = self.generate_expr(&args[0], locals, fn_sigs, out)?;
-                    let call_reg = self.new_reg();
-                    out.push_str(&format!("  {} = call i8* @agni_vakya_sankhya(i64 {})\n", call_reg, n));
-                    Ok((call_reg, Type::Vakya))
-                } else {
-                    let sig = fn_sigs
-                        .get(func)
-                        .ok_or_else(|| format!("Fonction inconnue : '{}'", func))?
-                        .clone();
-
-                    let mut arg_vals = Vec::new();
-                    for (i, a) in args.iter().enumerate() {
-                        let (val, _actual_ty) = self.generate_expr(a, locals, fn_sigs, out)?;
-                        let expected_ty = sig.params.get(i).unwrap_or(&Type::Purnanka);
-                        let ty_str = self.llvm_field_type(expected_ty);
-                        arg_vals.push(format!("{} {}", ty_str, val));
-                    }
-
-                    let fn_name = sanitize_symbol_name(func);
-                    let ret_ty_str = self.llvm_field_type(&sig.return_type);
-
-                    match sig.return_type {
-                        Type::Shunyam => {
-                            out.push_str(&format!(
-                                "  call void @{}({})\n",
-                                fn_name,
-                                arg_vals.join(", ")
-                            ));
-                            Ok(("0".to_string(), Type::Shunyam))
-                        }
-                        _ => {
-                            let call_reg = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = call {} @{}({})\n",
-                                call_reg,
-                                ret_ty_str,
-                                fn_name,
-                                arg_vals.join(", ")
-                            ));
-                            Ok((call_reg, sig.return_type))
-                        }
-                    }
-                }
-            }
+            Expr::Call { func, args } => self.generate_call(func, args, locals, out),
             Expr::ArrayLit(elements) => {
-                let count = elements.len() as i64;
                 let arr_reg = self.new_reg();
-                out.push_str(&format!("  {} = call i64* @agni_array_new(i64 {})\n", arr_reg, count));
-                let mut inferred_elem_ty = Type::Purnanka;
-
+                out.push_str(&format!("  {} = call i64* @agni_array_new(i64 {})\n", arr_reg, elements.len()));
+                let mut elem_ty = Type::Purnanka;
                 for (i, elem) in elements.iter().enumerate() {
-                    let (val, val_ty) = self.generate_expr(elem, locals, fn_sigs, out)?;
-                    if i == 0 {
-                        inferred_elem_ty = val_ty.clone();
-                    }
-                    let val_i64 = self.coerce_to_i64_slot(val, &val_ty, out);
+                    let (val, val_ty) = self.generate_expr(elem, locals, out)?;
+                    let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
                     out.push_str(&format!(
                         "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
                         arr_reg, i, val_i64
                     ));
+                    if i == 0 {
+                        elem_ty = val_ty;
+                    }
                 }
-                Ok((arr_reg, Type::Shreni(Box::new(inferred_elem_ty))))
+                Ok((arr_reg, Type::Shreni(Box::new(elem_ty))))
             }
             Expr::IndexAccess { array, index } => {
-                let (arr_val, arr_ty) = self.generate_expr(array, locals, fn_sigs, out)?;
-                let (idx_val, _) = self.generate_expr(index, locals, fn_sigs, out)?;
+                let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let elem_ty = match arr_ty {
                     Type::Shreni(e) => *e,
-                    _ => Type::Purnanka,
+                    other => return Err(format!("L'indexation attend une श्रेणी (tableau), trouvé {}", other)),
                 };
-                let raw_reg = self.new_reg();
+                let (idx_val, _) = self.generate_expr(index, locals, out)?;
+                let raw = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64 @agni_array_get(i64* {}, i64 {})\n",
-                    raw_reg, arr_val, idx_val
+                    raw, arr_val, idx_val
                 ));
-
-                match elem_ty {
-                    Type::Purnanka => Ok((raw_reg, Type::Purnanka)),
-                    Type::Dashamsha => {
-                        let bit_reg = self.new_reg();
-                        out.push_str(&format!("  {} = bitcast i64 {} to double\n", bit_reg, raw_reg));
-                        Ok((bit_reg, Type::Dashamsha))
-                    }
-                    Type::Satyam => {
-                        let trunc_reg = self.new_reg();
-                        out.push_str(&format!("  {} = trunc i64 {} to i1\n", trunc_reg, raw_reg));
-                        Ok((trunc_reg, Type::Satyam))
-                    }
-                    Type::Vakya => {
-                        let i2p_reg = self.new_reg();
-                        out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", i2p_reg, raw_reg));
-                        Ok((i2p_reg, Type::Vakya))
-                    }
-                    Type::Custom(ref sname) => {
-                        let i2p_reg = self.new_reg();
-                        let struct_ty = format!("%struct.{}*", sanitize_ident(sname));
-                        out.push_str(&format!("  {} = inttoptr i64 {} to {}\n", i2p_reg, raw_reg, struct_ty));
-                        Ok((i2p_reg, elem_ty))
-                    }
-                    Type::Shreni(ref inner) => {
-                        let i2p_reg = self.new_reg();
-                        out.push_str(&format!("  {} = inttoptr i64 {} to i64*\n", i2p_reg, raw_reg));
-                        Ok((i2p_reg, Type::Shreni(inner.clone())))
-                    }
-                    Type::Shunyam => Ok(("0".to_string(), Type::Shunyam)),
-                    Type::Nadi | Type::Pratijna => {
-                        let i2p_reg = self.new_reg();
-                        out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", i2p_reg, raw_reg));
-                        Ok((i2p_reg, elem_ty))
-                    }
-                }
+                // Élément रूपम् / जाति : pointeur vers la copie Data Stack (en place)
+                let v = self.emit_from_slot(&raw, &elem_ty, out)?;
+                Ok((v, elem_ty))
             }
             Expr::EnumVariant { enum_name, variant, payload } => {
-                let enum_def = self.enum_map.get(enum_name).ok_or_else(|| {
-                    format!("जाति inconnue '{}'", enum_name)
-                })?.clone();
+                let v_idx = self
+                    .enum_map
+                    .get(enum_name)
+                    .ok_or_else(|| format!("जाति inconnue '{}'", enum_name))?
+                    .variants
+                    .iter()
+                    .position(|v| &v.name == variant)
+                    .ok_or_else(|| format!("Variante inconnue '{}' pour la जाति '{}'", variant, enum_name))?;
 
-                let (v_idx, _) = enum_def.variants.iter().enumerate().find(|(_, v)| &v.name == variant).ok_or_else(|| {
-                    format!("Variante inconnue '{}' pour la जाति '{}'", variant, enum_name)
-                })?;
-
-                let payload_val = if let Some(p) = payload {
-                    let (val, ty) = self.generate_expr(p, locals, fn_sigs, out)?;
-                    match ty {
-                        Type::Purnanka => val,
-                        Type::Dashamsha => {
-                            let bit_reg = self.new_reg();
-                            out.push_str(&format!("  {} = bitcast double {} to i64\n", bit_reg, val));
-                            bit_reg
-                        }
-                        Type::Satyam => {
-                            let zext_reg = self.new_reg();
-                            out.push_str(&format!("  {} = zext i1 {} to i64\n", zext_reg, val));
-                            zext_reg
-                        }
-                        Type::Vakya => {
-                            let p2i = self.new_reg();
-                            out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i, val));
-                            p2i
-                        }
-                        _ => val,
+                let payload_val = match payload {
+                    Some(p) => {
+                        let (val, ty) = self.generate_expr(p, locals, out)?;
+                        self.emit_to_slot(&val, &ty, out)?
                     }
-                } else {
-                    "0".to_string()
+                    None => "0".to_string(),
                 };
 
-                let enum_ty_str = format!("%enum.{}", sanitize_ident(enum_name));
-                let tmp_reg = self.new_reg();
-                out.push_str(&format!("  {} = alloca {}, align 8\n", tmp_reg, enum_ty_str));
-
+                let e_ty = Type::Custom(enum_name.clone());
+                let enum_ty_str = self.llvm_type(&e_ty);
+                let tmp = self.alloca(&e_ty);
                 let tag_ptr = self.new_reg();
                 out.push_str(&format!(
                     "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
-                    tag_ptr, enum_ty_str, enum_ty_str, tmp_reg
+                    tag_ptr, enum_ty_str, enum_ty_str, tmp
                 ));
                 out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", v_idx, tag_ptr));
-
                 let payload_ptr = self.new_reg();
                 out.push_str(&format!(
                     "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
-                    payload_ptr, enum_ty_str, enum_ty_str, tmp_reg
+                    payload_ptr, enum_ty_str, enum_ty_str, tmp
                 ));
                 out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", payload_val, payload_ptr));
-
-                Ok((tmp_reg, Type::Custom(enum_name.clone())))
+                Ok((tmp, e_ty))
             }
             Expr::Await(e) => {
-                let (task_val, _) = self.generate_expr(e, locals, fn_sigs, out)?;
-                let task_ptr = self.new_reg();
-                out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", task_ptr, task_val));
-                let res_reg = self.new_reg();
-                out.push_str(&format!("  {} = call i64 @agni_task_await(i8* {})\n", res_reg, task_ptr));
-                Ok((res_reg, Type::Purnanka))
+                let (handle, ty) = self.generate_expr(e, locals, out)?;
+                if ty != Type::Pratijna {
+                    return Err(format!(
+                        "'प्रतीक्षस्व' (pratikshasva / await) attend une प्रतिज्ञा (pratijna), trouvé {}",
+                        ty
+                    ));
+                }
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = call i64 @agni_task_await(i8* {})\n", r, handle));
+                Ok((r, Type::Purnanka))
             }
             Expr::ChanRecv(ch) => {
-                let (ch_val, _) = self.generate_expr(ch, locals, fn_sigs, out)?;
-                let ch_ptr = self.new_reg();
-                out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", ch_ptr, ch_val));
-                let res_reg = self.new_reg();
-                out.push_str(&format!("  {} = call i64 @agni_nadi_recv(i8* {})\n", res_reg, ch_ptr));
-                Ok((res_reg, Type::Purnanka))
+                let ch = self.generate_channel(ch, locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = call i64 @agni_nadi_recv(i8* {})\n", r, ch));
+                Ok((r, Type::Purnanka))
             }
         }
+    }
+
+    /// Appel de méthode sur un objet déjà évalué (`obj` : pointeur vers la
+    /// valeur, passé tel quel comme इदम्).
+    fn generate_method_call(
+        &mut self,
+        obj: String,
+        obj_ty: Type,
+        method: &str,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
+        let type_name = match &obj_ty {
+            Type::Custom(n) => n.clone(),
+            other => return Err(format!("Méthode '{}' appelée sur une valeur non-structure ({})", method, other)),
+        };
+        let m_info = self
+            .method_map
+            .get(&(type_name.clone(), method.to_string()))
+            .cloned()
+            .ok_or_else(|| format!("Méthode inconnue '{}' sur structure '{}'", method, type_name))?;
+        let param_tys: Vec<Type> = m_info.params.iter().map(|p| p.ty.clone()).collect();
+        let mut arg_parts = vec![format!("{}* {}", self.custom_ty(&type_name), obj)];
+        arg_parts.extend(self.generate_args(args, &param_tys, locals, out)?);
+        Ok(self.emit_call(&m_info.mangled_name, &m_info.return_type, &arg_parts, out))
+    }
+
+    fn generate_binary(
+        &mut self,
+        op: &BinOp,
+        l_val: &str,
+        l_ty: &Type,
+        r_val: &str,
+        r_ty: &Type,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
+        let res = self.new_reg();
+
+        if *l_ty == Type::Vakya && *r_ty == Type::Vakya {
+            return match op {
+                BinOp::Add => {
+                    out.push_str(&format!(
+                        "  {} = call i8* @agni_string_concat(i8* {}, i8* {})\n",
+                        res, l_val, r_val
+                    ));
+                    Ok((res, Type::Vakya))
+                }
+                BinOp::Eq | BinOp::Ne => {
+                    let cmp = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = call i64 @agni_vakya_tulana(i8* {}, i8* {})\n",
+                        cmp, l_val, r_val
+                    ));
+                    let pred = if matches!(op, BinOp::Eq) { "eq" } else { "ne" };
+                    out.push_str(&format!("  {} = icmp {} i64 {}, 0\n", res, pred, cmp));
+                    Ok((res, Type::Satyam))
+                }
+                _ => Err(format!("Opération binaire non supportée sur वाक्यम् : {:?}", op)),
+            };
+        }
+
+        if *l_ty == Type::Dashamsha || *r_ty == Type::Dashamsha {
+            let (instr, res_ty) = match op {
+                BinOp::Add => ("fadd double", Type::Dashamsha),
+                BinOp::Sub => ("fsub double", Type::Dashamsha),
+                BinOp::Mul => ("fmul double", Type::Dashamsha),
+                BinOp::Div => ("fdiv double", Type::Dashamsha),
+                BinOp::Eq => ("fcmp oeq double", Type::Satyam),
+                BinOp::Ne => ("fcmp une double", Type::Satyam),
+                BinOp::Lt => ("fcmp olt double", Type::Satyam),
+                BinOp::Le => ("fcmp ole double", Type::Satyam),
+                BinOp::Gt => ("fcmp ogt double", Type::Satyam),
+                BinOp::Ge => ("fcmp oge double", Type::Satyam),
+                BinOp::Mod => {
+                    return Err("L'opérateur modulo '%' n'est pas supporté sur les flottants ('दशांशः')".to_string())
+                }
+                BinOp::Or | BinOp::And => return Err("Opérateurs logiques non supportés sur les flottants".to_string()),
+                BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                    return Err(
+                        "Les opérateurs bit à bit ne sont pas supportés sur les flottants ('दशांशः')".to_string(),
+                    )
+                }
+            };
+            out.push_str(&format!("  {} = {} {}, {}\n", res, instr, l_val, r_val));
+            return Ok((res, res_ty));
+        }
+
+        if *l_ty == Type::Satyam || *r_ty == Type::Satyam {
+            let instr = match op {
+                BinOp::Or => "or i1",
+                BinOp::And => "and i1",
+                BinOp::Eq => "icmp eq i1",
+                BinOp::Ne => "icmp ne i1",
+                _ => return Err("Opération non supportée sur les booléens".to_string()),
+            };
+            out.push_str(&format!("  {} = {} {}, {}\n", res, instr, l_val, r_val));
+            return Ok((res, Type::Satyam));
+        }
+
+        if *l_ty != Type::Purnanka || *r_ty != Type::Purnanka {
+            return Err(format!(
+                "Opération binaire {:?} non supportée entre {} et {}",
+                op, l_ty, r_ty
+            ));
+        }
+
+        match op {
+            // Division / modulo : toujours vérifiés (release inclus)
+            BinOp::Div | BinOp::Mod => return Ok((self.generate_checked_div(op, l_val, r_val, out), Type::Purnanka)),
+            // Mode debug : débordement de + - * vérifié
+            BinOp::Add | BinOp::Sub | BinOp::Mul if self.debug_checks => {
+                return Ok((self.generate_checked_add_sub_mul(op, l_val, r_val, out), Type::Purnanka))
+            }
+            BinOp::Shl | BinOp::Shr => {
+                // LLVM rend poison si le compteur >= 64 : masquage à la Rust
+                // (cnt & 63) ; décalage arithmétique à droite (signé)
+                let masked = self.new_reg();
+                out.push_str(&format!("  {} = and i64 {}, 63\n", masked, r_val));
+                let instr = if matches!(op, BinOp::Shl) { "shl" } else { "ashr" };
+                out.push_str(&format!("  {} = {} i64 {}, {}\n", res, instr, l_val, masked));
+                return Ok((res, Type::Purnanka));
+            }
+            _ => {}
+        }
+        let (instr, res_ty) = match op {
+            BinOp::Or | BinOp::BitOr => ("or i64", Type::Purnanka),
+            BinOp::And | BinOp::BitAnd => ("and i64", Type::Purnanka),
+            BinOp::BitXor => ("xor i64", Type::Purnanka),
+            BinOp::Add => ("add i64", Type::Purnanka),
+            BinOp::Sub => ("sub i64", Type::Purnanka),
+            BinOp::Mul => ("mul i64", Type::Purnanka),
+            BinOp::Eq => ("icmp eq i64", Type::Satyam),
+            BinOp::Ne => ("icmp ne i64", Type::Satyam),
+            BinOp::Lt => ("icmp slt i64", Type::Satyam),
+            BinOp::Le => ("icmp sle i64", Type::Satyam),
+            BinOp::Gt => ("icmp sgt i64", Type::Satyam),
+            BinOp::Ge => ("icmp sge i64", Type::Satyam),
+            BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr => unreachable!("traités ci-dessus"),
+        };
+        out.push_str(&format!("  {} = {} {}, {}\n", res, instr, l_val, r_val));
+        Ok((res, res_ty))
+    }
+
+    /// Appel d'une fonction intégrée `@agni_*` du runtime : chaque argument
+    /// a le type LLVM donné dans `arg_tys` (arité garantie par le typechecker).
+    fn call_runtime(
+        &mut self,
+        runtime_fn: &str,
+        ret: Type,
+        arg_tys: &[&str],
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
+        let mut parts = Vec::new();
+        for (i, ty) in arg_tys.iter().enumerate() {
+            let e = args.get(i).ok_or_else(|| {
+                format!("Erreur interne : argument {} manquant pour '{}'", i + 1, runtime_fn)
+            })?;
+            let (v, _) = self.generate_expr(e, locals, out)?;
+            parts.push(format!("{} {}", ty, v));
+        }
+        if ret == Type::Shunyam {
+            out.push_str(&format!("  call void @{}({})\n", runtime_fn, parts.join(", ")));
+            return Ok(("0".to_string(), Type::Shunyam));
+        }
+        let r = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call {} @{}({})\n",
+            r,
+            self.llvm_type(&ret),
+            runtime_fn,
+            parts.join(", ")
+        ));
+        Ok((r, ret))
+    }
+
+    fn generate_call(&mut self, func: &str, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
+        use Type::*;
+        let rt = |cg: &mut Self, f: &str, ret: Type, tys: &[&str], out: &mut String| {
+            cg.call_runtime(f, ret, tys, args, locals, out)
+        };
+        match func {
+            "mudraya" => self.generate_mudraya(args, locals, out),
+            "smriti_upayogah" | "स्मृति_उपयोगः" => rt(self, "agni_stack_used", Purnanka, &[], out),
+            "dairghyam" | "दीर्घता" => rt(self, "agni_array_len", Purnanka, &["i64*"], out),
+            "nadi_new" | "नाडी_नवीन" => rt(self, "agni_nadi_new", Nadi, &["i64"], out),
+            "vargamulam" | "वर्गमूलम्" => rt(self, "agni_vargamulam", Dashamsha, &["double"], out),
+            "ghatam" | "घातम्" => rt(self, "agni_ghatam", Dashamsha, &["double", "double"], out),
+            "paramamulyam" | "परममूल्यम्" => rt(self, "agni_paramamulyam", Purnanka, &["i64"], out),
+            "anka_patha" | "अङ्क_पठ" | "parse_int" => rt(self, "agni_anka_patha", Purnanka, &["i8*"], out),
+            "dashamsha_patha" | "दशांश_पठ" | "parse_float" => {
+                rt(self, "agni_dashamsha_patha", Dashamsha, &["i8*"], out)
+            }
+            "sanchika_patha" | "सञ्चिका_पठ" => rt(self, "agni_sanchika_patha", Vakya, &["i8*"], out),
+            "sanchika_likha" | "सञ्चिका_लिख" => rt(self, "agni_sanchika_likha", Purnanka, &["i8*", "i8*"], out),
+            "patha_pankti" | "पठ_पङ्क्ति" => rt(self, "agni_patha_pankti", Vakya, &[], out),
+            "virama" | "विराम" => rt(self, "agni_virama", Shunyam, &["i64"], out),
+            "samarpana" | "समर्पण" => rt(self, "agni_samarpana", Shunyam, &[], out),
+            "samaya_mili" | "समय_मिलि" => rt(self, "agni_samaya_mili", Purnanka, &[], out),
+            "vakya_dairghyam" | "वाक्य_दीर्घता" => rt(self, "agni_vakya_dairghyam", Purnanka, &["i8*"], out),
+            "vakya_antarbhavati" | "वाक्य_अंतर्भवति" => {
+                rt(self, "agni_vakya_antarbhavati", Purnanka, &["i8*", "i8*"], out)
+            }
+            "vakya_tulana" | "वाक्य_तुलना" => rt(self, "agni_vakya_tulana", Purnanka, &["i8*", "i8*"], out),
+            "vakya_sankhya" | "वाक्य_संख्या" => rt(self, "agni_vakya_sankhya", Vakya, &["i64"], out),
+            "parivartaya" | "परिवर्तय" | "convert" => {
+                let e = args
+                    .first()
+                    .ok_or_else(|| "La fonction 'parivartaya' attend un argument".to_string())?;
+                let (v, ty) = self.generate_expr(e, locals, out)?;
+                self.generate_parivartaya(&v, &ty, out)
+            }
+            _ => {
+                let sig = self
+                    .fn_sigs
+                    .get(func)
+                    .cloned()
+                    .ok_or_else(|| format!("Fonction inconnue : '{}'", func))?;
+                let arg_parts = self.generate_args(args, &sig.params, locals, out)?;
+                Ok(self.emit_call(&function_symbol(func), &sig.return_type, &arg_parts, out))
+            }
+        }
+    }
+
+    /// मुद्रय (printf) : satyam promu en i64 (zext), purnanka i64, dashamsha
+    /// double, vakyam i8*.
+    fn generate_mudraya(&mut self, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
+        let fmt = args
+            .first()
+            .ok_or_else(|| "mudraya() attend au moins une chaîne de format".to_string())?;
+        let (fmt_val, _) = self.generate_expr(fmt, locals, out)?;
+        let mut parts = vec![format!("i8* {}", fmt_val)];
+        for arg in &args[1..] {
+            let (val, ty) = self.generate_expr(arg, locals, out)?;
+            match ty {
+                Type::Purnanka => parts.push(format!("i64 {}", val)),
+                Type::Dashamsha => parts.push(format!("double {}", val)),
+                Type::Vakya => parts.push(format!("i8* {}", val)),
+                Type::Satyam => {
+                    let z = self.new_reg();
+                    out.push_str(&format!("  {} = zext i1 {} to i64\n", z, val));
+                    parts.push(format!("i64 {}", z));
+                }
+                other => return Err(format!("mudraya() ne peut pas afficher une valeur de type {}", other)),
+            }
+        }
+        let call_reg = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i32 (i8*, ...) @printf({})\n",
+            call_reg,
+            parts.join(", ")
+        ));
+        out.push_str("  call i32 @fflush(i8* null)\n");
+        let r = self.new_reg();
+        out.push_str(&format!("  {} = sext i32 {} to i64\n", r, call_reg));
+        Ok((r, Type::Purnanka))
+    }
+
+    fn generate_parivartaya(&mut self, v: &str, ty: &Type, out: &mut String) -> Result<(String, Type), String> {
+        match ty {
+            Type::Purnanka => {
+                // पूर्णाङ्कः -> दशांशः
+                let res = self.new_reg();
+                out.push_str(&format!("  {} = sitofp i64 {} to double\n", res, v));
+                Ok((res, Type::Dashamsha))
+            }
+            Type::Dashamsha => {
+                // दशांशः -> पूर्णाङ्कः : troncature vers zéro avec saturation aux bornes
+                // (sémantique Rust `as` : NaN -> 0, hors bornes -> MIN/MAX, jamais de UB)
+                let trunc_reg = self.new_reg();
+                out.push_str(&format!("  {} = fptosi double {} to i64\n", trunc_reg, v));
+                // NaN : seul NaN est != de lui-même
+                let nan_reg = self.new_reg();
+                out.push_str(&format!("  {} = fcmp une double {}, {}\n", nan_reg, v, v));
+                let nan_sel = self.new_reg();
+                out.push_str(&format!("  {} = select i1 {}, i64 0, i64 {}\n", nan_sel, nan_reg, trunc_reg));
+                // Borne basse : -2^63 est exactement représentable, en dessous -> MIN
+                let under_reg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = fcmp olt double {}, -9.223372036854775808e18\n",
+                    under_reg, v
+                ));
+                let min_sel = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = select i1 {}, i64 -9223372036854775808, i64 {}\n",
+                    min_sel, under_reg, nan_sel
+                ));
+                // Borne haute : 2^63 (le premier f64 au-dessus de i64.MAX) et au-delà -> MAX
+                let over_reg = self.new_reg();
+                out.push_str(&format!("  {} = fcmp oge double {}, 9.223372036854775808e18\n", over_reg, v));
+                let res = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = select i1 {}, i64 9223372036854775807, i64 {}\n",
+                    res, over_reg, min_sel
+                ));
+                Ok((res, Type::Purnanka))
+            }
+            other => Err(format!(
+                "La fonction 'parivartaya' convertit un 'पूर्णाङ्कः' (purnanka) en 'दशांशः' (dashamsha) ou inversement, trouvé '{}'",
+                other
+            )),
+        }
+    }
+}
+
+/// Noms sous lesquels l'instance courante d'une méthode est visible.
+const IDAM_NAMES: [&str; 2] = ["इदम्", "idam"];
+
+/// Déclarations libc et runtime Agni (contrat §3).
+const RUNTIME_DECLS: &str = "declare i32 @printf(i8*, ...)
+declare i32 @fflush(i8*)
+declare void @agni_init()
+declare i64 @agni_stack_save()
+declare void @agni_stack_restore(i64)
+declare i8* @agni_stack_alloc(i64)
+declare i64 @agni_stack_used()
+declare i64 @agni_mark_depth()
+declare i64* @agni_array_promote(i64*, i64, i64)
+declare i8* @agni_vakya_promote(i8*, i64, i64)
+declare void @agni_bounds_check(i64, i64)
+declare i8* @agni_string_concat(i8*, i8*)
+declare i64* @agni_array_new(i64)
+declare i64 @agni_array_len(i64*)
+declare i64 @agni_array_get(i64*, i64)
+declare void @agni_array_set(i64*, i64, i64)
+declare i64* @agni_array_push(i64*, i64)
+declare void @agni_panic(i8*) noreturn
+declare i8* @agni_task_spawn(i8*, i8*)
+declare i64 @agni_task_await(i8*)
+declare i64 @agni_task_mark()
+declare void @agni_task_join_from(i64)
+declare i8* @agni_nadi_new(i64)
+declare void @agni_nadi_send(i8*, i64)
+declare i64 @agni_nadi_recv(i8*)
+declare double @agni_vargamulam(double)
+declare double @agni_ghatam(double, double)
+declare i64 @agni_paramamulyam(i64)
+declare void @agni_virama(i64)
+declare void @agni_samarpana()
+declare i64 @agni_samaya_mili()
+declare i8* @agni_sanchika_patha(i8*)
+declare i64 @agni_sanchika_likha(i8*, i8*)
+declare i8* @agni_patha_pankti()
+declare i64 @agni_vakya_dairghyam(i8*)
+declare i64 @agni_vakya_antarbhavati(i8*, i8*)
+declare i64 @agni_vakya_tulana(i8*, i8*)
+declare i8* @agni_vakya_sankhya(i64)
+declare i64 @agni_anka_patha(i8*)
+declare double @agni_dashamsha_patha(i8*)
+declare i8* @agni_env_alloc(i64)
+declare void @agni_env_free(i8*)
+";
+
+fn is_push_method(m: &str) -> bool {
+    matches!(m, "yojaya" | "योजय" | "push")
+}
+
+fn is_len_method(m: &str) -> bool {
+    matches!(m, "dairghyam" | "दीर्घता" | "len")
+}
+
+/// Vrai si le corps lance (directement, hors corps de tâches imbriquées) une
+/// tâche असमकालिक : il faut alors joindre les tâches avant chaque `ret`.
+fn contains_async(stmts: &[Statement]) -> bool {
+    stmts.iter().any(|s| match s {
+        Statement::Async { .. } => true,
+        Statement::Scope(b) | Statement::While { body: b, .. } => contains_async(b),
+        Statement::If { then_branch, else_branch, .. } => {
+            contains_async(then_branch) || else_branch.as_deref().is_some_and(contains_async)
+        }
+        Statement::Match { arms, .. } => arms.iter().any(|a| contains_async(&a.body)),
+        _ => false,
+    })
+}
+
+/// Noms de variables référencés dans un bloc (sur-approximation : un nom
+/// redéclaré dans le bloc est aussi compté). Sert au calcul des captures.
+fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
+    for s in stmts {
+        match s {
+            Statement::VarDecl { init, .. } => collect_names_in_expr(init, names),
+            Statement::Assign { name, expr } => {
+                names.insert(name.clone());
+                collect_names_in_expr(expr, names);
+            }
+            Statement::FieldAssign { object, expr, .. } => {
+                collect_names_in_expr(object, names);
+                collect_names_in_expr(expr, names);
+            }
+            Statement::IndexAssign { array, index, expr } => {
+                collect_names_in_expr(array, names);
+                collect_names_in_expr(index, names);
+                collect_names_in_expr(expr, names);
+            }
+            Statement::Scope(b) | Statement::Async { body: b, .. } => collect_names_in_block(b, names),
+            Statement::Match { expr, arms } => {
+                collect_names_in_expr(expr, names);
+                for a in arms {
+                    collect_names_in_block(&a.body, names);
+                }
+            }
+            Statement::ChanSend { channel, expr } => {
+                collect_names_in_expr(channel, names);
+                collect_names_in_expr(expr, names);
+            }
+            Statement::If { cond, then_branch, else_branch } => {
+                collect_names_in_expr(cond, names);
+                collect_names_in_block(then_branch, names);
+                if let Some(e) = else_branch {
+                    collect_names_in_block(e, names);
+                }
+            }
+            Statement::While { cond, body } => {
+                collect_names_in_expr(cond, names);
+                collect_names_in_block(body, names);
+            }
+            Statement::Return(Some(e)) | Statement::Expr(e) => collect_names_in_expr(e, names),
+            Statement::Return(None) | Statement::Break | Statement::Continue => {}
+        }
+    }
+}
+
+fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
+    match e {
+        Expr::Variable(n) => {
+            names.insert(n.clone());
+        }
+        Expr::Idam => {
+            for n in IDAM_NAMES {
+                names.insert(n.to_string());
+            }
+        }
+        Expr::Number(_) | Expr::Float(_) | Expr::StringLit(_) | Expr::BoolLit(_) => {}
+        Expr::Unary { expr, .. } => collect_names_in_expr(expr, names),
+        Expr::StructInit { fields, .. } => fields.iter().for_each(|(_, f)| collect_names_in_expr(f, names)),
+        Expr::FieldAccess { object, .. } => collect_names_in_expr(object, names),
+        Expr::MethodCall { object, args, .. } => {
+            collect_names_in_expr(object, names);
+            args.iter().for_each(|a| collect_names_in_expr(a, names));
+        }
+        Expr::ArrayLit(items) => items.iter().for_each(|a| collect_names_in_expr(a, names)),
+        Expr::IndexAccess { array, index } => {
+            collect_names_in_expr(array, names);
+            collect_names_in_expr(index, names);
+        }
+        Expr::Binary { left, right, .. } => {
+            collect_names_in_expr(left, names);
+            collect_names_in_expr(right, names);
+        }
+        Expr::Call { args, .. } => args.iter().for_each(|a| collect_names_in_expr(a, names)),
+        Expr::EnumVariant { payload, .. } => {
+            if let Some(p) = payload {
+                collect_names_in_expr(p, names);
+            }
+        }
+        Expr::Await(x) | Expr::ChanRecv(x) => collect_names_in_expr(x, names),
     }
 }
 
 fn llvm_align(ty: &Type) -> usize {
     match ty {
-        Type::Purnanka => 8,
-        Type::Dashamsha => 8,
-        Type::Satyam => 1,
-        Type::Vakya => 8,
-        Type::Shunyam => 1,
-        Type::Custom(_) => 8,
-        Type::Shreni(_) => 8,
-        Type::Nadi | Type::Pratijna => 8,
-    }
-}
-
-/// Insère des lignes d'allocation juste après le label d'entrée d'un corps
-/// de fonction déjà généré. Le bloc 'entry' domine tous les autres : les
-/// allocas y sont toujours valides, et ils ne s'exécutent qu'une seule fois
-/// quelle que soit la structure de contrôle (boucles comprises).
-fn splice_allocas_after_entry(body: &mut String, fn_start: usize, allocas: &[String]) {
-    if allocas.is_empty() {
-        return;
-    }
-    if let Some(rel) = body[fn_start..].find("entry:\n") {
-        let insert_at = fn_start + rel + "entry:\n".len();
-        let mut block = String::new();
-        for a in allocas {
-            block.push_str(a);
-        }
-        body.insert_str(insert_at, &block);
+        Type::Satyam | Type::Shunyam => 1,
+        _ => 8,
     }
 }
 
@@ -2467,33 +2041,42 @@ fn escape_llvm_string(s: &str) -> (String, usize) {
     (out, bytes.len())
 }
 
-pub fn sanitize_ident(s: &str) -> String {
-    let mut res = String::new();
+/// Encodage injectif d'un identifiant Agni en fragment de symbole LLVM :
+/// caractère ASCII alphanumérique conservé, tout autre caractère (y compris
+/// `_`) remplacé par `_<HEX>_` (code point en hexadécimal majuscule).
+pub fn mangle(s: &str) -> String {
+    let mut res = String::with_capacity(s.len());
     for c in s.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' {
+        if c.is_ascii_alphanumeric() {
             res.push(c);
         } else {
-            res.push_str(&format!("_u{:X}_", c as u32));
+            res.push_str(&format!("_{:X}_", c as u32));
         }
     }
     res
 }
 
-pub fn sanitize_symbol_name(s: &str) -> String {
-    if s == "main" {
-        return "main".to_string();
+/// Symbole d'une fonction globale (`main` reste `main`).
+pub fn function_symbol(name: &str) -> String {
+    if name == "main" {
+        "main".to_string()
+    } else {
+        format!("agni_f.{}", mangle(name))
     }
-    let mut res = String::from("agni_fn_");
-    for c in s.chars() {
-        if c.is_ascii_alphanumeric() || c == '_' {
-            res.push(c);
-        } else {
-            res.push_str(&format!("_u{:X}_", c as u32));
-        }
-    }
-    res
 }
 
+/// Symbole d'une méthode `struct.méthode`.
+pub fn method_symbol(struct_name: &str, method: &str) -> String {
+    format!("agni_m.{}.{}", mangle(struct_name), mangle(method))
+}
+
+fn struct_type_name(name: &str) -> String {
+    format!("%struct.{}", mangle(name))
+}
+
+fn enum_type_name(name: &str) -> String {
+    format!("%enum.{}", mangle(name))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2511,6 +2094,38 @@ mod tests {
         typechecker.check(&program).unwrap();
         let codegen = CodeGen::new(debug_checks);
         codegen.generate(&program).unwrap()
+    }
+
+    /// Lexer -> Parser seulement (sans typechecker) : pour construire un AST
+    /// puis le compléter à la main (syntaxe nadi / pratijna / `mana t =
+    /// asamakalika` pas encore disponible dans ce module).
+    fn parse_only(code: &str) -> Program {
+        let mut lexer = Lexer::new(code);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        parser.parse_program().unwrap()
+    }
+
+    /// Parser -> CodeGen (release), sans typechecker.
+    fn ir_of(code: &str) -> String {
+        ir_of_program(&parse_only(code))
+    }
+
+    fn ir_of_program(program: &Program) -> String {
+        CodeGen::new(false)
+            .generate(program)
+            .unwrap_or_else(|e| panic!("échec de génération : {}", e))
+    }
+
+    /// Texte de la fonction dont la ligne `define` contient `needle`.
+    fn function_body<'a>(ir: &'a str, needle: &str) -> &'a str {
+        let start = ir
+            .lines()
+            .find(|l| l.starts_with("define ") && l.contains(needle))
+            .map(|l| ir.find(l).unwrap())
+            .unwrap_or_else(|| panic!("fonction '{}' absente :\n{}", needle, ir));
+        let end = ir[start..].find("\n}\n").map(|e| start + e + 3).unwrap_or(ir.len());
+        &ir[start..end]
     }
 
     const OVERFLOW_SRC: &str = r#"
@@ -2540,6 +2155,9 @@ mod tests {
 
     #[test]
     fn test_release_mode_has_no_overflow_checks() {
+        // + - * enveloppants en release : ni intrinsic ni panique (le
+        // programme ne contient aucune division, seule opération toujours
+        // vérifiée — cf. test_release_mode_still_checks_division).
         let ir = generate_ir(OVERFLOW_SRC, false);
         assert!(
             !ir.contains("with.overflow"),
@@ -2548,9 +2166,31 @@ mod tests {
         );
         assert!(
             !ir.contains("call void @agni_panic("),
-            "l'IR non-debug ne doit pas appeler agni_panic"
+            "l'IR non-debug ne doit pas appeler agni_panic pour + - *"
         );
         assert!(ir.contains(" = add i64 "), "addition i64 brute (wrap silencieux)");
+    }
+
+    #[test]
+    fn test_release_mode_still_checks_division() {
+        let code = r#"
+        karyam d(a: purnanka, b: purnanka) -> purnanka { pratigaccha a / b; }
+        karyam m(a: purnanka, b: purnanka) -> purnanka { pratigaccha a % b; }
+        karyam mukhyam() -> purnanka { pratigaccha d(10, 2) + m(7, 3); }
+        "#;
+        let ir = generate_ir(code, false);
+        let d = function_body(&ir, "@agni_f.d(");
+        assert!(d.contains("icmp eq i64 %arg") || d.contains("icmp eq i64 %r"), "garde du diviseur :\n{}", d);
+        assert!(d.contains(", -9223372036854775808"), "garde i64.MIN / -1 :\n{}", d);
+        assert!(d.contains("call void @agni_panic("), "panique en release :\n{}", d);
+        // La garde précède l'instruction (pas de sdiv brut avant le test)
+        let guard = d.find("icmp eq i64").unwrap();
+        let sdiv = d.find(" = sdiv i64 ").expect("sdiv émis");
+        assert!(guard < sdiv, "garde avant sdiv :\n{}", d);
+        let m = function_body(&ir, "@agni_f.m(");
+        assert!(m.contains(" = srem i64 ") && m.contains("call void @agni_panic("), "srem gardé :\n{}", m);
+        assert!(ir.contains("Division par z"), "message « Division par zéro »");
+        assert!(!ir.contains("with.overflow"), "pas d'intrinsic d'overflow en release");
     }
 
     #[test]
@@ -2880,5 +2520,630 @@ mod tests {
             "entrée de boucle + punah attendus comme branchements vers {} :\n{}",
             cond_label, ir
         );
+    }
+
+    // =====================================================================
+    // Sémantique par valeur des रूपम् / जाति, tâches, canaux, mangling
+    // =====================================================================
+
+    /// Échoue si un `alloca` apparaît hors du bloc 'entry' d'une fonction.
+    fn assert_allocas_in_entry(ir: &str) {
+        let mut in_entry = false;
+        let mut current = "";
+        for line in ir.lines() {
+            if line.starts_with("define ") {
+                current = line;
+                in_entry = false;
+            } else if line == "entry:" {
+                in_entry = true;
+            } else if line.ends_with(':') && !line.starts_with(' ') {
+                in_entry = false;
+            } else if line.contains(" = alloca ") {
+                assert!(in_entry, "alloca hors du bloc entry dans {} : {}\n{}", current, line, ir);
+            }
+        }
+    }
+
+    /// Échoue si une fonction utilise un registre `%rN` qu'elle ne définit pas
+    /// (fuite d'état entre une fonction parente et un corps de tâche).
+    fn assert_registers_local(ir: &str) {
+        let mut rest = ir;
+        while let Some(start) = rest.find("\ndefine ") {
+            let body_start = start + 1;
+            let end = rest[body_start..].find("\n}\n").map(|e| body_start + e).unwrap_or(rest.len());
+            let body = &rest[body_start..end];
+            let mut defined = HashSet::new();
+            for l in body.lines() {
+                if let Some(def) = l.trim_start().strip_prefix("%r") {
+                    if let Some(eq) = def.find(" = ") {
+                        defined.insert(format!("%r{}", &def[..eq]));
+                    }
+                }
+            }
+            let bytes = body.as_bytes();
+            let mut i = 0;
+            while let Some(pos) = body[i..].find("%r") {
+                let s = i + pos + 2;
+                let mut e = s;
+                while e < bytes.len() && bytes[e].is_ascii_digit() {
+                    e += 1;
+                }
+                if e > s {
+                    let reg = &body[i + pos..e];
+                    assert!(
+                        defined.contains(reg),
+                        "registre {} utilisé sans être défini dans :\n{}",
+                        reg,
+                        body
+                    );
+                }
+                i = e.max(s);
+            }
+            rest = &rest[end..];
+        }
+    }
+
+    /// Registre `@str.N` de la chaîne littérale `text` (encodée LLVM).
+    fn string_global(ir: &str, encoded: &str) -> Option<String> {
+        ir.lines()
+            .find(|l| l.starts_with("@str.") && l.contains(&format!("c\"{}\\00\"", encoded)))
+            .map(|l| l.split(' ').next().unwrap().to_string())
+    }
+
+    fn main_body_mut(program: &mut Program) -> &mut Vec<Statement> {
+        &mut program
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "main")
+            .expect("fonction main")
+            .body
+    }
+
+    /// Structures imbriquées, जाति retournées / en payload, méthodes, श्रेणी
+    /// de रूपम्, appels utilisés comme valeurs partout.
+    const VALUES_SRC: &str = r#"
+    rupam In { a: purnanka, b: purnanka }
+    rupam Out { i: In, z: purnanka, f: satyam }
+    jati opt { asti(In), nasti, sankhya(dashamsha), shabda(vakyam), suchi(shreni[purnanka]) }
+
+    In sadhayati {
+        karyam yogah() -> purnanka { pratigaccha idam.a + idam.b; }
+        karyam vardhaya(n: purnanka) -> shunyam { idam.a = idam.a + n; }
+        karyam dvigunam() -> In { pratigaccha In { a: idam.a * 2, b: idam.b * 2 }; }
+        karyam vikalpa() -> opt { pratigaccha opt::asti(idam); }
+    }
+
+    karyam mk(a: purnanka, b: purnanka) -> In { pratigaccha In { a: a, b: b }; }
+    karyam mko(v: purnanka) -> opt {
+        yadi (v > 0) { pratigaccha opt::asti(mk(v, v + 1)); }
+        pratigaccha opt::nasti;
+    }
+    karyam badal(p: In) -> purnanka { p.a = 1000; pratigaccha p.a; }
+    karyam ex(o: Out) -> In { pratigaccha o.i; }
+
+    karyam mukhyam() -> purnanka {
+        mana o = Out { i: In { a: 5, b: 6 }, z: 9, f: satyam };
+        mudraya("%ld %ld %ld\n", o.i.b, o.z, o.f);
+        o.i.a = 50;
+        o.i = mk(7, 8);
+        mana q = o.i;
+        mudraya("%ld %ld\n", mk(1, 2).b, mk(3, 4).yogah());
+        mudraya("%ld\n", mk(3, 4).dvigunam().dvigunam().a);
+        mana p = mk(10, 20);
+        mudraya("%ld %ld\n", badal(p), ex(o).b);
+        p.vardhaya(5);
+        mana arr = [mk(1, 1), In { a: 2, b: 2 }, p];
+        arr[1].a = 77;
+        mana e = arr[1];
+        arr[0] = q;
+        arr.push(mk(31, 32));
+        mudraya("%ld %ld\n", arr[3].yogah(), e.a);
+        mana i = 0;
+        yavat (i < 10) {
+            mana t = mko(i);
+            pariksha t {
+                opt::asti(v) => { v.b = 0; mudraya("%ld\n", v.a); },
+                opt::nasti => { mudraya("nasti\n"); }
+            }
+            pariksha mk(i, i).vikalpa() {
+                opt::asti(w) => { mudraya("%ld\n", w.b); },
+                opt::nasti => { mudraya("x\n"); }
+            }
+            mana k = opt::sankhya(2.5);
+            k = opt::shabda("s");
+            k = opt::suchi([1, 2]);
+            i = i + 1;
+        }
+        pratigaccha 0;
+    }
+    "#;
+
+    /// Tâches : captures de tous types, poignée प्रतिज्ञा, `pratigaccha`
+    /// dans un corps de tâche (dans un क्षेत्र), tâches imbriquées, captures
+    /// d'`idam`. Les paramètres `ch` sont ensuite retypés en नाडी et la
+    /// première tâche de main reçoit la poignée `t` (AST complété à la main).
+    const ASYNC_SRC: &str = r#"
+    rupam P { x: purnanka, s: vakyam }
+    jati E { ek(purnanka), do }
+    P sadhayati {
+        karyam prakshepa(ch: purnanka) -> shunyam {
+            asamakalika { preshaya(ch, idam.x); }
+        }
+    }
+    karyam karya(ch: purnanka, n: purnanka) -> purnanka {
+        kshetram {
+            mana tmp = [n, n * 2];
+            asamakalika {
+                kshetram { mana z = [1]; pratigaccha tmp[1] + z[0]; }
+            }
+            pratigaccha n;
+        }
+    }
+    karyam mukhyam() -> purnanka {
+        mana f = 1.5;
+        mana b = satyam;
+        mana s = "shabda";
+        mana a = [1, 2, 3];
+        mana p = P { x: 7, s: "pa" };
+        mana e = E::ek(5);
+        mana ca = nadi_new(10);
+        asamakalika {
+            mana local = f;
+            mudraya("%f %ld %s %ld %ld\n", local, b, s, a[1], p.x);
+            pariksha e { E::ek(v) => { preshaya(ca, v); }, E::do => { preshaya(ca, 0); } }
+            asamakalika { preshaya(ca, a[2]); }
+            pratigaccha 3;
+        }
+        mana r = pratikshasva(t);
+        mudraya("%ld %ld\n", r, svikuru(ca));
+        p.prakshepa(ca);
+        pratigaccha karya(ca, r);
+    }
+    karyam suchi(n: purnanka) -> shreni[purnanka] {
+        kshetram {
+            mana r = [n];
+            asamakalika { mudraya("%ld\n", n); }
+            pratigaccha r;
+        }
+    }
+    "#;
+
+    fn async_program() -> Program {
+        let mut program = parse_only(ASYNC_SRC);
+        for f in program
+            .functions
+            .iter_mut()
+            .chain(program.impls.iter_mut().flat_map(|i| i.methods.iter_mut()))
+        {
+            for p in f.params.iter_mut().filter(|p| p.name == "ch") {
+                p.ty = Type::Nadi;
+            }
+        }
+        let body = main_body_mut(&mut program);
+        let task = body
+            .iter_mut()
+            .find(|s| matches!(s, Statement::Async { .. }))
+            .expect("asamakalika dans main");
+        if let Statement::Async { task_var, .. } = task {
+            *task_var = Some("t".to_string());
+        }
+        program
+    }
+
+    const CHANNEL_SRC: &str = r#"
+    karyam mukhyam() -> purnanka {
+        mana ca = nadi_new(5);
+        preshaya(ca, 41);
+        mana r = svikuru(ca) + 1;
+        mudraya("%ld\n", r);
+        pratigaccha 0;
+    }
+    "#;
+
+    /// `pariksha` dont les bras `b` / `g` sont ensuite transformés en joker.
+    const MATCH_SRC: &str = r#"
+    jati c { r, g, b }
+    karyam mukhyam() -> purnanka {
+        mana v: c = c::g;
+        pariksha v {
+            c::r => { mudraya("R\n"); },
+            c::b => { mudraya("W\n"); },
+            c::g => { mudraya("G\n"); }
+        }
+        pratigaccha 0;
+    }
+    "#;
+
+    /// Transforme le bras de variante `variant` du premier pariksha de main en joker.
+    fn match_program_with_wildcard(variant: &str) -> Program {
+        let mut program = parse_only(MATCH_SRC);
+        for s in main_body_mut(&mut program).iter_mut() {
+            if let Statement::Match { arms, .. } = s {
+                let arm = arms.iter_mut().find(|a| a.variant == variant).unwrap();
+                arm.is_wildcard = true;
+                arm.enum_name = None;
+                arm.variant = "_".to_string();
+            }
+        }
+        program
+    }
+
+    const DEFAULT_RET_SRC: &str = r#"
+    rupam P { x: purnanka }
+    jati opt { asti(purnanka), nasti }
+    karyam fe(x: purnanka) -> opt { yadi (x > 0) { pratigaccha opt::asti(x); } }
+    karyam fs(x: purnanka) -> P { yadi (x > 0) { pratigaccha P { x: x }; } }
+    karyam fd(x: purnanka) -> dashamsha { yadi (x > 0) { pratigaccha 1.5; } }
+    karyam mukhyam() -> purnanka { mana o = fe(1); mana p = fs(1); pratigaccha p.x; }
+    "#;
+
+    // --- Point 1 : जाति retournée par valeur ---
+    #[test]
+    fn test_enum_returned_by_value() {
+        let ir = ir_of(VALUES_SRC);
+        let mko = function_body(&ir, "@agni_f.mko(");
+        assert!(mko.starts_with("define %enum.opt @agni_f.mko(i64 %arg.0)"), "{}", mko);
+        assert!(mko.contains("ret %enum.opt %r"), "retour d'agrégat :\n{}", mko);
+        assert!(!mko.contains("ret %enum.opt*"), "jamais de pointeur vers la pile de l'appelé :\n{}", mko);
+        let main = function_body(&ir, "@main(");
+        assert!(main.contains(" = call %enum.opt @agni_f.mko("), "{}", main);
+        // Variable जाति : stockage propre (alloca de l'agrégat, pas d'un pointeur)
+        assert!(ir.contains(" = alloca %enum.opt, align 8"));
+        assert!(!ir.contains("alloca %enum.opt*"));
+    }
+
+    // --- Point 2 : aucun alloca hors du bloc entry ---
+    #[test]
+    fn test_all_allocas_hoisted_to_entry() {
+        assert_allocas_in_entry(&ir_of(VALUES_SRC));
+        assert_allocas_in_entry(&ir_of_program(&async_program()));
+        let loop_src = r#"
+        jati c { r, g }
+        karyam mukhyam() -> purnanka {
+            mana v: c = c::r; mana i = 0;
+            yavat (i < 50000000) { v = c::g; i = i + 1; }
+            pratigaccha 0;
+        }
+        "#;
+        let ir = ir_of(loop_src);
+        assert_allocas_in_entry(&ir);
+        assert_eq!(ir.matches(" = alloca %enum.c").count(), 3, "v + deux temporaires :\n{}", ir);
+    }
+
+    // --- Point 3 : champs रूपम् embarqués par valeur ---
+    #[test]
+    fn test_nested_struct_fields_embedded_by_value() {
+        let ir = ir_of(VALUES_SRC);
+        assert!(ir.contains("%struct.Out = type { %struct.In, i64, i1 }"), "{}", ir);
+        assert!(ir.contains("%struct.In = type { i64, i64 }"));
+        // Accès o.i.b : GEP sur le GEP du champ, jamais un chargement de pointeur
+        assert!(!ir.contains("load %struct.In*"), "{}", ir);
+        let main = function_body(&ir, "@main(");
+        assert!(
+            main.contains("getelementptr inbounds %struct.Out, %struct.Out* %r")
+                && main.contains("getelementptr inbounds %struct.In, %struct.In* %r"),
+            "{}",
+            main
+        );
+        // Affectation d'un champ रूपम् : copie d'agrégat dans le champ
+        assert!(main.contains("store %struct.In %r"), "{}", main);
+    }
+
+    // --- Point 4 : retour de रूपम् par valeur (fonctions et méthodes) ---
+    #[test]
+    fn test_struct_returned_by_value_from_functions_and_methods() {
+        let ir = ir_of(VALUES_SRC);
+        let mk = function_body(&ir, "@agni_f.mk(");
+        assert!(mk.starts_with("define %struct.In @agni_f.mk(i64 %arg.0, i64 %arg.1)"), "{}", mk);
+        assert!(mk.contains("ret %struct.In %r"), "{}", mk);
+        let ex = function_body(&ir, "@agni_f.ex(");
+        assert!(ex.contains("ret %struct.In %r"), "retour d'un champ embarqué :\n{}", ex);
+        let m = function_body(&ir, "@agni_m.In.dvigunam(");
+        assert!(m.starts_with("define %struct.In @agni_m.In.dvigunam(%struct.In* %arg.idam)"), "{}", m);
+        assert!(m.contains("ret %struct.In %r"), "{}", m);
+        let main = function_body(&ir, "@main(");
+        // Résultats d'appel utilisés comme objets : champ direct et méthode chaînée
+        assert!(main.contains(" = call %struct.In @agni_m.In.dvigunam(%struct.In* %r"), "{}", main);
+        assert!(main.contains(" = call i64 @agni_m.In.yogah(%struct.In* %r"), "{}", main);
+    }
+
+    // --- Point 5 : paramètres रूपम् copiés à l'entrée, idam excepté ---
+    #[test]
+    fn test_struct_params_copied_on_entry_except_idam() {
+        let ir = ir_of(VALUES_SRC);
+        let badal = function_body(&ir, "@agni_f.badal(");
+        assert!(badal.starts_with("define i64 @agni_f.badal(%struct.In* %arg.0)"), "{}", badal);
+        assert!(badal.contains("load %struct.In, %struct.In* %arg.0"), "copie du paramètre :\n{}", badal);
+        let vardhaya = function_body(&ir, "@agni_m.In.vardhaya(");
+        assert!(!vardhaya.contains("load %struct.In, %struct.In* %arg.idam"), "idam non copié :\n{}", vardhaya);
+        assert!(
+            vardhaya.contains("getelementptr inbounds %struct.In, %struct.In* %arg.idam"),
+            "mutation en place via idam :\n{}",
+            vardhaya
+        );
+    }
+
+    // --- Point 6 : créneaux i64 contenant une रूपम् / जाति → copie Data Stack ---
+    #[test]
+    fn test_struct_in_slots_copied_to_data_stack() {
+        let ir = ir_of(VALUES_SRC);
+        let main = function_body(&ir, "@main(");
+        assert!(main.contains("getelementptr %struct.In, %struct.In* null, i32 1"), "taille :\n{}", main);
+        assert!(main.contains("call i8* @agni_stack_alloc(i64 %r"), "{}", main);
+        assert!(main.contains("ptrtoint %struct.In* %r"), "{}", main);
+        // Lecture d'un élément : pointeur typé vers la copie (modifiable en place)
+        assert!(main.contains("inttoptr i64 %r") && main.contains("to %struct.In*"), "{}", main);
+        // Payloads : struct (copie), flottant, chaîne, tableau
+        let mko = function_body(&ir, "@agni_f.mko(");
+        assert!(mko.contains("@agni_stack_alloc") && mko.contains("ptrtoint %struct.In* "), "{}", mko);
+        assert!(main.contains("bitcast double 2.5 to i64"), "{}", main);
+        assert!(main.contains("ptrtoint i8* %r"), "{}", main);
+        assert!(main.contains("ptrtoint i64* %r"), "{}", main);
+    }
+
+    // --- Point 7 : retour par défaut bien typé ---
+    #[test]
+    fn test_default_return_is_well_typed() {
+        let ir = ir_of(DEFAULT_RET_SRC);
+        assert!(function_body(&ir, "@agni_f.fe(").contains("ret %enum.opt zeroinitializer"), "{}", ir);
+        assert!(function_body(&ir, "@agni_f.fs(").contains("ret %struct.P zeroinitializer"), "{}", ir);
+        assert!(function_body(&ir, "@agni_f.fd(").contains("ret double 0.0"), "{}", ir);
+        assert!(!ir.contains("* null\n"), "aucun retour de pointeur nul pour un agrégat :\n{}", ir);
+    }
+
+    // --- Point 8 : asamakalika ---
+    #[test]
+    fn test_async_captures_all_types_by_value() {
+        let ir = ir_of_program(&async_program());
+        let main = function_body(&ir, "@main(");
+        let task = function_body(&ir, "@agni_task.2(");
+        assert!(task.starts_with("define internal i8* @agni_task.2(i8* %env)"), "{}", task);
+        // Lecture symétrique des créneaux selon le type capturé
+        assert!(task.contains(" to double"), "dashamsha : bitcast :\n{}", task);
+        assert!(task.contains(" = trunc i64 %r"), "satyam : trunc :\n{}", task);
+        assert!(task.contains(" to i8*"), "vakyam / nadi : inttoptr :\n{}", task);
+        assert!(task.contains(" to i64*"), "shreni : inttoptr :\n{}", task);
+        assert!(task.contains(" to %struct.P*") && task.contains(" to %enum.E*"), "{}", task);
+        assert!(!task.contains("%var."), "registres uniques, pas de noms dérivés :\n{}", task);
+        // Parent : copie Data Stack des रूपम् / जाति capturées (instantané)
+        assert!(main.contains("getelementptr %struct.P, %struct.P* null, i32 1"), "{}", main);
+        assert!(main.contains("getelementptr %enum.E, %enum.E* null, i32 1"), "{}", main);
+        // Corps de tâche : pratigaccha 3 → résultat i8* ; fin de corps → null
+        assert!(task.contains("inttoptr i64 3 to i8*") && task.contains("ret i8* %r"), "{}", task);
+        assert_registers_local(&ir);
+    }
+
+    #[test]
+    fn test_async_captures_idam_in_method() {
+        let ir = ir_of_program(&async_program());
+        let m = function_body(&ir, "@agni_m.P.prakshepa(");
+        // idam (deux noms) capturé une seule fois, par copie Data Stack
+        assert_eq!(m.matches("call i8* @agni_env_alloc(i64 16)").count(), 1, "{}", m);
+        assert!(m.contains("load %struct.P, %struct.P* %arg.idam"), "copie de *idam :\n{}", m);
+        let task = function_body(&ir, "@agni_task.0(");
+        assert!(task.contains(" to %struct.P*"), "{}", task);
+        assert!(task.contains("call void @agni_nadi_send(i8* %r"), "{}", task);
+    }
+
+    #[test]
+    fn test_async_task_body_has_isolated_state() {
+        let ir = ir_of_program(&async_program());
+        // pratigaccha dans un क्षेत्र du corps : restauration avec un registre
+        // DE LA TÂCHE (jamais celui du क्षेत्र englobant du parent)
+        let task = function_body(&ir, "@agni_task.1(");
+        assert_eq!(task.matches("call i64 @agni_stack_save()").count(), 1, "{}", task);
+        assert!(task.contains("call void @agni_stack_restore(i64 %r"), "{}", task);
+        assert!(task.contains("ret i8* %r"), "{}", task);
+        assert!(!task.contains("ret i64"), "{}", task);
+        assert_registers_local(&ir);
+        assert_allocas_in_entry(&ir);
+    }
+
+    #[test]
+    fn test_async_task_handle_and_await() {
+        let ir = ir_of_program(&async_program());
+        let main = function_body(&ir, "@main(");
+        assert!(main.contains(" = alloca i8*, align 8"), "slot de la प्रतिज्ञा :\n{}", main);
+        let spawn = main
+            .lines()
+            .find(|l| l.contains("@agni_task_spawn(") && l.contains("@agni_task.2"))
+            .expect("spawn de la tâche 2");
+        let handle = spawn.trim().split(' ').next().unwrap();
+        assert!(main.contains(&format!("store i8* {}, i8** %r", handle)), "{}", main);
+        assert!(main.contains(" = call i64 @agni_task_await(i8* %r"), "{}", main);
+        assert!(!main.contains("inttoptr"), "await / canaux sans inttoptr :\n{}", main);
+    }
+
+    #[test]
+    fn test_async_function_level_join() {
+        let ir = ir_of_program(&async_program());
+        for name in ["@main(", "@agni_f.karya(", "@agni_m.P.prakshepa(", "@agni_task.2("] {
+            let f = function_body(&ir, name);
+            assert!(f.contains("call i64 @agni_task_mark()"), "marque à l'entrée de {} :\n{}", name, f);
+            // Chaque ret est précédé de la jointure
+            let lines: Vec<&str> = f.lines().collect();
+            for (i, l) in lines.iter().enumerate() {
+                if l.trim_start().starts_with("ret ") {
+                    let before = lines[..i].iter().rev().take(4).any(|p| p.contains("@agni_task_join_from(i64 %r"));
+                    assert!(before, "jointure avant '{}' dans {} :\n{}", l.trim(), name, f);
+                }
+            }
+        }
+        // Une tâche qui ne lance rien ne joint rien
+        let inner = function_body(&ir, "@agni_task.3(");
+        assert!(!inner.contains("agni_task_mark"), "{}", inner);
+        // Jointure AVANT la restauration du क्षेत्र…
+        let karya = function_body(&ir, "@agni_f.karya(");
+        let join = karya.find("@agni_task_join_from(").unwrap();
+        let restore = karya.rfind("@agni_stack_restore(").expect("rollback du क्षेत्र");
+        assert!(join < restore && restore < karya.find("ret i64").unwrap(), "{}", karya);
+        // … et avant la promotion au retour
+        let suchi = function_body(&ir, "@agni_f.suchi(");
+        let join = suchi.find("@agni_task_join_from(").expect("jointure");
+        let promote = suchi.find("@agni_array_promote(i64* ").expect("promotion");
+        assert!(join < promote, "{}", suchi);
+        assert!(ir.contains("declare i64 @agni_task_mark()"));
+        assert!(ir.contains("declare void @agni_task_join_from(i64)"));
+        let no_async = function_body(&ir_of(CHANNEL_SRC), "@main(").to_string();
+        assert!(!no_async.contains("agni_task_mark"), "{}", no_async);
+    }
+
+    #[test]
+    fn test_async_capture_names_never_collide() {
+        // `xक` et `x_u915_` se sanitizaient pareil dans l'ancien schéma `%var.<nom>`.
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana xक = 1;
+            mana x_u915_ = 2.5;
+            asamakalika { mudraya("%ld %f\n", xक, x_u915_); }
+            pratigaccha 0;
+        }
+        "#;
+        let ir = ir_of(code);
+        assert!(!ir.contains("%var."), "{}", ir);
+        let task = function_body(&ir, "@agni_task.0(");
+        assert_eq!(task.matches(" = alloca ").count(), 2, "{}", task);
+        assert_registers_local(&ir);
+    }
+
+    // --- Point 9 : canaux नाडी en i8* ---
+    #[test]
+    fn test_channels_are_i8_pointers() {
+        let ir = ir_of(CHANNEL_SRC);
+        let main = function_body(&ir, "@main(");
+        assert!(main.contains(" = call i8* @agni_nadi_new(i64 5)"), "{}", main);
+        assert!(main.contains("store i8* %r"), "{}", main);
+        assert!(main.contains("call void @agni_nadi_send(i8* %r") && main.contains(", i64 41)"), "{}", main);
+        assert!(main.contains(" = call i64 @agni_nadi_recv(i8* %r"), "{}", main);
+        assert!(!main.contains("ptrtoint") && !main.contains("inttoptr"), "{}", main);
+    }
+
+    // --- Point 11 : mangling injectif ---
+    #[test]
+    fn test_symbol_mangling_is_injective() {
+        assert_eq!(mangle("a_b"), "a_5F_b");
+        assert_eq!(mangle("क"), "_915_");
+        assert_ne!(mangle("xक"), mangle("x_u915_"));
+        assert_eq!(function_symbol("main"), "main");
+        let code = r#"
+        rupam P { x: purnanka }
+        P sadhayati { karyam m() -> purnanka { pratigaccha 1; } }
+        karyam P_m() -> purnanka { pratigaccha 2; }
+        karyam गुणय(क: purnanka) -> purnanka { pratigaccha क; }
+        karyam mukhyam() -> purnanka { mana p = P { x: 1 }; pratigaccha p.m() + P_m() + गुणय(3); }
+        "#;
+        let ir = ir_of(code);
+        assert!(ir.contains("define i64 @agni_m.P.m(%struct.P* %arg.idam)"), "{}", ir);
+        assert!(ir.contains("define i64 @agni_f.P_5F_m()"), "{}", ir);
+        assert!(ir.contains("define i64 @agni_f._917_")); // ग = U+0917
+        assert!(ir.contains("call i64 @agni_f.P_5F_m()") && ir.contains("call i64 @agni_m.P.m(%struct.P* %r"));
+    }
+
+    // --- Point 12 : pas de triple codé en dur ---
+    #[test]
+    fn test_no_hardcoded_target_triple() {
+        assert!(!ir_of(CHANNEL_SRC).contains("target triple"));
+    }
+
+    // --- Point 13 : mudraya ---
+    #[test]
+    fn test_mudraya_argument_types() {
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana b = satyam;
+            mudraya("%ld %f %s %ld\n", b, 1.5, "s", 7);
+            pratigaccha 0;
+        }
+        "#;
+        let ir = ir_of(code);
+        assert!(ir.contains(" = zext i1 %r"), "{}", ir);
+        assert!(ir.contains(" to i64\n"), "{}", ir);
+        let call = ir.lines().find(|l| l.contains("call i32 (i8*, ...) @printf(")).unwrap();
+        assert!(call.contains(", i64 %r") && call.contains(", double 1.5, i8* %r") && call.contains(", i64 7)"), "{}", call);
+        assert!(!call.contains("i32 %"), "satyam promu en i64, pas en i32 :\n{}", call);
+    }
+
+    // --- Point 14 : joker de pariksha généré une seule fois ---
+    #[test]
+    fn test_match_wildcard_last_generated_once() {
+        let ir = ir_of_program(&match_program_with_wildcard("g"));
+        let g = string_global(&ir, "G\\0A").expect("chaîne du joker");
+        assert_eq!(ir.matches(&format!("{}, i32 0", g)).count(), 1, "corps du joker une seule fois :\n{}", ir);
+        let switch = ir.lines().find(|l| l.contains("switch i64")).unwrap();
+        assert_eq!(switch.matches("label %match.case").count(), 2, "{}", switch);
+        assert!(switch.contains("label %match.default"), "{}", switch);
+    }
+
+    #[test]
+    fn test_match_wildcard_in_middle_shadows_later_arms() {
+        let ir = ir_of_program(&match_program_with_wildcard("b"));
+        let w = string_global(&ir, "W\\0A").expect("chaîne du joker");
+        assert_eq!(ir.matches(&format!("{}, i32 0", w)).count(), 1, "{}", ir);
+        assert!(string_global(&ir, "G\\0A").is_none(), "bras après le joker inatteignable :\n{}", ir);
+        let switch = ir.lines().find(|l| l.contains("switch i64")).unwrap();
+        assert_eq!(switch.matches("label %match.case").count(), 1, "{}", switch);
+    }
+
+    // --- Point 15 : vérification LLVM de programmes représentatifs ---
+
+    fn find_opt() -> Option<std::path::PathBuf> {
+        use std::process::Command;
+        if let Ok(o) = Command::new("rustc").args(["--print", "sysroot"]).output() {
+            let rustlib = std::path::Path::new(String::from_utf8_lossy(&o.stdout).trim()).join("lib/rustlib");
+            if let Ok(entries) = std::fs::read_dir(rustlib) {
+                for e in entries.flatten() {
+                    let p = e.path().join("bin/opt");
+                    if p.exists() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+        let o = Command::new("which").arg("opt").output().ok()?;
+        let p = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        (o.status.success() && !p.is_empty()).then(|| p.into())
+    }
+
+    #[test]
+    fn test_representative_programs_pass_llvm_verifier() {
+        let Some(opt) = find_opt() else {
+            eprintln!("outil 'opt' introuvable : vérification LLVM ignorée");
+            return;
+        };
+        let programs: Vec<(&str, Program)> = vec![
+            ("values", parse_only(VALUES_SRC)),
+            ("async", async_program()),
+            ("channels", parse_only(CHANNEL_SRC)),
+            ("match_last", match_program_with_wildcard("g")),
+            ("match_mid", match_program_with_wildcard("b")),
+            ("default_ret", parse_only(DEFAULT_RET_SRC)),
+            ("overflow", parse_only(OVERFLOW_SRC)),
+        ];
+        for (name, program) in programs {
+            for debug in [false, true] {
+                let ir = CodeGen::new(debug).generate(&program).unwrap();
+                let path = std::env::temp_dir().join(format!(
+                    "agni_verify_{}_{}_{}.ll",
+                    std::process::id(),
+                    name,
+                    debug
+                ));
+                std::fs::write(&path, &ir).unwrap();
+                let res = std::process::Command::new(&opt)
+                    .args(["-passes=verify", "-disable-output"])
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                let _ = std::fs::remove_file(&path);
+                assert!(
+                    res.status.success(),
+                    "IR invalide pour '{}' (debug={}) :\n{}\n{}",
+                    name,
+                    debug,
+                    String::from_utf8_lossy(&res.stderr),
+                    ir
+                );
+            }
+        }
     }
 }
