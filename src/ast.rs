@@ -7,6 +7,8 @@ pub enum Type {
     Shunyam,        // शून्यम् / Void
     Custom(String), // Nom de structure (ex: "बिन्दु" / "bindu")
     Shreni(Box<Type>), // श्रेणी / Tableau sur Data Stack
+    Nadi,           // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
+    Pratijna,       // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +65,8 @@ impl std::fmt::Display for Type {
             Type::Shunyam => write!(f, "शून्यम् (shunyam / vide)"),
             Type::Custom(name) => write!(f, "{}", name),
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
+            Type::Nadi => write!(f, "नाडी (nadi / canal)"),
+            Type::Pratijna => write!(f, "प्रतिज्ञा (pratijna / tâche)"),
         }
     }
 }

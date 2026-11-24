@@ -289,6 +289,7 @@ impl CodeGen {
                 }
             }
             Type::Shreni(_) => "i64*".to_string(),
+            Type::Nadi | Type::Pratijna => "i8*".to_string(),
         }
     }
 
@@ -396,6 +397,7 @@ impl CodeGen {
                     out.push_str(&format!("  ret %struct.{}* null\n", sanitize_ident(name)));
                 }
                 Type::Shreni(_) => out.push_str("  ret i64* null\n"),
+                Type::Nadi | Type::Pratijna => out.push_str("  ret i8* null\n"),
             }
         }
 
@@ -498,6 +500,7 @@ impl CodeGen {
                         out.push_str(&format!("  ret %struct.{}* null\n", sanitize_ident(name)));
                     }
                     Type::Shreni(_) => out.push_str("  ret i64* null\n"),
+                    Type::Nadi | Type::Pratijna => out.push_str("  ret i8* null\n"),
                 }
             }
         }
@@ -1423,6 +1426,11 @@ impl CodeGen {
                 p2i_reg
             }
             Type::Shunyam => "0".to_string(),
+            Type::Nadi | Type::Pratijna => {
+                let p2i_reg = self.new_reg();
+                out.push_str(&format!("  {} = ptrtoint i8* {} to i64\n", p2i_reg, val));
+                p2i_reg
+            }
         }
     }
 
@@ -2315,6 +2323,11 @@ impl CodeGen {
                         Ok((i2p_reg, Type::Shreni(inner.clone())))
                     }
                     Type::Shunyam => Ok(("0".to_string(), Type::Shunyam)),
+                    Type::Nadi | Type::Pratijna => {
+                        let i2p_reg = self.new_reg();
+                        out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", i2p_reg, raw_reg));
+                        Ok((i2p_reg, elem_ty))
+                    }
                 }
             }
             Expr::EnumVariant { enum_name, variant, payload } => {
@@ -2400,6 +2413,7 @@ fn llvm_align(ty: &Type) -> usize {
         Type::Shunyam => 1,
         Type::Custom(_) => 8,
         Type::Shreni(_) => 8,
+        Type::Nadi | Type::Pratijna => 8,
     }
 }
 
