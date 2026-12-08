@@ -1,0 +1,27 @@
+// string_concat.ag - Concaténation de chaînes sur la Data Stack : 4 Ko
+// construits par tour, puis une comparaison de chaînes. Quarante tours de 20 Mo.
+karyam mukhyam() -> purnanka {
+    mana s: vakyam = "agni" ;
+    mana i: purnanka = 0 ;
+    yavat (i < 10) {
+        s = s + s ;
+        i = i + 1 ;
+    }
+    mana same: purnanka = 0 ;
+    mana rounds: purnanka = 0 ;
+    yavat (rounds < 40) {
+        kshetram {
+            mana r: purnanka = 0 ;
+            yavat (r < 5000) {
+                mana t: vakyam = s + "!" ;
+                yadi (t == s) {
+                    same = same + 1 ;
+                }
+                r = r + 1 ;
+            }
+        }
+        rounds = rounds + 1 ;
+    }
+    mudraya("string_concat %ld %ld %ld\n", same, rounds, vakya_dairghyam(s)) ;
+    pratigaccha 0 ;
+}

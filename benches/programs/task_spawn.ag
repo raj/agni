@@ -1,0 +1,24 @@
+// task_spawn.ag - Lancement et jointure de tâches असमकालिक avec résultat.
+karyam work(n: purnanka) -> purnanka {
+    mana acc: purnanka = 0 ;
+    mana i: purnanka = 0 ;
+    yavat (i < 200) {
+        acc = acc + i * n ;
+        i = i + 1 ;
+    }
+    pratigaccha acc ;
+}
+
+karyam mukhyam() -> purnanka {
+    mana total: purnanka = 0 ;
+    mana r: purnanka = 0 ;
+    yavat (r < 10000) {
+        mana t: pratijna = asamakalika {
+            pratigaccha work(3) ;
+        } ;
+        total = (total + pratikshasva(t)) % 1000000007 ;
+        r = r + 1 ;
+    }
+    mudraya("task_spawn %ld\n", total) ;
+    pratigaccha 0 ;
+}

@@ -1,0 +1,23 @@
+// array_push_two.ag - Deux श्रेणी étendues en alternance dans la même portée.
+// Tant qu'une seule valeur peut grandir au sommet de la pile, chaque push
+// recopie son tableau : coût quadratique, d'où un N volontairement petit.
+karyam mukhyam() -> purnanka {
+    mana rounds: purnanka = 0 ;
+    mana last: purnanka = 0 ;
+    yavat (rounds < 30) {
+        kshetram {
+            mana a: shreni[purnanka] = [] ;
+            mana b: shreni[purnanka] = [] ;
+            mana i: purnanka = 0 ;
+            yavat (i < 2000) {
+                a.yojaya(i) ;
+                b.yojaya(i * 2) ;
+                i = i + 1 ;
+            }
+            last = a[1999] + b[1999] ;
+        }
+        rounds = rounds + 1 ;
+    }
+    mudraya("array_push_two %ld %ld\n", rounds, last) ;
+    pratigaccha 0 ;
+}

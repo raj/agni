@@ -1,0 +1,27 @@
+// array_index.ag - Parcours par index avec vérification des bornes à chaque accès.
+karyam sumof(t: shreni[purnanka], n: purnanka) -> purnanka {
+    mana s: purnanka = 0 ;
+    mana i: purnanka = 0 ;
+    yavat (i < n) {
+        s = s + t[i] ;
+        i = i + 1 ;
+    }
+    pratigaccha s ;
+}
+
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [] ;
+    mana i: purnanka = 0 ;
+    yavat (i < 65536) {
+        a.yojaya(i % 1000) ;
+        i = i + 1 ;
+    }
+    mana total: purnanka = 0 ;
+    mana r: purnanka = 0 ;
+    yavat (r < 2048) {
+        total = total + sumof(a, 65536) ;
+        r = r + 1 ;
+    }
+    mudraya("array_index %ld\n", total % 1000000007) ;
+    pratigaccha 0 ;
+}

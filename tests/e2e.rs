@@ -509,6 +509,29 @@ fn examples_check_compile_and_run() {
     report("examples", results);
 }
 
+/// Les programmes de `benches/programs/` sont trop lents pour être exécutés
+/// ici, mais ils doivent continuer à se compiler : sinon la base de benchmarks
+/// (`benches/run.sh`) devient muette.
+#[test]
+fn benchmarks_still_typecheck() {
+    let progs = programs_in(&Path::new(MANIFEST_DIR).join("benches/programs"));
+    assert!(!progs.is_empty(), "aucun programme dans benches/programs");
+    let results = par_map(&progs, |p| {
+        let out = run_process(agnic().arg("check").arg(p), None);
+        let errs = if out.code == Some(0) {
+            Vec::new()
+        } else {
+            vec![format!(
+                "`agnic check` en échec ({})\n  stderr :\n{}",
+                out.describe_status(),
+                indent(&out.stderr)
+            )]
+        };
+        (name_of(p), errs)
+    });
+    report("benchmarks", results);
+}
+
 /// `agnic run` : stdout = sortie du programme UNIQUEMENT, code propagé.
 #[test]
 fn run_subcommand_stdout_and_exit_code() {

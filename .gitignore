@@ -5,3 +5,6 @@ lsp/agni-lsp
 output
 
 .claude/worktrees/
+
+# Résultats de benchmarks locaux (la base de référence est benches/BASELINE.md)
+/benches/results/

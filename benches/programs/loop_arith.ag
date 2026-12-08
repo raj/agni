@@ -1,0 +1,16 @@
+// loop_arith.ag - Boucle entière, appels de fonction, division et modulo.
+// Référence brute : aucun travail prévu ne doit la dégrader.
+karyam calc(a: purnanka, b: purnanka) -> purnanka {
+    pratigaccha (a * 3 + b) % 1000003 ;
+}
+
+karyam mukhyam() -> purnanka {
+    mana acc: purnanka = 0 ;
+    mana i: purnanka = 0 ;
+    yavat (i < 100000000) {
+        acc = (acc + calc(i, i / 7)) % 1000000007 ;
+        i = i + 1 ;
+    }
+    mudraya("loop_arith %ld\n", acc) ;
+    pratigaccha 0 ;
+}

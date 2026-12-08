@@ -1,0 +1,16 @@
+// scope_alloc.ag - Entrées et sorties de क्षेत्र : allocation par pointer bump,
+// libération en une instruction. Un tableau de 9 éléments par tour.
+karyam mukhyam() -> purnanka {
+    mana acc: purnanka = 0 ;
+    mana i: purnanka = 0 ;
+    yavat (i < 5000000) {
+        kshetram {
+            mana t: shreni[purnanka] = [0, 1, 2, 3, 4, 5, 6, 7] ;
+            t.yojaya(i % 97) ;
+            acc = acc + t[8] ;
+        }
+        i = i + 1 ;
+    }
+    mudraya("scope_alloc %ld\n", acc % 1000000007) ;
+    pratigaccha 0 ;
+}

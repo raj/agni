@@ -1,0 +1,21 @@
+// array_push.ag - Une श्रेणी étendue 3 000 000 de fois : le chemin O(1) du
+// pointer bump, quand le tableau est seul au sommet de la pile de données.
+// Douze tours de 24 Mo chacun, libérés par la sortie du क्षेत्र.
+karyam mukhyam() -> purnanka {
+    mana rounds: purnanka = 0 ;
+    mana last: purnanka = 0 ;
+    yavat (rounds < 12) {
+        kshetram {
+            mana a: shreni[purnanka] = [] ;
+            mana i: purnanka = 0 ;
+            yavat (i < 3000000) {
+                a.yojaya(i % 1000) ;
+                i = i + 1 ;
+            }
+            last = a[2999999] ;
+        }
+        rounds = rounds + 1 ;
+    }
+    mudraya("array_push %ld %ld\n", rounds, last) ;
+    pratigaccha 0 ;
+}
