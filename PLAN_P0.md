@@ -89,7 +89,7 @@ Incohérence de type pour la variable 'x' : déclarée comme 'पूर्णा
 
 1. [x] Lancer `cargo fmt`, vérifier que le diff ne contient que du formatage, et commiter à part.
 2. [x] Créer `.github/workflows/ci.yml` (modèle ci-dessous).
-3. [ ] Pousser et lire l'étape « Toolchain » du premier passage : elle doit montrer un `llc`.
+3. [ ] Lire, sur GitHub, l'étape « Toolchain » du premier passage : elle doit montrer un `llc`. *(le push est fait ; la lecture reste à faire)*
 4. [ ] Vérifier une fois que la CI devient rouge sur une erreur volontaire (une fixture `.stdout` fausse, puis revert).
 
 **Modèle de workflow**
@@ -365,11 +365,13 @@ Ajouter hors script, à la main ou avec `hyperfine` s'il est installé : le temp
 
 ## État à la fin de P0
 
-Les huit tâches sont traitées, en 13 commits locaux sur `master` (rien n'a été poussé). Deux validations demandent des outils qui ne sont pas installés sur la machine de développement et restent à faire à la main.
+Les huit tâches sont traitées, en 13 commits sur `master`, poussés sur GitHub. L'historique a ensuite été réécrit pour retirer les mentions de co-auteur : les identifiants des 29 derniers commits ont changé, pas leur contenu.
+
+Deux validations restent à faire à la main : l'une demande de lire la CI sur GitHub, l'autre la toolchain nightly, qui n'est pas installée sur la machine de développement.
 
 ### Reste à faire à la main
 
-1. **Pousser**, puis lire l'étape « Toolchain » du job `test` : elle doit montrer un `llc`. C'est la seule façon de valider le workflow.
+1. **Lire le résultat du workflow sur GitHub** : l'étape « Toolchain » du job `test` doit montrer un `llc`, et le job doit finir en vert. Les pushes ont bien déclenché la CI, mais son résultat n'a pas pu être lu depuis la machine de développement (dépôt privé, `gh` absent).
 2. **Installer la toolchain nightly et `cargo-fuzz`**, puis lancer les trois cibles guidées par la couverture (`rustup toolchain install nightly`, `cargo install cargo-fuzz`, les commandes sont dans `fuzz/README.md`). Le job nocturne les relaiera.
 3. **Tagger `v0.2.0`** si ces deux points te conviennent. La version est déjà à `0.2.0`.
 
@@ -378,7 +380,7 @@ Les huit tâches sont traitées, en 13 commits locaux sur `master` (rien n'a ét
 - `cargo test` : **203 tests verts** (182 unitaires, 8 CLI, 8 E2E, 5 API de la crate), `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` propres.
 - 76 programmes dans `tests/programs/` (29 `run`, 35 `fail`, 6 `panic`, 6 `debug_panic`), plus 17 paires d'exemples bilingues.
 - Benchmarks, contre `benches/BASELINE.md` : aucun écart au-delà du bruit (−4,9 % à +0,5 % sur les temps planchers ; `task_spawn`, le plus bruité, −8 %).
-- Fuzzing en mode aveugle (toolchain stable, sans instrumentation) sur le code final : `fuzz_lexer` a enchaîné 563 millions d'exécutions en 3 minutes sans plantement, à mémoire constante (limite 512 Mo). Les deux autres cibles tournaient encore au moment de ce commit : leurs résultats suivent dans le commit de clôture du fuzzing.
+- Fuzzing en mode aveugle (toolchain stable, sans instrumentation) sur le code final, 3 minutes par cible, mémoire constante sous une limite de 512 Mo : `fuzz_lexer` 563 millions d'exécutions, `fuzz_parser` 479 millions, `fuzz_frontend` 503 millions. Aucun plantement, aucun artéfact.
 
 ### Décisions prises en cours de route
 
@@ -391,7 +393,7 @@ Elles complétaient le plan là où il ne tranchait pas.
 | D9. `&&` et `||` sur des entiers étroits | Refusés, avec « comparez avec `!= 0` » | Ils rendent 0 ou 1 sur deux `i64` par héritage ; étendre cela aux autres largeurs ferait deux résultats d'un même opérateur. À revoir avec les booléens stricts (P1). |
 | D10. Messages du lexer | Construits en `String`, rangés par `tokenize` | Les fonctions internes du lexer ne connaissent pas la fin du jeton quand elles échouent ; `tokenize`, elle, la connaît. |
 | D11. Registre des sources | Vidé au début de chaque compilation (`diag::reset`) | Découvert par le fuzzing : sans cela, un processus qui compile en boucle grossit sans fin. Un serveur LSP devra le garder à l'esprit. |
-| D12. Tag `v0.2.0` | Non posé | La CI n'a jamais tourné : une version ne devrait pas être taguée avant. |
+| D12. Tag `v0.2.0` | Non posé | Le résultat de la CI n'a pas pu être lu : une version ne devrait pas être taguée avant d'être verte. |
 
 ### Ce que P1 doit savoir
 
