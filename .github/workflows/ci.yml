@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    # Fuzzing nocturne : 03:00 UTC. Lance aussi le job `test` sur l'état courant.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Build, lint and test (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # `llvm-tools` place `llc` et `opt` dans le sysroot rustup : c'est là
+          # qu'agnic les cherche quand ils ne sont pas dans le PATH.
+          components: rustfmt, clippy, llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Outils LLVM dans le PATH (secours si le composant llvm-tools manque)
+        run: sudo apt-get update && sudo apt-get install -y llvm
+
+      - name: Toolchain vue par agnic
+        run: |
+          command -v llc || echo "llc absent du PATH"
+          command -v opt || echo "opt absent du PATH"
+          ls "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/"
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: Essai
+        run: target/release/agnic run examples/namaste.ag
