@@ -31,6 +31,8 @@ le compilateur, `--runs N` change le nombre de mesures.
   que les pages touchées de la pile de données.
 - **Deux passes à ±5 %** : sur une machine au repos, deux lancements donnent
   des temps planchers à moins de 5 % d'écart. Au-delà, la machine est bruitée.
+- **`task_spawn` est le plus bruité** (±10 %) : le lancement de threads dépend de
+  l'ordonnanceur. N'en lire que les ordres de grandeur.
 - **Ligne de contrôle** : chaque programme imprime un résultat qui dépend de
   tout son calcul. Un refactor doit laisser cette ligne inchangée.
 

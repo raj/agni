@@ -128,7 +128,9 @@ REPORT="$WORK/report.md"
   echo "- date : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "- machine : $(uname -srm), $(nproc) cœurs, $(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')"
   echo "- $("$AGNIC" --version), $(rustc --version), gcc $(gcc -dumpfullversion)"
-  if [ -n "$llc_bin" ]; then echo "- $("$llc_bin" --version | head -1)"; fi
+  if [ -n "$llc_bin" ]; then
+    echo "- $("$llc_bin" --version | sed -n '1,4p' | sed 's/^ *//' | tr '\n' ' ')"
+  fi
   echo "- compilation en -O2 ; $RUNS mesures par programme après un échauffement ;"
   echo "  la ligne de contrôle de chaque programme est vérifiée avant la mesure"
   echo
