@@ -38,19 +38,3 @@ l'ordonnanceur. Ne lire de ce programme que les ordres de grandeur.
 ## Frontend
 
 `agnic check examples/sarva_jatayah.ag`, 20 lancements : min 3.08 ms, médiane 3.69 ms.
-
-## Comparaison avec benches/results/532932a.md
-
-| Programme | Référence (ms) | Actuel (ms) | Écart |
-| :--- | ---: | ---: | ---: |
-| array_index | 200.56 | 203.04 | +1.2 % |
-| array_push | 126.00 | 128.17 | +1.7 % |
-| array_push_two | 85.53 | 85.06 | -0.5 % |
-| loop_arith | 259.64 | 260.03 | +0.2 % |
-| scope_alloc | 134.28 | 131.46 | -2.1 % |
-| string_concat | 66.15 | 66.91 | +1.1 % |
-| struct_array | 64.63 | 65.86 | +1.9 % |
-| task_spawn | 151.61 | 166.88 | +10.1 % |
-
-Écart calculé sur les temps planchers ; il est bruité en dessous de ±5 %.
-

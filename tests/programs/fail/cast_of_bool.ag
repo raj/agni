@@ -1,0 +1,5 @@
+// `as` convertit un nombre, pas un booléen.
+karyam mukhyam() -> purnanka {
+  mana y = satyam as u8;
+  pratigaccha 0;
+}

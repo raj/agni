@@ -1,0 +1,8 @@
+// && et || acceptent des booléens, ou deux i64 ; pour les autres largeurs,
+// comparer avec `!= 0`.
+karyam mukhyam() -> purnanka {
+  mana a: i32 = 1;
+  mana b: i32 = 2;
+  mana c = a && b;
+  pratigaccha 0;
+}

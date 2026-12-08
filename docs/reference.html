@@ -227,7 +227,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 
 <p><code>१०</code> et <code>10</code> désignent la même valeur. Le moins unaire est accepté&nbsp;: <code>-४२</code>.</p>
 
-<p>Un littéral entier doit tenir dans un <code>i64</code>&nbsp;: au plus <code>9223372036854775807</code>. La valeur minimale <code>i64::MIN</code> s'écrit <code>-9223372036854775808</code> — le moins unaire appliqué directement au littéral est replié en une seule constante. Le littéral <code>9223372036854775808</code> sans moins (ou entre parenthèses, <code>-(9223372036854775808)</code>) et tout littéral plus grand sont des erreurs «&nbsp;hors limites&nbsp;».</p>
+<p>Un littéral entier va jusqu'à <code>u64::MAX</code> (<code>18446744073709551615</code>)&nbsp;; au-delà, il est «&nbsp;hors limites&nbsp;». Un littéral n'a pas de type à lui&nbsp;: il prend celui que demande le contexte (<code>मान x: u8 = 255 ;</code>), et vaut <code>i64</code> sans contexte — <code>u64</code> au-dessus de <code>i64::MAX</code>. La valeur minimale <code>i64::MIN</code> s'écrit <code>-9223372036854775808</code> — le moins unaire appliqué directement au littéral est replié en une seule constante. <code>-(9223372036854775809)</code> n'est représentable dans aucun type et est une erreur.</p>
 
 <p><strong>Flottants</strong> (<code>दशांशः</code> / <code>dashamsha</code>) avec un point décimal et/ou un exposant, dans les deux écritures&nbsp;: <code>3.14159</code>, <code>१.५</code>, <code>4.0</code>, <code>1e5</code>, <code>2.5e-3</code>, <code>6.02E+23</code>, <code>१e३</code>. Un exposant suffit à faire du littéral un flottant (<code>1e5</code> vaut <code>100000.0</code>). Un exposant sans chiffres (<code>1.0e</code>, <code>1e+</code>) est une erreur de compilation. Un point non suivi d'un chiffre n'est pas une partie décimale&nbsp;: <code>3.</code> n'est pas un flottant.</p>
 
@@ -257,7 +257,9 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <thead><tr><th>Type</th><th>Devanāgarī</th><th>Latin (alias)</th><th>Représentation</th></tr></thead>
 <tbody>
 <tr><td>Entier 64-bit signé</td><td><code>पूर्णाङ्कः</code></td><td><code>purnanka</code> (<code>i64</code>, <code>int</code>, <code>ankah</code>)</td><td><code>i64</code></td></tr>
+<tr><td>Entiers dimensionnés</td><td>—</td><td><code>i8</code>, <code>i16</code>, <code>i32</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code></td><td>leur largeur, signée ou non</td></tr>
 <tr><td>Flottant double précision</td><td><code>दशांशः</code></td><td><code>dashamsha</code> (<code>f64</code>, <code>float</code>, <code>double</code>)</td><td><code>double</code></td></tr>
+<tr><td>Flottant simple précision</td><td>—</td><td><code>f32</code></td><td><code>float</code></td></tr>
 <tr><td>Booléen</td><td><code>सत्यम्</code></td><td><code>satyam</code> (<code>bool</code>, <code>boolean</code>)</td><td><code>i1</code></td></tr>
 <tr><td>Chaîne UTF-8</td><td><code>वाक्यम्</code></td><td><code>vakyam</code> (<code>string</code>, <code>str</code>)</td><td><code>i8*</code></td></tr>
 <tr><td>Vide (retour uniquement)</td><td><code>शून्यम्</code></td><td><code>shunyam</code> (<code>void</code>)</td><td>—</td></tr>
@@ -347,6 +349,42 @@ ankani[0] = 100 ;                     <span class="cm">// valide : les élément
 <span class="kw">mana</span> double = 21 &lt;&lt; 1 ;              <span class="cm">// 42</span>
 <span class="kw">mana</span> moitie = -8 &gt;&gt; 1 ;             <span class="cm">// -4 : ashr conserve le signe</span>
 <span class="kw">mana</span> inverse = ~21 ;                  <span class="cm">// -22 (complément à deux)</span></code></pre>
+
+<h3>Entiers dimensionnés (i8…u64) et flottant f32</h3>
+
+<p>Agni a les huit entiers de Goose — <code>i8</code>, <code>i16</code>, <code>i32</code>, <code>i64</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code> — et <code>f32</code>. <code>पूर्णाङ्कः</code> / <code>purnanka</code> est <code>i64</code>, <code>दशांशः</code> / <code>dashamsha</code> est <code>f64</code>. Les autres largeurs n'ont qu'un nom latin.</p>
+
+<p><strong>L'arithmétique se fait à la largeur des opérandes</strong>&nbsp;: <code>u8 + u8</code> est une addition sur 8 bits. Les non signés bouclent modulo 2<sup>n</sup>, dans tous les modes. Les signés débordent en <code>--debug</code> (abort) et bouclent en release. Le signe décide de la division, du décalage à droite et des comparaisons&nbsp;; le compteur d'un décalage est masqué à la largeur de gauche.</p>
+
+<pre><code><span class="kw">parivartya</span> v: <span class="kw">u8</span> = 250 ;
+v = v + 10 ;                        <span class="cm">// 4 : 260 modulo 256, les non signés bouclent</span>
+<span class="kw">mana</span> s: <span class="kw">i32</span> = -8 ;
+<span class="kw">mana</span> k = s &lt;&lt; 28 &gt;&gt; 1 ;         <span class="cm">// -1073741824 : décalage arithmétique, le bit de signe est recopié</span>
+<span class="kw">mana</span> l = (s as! <span class="kw">u32</span>) &gt;&gt; 28 ;  <span class="cm">// 15 : même valeur, lue comme non signé : décalage logique</span></code></pre>
+<pre class="output">4 -1073741824 15</pre>
+
+<p><strong>Type commun.</strong> Un opérateur binaire travaille à un seul type. Types égaux&nbsp;; sinon un <strong>littéral prend le type de l'autre opérande</strong> s'il y tient (erreur sinon)&nbsp;; sinon un seul côté doit s'élargir implicitement&nbsp;; sinon il faut un cast. S'élargissent implicitement&nbsp;: un entier vers un entier plus large de même signe, un non signé vers un signé strictement plus large, <code>f32</code> vers <code>f64</code>, tout entier vers un flottant. Ne le sont jamais&nbsp;: un rétrécissement, un changement de signe à largeur égale, un signé vers un non signé, <code>u64</code> vers un signé, <code>f64</code> vers <code>f32</code>, un flottant vers un entier. Ces règles s'appliquent aussi aux affectations, aux arguments et aux retours.</p>
+
+<pre><code><span class="kw">mana</span> g = v + 5 ;                  <span class="cm">// u8 : le littéral 5 prend le type de v</span>
+<span class="kw">mana</span> h = v as i64 + 1000 ;        <span class="cm">// i64 : 1004 (1000 ne tient pas dans un u8)</span>
+<span class="kw">mana</span> r: <span class="kw">f32</span> = 1.5 ;
+<span class="kw">mana</span> w: <span class="kw">f64</span> = r ;                 <span class="cm">// f32 vers f64 : implicite</span>
+<span class="kw">mana</span> p = r * 0.1 ;                <span class="cm">// f32 : calculé en simple précision</span>
+<span class="cm">// mana x: u32 = 1 ; mana y: i32 = 1 ; mana z = x + y ;  // erreur : u32 et i32 n'ont pas de type commun</span></code></pre>
+<pre class="output">9 1004 0.150000006</pre>
+
+<h3>Conversions explicites&nbsp;: as et as!</h3>
+
+<p><code>x as T</code> convertit vers le type numérique <code>T</code>. En mode <code>--debug</code>, elle avorte si la valeur change&nbsp;: rétrécissement avec perte, troncature d'un flottant, saturation. <code>x as! T</code> ne vérifie jamais&nbsp;: elle tronque. Une conversion vers un flottant n'est jamais vérifiée, elle arrondit comme l'arithmétique flottante. Un flottant vers un entier est toujours défini&nbsp;: troncature vers zéro, saturation aux bornes, <code>NaN → 0</code>. Un cast lie plus fort que les opérateurs binaires et moins que les unaires&nbsp;: <code>a + b as u8</code> est <code>a + (b as u8)</code>, <code>-x as u8</code> est <code>(-x) as u8</code>.</p>
+
+<pre><code><span class="kw">mana</span> a = 300 as! <span class="kw">u8</span> ;        <span class="cm">// 44 : troncature, jamais vérifiée</span>
+<span class="kw">mana</span> b = 2.9 as! <span class="kw">i32</span> ;       <span class="cm">// 2</span>
+<span class="kw">mana</span> c = 1e30 as! <span class="kw">i32</span> ;      <span class="cm">// 2147483647 : saturation aux bornes</span>
+<span class="kw">mana</span> d = 200 as <span class="kw">u8</span> ;           <span class="cm">// 200 : la valeur ne change pas</span>
+<span class="kw">mana</span> e = 7 as <span class="kw">f32</span> ;           <span class="cm">// 7.0 : vers un flottant, jamais vérifié</span>
+<span class="kw">mana</span> big = 18446744073709551615 ;     <span class="cm">// u64 : au-delà de i64, un littéral est une constante u64</span>
+<span class="cm">// mana f = 300 as u8 ;           // --debug : abort, la valeur change (elle vaut 44)</span></code></pre>
+<pre class="output">44 2 2147483647 200 7.000000 -1</pre>
 
 <h3>Conversions numériques (परिवर्तय)</h3>
 
@@ -795,6 +833,9 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <tr><td><code>मिथ्या</code></td><td><code>mithya</code></td><td>—</td><td>Faux</td></tr>
 <tr><td><code>मान</code></td><td><code>mana</code></td><td>—</td><td>Déclaration de variable immuable</td></tr>
 <tr><td><code>परिवर्त्य</code></td><td><code>parivartya</code></td><td>—</td><td>Déclaration de variable réassignable</td></tr>
+<tr><td>—</td><td><code>i8</code>, <code>i16</code>, <code>i32</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code></td><td>—</td><td>Entiers dimensionnés (<code>i64</code> = <code>पूर्णाङ्कः</code>)</td></tr>
+<tr><td>—</td><td><code>f32</code></td><td>—</td><td>Flottant simple précision (<code>f64</code> = <code>दशांशः</code>)</td></tr>
+<tr><td>—</td><td><code>as</code>, <code>as!</code></td><td>—</td><td>Conversion explicite (vérifiée en <code>--debug</code> / jamais vérifiée)</td></tr>
 <tr><td><code>यदि</code></td><td><code>yadi</code></td><td>—</td><td>Condition</td></tr>
 <tr><td><code>तर्हि</code></td><td><code>tarhi</code></td><td>—</td><td>Alors (optionnel)</td></tr>
 <tr><td><code>अन्यथा</code></td><td><code>anyatha</code></td><td>—</td><td>Sinon / motif générique</td></tr>
@@ -861,7 +902,10 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <h2 id="c">Annexe C. Limitations connues</h2>
 
 <ul>
-<li>Pas de <code>char</code>, d'entiers étroits (8/16/32), de non-signés ; conversions numériques explicites uniquement (परिवर्तय).</li>
+<li>Pas de <code>char</code>.</li>
+<li>Les tableaux (<code>श्रेणी</code>) et les payloads d'enum stockent encore chaque élément sur 8 octets&nbsp;: un <code>shreni[u8]</code> n'économise pas de mémoire.</li>
+<li>Les opérateurs logiques <code>&amp;&amp;</code> et <code>||</code> sur des entiers ne donnent un résultat entier que pour deux <code>i64</code>&nbsp;; pour les autres largeurs, comparer avec <code>!= 0</code>.</li>
+<li>Les canaux et le résultat des tâches restent des <code>i64</code> (ou s'y élargissent).</li>
 <li>Pas d'opérateur <code>!</code> logique, pas d'assignation composée.</li>
 <li>Pas de <code>for</code> — boucle <code>यावत्</code> avec <code>त्यज</code> / <code>पुनः</code>.</li>
 <li>Débordement arithmétique (<code>+ - *</code>) : détecté uniquement en mode debug (<code>--debug</code> / <code>-O 0</code>) ; wrap silencieux sinon. La division par zéro panique toujours.</li>

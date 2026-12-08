@@ -1,0 +1,8 @@
+// u64 n'a pas de sur-type signé : pas de type commun avec i64. (Avec un
+// littéral, il n'y a pas de problème : `a - 1` est une soustraction u64.)
+karyam mukhyam() -> purnanka {
+  mana a = 18446744073709551615;
+  mana b: i64 = 1;
+  mana c = a - b;
+  pratigaccha 0;
+}

@@ -1,0 +1,6 @@
+// Dans `b + 300`, le littéral doit tenir dans le type de b (u8).
+karyam mukhyam() -> purnanka {
+  mana b: u8 = 1;
+  mana c = b + 300;
+  pratigaccha 0;
+}

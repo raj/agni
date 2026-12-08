@@ -1,0 +1,53 @@
+// Entiers dimensionnés (i8..u64), f32, conversions `as` / `as!` : même sortie
+// en -O0 (contrôles debug actifs) et en -O2, donc aucun débordement signé ni
+// conversion `as` avec perte.
+rupam rgb { r: u8, g: u8, b: u8 }
+
+karyam clamp8(v: i32) -> u8 {
+    pratigaccha v as! u8 ;
+}
+
+karyam mukhyam() -> purnanka {
+    parivartya a: u8 = 250 ;
+    a = a + 10 ;
+    mudraya("1 u8 250+10 = %ld\n", a) ;
+
+    parivartya s: i32 = 0 ;
+    parivartya i: i32 = 0 ;
+    yavat (i < 30000) { s = s + i ; i = i + 1 ; }
+    mudraya("2 i32 sum = %ld\n", s) ;
+
+    mana big = 18446744073709551615 ;
+    mudraya("3 u64 max as i64 = %ld\n", big as i64) ;
+
+    mana b: u8 = 200 ;
+    mana c = b as i64 + 1000 ;
+    mudraya("4 u8+i64 = %ld\n", c) ;
+
+    mana x: i32 = 1 ;
+    mudraya("5 i32 1<<33 = %ld, i64 1<<65 = %ld\n", (x << 33) as i64, 1 << 65) ;
+
+    mana u: u32 = 4000000000 ;
+    mudraya("6 u32 /2 = %ld >>1 = %ld 0-1 = %ld\n", (u / 2) as i64, (u >> 1) as i64, (0 as! u32 - 1) as i64) ;
+    mudraya("7 -7/2 = %ld -7%%2 = %ld\n", -7 / 2, -7 % 2) ;
+
+    mana h: f32 = 1.5 ;
+    mana w: f64 = h ;
+    mudraya("8 f32 1.5*2 = %f f64 = %f 3/2.0 = %f\n", h * 2, w, 3 / 2.0) ;
+    mana p: f32 = 3.14159265 ;
+    mudraya("9 f32 pi * 2 = %.9f as f64 = %.9f\n", p * 2, (p * 2) as f64) ;
+
+    mana c1: rgb = rgb { r: 255, g: 128, b: 7 } ;
+    c1.r = 200 ;
+    mudraya("10 rgb = %ld %ld %ld\n", c1.r as i64, c1.g as i64, c1.b as i64) ;
+
+    mana arr = [300 as! u8, 5, 6] ;
+    arr.yojaya(1000 as! u8) ;
+    mudraya("11 arr = %ld %ld len %ld\n", arr[0] as i64, arr[3] as i64, arr.dairghyam()) ;
+
+    mudraya("12 clamp8(300) = %ld clamp8(-1) = %ld\n", clamp8(300) as i64, clamp8(-1) as i64) ;
+    mudraya("13 300 as! u8 = %ld\n", (300 as! u8) as i64) ;
+    mudraya("14 2.5 as! i32 = %ld, 1e30 as! i32 = %ld\n", (2.5 as! i32) as i64, (1e30 as! i32) as i64) ;
+    mudraya("15 7 as f32 / 2 = %f\n", 7 as f32 / 2) ;
+    pratigaccha 0 ;
+}

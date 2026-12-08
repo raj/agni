@@ -1,0 +1,5 @@
+// -(2^63 + 1) n'est représentable dans aucun type entier.
+karyam mukhyam() -> purnanka {
+  mana a = -(9223372036854775809);
+  pratigaccha 0;
+}

@@ -1,0 +1,71 @@
+// ankani.ag - Entiers dimensionnés (i8…u64), flottant f32, conversions `as` et `as!`
+// अङ्कानि : अष्टविस्तृतपूर्णाङ्काः, f32 दशांशः, `as` तथा `as!` रूपान्तरणानि
+
+रूपम् rgb { r: u8, g: u8, b: u8 }
+
+// Les paramètres et le retour ont la largeur de leur type.
+कार्यम् न्यायः(क: u8, ख: u8) -> सत्यम् {
+    प्रतिगच्छ क < ख ;
+}
+
+// Point d'entrée principal
+कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+    मुद्रय("=== Agni - अङ्कानि (Devanāgarī) ===\n\n") ;
+
+    // १. Les huit largeurs ; au-delà de i64, un littéral est une constante u64
+    मान अ: i8 = -128 ;
+    मान आ: u8 = 255 ;
+    मान इ: i16 = 32767 ;
+    मान ई: u32 = 4000000000 ;
+    मान उ = 9223372036854775807 ;
+    मान ऊ = 18446744073709551615 ;
+    मुद्रय("[1] %ld %ld %ld %ld %ld %ld\n", अ as i64, आ as i64, इ as i64, ई as i64, उ, ऊ as i64) ;
+
+    // २. L'arithmétique se fait à la largeur du type : les non signés bouclent
+    परिवर्त्य ए: u8 = 250 ;
+    ए = ए + 10 ;
+    मुद्रय("[2] u8 250 + 10 = %ld\n", ए) ;
+
+    // ३. Un littéral prend le type de son voisin ; sinon, il faut un cast
+    मान ऐ = ए + 5 ;
+    मान ओ = ए as i64 + 1000 ;
+    मान औ = ऐ < ओ ;
+    मुद्रय("[3] %ld %ld %ld\n", ऐ as i64, ओ, औ) ;
+
+    // ४. Le compteur d'un décalage est masqué à la largeur de gauche
+    मान क: i32 = 1 ;
+    मान ख = क << 33 ;
+    मुद्रय("[4] 1 << 33 = %ld, 1 << 65 = %ld\n", ख as i64, 1 << 65) ;
+
+    // ५. Signé ou non signé : même valeur, autre lecture
+    मान ग: i32 = -8 ;
+    मान घ = ग >> 1 ;
+    मान ङ = (ग as! u32) >> 1 ;
+    मुद्रय("[5] -8 >> 1 = %ld, (-8 as! u32) >> 1 = %ld\n", घ as i64, ङ as i64) ;
+
+    // ६. `as` refuse une perte (en mode debug) ; `as!` tronque toujours
+    मान च = 300 as! u8 ;
+    मान छ = 2.9 as! i32 ;
+    मान ज = 1e30 as! i32 ;
+    मुद्रय("[6] 300 as! u8 = %ld, 2.9 as! i32 = %ld, 1e30 as! i32 = %ld\n", च as i64, छ as i64, ज) ;
+
+    // ७. f32 : arithmétique en simple précision ; f32 s'élargit en f64
+    मान झ: f32 = 1.5 ;
+    मान ञ = झ * 2 ;
+    मान ट: f64 = झ ;
+    मान ठ = झ * 0.1 ;
+    मुद्रय("[7] %f %f %.9f\n", ञ, ट, ठ as f64) ;
+
+    // ८. Champs et tableaux d'entiers étroits
+    मान ढ: rgb = rgb { r: 255, g: 128, b: 7 } ;
+    ढ.r = 200 ;
+    मान ण = [10 as u8, 20, 30] ;
+    ण.yojaya(40) ;
+    मुद्रय("[8] rgb = %ld %ld %ld, arr = %ld + %ld\n", ढ.r as i64, ढ.g as i64, ढ.b as i64, ण[0] as i64, ण[3] as i64) ;
+
+    // ९. Comparaison de deux u8
+    मुद्रय("[9] 3 < 200 : %ld\n", न्यायः(३, २००)) ;
+
+    मुद्रय("\nसर्वाऽङ्कानि सफलानि (Tous les tests de nombres ont réussi) !\n") ;
+    प्रतिगच्छ ० ;
+}

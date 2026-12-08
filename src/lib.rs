@@ -2,7 +2,8 @@
 //! LLVM IR (assemblé par `llc`, puis lié par `gcc` avec le runtime C).
 //!
 //! La crate expose les passes du compilateur — [`lexer`], [`parser`],
-//! [`typechecker`], [`codegen`] et le pilote [`compiler`] — pour les outils
+//! [`typechecker`], [`codegen`], les règles de typage ([`ty`]) et le pilote
+//! [`compiler`] — pour les outils
 //! qui ne veulent que le compilateur : fuzzing, serveur LSP, mesures du
 //! frontend. Le binaire `agnic` (`src/main.rs`) est une mince interface en
 //! ligne de commande au-dessus.
@@ -18,6 +19,7 @@ pub mod compiler;
 pub mod lexer;
 pub mod parser;
 pub mod token;
+pub mod ty;
 pub mod typechecker;
 
 pub use compiler::{compile_to_ir, frontend_str};

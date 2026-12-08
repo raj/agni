@@ -1,0 +1,6 @@
+// Mode debug : -MIN n'a pas d'opposé représentable.
+karyam mukhyam() -> purnanka {
+  mana x: i8 = -128;
+  mudraya("%ld\n", (-x) as i64);
+  pratigaccha 0;
+}

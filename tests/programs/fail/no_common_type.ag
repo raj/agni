@@ -1,0 +1,7 @@
+// Même largeur, signes différents : aucun type commun, cast explicite requis.
+karyam mukhyam() -> purnanka {
+  mana a: u32 = 1;
+  mana b: i32 = 2;
+  mana c = a + b;
+  pratigaccha 0;
+}

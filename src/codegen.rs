@@ -1,5 +1,6 @@
 use crate::ast::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::ty::{FloatKind, IntKind};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub struct FnSig {
@@ -91,13 +92,24 @@ impl FnCtx {
     }
 }
 
+/// Opérande d'une opération binaire, déjà évalué : l'expression du source
+/// (pour reconnaître un littéral qui s'adapte au type de l'autre opérande),
+/// sa valeur LLVM et son type.
+struct Operand<'a> {
+    expr: &'a Expr,
+    val: String,
+    ty: Type,
+}
+
 pub struct CodeGen {
     /// Mode debug : émission des contrôles de débordement (+ - * et négation)
     /// sur les पूर्णाङ्कः. La division est TOUJOURS vérifiée.
     debug_checks: bool,
     /// Vrai dès qu'un intrinsic d'arithmétique vérifiée a été émis (pour ne
     /// déclarer les @llvm.s*.with.overflow que s'ils sont réellement utilisés).
-    used_overflow_intrinsics: bool,
+    /// Intrinsics `@llvm.s*.with.overflow.iN` réellement émis, pour ne déclarer
+    /// que ceux-là (opéré par `("sadd" | "ssub" | "smul", largeur en bits)`).
+    overflow_intrinsics: BTreeSet<(&'static str, u32)>,
     strings: Vec<String>,
     string_map: HashMap<String, usize>,
     label_counter: usize,
@@ -115,7 +127,7 @@ impl CodeGen {
     pub fn new(debug_checks: bool) -> Self {
         Self {
             debug_checks,
-            used_overflow_intrinsics: false,
+            overflow_intrinsics: BTreeSet::new(),
             strings: Vec::new(),
             string_map: HashMap::new(),
             label_counter: 0,
@@ -225,10 +237,13 @@ impl CodeGen {
 
         // Intrinsic LLVM d'arithmétique vérifiée (mode debug uniquement) :
         // chaque appel retourne { résultat, bit de débordement }.
-        if self.used_overflow_intrinsics {
-            full_ll.push_str("declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n");
-            full_ll.push_str("declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n");
-            full_ll.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n\n");
+        for (op, bits) in &self.overflow_intrinsics {
+            full_ll.push_str(&format!(
+                "declare {{ i{bits}, i1 }} @llvm.{op}.with.overflow.i{bits}(i{bits}, i{bits})\n"
+            ));
+        }
+        if !self.overflow_intrinsics.is_empty() {
+            full_ll.push('\n');
         }
 
         // Déclarations des types de structures : les champs रूपम् / जाति sont
@@ -295,8 +310,8 @@ impl CodeGen {
     /// Type LLVM d'une VALEUR Agni (variables, champs, retours).
     fn llvm_type(&self, ty: &Type) -> String {
         match ty {
-            Type::Purnanka => "i64".to_string(),
-            Type::Dashamsha => "double".to_string(),
+            Type::Int(k) => k.llvm().to_string(),
+            Type::Float(f) => f.llvm().to_string(),
             Type::Satyam => "i1".to_string(),
             Type::Vakya => "i8*".to_string(),
             Type::Shunyam => "void".to_string(),
@@ -318,8 +333,8 @@ impl CodeGen {
     /// Valeur nulle bien typée (retour par défaut d'une fonction non-void).
     fn default_value(ty: &Type) -> &'static str {
         match ty {
-            Type::Purnanka | Type::Satyam => "0",
-            Type::Dashamsha => "0.0",
+            Type::Int(_) | Type::Satyam => "0",
+            Type::Float(_) => "0.0",
             Type::Vakya | Type::Shreni(_) | Type::Nadi | Type::Pratijna => "null",
             Type::Custom(_) => "zeroinitializer",
             Type::Shunyam => "",
@@ -431,14 +446,31 @@ impl CodeGen {
     }
 
     /// Convertit une valeur Agni en créneau i64 (éléments de श्रेणी, payload
-    /// de जाति, environnement de tâche) : bitcast pour les flottants, zext
-    /// pour les booléens, ptrtoint pour les pointeurs, et pour une रूपम् /
-    /// जाति un pointeur vers une COPIE sur la Data Stack.
+    /// de जाति, environnement de tâche) : élargissement signé ou non pour les
+    /// entiers étroits, bitcast pour les flottants, zext pour les booléens,
+    /// ptrtoint pour les pointeurs, et pour une रूपम् / जाति un pointeur vers
+    /// une COPIE sur la Data Stack.
+    ///
+    /// Les bits bas sont conservés dans tous les cas : `emit_from_slot` retrouve
+    /// la valeur exacte.
     fn emit_to_slot(&mut self, val: &str, ty: &Type, out: &mut String) -> Result<String, String> {
         let r = self.new_reg();
         match ty {
-            Type::Purnanka => return Ok(val.to_string()),
-            Type::Dashamsha => out.push_str(&format!("  {} = bitcast double {} to i64\n", r, val)),
+            Type::Int(k) => {
+                if k.bits() == 64 {
+                    return Ok(val.to_string());
+                }
+                let op = if k.is_signed() { "sext" } else { "zext" };
+                out.push_str(&format!("  {} = {} {} {} to i64\n", r, op, k.llvm(), val));
+            }
+            Type::Float(FloatKind::F64) => {
+                out.push_str(&format!("  {} = bitcast double {} to i64\n", r, val));
+            }
+            Type::Float(FloatKind::F32) => {
+                let bits = self.new_reg();
+                out.push_str(&format!("  {} = bitcast float {} to i32\n", bits, val));
+                out.push_str(&format!("  {} = zext i32 {} to i64\n", r, bits));
+            }
             Type::Satyam => out.push_str(&format!("  {} = zext i1 {} to i64\n", r, val)),
             Type::Vakya | Type::Nadi | Type::Pratijna | Type::Shreni(_) => {
                 let ty_str = self.llvm_type(ty);
@@ -463,8 +495,20 @@ impl CodeGen {
     fn emit_from_slot(&mut self, raw: &str, ty: &Type, out: &mut String) -> Result<String, String> {
         let r = self.new_reg();
         match ty {
-            Type::Purnanka => return Ok(raw.to_string()),
-            Type::Dashamsha => out.push_str(&format!("  {} = bitcast i64 {} to double\n", r, raw)),
+            Type::Int(k) => {
+                if k.bits() == 64 {
+                    return Ok(raw.to_string());
+                }
+                out.push_str(&format!("  {} = trunc i64 {} to {}\n", r, raw, k.llvm()));
+            }
+            Type::Float(FloatKind::F64) => {
+                out.push_str(&format!("  {} = bitcast i64 {} to double\n", r, raw));
+            }
+            Type::Float(FloatKind::F32) => {
+                let bits = self.new_reg();
+                out.push_str(&format!("  {} = trunc i64 {} to i32\n", bits, raw));
+                out.push_str(&format!("  {} = bitcast i32 {} to float\n", r, bits));
+            }
             Type::Satyam => out.push_str(&format!("  {} = trunc i64 {} to i1\n", r, raw)),
             Type::Vakya | Type::Nadi | Type::Pratijna | Type::Shreni(_) | Type::Custom(_) => {
                 let ty_str = self.llvm_param_type(ty);
@@ -477,17 +521,21 @@ impl CodeGen {
         Ok(r)
     }
 
-    /// Conversion d'une condition (यदि / यावत्) en i1.
+    /// Conversion d'une condition (यदि / यावत्) en i1 : tout nombre non nul
+    /// est vrai (NaN est faux pour un flottant).
     fn emit_condition(&mut self, val: String, ty: &Type, out: &mut String) -> String {
+        let r = self.new_reg();
         match ty {
             Type::Satyam => val,
-            Type::Dashamsha => {
-                let r = self.new_reg();
-                out.push_str(&format!("  {} = fcmp one double {}, 0.0\n", r, val));
+            Type::Float(f) => {
+                out.push_str(&format!("  {} = fcmp one {} {}, 0.0\n", r, f.llvm(), val));
+                r
+            }
+            Type::Int(k) => {
+                out.push_str(&format!("  {} = icmp ne {} {}, 0\n", r, k.llvm(), val));
                 r
             }
             _ => {
-                let r = self.new_reg();
                 out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", r, val));
                 r
             }
@@ -593,6 +641,7 @@ impl CodeGen {
         for (i, a) in args.iter().enumerate() {
             let (val, actual_ty) = self.generate_expr(a, locals, out)?;
             let ty = param_tys.get(i).unwrap_or(&actual_ty).clone();
+            let val = self.coerce(val, a, &actual_ty, &ty, out)?;
             parts.push(format!("{} {}", self.llvm_param_type(&ty), val));
         }
         Ok(parts)
@@ -788,7 +837,7 @@ impl CodeGen {
         let (ret_llvm, ret_val): (String, Option<String>) = match self.ctx.kind {
             FnKind::Main => {
                 let v = match val {
-                    Some((v, Type::Purnanka)) => {
+                    Some((v, Type::Int(IntKind::I64))) => {
                         let r = self.new_reg();
                         out.push_str(&format!("  {} = trunc i64 {} to i32\n", r, v));
                         r
@@ -800,7 +849,7 @@ impl CodeGen {
             FnKind::Task => {
                 // Résultat de la tâche : पूर्णाङ्कः transporté dans le i8* de retour
                 let v = match val {
-                    Some((v, Type::Purnanka)) => {
+                    Some((v, Type::Int(IntKind::I64))) => {
                         let r = self.new_reg();
                         out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", r, v));
                         r
@@ -892,13 +941,14 @@ impl CodeGen {
                 mutable: _,
             } => {
                 let (val, init_ty) = self.generate_expr(init, locals, out)?;
-                let var_ty = ty.clone().unwrap_or(init_ty);
+                let var_ty = ty.clone().unwrap_or_else(|| init_ty.clone());
                 if var_ty == Type::Shunyam {
                     return Err(format!(
                         "La variable '{}' ne peut pas recevoir une valeur 'शून्यम्' (shunyam / vide)",
                         name
                     ));
                 }
+                let val = self.coerce(val, init, &init_ty, &var_ty, out)?;
                 let slot = self.alloca(&var_ty);
                 self.store_value(&var_ty, &val, &slot, out)?;
                 locals.insert(name.clone(), (slot, var_ty));
@@ -909,7 +959,8 @@ impl CodeGen {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
-                let (val, _) = self.generate_expr(expr, locals, out)?;
+                let (val, val_ty) = self.generate_expr(expr, locals, out)?;
+                let val = self.coerce(val, expr, &val_ty, &var_ty, out)?;
                 self.store_value(&var_ty, &val, &slot, out)?;
                 Ok(false)
             }
@@ -919,8 +970,9 @@ impl CodeGen {
                 expr,
             } => {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
-                let (val, _) = self.generate_expr(expr, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                let (val, val_ty) = self.generate_expr(expr, locals, out)?;
+                let val = self.coerce(val, expr, &val_ty, &f_ty, out)?;
                 self.store_value(&f_ty, &val, &f_ptr, out)?;
                 Ok(false)
             }
@@ -1023,7 +1075,12 @@ impl CodeGen {
             }
             Statement::Return(expr_opt) => {
                 let val = match expr_opt {
-                    Some(e) => Some(self.generate_expr(e, locals, out)?),
+                    Some(e) => {
+                        let (val, val_ty) = self.generate_expr(e, locals, out)?;
+                        let ret_type = self.ctx.ret_type.clone();
+                        let val = self.coerce(val, e, &val_ty, &ret_type, out)?;
+                        Some((val, ret_type))
+                    }
                     None => None,
                 };
                 self.emit_return(val, out)?;
@@ -1048,7 +1105,9 @@ impl CodeGen {
             }
             Statement::IndexAssign { array, index, expr } => {
                 let (arr_val, _) = self.generate_expr(array, locals, out)?;
-                let (idx_val, _) = self.generate_expr(index, locals, out)?;
+                let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
+                let idx_val =
+                    self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                 let (val, val_ty) = self.generate_expr(expr, locals, out)?;
                 let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
                 out.push_str(&format!(
@@ -1064,7 +1123,8 @@ impl CodeGen {
             }
             Statement::ChanSend { channel, expr } => {
                 let ch = self.generate_channel(channel, locals, out)?;
-                let (val, _) = self.generate_expr(expr, locals, out)?;
+                let (val, val_ty) = self.generate_expr(expr, locals, out)?;
+                let val = self.emit_convert(&val, &val_ty, &Type::Int(IntKind::I64), out)?;
                 out.push_str(&format!(
                     "  call void @agni_nadi_send(i8* {}, i64 {})\n",
                     ch, val
@@ -1341,7 +1401,7 @@ impl CodeGen {
         let task_text = self.emit_function(
             signature,
             FnKind::Task,
-            &Type::Purnanka,
+            &Type::Int(IntKind::I64),
             body,
             |cg, t_locals, t_out| {
                 let env = cg.new_reg();
@@ -1470,89 +1530,112 @@ impl CodeGen {
         out.push_str(&format!("{}:\n", cont_lbl));
     }
 
-    /// `+ - *` vérifiés (mode debug) via `@llvm.s*.with.overflow.i64`.
+    /// `+ - *` vérifiés (mode debug) sur un entier signé, via
+    /// `@llvm.s*.with.overflow.iN` à la largeur de l'opération. Les entiers non
+    /// signés bouclent par définition et ne sont jamais vérifiés.
     fn generate_checked_add_sub_mul(
         &mut self,
         op: &BinOp,
         l_val: &str,
         r_val: &str,
+        k: IntKind,
         out: &mut String,
     ) -> String {
         let (intrinsic, op_label) = match op {
-            BinOp::Add => ("llvm.sadd.with.overflow.i64", "addition"),
-            BinOp::Sub => ("llvm.ssub.with.overflow.i64", "soustraction"),
-            _ => ("llvm.smul.with.overflow.i64", "multiplication"),
+            BinOp::Add => ("sadd", "addition"),
+            BinOp::Sub => ("ssub", "soustraction"),
+            _ => ("smul", "multiplication"),
         };
-        self.used_overflow_intrinsics = true;
+        let bits = k.bits();
+        self.overflow_intrinsics.insert((intrinsic, bits));
         let pair = self.new_reg();
         out.push_str(&format!(
-            "  {} = call {{ i64, i1 }} @{}(i64 {}, i64 {})\n",
-            pair, intrinsic, l_val, r_val
+            "  {pair} = call {{ i{bits}, i1 }} @llvm.{intrinsic}.with.overflow.i{bits}(i{bits} {l_val}, i{bits} {r_val})\n",
         ));
         let val = self.new_reg();
         out.push_str(&format!(
-            "  {} = extractvalue {{ i64, i1 }} {}, 0\n",
-            val, pair
+            "  {val} = extractvalue {{ i{bits}, i1 }} {pair}, 0\n"
         ));
         let ov = self.new_reg();
         out.push_str(&format!(
-            "  {} = extractvalue {{ i64, i1 }} {}, 1\n",
-            ov, pair
+            "  {ov} = extractvalue {{ i{bits}, i1 }} {pair}, 1\n"
         ));
-        self.emit_panic_if(
-            &ov,
-            &format!(
-                "Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites",
-                op_label
-            ),
-            out,
-        );
+        let msg = if k == IntKind::I64 {
+            format!("Débordement arithmétique : {op_label} de पूर्णाङ्कः (i64) hors limites")
+        } else {
+            format!(
+                "Débordement arithmétique : {op_label} d'entier {} hors limites",
+                k.name()
+            )
+        };
+        self.emit_panic_if(&ov, &msg, out);
         val
     }
 
-    /// `/ %` sur पूर्णाङ्कः : gardes TOUJOURS émises (release inclus) contre la
-    /// division par zéro et i64.MIN / -1 (comportement indéfini en LLVM,
-    /// SIGFPE sur x86), puis sdiv / srem.
+    /// `/ %` : gardes TOUJOURS émises (release inclus) contre la division par
+    /// zéro et, sur un signé, MIN / -1 (comportement indéfini en LLVM, SIGFPE
+    /// sur x86), puis `sdiv` / `srem` ou `udiv` / `urem` selon le signe.
     fn generate_checked_div(
         &mut self,
         op: &BinOp,
         l_val: &str,
         r_val: &str,
+        k: IntKind,
         out: &mut String,
     ) -> String {
-        let (op_label, instr) = if matches!(op, BinOp::Div) {
-            ("division", "sdiv")
+        let (op_label, signed_instr, unsigned_instr) = match op {
+            BinOp::Div => ("division", "sdiv", "udiv"),
+            _ => ("modulo", "srem", "urem"),
+        };
+        let ty = k.llvm();
+        let what = if k == IntKind::I64 {
+            "de पूर्णाङ्कः (i64)".to_string()
         } else {
-            ("modulo", "srem")
+            format!("d'entier {}", k.name())
         };
         let zero = self.new_reg();
-        out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", zero, r_val));
+        out.push_str(&format!("  {} = icmp eq {} {}, 0\n", zero, ty, r_val));
         self.emit_panic_if(
             &zero,
-            &format!("Division par zéro : {} de पूर्णाङ्कः (i64)", op_label),
+            &format!("Division par zéro : {op_label} {what}"),
             out,
         );
 
-        let is_min = self.new_reg();
-        out.push_str(&format!(
-            "  {} = icmp eq i64 {}, -9223372036854775808\n",
-            is_min, l_val
-        ));
-        let is_neg1 = self.new_reg();
-        out.push_str(&format!("  {} = icmp eq i64 {}, -1\n", is_neg1, r_val));
-        let bad = self.new_reg();
-        out.push_str(&format!("  {} = and i1 {}, {}\n", bad, is_min, is_neg1));
-        self.emit_panic_if(
-            &bad,
-            &format!(
-                "Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites (i64.MIN / -1)",
-                op_label
-            ),
-            out,
-        );
+        if k.is_signed() {
+            let is_min = self.new_reg();
+            out.push_str(&format!(
+                "  {} = icmp eq {} {}, {}\n",
+                is_min,
+                ty,
+                l_val,
+                k.min()
+            ));
+            let is_neg1 = self.new_reg();
+            out.push_str(&format!("  {} = icmp eq {} {}, -1\n", is_neg1, ty, r_val));
+            let bad = self.new_reg();
+            out.push_str(&format!("  {} = and i1 {}, {}\n", bad, is_min, is_neg1));
+            let detail = if k == IntKind::I64 {
+                "(i64.MIN / -1)"
+            } else {
+                "(MIN / -1)"
+            };
+            self.emit_panic_if(
+                &bad,
+                &format!("Débordement arithmétique : {op_label} {what} hors limites {detail}"),
+                out,
+            );
+        }
 
+        let instr = if k.is_signed() {
+            signed_instr
+        } else {
+            unsigned_instr
+        };
         let res = self.new_reg();
-        out.push_str(&format!("  {} = {} i64 {}, {}\n", res, instr, l_val, r_val));
+        out.push_str(&format!(
+            "  {} = {} {} {}, {}\n",
+            res, instr, ty, l_val, r_val
+        ));
         res
     }
 
@@ -1570,8 +1653,12 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<(String, Type), String> {
         match expr {
-            Expr::Number(val) => Ok((val.to_string(), Type::Purnanka)),
-            Expr::Float(val) => Ok((format_llvm_float(*val), Type::Dashamsha)),
+            Expr::Number(val) => Ok((val.to_string(), Type::Int(IntKind::I64))),
+            Expr::BigInt(val) => Ok((val.to_string(), Type::Int(IntKind::U64))),
+            Expr::FloatLit { value, .. } => {
+                Ok((format_llvm_float(*value), Type::Float(FloatKind::F64)))
+            }
+            Expr::Cast { expr, ty, checked } => self.generate_cast(expr, ty, *checked, locals, out),
             Expr::BoolLit(b) => Ok((if *b { "1" } else { "0" }.to_string(), Type::Satyam)),
             Expr::StringLit(s) => {
                 let idx = self.get_or_create_string(s);
@@ -1626,8 +1713,9 @@ impl CodeGen {
                 }
                 // Évaluation dans l'ordre du source
                 for (f_name, f_expr) in fields {
-                    let (val, _) = self.generate_expr(f_expr, locals, out)?;
                     let (f_ptr, f_ty) = self.field_ptr(&tmp, name, f_name, out)?;
+                    let (val, val_ty) = self.generate_expr(f_expr, locals, out)?;
+                    let val = self.coerce(val, f_expr, &val_ty, &f_ty, out)?;
                     self.store_value(&f_ty, &val, &f_ptr, out)?;
                 }
                 Ok((tmp, s_ty))
@@ -1652,7 +1740,7 @@ impl CodeGen {
                             "  {} = call i64 @agni_array_len(i64* {})\n",
                             len_reg, obj_val
                         ));
-                        return Ok((len_reg, Type::Purnanka));
+                        return Ok((len_reg, Type::Int(IntKind::I64)));
                     }
                     return self.generate_method_call(obj_val, obj_ty, method, args, locals, out);
                 }
@@ -1666,34 +1754,43 @@ impl CodeGen {
             Expr::Unary { op, expr } => {
                 let (val, ty) = self.generate_expr(expr, locals, out)?;
                 match (op, &ty) {
-                    (UnOp::Neg, Type::Purnanka) => {
-                        // Mode debug : -i64.MIN déborde (aucun opposé positif)
+                    (UnOp::Neg, Type::Int(k)) if k.is_signed() => {
+                        let llvm = k.llvm();
+                        let name = k.name();
+                        // Mode debug : -MIN déborde (aucun opposé positif)
                         if self.debug_checks {
                             let is_min = self.new_reg();
                             out.push_str(&format!(
-                                "  {} = icmp eq i64 {}, -9223372036854775808\n",
-                                is_min, val
+                                "  {} = icmp eq {} {}, {}\n",
+                                is_min,
+                                llvm,
+                                val,
+                                k.min()
                             ));
-                            self.emit_panic_if(
-                                &is_min,
-                                "Débordement arithmétique : négation de पूर्णाङ्कः (i64) hors limites (-i64.MIN)",
-                                out,
-                            );
+                            let msg = if *k == IntKind::I64 {
+                                "Débordement arithmétique : négation de पूर्णाङ्कः (i64) hors limites (-i64.MIN)"
+                                    .to_string()
+                            } else {
+                                format!(
+                                    "Débordement arithmétique : négation d'entier {name} hors limites (-MIN)"
+                                )
+                            };
+                            self.emit_panic_if(&is_min, &msg, out);
                         }
                         let r = self.new_reg();
-                        out.push_str(&format!("  {} = sub i64 0, {}\n", r, val));
-                        Ok((r, Type::Purnanka))
+                        out.push_str(&format!("  {} = sub {llvm} 0, {}\n", r, val));
+                        Ok((r, ty))
                     }
-                    (UnOp::Neg, Type::Dashamsha) => {
+                    (UnOp::Neg, Type::Float(f)) => {
                         let r = self.new_reg();
-                        out.push_str(&format!("  {} = fneg double {}\n", r, val));
-                        Ok((r, Type::Dashamsha))
+                        out.push_str(&format!("  {} = fneg {} {}\n", r, f.llvm(), val));
+                        Ok((r, ty))
                     }
                     // Complément à un : ~x == x ^ -1 (tous les bits inversés)
-                    (UnOp::BitNot, Type::Purnanka) => {
+                    (UnOp::BitNot, Type::Int(k)) => {
                         let r = self.new_reg();
-                        out.push_str(&format!("  {} = xor i64 {}, -1\n", r, val));
-                        Ok((r, Type::Purnanka))
+                        out.push_str(&format!("  {} = xor {} {}, -1\n", r, k.llvm(), val));
+                        Ok((r, ty))
                     }
                     (UnOp::Neg, other) => Err(format!(
                         "L'opérateur '-' ne peut pas s'appliquer au type '{}'",
@@ -1738,11 +1835,11 @@ impl CodeGen {
                 out.push_str(&format!("  br label %{}\n{}:\n", end_lbl, end_lbl));
                 let res = self.new_reg();
                 out.push_str(&format!("  {} = load i1, i1* {}, align 1\n", res, slot));
-                if l_ty == Type::Purnanka && r_ty == Type::Purnanka {
+                if l_ty == Type::Int(IntKind::I64) && r_ty == Type::Int(IntKind::I64) {
                     // Opérandes entiers : résultat logique 0 / 1 en पूर्णाङ्कः
                     let ext = self.new_reg();
                     out.push_str(&format!("  {} = zext i1 {} to i64\n", ext, res));
-                    Ok((ext, Type::Purnanka))
+                    Ok((ext, Type::Int(IntKind::I64)))
                 } else {
                     Ok((res, Type::Satyam))
                 }
@@ -1750,7 +1847,20 @@ impl CodeGen {
             Expr::Binary { op, left, right } => {
                 let (l_val, l_ty) = self.generate_expr(left, locals, out)?;
                 let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
-                self.generate_binary(op, &l_val, &l_ty, &r_val, &r_ty, out)
+                self.generate_binary(
+                    op,
+                    Operand {
+                        expr: left,
+                        val: l_val,
+                        ty: l_ty,
+                    },
+                    Operand {
+                        expr: right,
+                        val: r_val,
+                        ty: r_ty,
+                    },
+                    out,
+                )
             }
             Expr::Call { func, args } => self.generate_call(func, args, locals, out),
             Expr::ArrayLit(elements) => {
@@ -1760,7 +1870,7 @@ impl CodeGen {
                     arr_reg,
                     elements.len()
                 ));
-                let mut elem_ty = Type::Purnanka;
+                let mut elem_ty = Type::Int(IntKind::I64);
                 for (i, elem) in elements.iter().enumerate() {
                     let (val, val_ty) = self.generate_expr(elem, locals, out)?;
                     let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
@@ -1785,7 +1895,9 @@ impl CodeGen {
                         ));
                     }
                 };
-                let (idx_val, _) = self.generate_expr(index, locals, out)?;
+                let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
+                let idx_val =
+                    self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                 let raw = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64 @agni_array_get(i64* {}, i64 {})\n",
@@ -1858,13 +1970,13 @@ impl CodeGen {
                     "  {} = call i64 @agni_task_await(i8* {})\n",
                     r, handle
                 ));
-                Ok((r, Type::Purnanka))
+                Ok((r, Type::Int(IntKind::I64)))
             }
             Expr::ChanRecv(ch) => {
                 let ch = self.generate_channel(ch, locals, out)?;
                 let r = self.new_reg();
                 out.push_str(&format!("  {} = call i64 @agni_nadi_recv(i8* {})\n", r, ch));
-                Ok((r, Type::Purnanka))
+                Ok((r, Type::Int(IntKind::I64)))
             }
         }
     }
@@ -1905,15 +2017,27 @@ impl CodeGen {
         Ok(self.emit_call(&m_info.mangled_name, &m_info.return_type, &arg_parts, out))
     }
 
+    /// Opération binaire. Chaînes, puis booléens, puis numérique : les deux
+    /// opérandes sont amenés à leur type commun (règles partagées avec le
+    /// typechecker, `ty::common_type`) avant l'opération.
     fn generate_binary(
         &mut self,
         op: &BinOp,
-        l_val: &str,
-        l_ty: &Type,
-        r_val: &str,
-        r_ty: &Type,
+        left: Operand<'_>,
+        right: Operand<'_>,
         out: &mut String,
     ) -> Result<(String, Type), String> {
+        let Operand {
+            expr: left_expr,
+            val: l_val,
+            ty: l_ty,
+        } = left;
+        let Operand {
+            expr: right_expr,
+            val: r_val,
+            ty: r_ty,
+        } = right;
+        let (l_val, r_val, l_ty, r_ty) = (l_val.as_str(), r_val.as_str(), &l_ty, &r_ty);
         let res = self.new_reg();
 
         if *l_ty == Type::Vakya && *r_ty == Type::Vakya {
@@ -1942,32 +2066,6 @@ impl CodeGen {
             };
         }
 
-        if *l_ty == Type::Dashamsha || *r_ty == Type::Dashamsha {
-            let (instr, res_ty) = match op {
-                BinOp::Add => ("fadd double", Type::Dashamsha),
-                BinOp::Sub => ("fsub double", Type::Dashamsha),
-                BinOp::Mul => ("fmul double", Type::Dashamsha),
-                BinOp::Div => ("fdiv double", Type::Dashamsha),
-                BinOp::Eq => ("fcmp oeq double", Type::Satyam),
-                BinOp::Ne => ("fcmp une double", Type::Satyam),
-                BinOp::Lt => ("fcmp olt double", Type::Satyam),
-                BinOp::Le => ("fcmp ole double", Type::Satyam),
-                BinOp::Gt => ("fcmp ogt double", Type::Satyam),
-                BinOp::Ge => ("fcmp oge double", Type::Satyam),
-                BinOp::Mod => {
-                    return Err("L'opérateur modulo '%' n'est pas supporté sur les flottants ('दशांशः')".to_string())
-                }
-                BinOp::Or | BinOp::And => return Err("Opérateurs logiques non supportés sur les flottants".to_string()),
-                BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
-                    return Err(
-                        "Les opérateurs bit à bit ne sont pas supportés sur les flottants ('दशांशः')".to_string(),
-                    )
-                }
-            };
-            out.push_str(&format!("  {} = {} {}, {}\n", res, instr, l_val, r_val));
-            return Ok((res, res_ty));
-        }
-
         if *l_ty == Type::Satyam || *r_ty == Type::Satyam {
             let instr = match op {
                 BinOp::Or => "or i1",
@@ -1980,63 +2078,395 @@ impl CodeGen {
             return Ok((res, Type::Satyam));
         }
 
-        if *l_ty != Type::Purnanka || *r_ty != Type::Purnanka {
+        if !l_ty.is_numeric() || !r_ty.is_numeric() {
             return Err(format!(
                 "Opération binaire {:?} non supportée entre {} et {}",
                 op, l_ty, r_ty
             ));
         }
 
+        let common =
+            crate::ty::common_type(*op, &(l_ty.clone(), left_expr), &(r_ty.clone(), right_expr))?;
+        let l_val = self.coerce(l_val.to_string(), left_expr, l_ty, &common, out)?;
+        let r_val = self.coerce(r_val.to_string(), right_expr, r_ty, &common, out)?;
+
+        if let Type::Int(k) = common {
+            return self.generate_int_binary(*op, k, &l_val, &r_val, out);
+        }
+        let Type::Float(f) = common else {
+            return Err(format!(
+                "Erreur interne : type commun inattendu '{}'",
+                common
+            ));
+        };
+        let instr = match op {
+            BinOp::Add => "fadd",
+            BinOp::Sub => "fsub",
+            BinOp::Mul => "fmul",
+            BinOp::Div => "fdiv",
+            BinOp::Eq => "fcmp oeq",
+            BinOp::Ne => "fcmp une",
+            BinOp::Lt => "fcmp olt",
+            BinOp::Le => "fcmp ole",
+            BinOp::Gt => "fcmp ogt",
+            BinOp::Ge => "fcmp oge",
+            BinOp::Mod => {
+                return Err(
+                    "L'opérateur modulo '%' n'est pas supporté sur les flottants ('दशांशः')"
+                        .to_string(),
+                );
+            }
+            BinOp::Or | BinOp::And => {
+                return Err("Opérateurs logiques non supportés sur les flottants".to_string());
+            }
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                return Err(
+                    "Les opérateurs bit à bit ne sont pas supportés sur les flottants ('दशांशः')"
+                        .to_string(),
+                );
+            }
+        };
+        let is_cmp = matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        );
+        let res_ty = if is_cmp { Type::Satyam } else { Type::Float(f) };
+        out.push_str(&format!(
+            "  {} = {} {} {}, {}\n",
+            res,
+            instr,
+            f.llvm(),
+            l_val,
+            r_val
+        ));
+        Ok((res, res_ty))
+    }
+
+    /// Opération sur deux entiers déjà au même type `k` (compteur de décalage
+    /// excepté : il est amené au type de gauche puis masqué).
+    fn generate_int_binary(
+        &mut self,
+        op: BinOp,
+        k: IntKind,
+        l_val: &str,
+        r_val: &str,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
+        let int = Type::Int(k);
+        let ty = k.llvm();
+        let res = self.new_reg();
         match op {
             // Division / modulo : toujours vérifiés (release inclus)
             BinOp::Div | BinOp::Mod => {
-                return Ok((
-                    self.generate_checked_div(op, l_val, r_val, out),
-                    Type::Purnanka,
-                ));
+                return Ok((self.generate_checked_div(&op, l_val, r_val, k, out), int));
             }
-            // Mode debug : débordement de + - * vérifié
-            BinOp::Add | BinOp::Sub | BinOp::Mul if self.debug_checks => {
+            // Mode debug : débordement de + - * vérifié sur les signés
+            BinOp::Add | BinOp::Sub | BinOp::Mul if self.debug_checks && k.is_signed() => {
                 return Ok((
-                    self.generate_checked_add_sub_mul(op, l_val, r_val, out),
-                    Type::Purnanka,
+                    self.generate_checked_add_sub_mul(&op, l_val, r_val, k, out),
+                    int,
                 ));
             }
             BinOp::Shl | BinOp::Shr => {
-                // LLVM rend poison si le compteur >= 64 : masquage à la Rust
-                // (cnt & 63) ; décalage arithmétique à droite (signé)
+                // LLVM rend poison si le compteur >= largeur : masquage
+                // (cnt & largeur-1) ; à droite, arithmétique sur un signé
+                // (le bit de signe est recopié), logique sur un non signé.
                 let masked = self.new_reg();
-                out.push_str(&format!("  {} = and i64 {}, 63\n", masked, r_val));
-                let instr = if matches!(op, BinOp::Shl) {
-                    "shl"
-                } else {
-                    "ashr"
+                out.push_str(&format!(
+                    "  {} = and {} {}, {}\n",
+                    masked,
+                    ty,
+                    r_val,
+                    k.bits() - 1
+                ));
+                let instr = match op {
+                    BinOp::Shl => "shl",
+                    _ if k.is_signed() => "ashr",
+                    _ => "lshr",
                 };
                 out.push_str(&format!(
-                    "  {} = {} i64 {}, {}\n",
-                    res, instr, l_val, masked
+                    "  {} = {} {} {}, {}\n",
+                    res, instr, ty, l_val, masked
                 ));
-                return Ok((res, Type::Purnanka));
             }
-            _ => {}
+            _ => {
+                let signed = k.is_signed();
+                let instr = match op {
+                    BinOp::Or | BinOp::BitOr => format!("or {ty}"),
+                    BinOp::And | BinOp::BitAnd => format!("and {ty}"),
+                    BinOp::BitXor => format!("xor {ty}"),
+                    BinOp::Add => format!("add {ty}"),
+                    BinOp::Sub => format!("sub {ty}"),
+                    BinOp::Mul => format!("mul {ty}"),
+                    BinOp::Eq => format!("icmp eq {ty}"),
+                    BinOp::Ne => format!("icmp ne {ty}"),
+                    BinOp::Lt => format!("icmp {} {ty}", if signed { "slt" } else { "ult" }),
+                    BinOp::Le => format!("icmp {} {ty}", if signed { "sle" } else { "ule" }),
+                    BinOp::Gt => format!("icmp {} {ty}", if signed { "sgt" } else { "ugt" }),
+                    BinOp::Ge => format!("icmp {} {ty}", if signed { "sge" } else { "uge" }),
+                    BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr => {
+                        unreachable!("traités ci-dessus")
+                    }
+                };
+                out.push_str(&format!("  {} = {} {}, {}\n", res, instr, l_val, r_val));
+            }
         }
-        let (instr, res_ty) = match op {
-            BinOp::Or | BinOp::BitOr => ("or i64", Type::Purnanka),
-            BinOp::And | BinOp::BitAnd => ("and i64", Type::Purnanka),
-            BinOp::BitXor => ("xor i64", Type::Purnanka),
-            BinOp::Add => ("add i64", Type::Purnanka),
-            BinOp::Sub => ("sub i64", Type::Purnanka),
-            BinOp::Mul => ("mul i64", Type::Purnanka),
-            BinOp::Eq => ("icmp eq i64", Type::Satyam),
-            BinOp::Ne => ("icmp ne i64", Type::Satyam),
-            BinOp::Lt => ("icmp slt i64", Type::Satyam),
-            BinOp::Le => ("icmp sle i64", Type::Satyam),
-            BinOp::Gt => ("icmp sgt i64", Type::Satyam),
-            BinOp::Ge => ("icmp sge i64", Type::Satyam),
-            BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr => unreachable!("traités ci-dessus"),
-        };
-        out.push_str(&format!("  {} = {} {}, {}\n", res, instr, l_val, r_val));
-        Ok((res, res_ty))
+        let is_cmp = matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        );
+        Ok((res, if is_cmp { Type::Satyam } else { int }))
+    }
+
+    /// Amène une valeur au type `target` : rien à faire si les types sont
+    /// égaux, ou pour deux श्रेणी (même représentation, un pointeur : le
+    /// littéral vide `[]` prend le type de sa destination) ; un littéral
+    /// flottant destiné à `f32` devient une constante `float` arrondie une
+    /// seule fois depuis son texte ; sinon conversion implicite.
+    fn coerce(
+        &mut self,
+        val: String,
+        expr: &Expr,
+        ty: &Type,
+        target: &Type,
+        out: &mut String,
+    ) -> Result<String, String> {
+        let both_arrays = matches!(ty, Type::Shreni(_)) && matches!(target, Type::Shreni(_));
+        if ty == target || both_arrays {
+            return Ok(val);
+        }
+        if let (Expr::FloatLit { value, text }, Type::Float(FloatKind::F32)) = (expr, target) {
+            return Ok(llvm_float32_constant(*value, text));
+        }
+        self.emit_convert(&val, ty, target, out)
+    }
+
+    /// Conversion numérique `from` → `to` (les casts explicites passent par
+    /// ici aussi) : `sext` / `zext`, `trunc`, `sitofp` / `uitofp`, `fpext`,
+    /// `fptrunc`. À largeur égale, un changement de signe ne change pas les bits.
+    fn emit_convert(
+        &mut self,
+        val: &str,
+        from: &Type,
+        to: &Type,
+        out: &mut String,
+    ) -> Result<String, String> {
+        if from == to {
+            return Ok(val.to_string());
+        }
+        let r = self.new_reg();
+        match (from, to) {
+            (Type::Int(a), Type::Int(b)) if a.bits() == b.bits() => return Ok(val.to_string()),
+            (Type::Int(a), Type::Int(b)) if a.bits() < b.bits() => {
+                let op = if a.is_signed() { "sext" } else { "zext" };
+                out.push_str(&format!(
+                    "  {} = {} {} {} to {}\n",
+                    r,
+                    op,
+                    a.llvm(),
+                    val,
+                    b.llvm()
+                ));
+            }
+            (Type::Int(_), Type::Int(b)) => {
+                let from_name = self.llvm_type(from);
+                out.push_str(&format!(
+                    "  {} = trunc {} {} to {}\n",
+                    r,
+                    from_name,
+                    val,
+                    b.llvm()
+                ));
+            }
+            (Type::Int(a), Type::Float(f)) => {
+                let op = if a.is_signed() { "sitofp" } else { "uitofp" };
+                out.push_str(&format!(
+                    "  {} = {} {} {} to {}\n",
+                    r,
+                    op,
+                    a.llvm(),
+                    val,
+                    f.llvm()
+                ));
+            }
+            (Type::Float(FloatKind::F32), Type::Float(FloatKind::F64)) => {
+                out.push_str(&format!("  {} = fpext float {} to double\n", r, val));
+            }
+            (Type::Float(FloatKind::F64), Type::Float(FloatKind::F32)) => {
+                out.push_str(&format!("  {} = fptrunc double {} to float\n", r, val));
+            }
+            _ => {
+                return Err(format!(
+                    "Erreur interne : pas de conversion de '{}' vers '{}'",
+                    from, to
+                ));
+            }
+        }
+        Ok(r)
+    }
+
+    /// Flottant → entier `k` : troncature vers zéro, saturation aux bornes de
+    /// `k`, NaN → 0. Jamais de comportement indéfini : la valeur est ramenée
+    /// dans la plage convertible avant `fptosi` / `fptoui` (qui rendent poison
+    /// hors plage), puis les cas saturés sont substitués.
+    fn emit_float_to_int(&mut self, v: &str, f: FloatKind, k: IntKind, out: &mut String) -> String {
+        let ft = f.llvm();
+        let zero = format!("{ft} 0.000000e+00");
+        let nan = self.new_reg();
+        out.push_str(&format!("  {} = fcmp une {} {}, {}\n", nan, ft, v, v));
+        let v0 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = select i1 {}, {zero}, {} {}\n",
+            v0, nan, ft, v
+        ));
+        let lo = self.new_reg();
+        out.push_str(&format!(
+            "  {} = fcmp olt {} {}, {:?}\n",
+            lo,
+            ft,
+            v0,
+            k.min() as f64
+        ));
+        let v1 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = select i1 {}, {zero}, {} {}\n",
+            v1, lo, ft, v0
+        ));
+        let hi = self.new_reg();
+        out.push_str(&format!(
+            "  {} = fcmp oge {} {}, {:?}\n",
+            hi,
+            ft,
+            v1,
+            (k.max() + 1) as f64
+        ));
+        let v2 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = select i1 {}, {zero}, {} {}\n",
+            v2, hi, ft, v1
+        ));
+        let conv = self.new_reg();
+        let instr = if k.is_signed() { "fptosi" } else { "fptoui" };
+        out.push_str(&format!("  {} = {} {} {} to i64\n", conv, instr, ft, v2));
+        let c1 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = select i1 {}, i64 {}, i64 {}\n",
+            c1,
+            lo,
+            k.min(),
+            conv
+        ));
+        let c2 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = select i1 {}, i64 {}, i64 {}\n",
+            c2,
+            hi,
+            k.max(),
+            c1
+        ));
+        if k.bits() == 64 {
+            c2
+        } else {
+            let r = self.new_reg();
+            out.push_str(&format!("  {} = trunc i64 {} to {}\n", r, c2, k.llvm()));
+            r
+        }
+    }
+
+    /// `expr as T` (vérifié en mode debug : avorte si la valeur change) ou
+    /// `expr as! T` (jamais vérifié). Une conversion vers un flottant n'est
+    /// jamais vérifiée : elle arrondit comme le fait l'arithmétique flottante.
+    fn generate_cast(
+        &mut self,
+        expr: &Expr,
+        target: &Type,
+        checked: bool,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
+        let (val, ty) = self.generate_expr(expr, locals, out)?;
+        let check = checked && self.debug_checks && ty != *target;
+        match (&ty, target) {
+            (Type::Int(a), Type::Int(b)) => {
+                let to_val = self.emit_convert(&val, &ty, target, out)?;
+                // Rétrécissement : la valeur élargie en retour doit être égale
+                // à l'originale (élargissement et changement de signe à largeur
+                // égale : rien à vérifier).
+                if check && a.bits() > b.bits() {
+                    let back = self.new_reg();
+                    let op = if b.is_signed() { "sext" } else { "zext" };
+                    out.push_str(&format!(
+                        "  {} = {} {} {} to {}\n",
+                        back,
+                        op,
+                        b.llvm(),
+                        to_val,
+                        a.llvm()
+                    ));
+                    let same = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = icmp eq {} {}, {}\n",
+                        same,
+                        a.llvm(),
+                        back,
+                        val
+                    ));
+                    let lost = self.new_reg();
+                    out.push_str(&format!("  {} = xor i1 {}, true\n", lost, same));
+                    self.emit_panic_if(
+                        &lost,
+                        &format!(
+                            "Conversion `as` : la valeur n'est pas représentable dans un '{}'",
+                            b.name()
+                        ),
+                        out,
+                    );
+                }
+                Ok((to_val, target.clone()))
+            }
+            (Type::Int(_), Type::Float(_)) | (Type::Float(_), Type::Float(_)) => {
+                Ok((self.emit_convert(&val, &ty, target, out)?, target.clone()))
+            }
+            (Type::Float(f), Type::Int(k)) => {
+                let to_val = self.emit_float_to_int(&val, *f, *k, out);
+                // Exactitude : la valeur convertie, rebasculée en flottant,
+                // doit être égale à l'originale (NaN exclu par `oeq`).
+                if check {
+                    let wide = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = {} {} {} to {}\n",
+                        wide,
+                        if k.is_signed() { "sitofp" } else { "uitofp" },
+                        k.llvm(),
+                        to_val,
+                        f.llvm()
+                    ));
+                    let same = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = fcmp oeq {} {}, {}\n",
+                        same,
+                        f.llvm(),
+                        wide,
+                        val
+                    ));
+                    let lost = self.new_reg();
+                    out.push_str(&format!("  {} = xor i1 {}, true\n", lost, same));
+                    self.emit_panic_if(
+                        &lost,
+                        &format!(
+                            "Conversion `as` : la valeur n'est pas représentable dans un '{}'",
+                            k.llvm()
+                        ),
+                        out,
+                    );
+                }
+                Ok((to_val, target.clone()))
+            }
+            _ => Err(format!(
+                "Erreur interne : cast de '{}' vers '{}' non prévu",
+                ty, target
+            )),
+        }
     }
 
     /// Appel d'une fonction intégrée `@agni_*` du runtime : chaque argument
@@ -2059,7 +2489,15 @@ impl CodeGen {
                     runtime_fn
                 )
             })?;
-            let (v, _) = self.generate_expr(e, locals, out)?;
+            let (v, actual) = self.generate_expr(e, locals, out)?;
+            // Les primitives du runtime prennent `i64` et `double` : un entier
+            // d'une autre largeur y est élargi, un `f32` promu.
+            let declared = match *ty {
+                "i64" => Type::Int(IntKind::I64),
+                "double" => Type::Float(FloatKind::F64),
+                _ => actual.clone(),
+            };
+            let v = self.coerce(v, e, &actual, &declared, out)?;
             parts.push(format!("{} {}", ty, v));
         }
         if ret == Type::Shunyam {
@@ -2095,56 +2533,80 @@ impl CodeGen {
         match func {
             "mudraya" => self.generate_mudraya(args, locals, out),
             "smriti_upayogah" | "स्मृति_उपयोगः" => {
-                rt(self, "agni_stack_used", Purnanka, &[], out)
+                rt(self, "agni_stack_used", Int(IntKind::I64), &[], out)
             }
             "dairghyam" | "दीर्घता" => {
-                rt(self, "agni_array_len", Purnanka, &["i64*"], out)
+                rt(self, "agni_array_len", Int(IntKind::I64), &["i64*"], out)
             }
             "nadi_new" | "नाडी_नवीन" => {
                 rt(self, "agni_nadi_new", Nadi, &["i64"], out)
             }
-            "vargamulam" | "वर्गमूलम्" => {
-                rt(self, "agni_vargamulam", Dashamsha, &["double"], out)
-            }
-            "ghatam" | "घातम्" => {
-                rt(self, "agni_ghatam", Dashamsha, &["double", "double"], out)
-            }
+            "vargamulam" | "वर्गमूलम्" => rt(
+                self,
+                "agni_vargamulam",
+                Float(FloatKind::F64),
+                &["double"],
+                out,
+            ),
+            "ghatam" | "घातम्" => rt(
+                self,
+                "agni_ghatam",
+                Float(FloatKind::F64),
+                &["double", "double"],
+                out,
+            ),
             "paramamulyam" | "परममूल्यम्" => {
-                rt(self, "agni_paramamulyam", Purnanka, &["i64"], out)
+                rt(self, "agni_paramamulyam", Int(IntKind::I64), &["i64"], out)
             }
             "anka_patha" | "अङ्क_पठ" | "parse_int" => {
-                rt(self, "agni_anka_patha", Purnanka, &["i8*"], out)
+                rt(self, "agni_anka_patha", Int(IntKind::I64), &["i8*"], out)
             }
-            "dashamsha_patha" | "दशांश_पठ" | "parse_float" => {
-                rt(self, "agni_dashamsha_patha", Dashamsha, &["i8*"], out)
-            }
+            "dashamsha_patha" | "दशांश_पठ" | "parse_float" => rt(
+                self,
+                "agni_dashamsha_patha",
+                Float(FloatKind::F64),
+                &["i8*"],
+                out,
+            ),
             "sanchika_patha" | "सञ्चिका_पठ" => {
                 rt(self, "agni_sanchika_patha", Vakya, &["i8*"], out)
             }
-            "sanchika_likha" | "सञ्चिका_लिख" => {
-                rt(self, "agni_sanchika_likha", Purnanka, &["i8*", "i8*"], out)
-            }
+            "sanchika_likha" | "सञ्चिका_लिख" => rt(
+                self,
+                "agni_sanchika_likha",
+                Int(IntKind::I64),
+                &["i8*", "i8*"],
+                out,
+            ),
             "patha_pankti" | "पठ_पङ्क्ति" => {
                 rt(self, "agni_patha_pankti", Vakya, &[], out)
             }
             "virama" | "विराम" => rt(self, "agni_virama", Shunyam, &["i64"], out),
             "samarpana" | "समर्पण" => rt(self, "agni_samarpana", Shunyam, &[], out),
             "samaya_mili" | "समय_मिलि" => {
-                rt(self, "agni_samaya_mili", Purnanka, &[], out)
+                rt(self, "agni_samaya_mili", Int(IntKind::I64), &[], out)
             }
-            "vakya_dairghyam" | "वाक्य_दीर्घता" => {
-                rt(self, "agni_vakya_dairghyam", Purnanka, &["i8*"], out)
-            }
+            "vakya_dairghyam" | "वाक्य_दीर्घता" => rt(
+                self,
+                "agni_vakya_dairghyam",
+                Int(IntKind::I64),
+                &["i8*"],
+                out,
+            ),
             "vakya_antarbhavati" | "वाक्य_अंतर्भवति" => rt(
                 self,
                 "agni_vakya_antarbhavati",
-                Purnanka,
+                Int(IntKind::I64),
                 &["i8*", "i8*"],
                 out,
             ),
-            "vakya_tulana" | "वाक्य_तुलना" => {
-                rt(self, "agni_vakya_tulana", Purnanka, &["i8*", "i8*"], out)
-            }
+            "vakya_tulana" | "वाक्य_तुलना" => rt(
+                self,
+                "agni_vakya_tulana",
+                Int(IntKind::I64),
+                &["i8*", "i8*"],
+                out,
+            ),
             "vakya_sankhya" | "वाक्य_संख्या" => {
                 rt(self, "agni_vakya_sankhya", Vakya, &["i64"], out)
             }
@@ -2167,8 +2629,8 @@ impl CodeGen {
         }
     }
 
-    /// मुद्रय (printf) : satyam promu en i64 (zext), purnanka i64, dashamsha
-    /// double, vakyam i8*.
+    /// मुद्रय (printf) : les entiers sont élargis en i64 (signé ou non), les
+    /// flottants promus en double, satyam promu en i64 (zext), vakyam i8*.
     fn generate_mudraya(
         &mut self,
         args: &[Expr],
@@ -2183,8 +2645,23 @@ impl CodeGen {
         for arg in &args[1..] {
             let (val, ty) = self.generate_expr(arg, locals, out)?;
             match ty {
-                Type::Purnanka => parts.push(format!("i64 {}", val)),
-                Type::Dashamsha => parts.push(format!("double {}", val)),
+                Type::Int(k) => {
+                    let wide = if k.bits() == 64 {
+                        val
+                    } else {
+                        let r = self.new_reg();
+                        let op = if k.is_signed() { "sext" } else { "zext" };
+                        out.push_str(&format!("  {} = {} {} {} to i64\n", r, op, k.llvm(), val));
+                        r
+                    };
+                    parts.push(format!("i64 {}", wide));
+                }
+                Type::Float(FloatKind::F64) => parts.push(format!("double {}", val)),
+                Type::Float(FloatKind::F32) => {
+                    let r = self.new_reg();
+                    out.push_str(&format!("  {} = fpext float {} to double\n", r, val));
+                    parts.push(format!("double {}", r));
+                }
                 Type::Vakya => parts.push(format!("i8* {}", val)),
                 Type::Satyam => {
                     let z = self.new_reg();
@@ -2208,58 +2685,29 @@ impl CodeGen {
         out.push_str("  call i32 @fflush(i8* null)\n");
         let r = self.new_reg();
         out.push_str(&format!("  {} = sext i32 {} to i64\n", r, call_reg));
-        Ok((r, Type::Purnanka))
+        Ok((r, Type::Int(IntKind::I64)))
     }
 
+    /// `parivartaya` / `परिवर्तय` : entier → `f64`, flottant → `i64` (troncature
+    /// vers zéro avec saturation aux bornes, NaN → 0). `as` / `as!` sont la
+    /// forme générale, vers n'importe quel type numérique.
     fn generate_parivartaya(
         &mut self,
         v: &str,
         ty: &Type,
         out: &mut String,
     ) -> Result<(String, Type), String> {
+        let f64_ty = Type::Float(FloatKind::F64);
+        let i64_ty = Type::Int(IntKind::I64);
         match ty {
-            Type::Purnanka => {
-                // पूर्णाङ्कः -> दशांशः
-                let res = self.new_reg();
-                out.push_str(&format!("  {} = sitofp i64 {} to double\n", res, v));
-                Ok((res, Type::Dashamsha))
+            Type::Int(_) => {
+                let res = self.emit_convert(v, ty, &f64_ty, out)?;
+                Ok((res, f64_ty))
             }
-            Type::Dashamsha => {
-                // दशांशः -> पूर्णाङ्कः : troncature vers zéro avec saturation aux bornes
-                // (sémantique Rust `as` : NaN -> 0, hors bornes -> MIN/MAX, jamais de UB)
-                let trunc_reg = self.new_reg();
-                out.push_str(&format!("  {} = fptosi double {} to i64\n", trunc_reg, v));
-                // NaN : seul NaN est != de lui-même
-                let nan_reg = self.new_reg();
-                out.push_str(&format!("  {} = fcmp une double {}, {}\n", nan_reg, v, v));
-                let nan_sel = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = select i1 {}, i64 0, i64 {}\n",
-                    nan_sel, nan_reg, trunc_reg
-                ));
-                // Borne basse : -2^63 est exactement représentable, en dessous -> MIN
-                let under_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = fcmp olt double {}, -9.223372036854775808e18\n",
-                    under_reg, v
-                ));
-                let min_sel = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = select i1 {}, i64 -9223372036854775808, i64 {}\n",
-                    min_sel, under_reg, nan_sel
-                ));
-                // Borne haute : 2^63 (le premier f64 au-dessus de i64.MAX) et au-delà -> MAX
-                let over_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = fcmp oge double {}, 9.223372036854775808e18\n",
-                    over_reg, v
-                ));
-                let res = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = select i1 {}, i64 9223372036854775807, i64 {}\n",
-                    res, over_reg, min_sel
-                ));
-                Ok((res, Type::Purnanka))
+            Type::Float(_) => {
+                let widened = self.emit_convert(v, ty, &f64_ty, out)?;
+                let res = self.emit_float_to_int(&widened, FloatKind::F64, IntKind::I64, out);
+                Ok((res, i64_ty))
             }
             other => Err(format!(
                 "La fonction 'parivartaya' convertit un 'पूर्णाङ्कः' (purnanka) en 'दशांशः' (dashamsha) ou inversement, trouvé '{}'",
@@ -2267,6 +2715,15 @@ impl CodeGen {
             )),
         }
     }
+}
+
+/// Constante LLVM de type `float` pour un littéral flottant du source : la
+/// valeur est arrondie une seule fois, du texte décimal vers `f32`, puis
+/// donnée en hexadécimal (la forme que LLVM exige pour un `float` : le motif
+/// IEEE du `f32` élargi en `double`).
+fn llvm_float32_constant(value: f64, text: &str) -> String {
+    let single = text.parse::<f32>().unwrap_or(value as f32);
+    format!("0x{:016X}", f64::from(single).to_bits())
 }
 
 /// Noms sous lesquels l'instance courante d'une méthode est visible.
@@ -2404,7 +2861,12 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
                 names.insert(n.to_string());
             }
         }
-        Expr::Number(_) | Expr::Float(_) | Expr::StringLit(_) | Expr::BoolLit(_) => {}
+        Expr::Number(_)
+        | Expr::BigInt(_)
+        | Expr::FloatLit { .. }
+        | Expr::StringLit(_)
+        | Expr::BoolLit(_) => {}
+        Expr::Cast { expr, .. } => collect_names_in_expr(expr, names),
         Expr::Unary { expr, .. } => collect_names_in_expr(expr, names),
         Expr::StructInit { fields, .. } => fields
             .iter()
@@ -2433,9 +2895,14 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
     }
 }
 
+/// Alignement de stockage d'un type scalaire. Un champ de petite taille
+/// n'est pas forcément aligné sur 8 octets : annoncer plus que l'adresse réelle
+/// serait un comportement indéfini pour LLVM.
 fn llvm_align(ty: &Type) -> usize {
     match ty {
         Type::Satyam | Type::Shunyam => 1,
+        Type::Int(k) => (k.bits() / 8).max(1) as usize,
+        Type::Float(FloatKind::F32) => 4,
         _ => 8,
     }
 }
@@ -3917,5 +4384,223 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_sized_integer_ir() {
+        let code = r#"
+        karyam f(a: u32, c: i32) -> i64 {
+            mana x: u8 = 255 ;
+            mana d = (a / 3) as i64 ;
+            mana s = (a >> 1) as i64 ;
+            mana cmp = a < 7 ;
+            mana scmp = c < 7 ;
+            mana sh = (c << 33) as i64 ;
+            mana sx = (c >> 2) as i64 ;
+            mana unused = cmp ;
+            mana unused2 = scmp ;
+            pratigaccha d + s + sh + sx + x as i64 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(7, 3) ; }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(
+            ir.contains("define i64 @agni_f.f(i32 "),
+            "paramètres à leur largeur :\n{ir}"
+        );
+        // Non signé : division logique, décalage logique, comparaison non signée.
+        assert!(ir.contains("udiv i32"), "division non signée :\n{ir}");
+        assert!(ir.contains("lshr i32"), "décalage logique à droite :\n{ir}");
+        assert!(
+            ir.contains("icmp ult i32"),
+            "comparaison non signée :\n{ir}"
+        );
+        // Signé : comparaison signée, décalages arithmétiques, masque à la largeur.
+        assert!(ir.contains("icmp slt i32"), "comparaison signée :\n{ir}");
+        assert!(ir.contains("shl i32"), "décalage à gauche i32 :\n{ir}");
+        assert!(ir.contains("ashr i32"), "décalage arithmétique i32 :\n{ir}");
+        assert!(
+            ir.contains("and i32 ") && ir.contains(", 31"),
+            "masque de décalage i32 :\n{ir}"
+        );
+        assert!(
+            !ir.contains(", 63\n") || !ir.contains("and i64 "),
+            "pas de masque i64 :\n{ir}"
+        );
+        // Variable u8 : stockage sur 8 bits, élargissement à la lecture.
+        assert!(ir.contains("alloca i8"), "alloca i8 :\n{ir}");
+        assert!(
+            ir.contains("trunc i64 255 to i8"),
+            "constante u8 rétrécie (LLVM la replie) :\n{ir}"
+        );
+        assert!(ir.contains("zext i8"), "élargissement zext i8 :\n{ir}");
+    }
+
+    #[test]
+    fn test_sized_integer_debug_checks_per_width() {
+        let code = r#"
+        karyam f(a: i8, b: u8, c: i32) -> i64 {
+            pratigaccha (a + 1) as i64 + (b + 1) as i64 + (c * 2) as i64 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(1, 2, 3) ; }
+        "#;
+        let debug = generate_ir(code, true);
+        assert!(
+            debug.contains("call { i8, i1 } @llvm.sadd.with.overflow.i8(i8"),
+            "débordement i8 vérifié en debug :\n{debug}"
+        );
+        assert!(
+            debug.contains("declare { i8, i1 } @llvm.sadd.with.overflow.i8(i8, i8)"),
+            "intrinsic déclaré pour i8 seulement :\n{debug}"
+        );
+        assert!(
+            debug.contains("call { i32, i1 } @llvm.smul.with.overflow.i32(i32"),
+            "débordement i32 vérifié en debug :\n{debug}"
+        );
+        // Non signé : boucle par définition, jamais vérifié.
+        assert!(debug.contains("add i8"), "addition u8 simple :\n{debug}");
+        assert!(
+            !debug.contains("uadd.with.overflow"),
+            "pas de contrôle non signé :\n{debug}"
+        );
+        // Aucun intrinsic d'une largeur non utilisée.
+        assert!(
+            !debug.contains("sadd.with.overflow.i32"),
+            "pas d'addition i32 :\n{debug}"
+        );
+        let release = generate_ir(code, false);
+        assert!(
+            !release.contains("with.overflow"),
+            "rien en release :\n{release}"
+        );
+    }
+
+    #[test]
+    fn test_float32_ir() {
+        let code = r#"
+        karyam f() -> shunyam {
+            mana h: f32 = 1.5 ;
+            mana w: f64 = h ;
+            mana k: f32 = w as f32 ;
+            mana q: f32 = 3.0 ;
+            mudraya("%f %f %f\n", h * 2.0, w, q) ;
+        }
+        karyam mukhyam() -> purnanka { f() ; pratigaccha 0 ; }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains("alloca float"), "alloca float :\n{ir}");
+        // Littéral flottant destiné à f32 : constante `float` exacte, arrondie
+        // une seule fois (1.5 et 3.0 en hexadécimal IEEE).
+        assert!(
+            ir.contains("store float 0x3FF8000000000000"),
+            "1.5 en float :\n{ir}"
+        );
+        assert!(
+            ir.contains("store float 0x4008000000000000"),
+            "3.0 en float :\n{ir}"
+        );
+        assert!(ir.contains("fmul float"), "arithmétique en float :\n{ir}");
+        assert!(ir.contains("fpext float"), "f32 vers f64 :\n{ir}");
+        assert!(ir.contains("fptrunc double"), "f64 vers f32 :\n{ir}");
+    }
+
+    #[test]
+    fn test_cast_ir() {
+        let code = r#"
+        karyam f(x: i64, y: f64, z: u8) -> i64 {
+            mana a = 300 as! u8 ;
+            mana b = x as u8 ;
+            mana c = y as! i32 ;
+            mana d = z as f32 ;
+            mana e = y as f32 ;
+            mana g = x as f64 ;
+            pratigaccha a as i64 + b as i64 + c as i64 + (d as f64 + e as f64 + g) as! i64 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(5, 2.5, 3) ; }
+        "#;
+        let release = generate_ir(code, false);
+        assert!(
+            release.contains("trunc i64 300 to i8"),
+            "constante repliée :\n{release}"
+        );
+        assert!(
+            release.contains("trunc i64 %"),
+            "rétrécissement d'une variable :\n{release}"
+        );
+        assert!(
+            release.contains("fptosi double"),
+            "flottant vers signé :\n{release}"
+        );
+        assert!(
+            release.contains("uitofp i8 %"),
+            "non signé vers flottant :\n{release}"
+        );
+        assert!(
+            release.contains("sitofp i64 %"),
+            "signé vers flottant :\n{release}"
+        );
+        assert!(
+            release.contains("fptrunc double"),
+            "f64 vers f32 :\n{release}"
+        );
+        assert!(
+            !release.contains("Conversion `as`"),
+            "aucun contrôle en release :\n{release}"
+        );
+
+        let debug = generate_ir(code, true);
+        // Seul le rétrécissement `x as u8` est vérifié : les conversions vers un
+        // flottant ne le sont jamais, et `as!` jamais.
+        assert_eq!(
+            debug.matches("Conversion `as`").count(),
+            1,
+            "un seul contrôle en debug :\n{debug}"
+        );
+        assert!(
+            debug.contains("zext i8"),
+            "valeur retraduite pour le contrôle :\n{debug}"
+        );
+    }
+
+    #[test]
+    fn test_float_to_int_is_defined_out_of_range() {
+        let code = r#"
+        karyam f(y: f64) -> i64 {
+            pratigaccha (y as! i32) as i64 + (y as i64) as i64 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(1e30) ; }
+        "#;
+        let ir = generate_ir(code, false);
+        // `fptosi` rend poison hors plage : la valeur est saturée avant.
+        assert!(ir.contains("fcmp une double"), "NaN :\n{ir}");
+        assert!(ir.contains("fcmp olt double"), "borne basse :\n{ir}");
+        assert!(ir.contains("fcmp oge double"), "borne haute :\n{ir}");
+        assert!(ir.contains("fptosi double"), "conversion :\n{ir}");
+        assert!(ir.contains("select i1"), "saturation :\n{ir}");
+    }
+
+    #[test]
+    fn test_array_of_narrow_integers_widens_slots() {
+        let code = r#"
+        karyam f() -> i64 {
+            mana a = [1 as u8, 2] ;
+            a.yojaya(3) ;
+            a[0] = 200 ;
+            pratigaccha a[0] as i64 + a[2] as i64 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#;
+        let ir = generate_ir(code, false);
+        // Les éléments d'une श्रेणी occupent un créneau i64 : un u8 y est élargi
+        // (zext) puis rétréci à la lecture (trunc).
+        assert!(ir.contains("zext i8"), "élargissement à l'écriture :\n{ir}");
+        assert!(
+            ir.contains("trunc i64 %"),
+            "rétrécissement à la lecture :\n{ir}"
+        );
+        assert!(
+            ir.contains("call i64 @agni_array_get"),
+            "lecture via le runtime :\n{ir}"
+        );
     }
 }

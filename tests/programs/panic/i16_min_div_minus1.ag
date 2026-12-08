@@ -1,0 +1,6 @@
+// MIN / -1 déborderait : avorte en debug comme en release, à toute largeur signée.
+karyam mukhyam() -> purnanka {
+  mana x: i16 = -32768;
+  mudraya("%ld\n", (x / -1) as i64);
+  pratigaccha 0;
+}

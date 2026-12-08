@@ -1,0 +1,6 @@
+// Mode debug : débordement d'un i64.
+karyam mukhyam() -> purnanka {
+  mana x = 9223372036854775807;
+  mudraya("%ld\n", x + 1);
+  pratigaccha 0;
+}

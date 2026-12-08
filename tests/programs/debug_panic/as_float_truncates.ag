@@ -1,0 +1,6 @@
+// Mode debug : `as` refuse la troncature d'un flottant.
+karyam mukhyam() -> purnanka {
+  mana y = 2.5 as i32;
+  mudraya("%ld\n", y as i64);
+  pratigaccha 0;
+}

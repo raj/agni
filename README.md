@@ -16,6 +16,7 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 - 📜 **Ponctuation sanskrite** : Le danda `।` et le double danda `॥` terminent une instruction exactement comme `;` (`मान क = १० ॥`, `मुद्रय("%ld\n", क)॥`).
 - 🧱 **Types de valeur** : Les structures (`रूपम्`) et enums (`जाति`) sont copiés à l'affectation, au passage en paramètre et au retour ; les champs de type structure sont embarqués par valeur.
 - 🧵 **Concurrence structurée** : Tâches `असमकालिक` jointes automatiquement en fin de portée, poignées typées `प्रतिज्ञा` / `pratijna`, canaux typés `नाडी` / `nadi`.
+- 🔢 **Entiers dimensionnés** : `i8`…`u64` et `f32`, arithmétique à la largeur du type, conversions explicites `as` (vérifiée en `--debug`) et `as!` (troncature).
 - 🛡️ **Sûreté** : Division par zéro → panic Agni explicite (même en mode optimisé), formats de `मुद्रय` vérifiés à la compilation, analyse d'échappement statique de la pile de données.
 
 ---
@@ -23,12 +24,13 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 ## 📐 Règles essentielles
 
 - **Paramètres typés obligatoirement** avec `:` (fonctions, méthodes, signatures de `धर्म`) : `कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`. Le type de retour suit `->` ; `->` est refusé pour un paramètre ou une variable (`मान x: purnanka = 1 ;`).
-- **Littéraux** : `1e5`, `2.5e-3`, `१e३` sont des flottants (`दशांशः`) ; un exposant sans chiffres est une erreur. `-9223372036854775808` (i64::MIN) s'écrit directement ; `9223372036854775808` seul est « hors limites ». Un échappement inconnu (`\x`) ou un `/*` non fermé est une erreur avec position.
+- **Littéraux** : `1e5`, `2.5e-3`, `१e३` sont des flottants (`दशांशः`) ; un exposant sans chiffres est une erreur. `-9223372036854775808` (i64::MIN) s'écrit directement ; au-delà de `i64::MAX` et jusqu'à `u64::MAX`, un littéral est une constante `u64`. Un échappement inconnu (`\x`) ou un `/*` non fermé est une erreur avec position.
 - **Joker** : `_ => { … }` capture toutes les variantes restantes d'un `परीक्ष` / `pariksha`.
 - **Immuabilité** : `मान` / `mana` déclare une variable non réaffectable ; une variable qu'on modifie se déclare avec `परिवर्त्य` / `parivartya`. L'immuabilité est superficielle : les champs et les éléments d'une variable `मान` restent modifiables.
 - **Précédence (style Rust)**, du plus fort au plus faible : unaire `-` `~` › `* / %` › `+ -` › `<< >>` › `&` › `^` › `|` › comparaisons `== != < <= > >=` › `&&` › `||`. Donc `x & 1 == 1` vaut `(x & 1) == 1`, `-a * b` vaut `(-a) * b`, et les comparaisons ne s'enchaînent pas (`a < b < c` est une erreur de syntaxe).
 - **Imports** : un chemin relatif est résolu depuis le fichier qui importe ; un chemin `std/…` désigne la bibliothèque standard (`$AGNI_STD_DIR`, sinon le dossier `std/` du dépôt). Pas de dépendance au répertoire courant.
 - **Noms réservés** : une fonction utilisateur ne peut pas redéfinir une fonction native (`वर्गमूलम्`, `sanchika_patha`, `parse_int`…, tous alias confondus).
+- **Nombres** : l'arithmétique se fait à la largeur des opérandes (`u8 + u8` est une addition sur 8 bits, qui boucle). Un littéral prend le type de l'autre opérande s'il y tient. S'élargissent implicitement : entier vers entier plus large de même signe, `f32` vers `f64`, tout entier vers un flottant. Pour le reste : `x as T` (vérifié en `--debug`) ou `x as! T` (troncature).
 - **`मुद्रय` / `mudraya`** : le format est une chaîne littérale ; `%d %ld %x…` ⇐ entier ou booléen, `%f %e %g…` ⇐ flottant, `%s` ⇐ chaîne, `%%` ; `*`, `%n`, `%p` interdits ; nombre d'arguments exact.
 
 ---
@@ -44,6 +46,8 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 | **`शून्यम्`** | `shunyam` | Type vide | `void` / `()` |
 | **`मान`** | `mana` | Déclaration de variable immuable | `let` |
 | **`परिवर्त्य`** | `parivartya` | Déclaration de variable réassignable | `var` |
+| — | `i8`…`u64`, `f32` | Entiers dimensionnés, flottant simple précision | les types éponymes |
+| — | `as`, `as!` | Conversion explicite (vérifiée en `--debug`, jamais vérifiée) | `as` / `as` |
 | **`यदि`** | `yadi` | Condition | `if` |
 | **`तर्हि`** | `tarhi` | Alors (optionnel) | `{` |
 | **`अन्यथा`** | `anyatha` | Sinon | `else` |

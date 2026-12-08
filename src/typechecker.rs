@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::ty::{FloatKind, IntKind};
 use std::collections::{HashMap, HashSet};
 
 // =========================================================================
@@ -133,8 +134,8 @@ struct BuiltinSig {
 
 fn builtin_sig(b: Builtin) -> BuiltinSig {
     use ParamSpec::*;
-    let p = Type::Purnanka;
-    let d = Type::Dashamsha;
+    let p = Type::Int(IntKind::I64);
+    let d = Type::Float(FloatKind::F64);
     let v = Type::Vakya;
     let (params, ret, allocates) = match b {
         // Traité à part (format littéral + arguments variadiques)
@@ -169,8 +170,8 @@ fn builtin_sig(b: Builtin) -> BuiltinSig {
 fn describe_param_spec(spec: &ParamSpec) -> String {
     match spec {
         ParamSpec::Ty(Type::Vakya) => "une chaîne ('वाक्यम्')".to_string(),
-        ParamSpec::Ty(Type::Purnanka) => "un entier ('पूर्णाङ्कः')".to_string(),
-        ParamSpec::Ty(Type::Dashamsha) => "un flottant ('दशांशः')".to_string(),
+        ParamSpec::Ty(Type::Int(IntKind::I64)) => "un entier ('पूर्णाङ्कः')".to_string(),
+        ParamSpec::Ty(Type::Float(FloatKind::F64)) => "un flottant ('दशांशः')".to_string(),
         ParamSpec::Ty(other) => format!("de type '{}'", other),
         ParamSpec::Numeric => "un nombre ('पूर्णाङ्कः' ou 'दशांशः')".to_string(),
         ParamSpec::AnyShreni => "une श्रेणी (tableau)".to_string(),
@@ -592,7 +593,7 @@ impl TypeChecker {
                 }
             }
             Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
-            Type::Purnanka | Type::Dashamsha | Type::Satyam | Type::Vakya | Type::Nadi => Ok(()),
+            Type::Int(_) | Type::Float(_) | Type::Satyam | Type::Vakya | Type::Nadi => Ok(()),
         }
     }
 
@@ -843,7 +844,7 @@ impl TypeChecker {
                     .to_string(),
             );
         }
-        if main.return_type != Type::Purnanka && main.return_type != Type::Shunyam {
+        if main.return_type != Type::Int(IntKind::I64) && main.return_type != Type::Shunyam {
             return Err(format!(
                 "Erreur de typage : la fonction principale 'मुख्यम्' (main) doit retourner 'पूर्णाङ्कः' ou 'शून्यम्', trouvé '{}'",
                 main.return_type
@@ -1040,12 +1041,32 @@ impl TypeChecker {
         matches!(ty, Type::Custom(_))
     }
 
-    /// Compatibilité d'une expression avec un type attendu : égalité, ou
-    /// littéral vide `[]` pour n'importe quelle श्रेणी.
+    /// Une expression de type `actual` peut-elle servir où `expected` est
+    /// attendu : mêmes types ; littéral vide `[]` pour n'importe quelle श्रेणी ;
+    /// littéral entier qui tient dans le type entier attendu ; littéral flottant
+    /// pour un type flottant ; conversion implicite (cf. `ty::is_implicit`).
     fn compatible(expected: &Type, expr: &Expr, actual: &Type) -> bool {
-        expected == actual
-            || (matches!(expected, Type::Shreni(_))
-                && matches!(expr, Expr::ArrayLit(elements) if elements.is_empty()))
+        if expected == actual {
+            return true;
+        }
+        if matches!(expected, Type::Shreni(_))
+            && matches!(expr, Expr::ArrayLit(elements) if elements.is_empty())
+        {
+            return true;
+        }
+        if let (Some(c), Type::Int(k)) = (crate::ty::int_const(expr), expected) {
+            return k.fits(c);
+        }
+        if matches!(expr, Expr::FloatLit { .. }) && expected.is_float() {
+            return true;
+        }
+        crate::ty::is_implicit(actual, expected)
+    }
+
+    /// Message d'erreur d'une affectation : le cas particulier d'un littéral
+    /// hors des limites du type attendu, sinon le message courant du site.
+    fn mismatch(expected: &Type, expr: &Expr, contextual: String) -> String {
+        crate::ty::literal_out_of_range(expected, expr).unwrap_or(contextual)
     }
 
     fn mask(&self, ty: &Type, prov: Prov) -> Prov {
@@ -1238,7 +1259,7 @@ impl TypeChecker {
         what: &str,
     ) -> Result<(), String> {
         let (cond_ty, _) = self.check_expr(cond, env, cx)?;
-        if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
+        if cond_ty != Type::Satyam && !cond_ty.is_numeric() {
             return Err(format!(
                 "La condition d'un {} doit être évaluable en vérité ('सत्यम्' ou nombre), trouvé '{}'",
                 what, cond_ty
@@ -1274,9 +1295,13 @@ impl TypeChecker {
                         &format!("la variable '{}'", name),
                     )?;
                     if !Self::compatible(declared_ty, init, &init_ty) {
-                        return Err(format!(
-                            "Incohérence de type pour la variable '{}' : déclarée comme '{}', mais initialisée avec '{}'",
-                            name, declared_ty, init_ty
+                        return Err(Self::mismatch(
+                            declared_ty,
+                            init,
+                            format!(
+                                "Incohérence de type pour la variable '{}' : déclarée comme '{}', mais initialisée avec '{}'",
+                                name, declared_ty, init_ty
+                            ),
                         ));
                     }
                     declared_ty.clone()
@@ -1317,9 +1342,13 @@ impl TypeChecker {
                 }
                 let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
                 if !Self::compatible(&info.ty, expr, &expr_ty) {
-                    return Err(format!(
-                        "Incohérence de type lors de l'assignation à '{}' : attendu '{}', trouvé '{}'",
-                        name, info.ty, expr_ty
+                    return Err(Self::mismatch(
+                        &info.ty,
+                        expr,
+                        format!(
+                            "Incohérence de type lors de l'assignation à '{}' : attendu '{}', trouvé '{}'",
+                            name, info.ty, expr_ty
+                        ),
                     ));
                 }
                 let v = self.mask(&info.ty, expr_prov);
@@ -1355,9 +1384,13 @@ impl TypeChecker {
                 self.check_not_captured(&root, env, "modification de champ")?;
                 let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
                 if !Self::compatible(&f_ty, expr, &expr_ty) {
-                    return Err(format!(
-                        "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
-                        field, s_name, f_ty, expr_ty
+                    return Err(Self::mismatch(
+                        &f_ty,
+                        expr,
+                        format!(
+                            "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
+                            field, s_name, f_ty, expr_ty
+                        ),
                     ));
                 }
                 let v = self.mask(&f_ty, expr_prov);
@@ -1376,7 +1409,7 @@ impl TypeChecker {
             Statement::IndexAssign { array, index, expr } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
-                if idx_ty != Type::Purnanka {
+                if !idx_ty.is_integer() {
                     return Err(format!(
                         "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
                         idx_ty
@@ -1395,9 +1428,13 @@ impl TypeChecker {
                 self.check_not_captured(&root, env, "modification d'élément")?;
                 let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
                 if !Self::compatible(&elem_ty, expr, &expr_ty) {
-                    return Err(format!(
-                        "Incohérence de type lors de l'assignation dans la श्रेणी : attendu '{}', trouvé '{}'",
-                        elem_ty, expr_ty
+                    return Err(Self::mismatch(
+                        &elem_ty,
+                        expr,
+                        format!(
+                            "Incohérence de type lors de l'assignation dans la श्रेणी : attendu '{}', trouvé '{}'",
+                            elem_ty, expr_ty
+                        ),
                     ));
                 }
                 let mut v = self.mask(&elem_ty, expr_prov);
@@ -1493,7 +1530,7 @@ impl TypeChecker {
                 let mut task_env = Env { vars, level: 1 };
                 let mut task_cx = FnCtx {
                     kind: CtxKind::Task,
-                    ret_type: Type::Purnanka,
+                    ret_type: Type::Int(IntKind::I64),
                     summary: Summary::default(),
                 };
                 self.check_block(body, &mut task_env, &mut task_cx)?;
@@ -1520,7 +1557,11 @@ impl TypeChecker {
                     ));
                 }
                 let (v_ty, _) = self.check_expr(expr, env, cx)?;
-                if v_ty != Type::Purnanka {
+                // La नाडी transporte un i64 : un entier qui s'y élargit sans
+                // perte est accepté.
+                if v_ty != Type::Int(IntKind::I64)
+                    && !crate::ty::is_implicit(&v_ty, &Type::Int(IntKind::I64))
+                {
                     return Err(format!(
                         "'प्रेषय' (preshaya) n'envoie que des entiers ('पूर्णाङ्कः') dans une नाडी, trouvé '{}'",
                         v_ty
@@ -1556,7 +1597,7 @@ impl TypeChecker {
         }
         match &cx.kind {
             CtxKind::Task => {
-                if expr_opt.is_some() && actual_ty != Type::Purnanka {
+                if expr_opt.is_some() && actual_ty != Type::Int(IntKind::I64) {
                     return Err(format!(
                         "Le résultat d'une tâche असमकालिक doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
                         actual_ty
@@ -1565,7 +1606,7 @@ impl TypeChecker {
                 Ok(())
             }
             CtxKind::Main => {
-                if actual_ty != Type::Purnanka && actual_ty != Type::Shunyam {
+                if actual_ty != Type::Int(IntKind::I64) && actual_ty != Type::Shunyam {
                     return Err(format!(
                         "La fonction principale 'मुख्यम्' (main) doit retourner un entier ('पूर्णाङ्कः') ou rien ('शून्यम्'), trouvé '{}'",
                         actual_ty
@@ -1584,10 +1625,14 @@ impl TypeChecker {
                         CtxKind::Method(_, m) => m.clone(),
                         _ => cx.label(),
                     };
-                    return Err(format!(
+                    let contextual = format!(
                         "Incohérence de type pour le retour de la fonction '{}' : attendu '{}', trouvé '{}'",
                         name, ret_type, actual_ty
-                    ));
+                    );
+                    return Err(match expr_opt {
+                        Some(e) => Self::mismatch(&ret_type, e, contextual),
+                        None => contextual,
+                    });
                 }
                 let v = self.mask(&ret_type, prov);
                 // Fraîcheur interprocédurale : un retour qui référence une
@@ -1741,8 +1786,27 @@ impl TypeChecker {
     ) -> Result<(Type, Prov), String> {
         let level = env.level;
         match expr {
-            Expr::Number(_) => Ok((Type::Purnanka, Prov::NONE)),
-            Expr::Float(_) => Ok((Type::Dashamsha, Prov::NONE)),
+            // Un littéral n'a pas de type à lui : il prend celui du contexte s'il
+            // y tient (`compatible`). Sans contexte, `i64`, ou `u64` au-delà.
+            Expr::Number(_) => Ok((Type::Int(IntKind::I64), Prov::NONE)),
+            Expr::BigInt(_) => Ok((Type::Int(IntKind::U64), Prov::NONE)),
+            Expr::FloatLit { .. } => Ok((Type::Float(FloatKind::F64), Prov::NONE)),
+            Expr::Cast { expr, ty, .. } => {
+                let (inner_ty, _) = self.check_expr(expr, env, cx)?;
+                if !inner_ty.is_numeric() {
+                    return Err(format!(
+                        "Incohérence de type : un cast `as` s'applique à un nombre (entier ou flottant), trouvé '{}'",
+                        inner_ty
+                    ));
+                }
+                if !ty.is_numeric() {
+                    return Err(format!(
+                        "Erreur de typage : la cible d'un cast `as` doit être un type numérique, trouvé '{}'",
+                        ty
+                    ));
+                }
+                Ok((ty.clone(), Prov::NONE))
+            }
             Expr::BoolLit(_) => Ok((Type::Satyam, Prov::NONE)),
             // Les littéraux de chaîne sont des constantes globales.
             Expr::StringLit(_) => Ok((Type::Vakya, Prov::NONE)),
@@ -1787,9 +1851,13 @@ impl TypeChecker {
                     }
                     let (actual_ty, f_prov) = self.check_expr(f_expr, env, cx)?;
                     if !Self::compatible(expected_ty, f_expr, &actual_ty) {
-                        return Err(format!(
-                            "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
-                            f_name, name, expected_ty, actual_ty
+                        return Err(Self::mismatch(
+                            expected_ty,
+                            f_expr,
+                            format!(
+                                "Incohérence de type pour le champ '{}' de '{}' : attendu '{}', trouvé '{}'",
+                                f_name, name, expected_ty, actual_ty
+                            ),
                         ));
                     }
                     prov = prov.join(self.mask(expected_ty, f_prov).inner());
@@ -1842,7 +1910,10 @@ impl TypeChecker {
             } => self.check_method_call(object, method, args, env, cx),
             Expr::ArrayLit(elements) => {
                 if elements.is_empty() {
-                    return Ok((Type::Shreni(Box::new(Type::Purnanka)), Prov::fresh(level)));
+                    return Ok((
+                        Type::Shreni(Box::new(Type::Int(IntKind::I64))),
+                        Prov::fresh(level),
+                    ));
                 }
                 let (first_ty, first_prov) = self.check_expr(&elements[0], env, cx)?;
                 if first_ty == Type::Shunyam || first_ty == Type::Pratijna {
@@ -1855,9 +1926,13 @@ impl TypeChecker {
                 for (i, elem) in elements.iter().enumerate().skip(1) {
                     let (ty, p) = self.check_expr(elem, env, cx)?;
                     if !Self::compatible(&first_ty, elem, &ty) {
-                        return Err(format!(
-                            "Incohérence de type dans le tableau à l'élément {} : attendu '{}', trouvé '{}'",
-                            i, first_ty, ty
+                        return Err(Self::mismatch(
+                            &first_ty,
+                            elem,
+                            format!(
+                                "Incohérence de type dans le tableau à l'élément {} : attendu '{}', trouvé '{}'",
+                                i, first_ty, ty
+                            ),
                         ));
                     }
                     prov = prov.join(self.mask(&first_ty, p).inner());
@@ -1869,7 +1944,7 @@ impl TypeChecker {
             Expr::IndexAccess { array, index } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
-                if idx_ty != Type::Purnanka {
+                if !idx_ty.is_integer() {
                     return Err(format!(
                         "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
                         idx_ty
@@ -1890,15 +1965,19 @@ impl TypeChecker {
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
                 match op {
                     UnOp::Neg => match inner_ty {
-                        Type::Purnanka => Ok((Type::Purnanka, Prov::NONE)),
-                        Type::Dashamsha => Ok((Type::Dashamsha, Prov::NONE)),
+                        Type::Int(k) if k.is_signed() => Ok((inner_ty, Prov::NONE)),
+                        Type::Int(_) => Err(format!(
+                            "Incohérence de type : l'opérateur unaire '-' ne peut pas s'appliquer à un entier non signé '{}'",
+                            inner_ty
+                        )),
+                        Type::Float(_) => Ok((inner_ty, Prov::NONE)),
                         other => Err(format!(
                             "Incohérence de type : l'opérateur unaire '-' ne peut pas s'appliquer au type '{}'",
                             other
                         )),
                     },
                     UnOp::BitNot => match inner_ty {
-                        Type::Purnanka => Ok((Type::Purnanka, Prov::NONE)),
+                        Type::Int(_) => Ok((inner_ty, Prov::NONE)),
                         other => Err(format!(
                             "Incohérence de type : l'opérateur unaire '~' (NON bit à bit) s'applique uniquement aux entiers ('पूर्णाङ्कः' / purnanka), trouvé '{}'",
                             other
@@ -1909,7 +1988,7 @@ impl TypeChecker {
             Expr::Binary { op, left, right } => {
                 let (left_ty, _) = self.check_expr(left, env, cx)?;
                 let (right_ty, _) = self.check_expr(right, env, cx)?;
-                let ty = self.check_binary(op, &left_ty, &right_ty)?;
+                let ty = self.check_binary(op, left, &left_ty, right, &right_ty)?;
                 // Concaténation de chaînes : nouveau वाक्यम् sur la Data Stack.
                 let prov = if *op == BinOp::Add && ty == Type::Vakya {
                     Prov::fresh(level)
@@ -1938,12 +2017,16 @@ impl TypeChecker {
                 for (i, (arg, expected_ty)) in args.iter().zip(&sig.param_types).enumerate() {
                     let (actual_ty, p) = self.check_expr(arg, env, cx)?;
                     if !Self::compatible(expected_ty, arg, &actual_ty) {
-                        return Err(format!(
-                            "Incohérence de type pour l'argument {} de la fonction '{}' : attendu '{}', trouvé '{}'",
-                            i + 1,
-                            func,
+                        return Err(Self::mismatch(
                             expected_ty,
-                            actual_ty
+                            arg,
+                            format!(
+                                "Incohérence de type pour l'argument {} de la fonction '{}' : attendu '{}', trouvé '{}'",
+                                i + 1,
+                                func,
+                                expected_ty,
+                                actual_ty
+                            ),
                         ));
                     }
                     if self.holds_ds(expected_ty) {
@@ -1979,9 +2062,13 @@ impl TypeChecker {
                     (Some(expected), Some(actual_expr)) => {
                         let (actual, p) = self.check_expr(actual_expr, env, cx)?;
                         if !Self::compatible(expected, actual_expr, &actual) {
-                            return Err(format!(
-                                "Incohérence de type pour la variante '{}::{}' : attendu '{}', trouvé '{}'",
-                                enum_name, variant, expected, actual
+                            return Err(Self::mismatch(
+                                expected,
+                                actual_expr,
+                                format!(
+                                    "Incohérence de type pour la variante '{}::{}' : attendu '{}', trouvé '{}'",
+                                    enum_name, variant, expected, actual
+                                ),
                             ));
                         }
                         prov = self.mask(expected, p).inner();
@@ -2016,7 +2103,7 @@ impl TypeChecker {
                         t
                     ));
                 }
-                Ok((Type::Purnanka, Prov::NONE))
+                Ok((Type::Int(IntKind::I64), Prov::NONE))
             }
             Expr::ChanRecv(ch) => {
                 let (t, _) = self.check_expr(ch, env, cx)?;
@@ -2026,100 +2113,112 @@ impl TypeChecker {
                         t
                     ));
                 }
-                Ok((Type::Purnanka, Prov::NONE))
+                Ok((Type::Int(IntKind::I64), Prov::NONE))
             }
         }
     }
 
-    fn check_binary(&self, op: &BinOp, left_ty: &Type, right_ty: &Type) -> Result<Type, String> {
+    /// Type du résultat d'une opération binaire. Les règles numériques sont
+    /// partagées avec le codegen (`ty::common_type`).
+    fn check_binary(
+        &self,
+        op: &BinOp,
+        left: &Expr,
+        left_ty: &Type,
+        right: &Expr,
+        right_ty: &Type,
+    ) -> Result<Type, String> {
         let both = |t: Type| *left_ty == t && *right_ty == t;
-        match op {
-            BinOp::Add => {
-                if both(Type::Purnanka) {
-                    Ok(Type::Purnanka)
-                } else if both(Type::Dashamsha) {
-                    Ok(Type::Dashamsha)
-                } else if both(Type::Vakya) {
-                    Ok(Type::Vakya)
-                } else {
-                    Err(format!(
-                        "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
-                        op, left_ty, right_ty
-                    ))
-                }
-            }
-            BinOp::Sub | BinOp::Mul | BinOp::Div => {
-                if both(Type::Purnanka) {
-                    Ok(Type::Purnanka)
-                } else if both(Type::Dashamsha) {
-                    Ok(Type::Dashamsha)
-                } else {
-                    Err(format!(
-                        "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
-                        op, left_ty, right_ty
-                    ))
-                }
-            }
-            BinOp::Mod => {
-                if both(Type::Purnanka) {
-                    Ok(Type::Purnanka)
-                } else {
-                    Err(format!(
-                        "Incohérence de type pour l'opérateur modulo '%' : les deux opérandes doivent être des entiers ('पूर्णाङ्कः'), mais trouvé '{}' et '{}'",
-                        left_ty, right_ty
-                    ))
-                }
-            }
-            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
-                if both(Type::Purnanka) {
-                    Ok(Type::Purnanka)
-                } else {
-                    Err(format!(
-                        "Les opérateurs bit à bit s'appliquent uniquement aux entiers ('पूर्णाङ्कः' / purnanka), trouvé '{}' et '{}'",
-                        left_ty, right_ty
-                    ))
-                }
-            }
-            BinOp::Or | BinOp::And => {
-                if both(Type::Satyam) {
-                    Ok(Type::Satyam)
-                } else if both(Type::Purnanka) {
-                    Ok(Type::Purnanka)
-                } else {
-                    Err(format!(
-                        "Incohérence de type pour l'opérateur logique '{:?}' : attendu 'सत्यम्' ou 'पूर्णाङ्कः', trouvé '{}' et '{}'",
-                        op, left_ty, right_ty
-                    ))
-                }
-            }
-            BinOp::Eq | BinOp::Ne => {
-                if left_ty != right_ty {
-                    return Err(format!(
-                        "Incohérence de type pour la comparaison '{:?}' : types incompatibles '{}' et '{}'",
-                        op, left_ty, right_ty
-                    ));
-                }
-                match left_ty {
-                    Type::Purnanka | Type::Dashamsha | Type::Satyam | Type::Vakya => {
-                        Ok(Type::Satyam)
-                    }
-                    other => Err(format!(
-                        "Erreur de typage : la comparaison '{:?}' n'est pas définie pour le type '{}' (seuls 'पूर्णाङ्कः', 'दशांशः', 'सत्यम्' et 'वाक्यम्' sont comparables ; comparez champ par champ ou avec परीक्ष)",
-                        op, other
-                    )),
-                }
-            }
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                if both(Type::Purnanka) || both(Type::Dashamsha) {
-                    Ok(Type::Satyam)
-                } else {
-                    Err(format!(
-                        "Incohérence de type pour la comparaison '{:?}' : attendu deux nombres de même type ('पूर्णाङ्कः' ou 'दशांशः'), trouvé '{}' et '{}'",
-                        op, left_ty, right_ty
-                    ))
-                }
-            }
+        let is_cmp = matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        );
+        let bitwise = matches!(
+            op,
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+        );
+
+        // 1. Bit à bit et décalages : deux entiers, quel que soit l'autre type.
+        if bitwise && !(left_ty.is_integer() && right_ty.is_integer()) {
+            return Err(format!(
+                "Les opérateurs bit à bit s'appliquent uniquement aux entiers ('पूर्णाङ्कः' / purnanka), trouvé '{}' et '{}'",
+                left_ty, right_ty
+            ));
         }
+
+        // 2. Chaînes : concaténation et égalité.
+        if both(Type::Vakya) {
+            return match op {
+                BinOp::Add => Ok(Type::Vakya),
+                BinOp::Eq | BinOp::Ne => Ok(Type::Satyam),
+                _ => Err(format!(
+                    "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
+                    op, left_ty, right_ty
+                )),
+            };
+        }
+
+        // 3. Booléens.
+        if both(Type::Satyam) {
+            return match op {
+                BinOp::Or | BinOp::And | BinOp::Eq | BinOp::Ne => Ok(Type::Satyam),
+                _ => Err("Opération non supportée sur les booléens".to_string()),
+            };
+        }
+
+        // 4. Logiques : booléens (ci-dessus), ou deux i64 pour un résultat 0 / 1.
+        if matches!(op, BinOp::Or | BinOp::And) {
+            if both(Type::Int(IntKind::I64)) {
+                return Ok(Type::Int(IntKind::I64));
+            }
+            if left_ty.is_numeric() && right_ty.is_numeric() {
+                return Err(format!(
+                    "Incohérence de type pour l'opérateur logique '{:?}' : attendu 'सत्यम्' ou deux 'पूर्णाङ्कः' (i64), trouvé '{}' et '{}' ; comparez avec `!= 0`",
+                    op, left_ty, right_ty
+                ));
+            }
+            return Err(format!(
+                "Incohérence de type pour l'opérateur logique '{:?}' : attendu 'सत्यम्' ou 'पूर्णाङ्कः', trouvé '{}' et '{}'",
+                op, left_ty, right_ty
+            ));
+        }
+
+        // 5. Hors numérique.
+        if !left_ty.is_numeric() || !right_ty.is_numeric() {
+            if matches!(op, BinOp::Eq | BinOp::Ne) && left_ty == right_ty {
+                return Err(format!(
+                    "Erreur de typage : la comparaison '{:?}' n'est pas définie pour le type '{}' (seuls 'पूर्णाङ्कः', 'दशांशः', 'सत्यम्' et 'वाक्यम्' sont comparables ; comparez champ par champ ou avec परीक्ष)",
+                    op, left_ty
+                ));
+            }
+            return Err(match op {
+                BinOp::Eq | BinOp::Ne => format!(
+                    "Incohérence de type pour la comparaison '{:?}' : types incompatibles '{}' et '{}'",
+                    op, left_ty, right_ty
+                ),
+                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => format!(
+                    "Incohérence de type pour la comparaison '{:?}' : attendu deux nombres de même type ('पूर्णाङ्कः' ou 'दशांशः'), trouvé '{}' et '{}'",
+                    op, left_ty, right_ty
+                ),
+                _ => format!(
+                    "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
+                    op, left_ty, right_ty
+                ),
+            });
+        }
+
+        // 6. Modulo : entiers uniquement.
+        if *op == BinOp::Mod && (left_ty.is_float() || right_ty.is_float()) {
+            return Err(format!(
+                "Incohérence de type pour l'opérateur modulo '%' : les deux opérandes doivent être des entiers ('पूर्णाङ्कः'), mais trouvé '{}' et '{}'",
+                left_ty, right_ty
+            ));
+        }
+
+        // 7. Type commun (décalage : type de l'opérande gauche, compteur converti).
+        let common =
+            crate::ty::common_type(*op, &(left_ty.clone(), left), &(right_ty.clone(), right))?;
+        Ok(if is_cmp { Type::Satyam } else { common })
     }
 
     /// Provenance du résultat d'un appel : peut référencer n'importe quel
@@ -2169,7 +2268,7 @@ impl TypeChecker {
                             method
                         ));
                     }
-                    return Ok((Type::Purnanka, Prov::NONE));
+                    return Ok((Type::Int(IntKind::I64), Prov::NONE));
                 }
                 if is_push_method(method) {
                     if args.len() != 1 {
@@ -2180,9 +2279,13 @@ impl TypeChecker {
                     }
                     let (arg_ty, arg_prov) = self.check_expr(&args[0], env, cx)?;
                     if !Self::compatible(elem_ty, &args[0], &arg_ty) {
-                        return Err(format!(
-                            "Incohérence de type pour l'argument de '{}' : la श्रेणी contient '{}', trouvé '{}'",
-                            method, elem_ty, arg_ty
+                        return Err(Self::mismatch(
+                            elem_ty,
+                            &args[0],
+                            format!(
+                                "Incohérence de type pour l'argument de '{}' : la श्रेणी contient '{}', trouvé '{}'",
+                                method, elem_ty, arg_ty
+                            ),
                         ));
                     }
                     let mut xp = self.mask(elem_ty, arg_prov);
@@ -2272,12 +2375,16 @@ impl TypeChecker {
                 for (i, (arg, expected_ty)) in args.iter().zip(&m_info.param_types).enumerate() {
                     let (actual_ty, p) = self.check_expr(arg, env, cx)?;
                     if !Self::compatible(expected_ty, arg, &actual_ty) {
-                        return Err(format!(
-                            "Incohérence de type pour l'argument {} de la méthode '{}' : attendu '{}', trouvé '{}'",
-                            i + 1,
-                            method,
+                        return Err(Self::mismatch(
                             expected_ty,
-                            actual_ty
+                            arg,
+                            format!(
+                                "Incohérence de type pour l'argument {} de la méthode '{}' : attendu '{}', trouvé '{}'",
+                                i + 1,
+                                method,
+                                expected_ty,
+                                actual_ty
+                            ),
                         ));
                     }
                     if self.holds_ds(expected_ty) {
@@ -2365,8 +2472,9 @@ impl TypeChecker {
         for (i, (arg, spec)) in args.iter().zip(&sig.params).enumerate() {
             let (t, _) = self.check_expr(arg, env, cx)?;
             let ok = match spec {
-                ParamSpec::Ty(expected) => *expected == t,
-                ParamSpec::Numeric => t == Type::Purnanka || t == Type::Dashamsha,
+                // Conversion implicite acceptée, comme pour un appel de fonction.
+                ParamSpec::Ty(expected) => Self::compatible(expected, arg, &t),
+                ParamSpec::Numeric => t.is_numeric(),
                 ParamSpec::AnyShreni => matches!(t, Type::Shreni(_)),
             };
             if !ok {
@@ -2389,10 +2497,11 @@ impl TypeChecker {
         let ret = match sig.ret {
             RetSpec::Ty(t) => t,
             RetSpec::SwapNumeric => {
-                if arg_types[0] == Type::Purnanka {
-                    Type::Dashamsha
+                // Entier → f64, flottant → i64.
+                if arg_types[0].is_integer() {
+                    Type::Float(FloatKind::F64)
                 } else {
-                    Type::Purnanka
+                    Type::Int(IntKind::I64)
                 }
             }
         };
@@ -2438,8 +2547,8 @@ impl TypeChecker {
         for (i, (arg, (spec, class))) in rest.iter().zip(&specs).enumerate() {
             let (t, _) = self.check_expr(arg, env, cx)?;
             let ok = match class {
-                FmtClass::Int => t == Type::Purnanka || t == Type::Satyam,
-                FmtClass::Float => t == Type::Dashamsha,
+                FmtClass::Int => t.is_integer() || t == Type::Satyam,
+                FmtClass::Float => t.is_float(),
                 FmtClass::Str => t == Type::Vakya,
             };
             if !ok {
@@ -2457,7 +2566,7 @@ impl TypeChecker {
                 ));
             }
         }
-        Ok((Type::Purnanka, Prov::NONE))
+        Ok((Type::Int(IntKind::I64), Prov::NONE))
     }
 }
 
@@ -3207,9 +3316,11 @@ mod tests {
             &["exactement un argument"],
         );
         err(
-            "karyam mukhyam() -> purnanka { mana r = vargamulam(4); pratigaccha 0; }",
+            "karyam mukhyam() -> purnanka { mana r = vargamulam(\"4\"); pratigaccha 0; }",
             &["दशांशः"],
         );
+        // Un entier s'efface devant un flottant : `vargamulam(4)` est valide.
+        ok("karyam mukhyam() -> purnanka { mana r = vargamulam(4); pratigaccha 0; }");
         err(
             "karyam mukhyam() -> purnanka { mana r = ghatam(2.0); pratigaccha 0; }",
             &["exactement 2 arguments"],
@@ -3695,9 +3806,19 @@ mod tests {
 
     #[test]
     fn test_arithmetic_type_mismatch() {
+        // Un entier et un flottant ont un type commun : le flottant.
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            मान x = ५ + ३.१४ ;
+            मान x: दशांशः = ५ + ३.१४ ;
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        parse_and_check(code).unwrap_or_else(|e| panic!("{e}"));
+
+        // Une chaîne et un nombre n'en ont pas.
+        let code = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान x = "५" + ३.१४ ;
             प्रतिगच्छ ० ;
         }
         "#;
@@ -4473,5 +4594,236 @@ mod tests {
         "#;
         let err = parse_and_check(code).unwrap_err();
         assert!(err.contains("capturée"), "message: {err}");
+    }
+
+    #[test]
+    fn test_sized_integer_declarations() {
+        let ok = |src: &str| parse_and_check(src).unwrap_or_else(|e| panic!("{src} -> {e}"));
+        ok(
+            "karyam mukhyam() -> purnanka { mana x: u8 = 255 ; mana y: i8 = -128 ; mana z = x + 1 ; mana w: u16 = 300 ; mana v = w * 2 ; pratigaccha z as i64 + v as i64 ; }",
+        );
+        ok(
+            "karyam mukhyam() -> purnanka { mana a = 18446744073709551615 ; pratigaccha a as i64 ; }",
+        );
+        // Littéral qui ne tient pas dans le type demandé.
+        for (src, lit) in [
+            (
+                "karyam mukhyam() -> purnanka { mana x: u8 = 256 ; pratigaccha 0 ; }",
+                "256",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana y: u8 = -1 ; pratigaccha 0 ; }",
+                "-1",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana z: i8 = 128 ; pratigaccha 0 ; }",
+                "128",
+            ),
+        ] {
+            let err = parse_and_check(src).unwrap_err();
+            assert!(
+                err.contains("hors limites") && err.contains(lit),
+                "{src} -> {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_implicit_conversions_are_widenings_only() {
+        let ok = |src: &str| parse_and_check(src).unwrap_or_else(|e| panic!("{src} -> {e}"));
+        // Élargissement de même signe, non signé vers signé plus large, tout
+        // entier vers un flottant, f32 vers f64 : en affectation, en argument
+        // et au retour.
+        ok(concat!(
+            "karyam g(a: i32) -> f64 { pratigaccha a ; } ",
+            "karyam mukhyam() -> purnanka { ",
+            "mana a: u8 = 1 ; mana b: i16 = a ; mana c: i64 = b ; mana d: f32 = c ; ",
+            "mana e: f64 = d ; mana f = g(a) ; pratigaccha 0 ; }",
+        ));
+        // Jamais implicites.
+        for (src, needle) in [
+            (
+                "karyam mukhyam() -> purnanka { mana b: i64 = 1 ; mana a: u8 = b ; pratigaccha 0 ; }",
+                "Incohérence de type pour la variable 'a'",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana a: i32 = 1 ; mana b: u32 = a ; pratigaccha 0 ; }",
+                "Incohérence de type pour la variable 'b'",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana a: i32 = -1 ; mana b: u64 = a ; pratigaccha 0 ; }",
+                "Incohérence de type pour la variable 'b'",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana a: u64 = 1 ; mana b: i64 = a ; pratigaccha 0 ; }",
+                "Incohérence de type pour la variable 'b'",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana g: f64 = 2.0 ; mana h: f32 = g ; pratigaccha 0 ; }",
+                "Incohérence de type pour la variable 'h'",
+            ),
+            (
+                concat!(
+                    "karyam g(a: i64) -> shunyam { } ",
+                    "karyam mukhyam() -> purnanka { mana a: f64 = 1.0 ; g(a) ; pratigaccha 0 ; }",
+                ),
+                "Incohérence de type",
+            ),
+            (
+                concat!(
+                    "karyam g() -> u8 { pratigaccha 300 ; } ",
+                    "karyam mukhyam() -> purnanka { mana x = g() ; pratigaccha x as i64 ; }",
+                ),
+                "hors limites",
+            ),
+        ] {
+            let err = parse_and_check(src).unwrap_err();
+            assert!(err.contains(needle), "{src} -> {err}");
+        }
+    }
+
+    #[test]
+    fn test_binary_operators_use_a_common_type() {
+        // Les types exacts sont éprouvés dans `ty::tests::common_type_of_operands` ;
+        // ici, ce que le langage accepte et refuse.
+        let prelude = concat!(
+            "mana a: u8 = 1 ; mana b: i64 = 2 ; mana c: f32 = 1.0 ; mana e: f64 = 3.0 ; ",
+            "mana f: u32 = 1 ; mana g: i32 = 1 ; mana h: u64 = 1 ; ",
+        );
+        let accepted = [
+            // Le littéral prend le type de l'autre opérande : `a + 1` est un u8.
+            "mana r: u8 = a + 1 ;",
+            "mana r: u8 = 1 + a ;",
+            "mana r: u8 = a * 2 ;",
+            // Un seul côté s'élargit.
+            "mana r: i64 = a + b ;",
+            "mana r: i64 = b + a ;",
+            // Un entier rencontre un flottant : flottant.
+            "mana r: f32 = c + 1 ;",
+            "mana r: f64 = b + 1.5 ;",
+            "mana r: f64 = e + c ;",
+            "mana r: f64 = c + e ;",
+            // Comparaisons et décalages.
+            "mana r = a < b ;",
+            "mana r = c < e ;",
+            "mana r: u8 = a << b ;",
+            "mana r: i64 = b >> a ;",
+        ];
+        for stmt in accepted {
+            let code = format!(
+                concat!("karyam mukhyam() -> purnanka {{ {prelude} {stmt} pratigaccha 0 ; }}",),
+                prelude = prelude,
+                stmt = stmt,
+            );
+            parse_and_check(&code).unwrap_or_else(|err| panic!("{stmt} -> {err}"));
+        }
+        let rejected = [
+            (
+                "mana r: u8 = a + b ;",
+                "Incohérence de type pour la variable 'r'",
+            ),
+            ("mana r = f + g ;", "cast explicite"),
+            ("mana r = f < g ;", "cast explicite"),
+            ("mana r = h + b ;", "cast explicite"),
+            ("mana r: u8 = a + 300 ;", "hors limites"),
+            ("mana r: u8 = a + -1 ;", "hors limites"),
+        ];
+        for (stmt, needle) in rejected {
+            let code =
+                format!("karyam mukhyam() -> purnanka {{ {prelude} {stmt} pratigaccha 0 ; }}",);
+            let err = parse_and_check(&code).unwrap_err();
+            assert!(err.contains(needle), "{stmt} -> {err}");
+        }
+    }
+
+    #[test]
+    fn test_casts_between_numeric_types() {
+        let ok = |src: &str| parse_and_check(src).unwrap_or_else(|e| panic!("{src} -> {e}"));
+        ok(
+            "karyam mukhyam() -> purnanka { mana a: u8 = 300 as u8 ; mana b: i32 = a as i32 ; mana c: f32 = b as f32 ; mana d: i64 = c as! i64 ; mana e: u64 = d as u64 ; mana f: f64 = e as f64 ; pratigaccha f as i64 ; }",
+        );
+        for (src, needle) in [
+            (
+                "karyam mukhyam() -> purnanka { mana y = satyam as u8 ; pratigaccha 0 ; }",
+                "s'applique à un nombre",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana y = \"1\" as u8 ; pratigaccha 0 ; }",
+                "s'applique à un nombre",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana y = 1 as vakyam ; pratigaccha 0 ; }",
+                "type numérique",
+            ),
+            (
+                "karyam mukhyam() -> purnanka { mana y = 1 as shreni[u8] ; pratigaccha 0 ; }",
+                "type numérique",
+            ),
+        ] {
+            let err = parse_and_check(src).unwrap_err();
+            assert!(err.contains(needle), "{src} -> {err}");
+        }
+    }
+
+    #[test]
+    fn test_unary_operators_on_sized_integers() {
+        let ok = |src: &str| parse_and_check(src).unwrap_or_else(|e| panic!("{src} -> {e}"));
+        ok(
+            "karyam mukhyam() -> purnanka { mana a: i8 = 1 ; mana b = -a ; mana c: u8 = 1 ; mana d = ~c ; mana e: f32 = 1.0 ; mana f = -e ; pratigaccha b as i64 + d as i64 ; }",
+        );
+        let err = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana c: u8 = 1 ; mana d = -c ; pratigaccha 0 ; }",
+        )
+        .unwrap_err();
+        assert!(err.contains("non signé"), "{err}");
+        let err = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana e: f32 = 1.0 ; mana d = ~e ; pratigaccha 0 ; }",
+        )
+        .unwrap_err();
+        assert!(err.contains("uniquement aux entiers"), "{err}");
+    }
+
+    #[test]
+    fn test_logical_operators_need_bools_or_i64() {
+        let ok = |src: &str| parse_and_check(src).unwrap_or_else(|e| panic!("{src} -> {e}"));
+        ok(
+            "karyam mukhyam() -> purnanka { mana a: i64 = 1 ; mana b: i64 = 2 ; mana c = a && b ; pratigaccha c ; }",
+        );
+        ok(
+            "karyam mukhyam() -> purnanka { mana a: i32 = 1 ; mana b: i32 = 2 ; yadi (a != 0 && b != 0) { mudraya(\"oui\\n\") ; } pratigaccha 0 ; }",
+        );
+        let err = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana a: i32 = 1 ; mana b: i32 = 2 ; mana c = a || b ; pratigaccha c as i64 ; }",
+        )
+        .unwrap_err();
+        assert!(err.contains("comparez avec `!= 0`"), "{err}");
+    }
+
+    #[test]
+    fn test_index_accepts_any_integer_type() {
+        let ok = |src: &str| parse_and_check(src).unwrap_or_else(|e| panic!("{src} -> {e}"));
+        ok(
+            "karyam mukhyam() -> purnanka { mana a = [1, 2, 3] ; mana i: u8 = 1 ; mana j: i32 = 2 ; pratigaccha a[i] + a[j] ; }",
+        );
+        let err = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana a = [1, 2, 3] ; mana i: f32 = 1.0 ; pratigaccha a[i] ; }",
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("L'index d'un tableau doit être un entier"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn test_primitives_typed_with_sized_integers() {
+        // Les primitives gardent i64 / f64 en signature : les arguments d'un
+        // autre type numérique s'y convertissent implicitement.
+        let ok = |src: &str| parse_and_check(src).unwrap_or_else(|e| panic!("{src} -> {e}"));
+        ok(concat!(
+            "karyam mukhyam() -> purnanka { mana a: u8 = 2 ; mana b: i32 = 3 ; mana c: f32 = 1.5 ; ",
+            "mudraya(\"%ld %f\\n\", a, c) ; mana d = parivartaya(a) ; mana e = parivartaya(c) ; ",
+            "mana f = paramamulyam(b) ; mana n = nadi_new(a) ; pratigaccha f ; }",
+        ));
     }
 }

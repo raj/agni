@@ -1,0 +1,15 @@
+// L'arithmétique se fait à la largeur des opérandes ; les conversions
+// implicites (élargissement, entier vers flottant) s'appliquent aux arguments
+// et aux retours, et un littéral prend le type que demande le contexte.
+karyam half(x: f32) -> f32 { pratigaccha x / 2 ; }
+karyam widen(b: u8) -> i64 { pratigaccha b * 2 ; }
+
+karyam mukhyam() -> purnanka {
+  mudraya("%f %f\n", half(3), half(7 as f32));
+  mudraya("%ld %ld\n", widen(200), widen(255));
+  mana small: u8 = 255 ;
+  mana wide: i64 = small ;
+  mana real: f64 = 2 ;
+  mudraya("%ld %f\n", wide, real);
+  pratigaccha 0;
+}

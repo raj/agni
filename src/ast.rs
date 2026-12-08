@@ -1,7 +1,12 @@
+use crate::ty::{FloatKind, IntKind};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
-    Purnanka,          // पूर्णाङ्कः / i64
-    Dashamsha,         // दशांशः / f64 (double)
+    /// Entier de largeur et de signe fixées (`i8`…`u64`) ;
+    /// `पूर्णाङ्कः` / `purnanka` est `i64`.
+    Int(IntKind),
+    /// Flottant (`f32`, `f64`) ; `दशांशः` / `dashamsha` est `f64`.
+    Float(FloatKind),
     Satyam,            // सत्यम् / bool
     Vakya,             // वाक्यम् / String (i8*)
     Shunyam,           // शून्यम् / Void
@@ -58,8 +63,20 @@ pub struct ImplBlock {
 impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Type::Purnanka => write!(f, "पूर्णाङ्कः (purnanka / entier)"),
-            Type::Dashamsha => write!(f, "दशांशः (dashamsha / flottant f64)"),
+            Type::Int(IntKind::I64) => write!(f, "पूर्णाङ्कः (purnanka / entier)"),
+            Type::Int(k) => write!(
+                f,
+                "{} (entier {} bits, {})",
+                k.name(),
+                k.bits(),
+                if k.is_signed() {
+                    "signé"
+                } else {
+                    "non signé"
+                }
+            ),
+            Type::Float(FloatKind::F64) => write!(f, "दशांशः (dashamsha / flottant f64)"),
+            Type::Float(FloatKind::F32) => write!(f, "f32 (flottant 32 bits)"),
             Type::Satyam => write!(f, "सत्यम् (satyam / booléen)"),
             Type::Vakya => write!(f, "वाक्यम् (vakyam / chaîne)"),
             Type::Shunyam => write!(f, "शून्यम् (shunyam / vide)"),
@@ -71,13 +88,13 @@ impl std::fmt::Display for Type {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
     Neg,    // -
     BitNot, // ~ (NON bit à bit, complément à un)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
     Add,
     Sub,
@@ -102,7 +119,22 @@ pub enum BinOp {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Number(i64),
-    Float(f64),
+    /// Littéral entier au-dessus de `i64::MAX` (jusqu'à `u64::MAX`) : constante `u64`.
+    BigInt(u64),
+    /// Littéral flottant : valeur, et texte du source (chiffres en ASCII, sans
+    /// signe). Le texte sert à émettre la constante directement en `f32`, sans
+    /// double arrondi.
+    FloatLit {
+        value: f64,
+        text: Box<str>,
+    },
+    /// Conversion explicite `expr as Type` (vérifiée en mode debug) ou
+    /// `expr as! Type` (jamais vérifiée).
+    Cast {
+        expr: Box<Expr>,
+        ty: Type,
+        checked: bool,
+    },
     StringLit(String),
     BoolLit(bool),
     Variable(String),

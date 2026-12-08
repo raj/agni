@@ -1,0 +1,71 @@
+// ankani_latin.ag - Entiers dimensionnés (i8…u64), flottant f32, conversions `as` et `as!`
+// Version en translittération latine de ankani.ag
+
+rupam rgb { r: u8, g: u8, b: u8 }
+
+// Les paramètres et le retour ont la largeur de leur type.
+karyam nyayah(a: u8, b: u8) -> satyam {
+    pratigaccha a < b ;
+}
+
+// Point d'entrée principal
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni - ankani (Latin) ===\n\n") ;
+
+    // 1. Les huit largeurs ; au-delà de i64, un littéral est une constante u64
+    mana a: i8 = -128 ;
+    mana b: u8 = 255 ;
+    mana c: i16 = 32767 ;
+    mana d: u32 = 4000000000 ;
+    mana e = 9223372036854775807 ;
+    mana f = 18446744073709551615 ;
+    mudraya("[1] %ld %ld %ld %ld %ld %ld\n", a as i64, b as i64, c as i64, d as i64, e, f as i64) ;
+
+    // 2. L'arithmétique se fait à la largeur du type : les non signés bouclent
+    parivartya v: u8 = 250 ;
+    v = v + 10 ;
+    mudraya("[2] u8 250 + 10 = %ld\n", v) ;
+
+    // 3. Un littéral prend le type de son voisin ; sinon, il faut un cast
+    mana g = v + 5 ;
+    mana h = v as i64 + 1000 ;
+    mana i = g < h ;
+    mudraya("[3] %ld %ld %ld\n", g as i64, h, i) ;
+
+    // 4. Le compteur d'un décalage est masqué à la largeur de gauche
+    mana j: i32 = 1 ;
+    mana k = j << 33 ;
+    mudraya("[4] 1 << 33 = %ld, 1 << 65 = %ld\n", k as i64, 1 << 65) ;
+
+    // 5. Signé ou non signé : même valeur, autre lecture
+    mana l: i32 = -8 ;
+    mana m = l >> 1 ;
+    mana n = (l as! u32) >> 1 ;
+    mudraya("[5] -8 >> 1 = %ld, (-8 as! u32) >> 1 = %ld\n", m as i64, n as i64) ;
+
+    // 6. `as` refuse une perte (en mode debug) ; `as!` tronque toujours
+    mana o = 300 as! u8 ;
+    mana p = 2.9 as! i32 ;
+    mana q = 1e30 as! i32 ;
+    mudraya("[6] 300 as! u8 = %ld, 2.9 as! i32 = %ld, 1e30 as! i32 = %ld\n", o as i64, p as i64, q) ;
+
+    // 7. f32 : arithmétique en simple précision ; f32 s'élargit en f64
+    mana r: f32 = 1.5 ;
+    mana s = r * 2 ;
+    mana t: f64 = r ;
+    mana u = r * 0.1 ;
+    mudraya("[7] %f %f %.9f\n", s, t, u as f64) ;
+
+    // 8. Champs et tableaux d'entiers étroits
+    mana col: rgb = rgb { r: 255, g: 128, b: 7 } ;
+    col.r = 200 ;
+    mana arr = [10 as u8, 20, 30] ;
+    arr.yojaya(40) ;
+    mudraya("[8] rgb = %ld %ld %ld, arr = %ld + %ld\n", col.r as i64, col.g as i64, col.b as i64, arr[0] as i64, arr[3] as i64) ;
+
+    // 9. Comparaison de deux u8
+    mudraya("[9] 3 < 200 : %ld\n", nyayah(3, 200)) ;
+
+    mudraya("\nSarvah ankanaah saphalaah (Tous les tests de nombres ont reussi) !\n") ;
+    pratigaccha 0 ;
+}

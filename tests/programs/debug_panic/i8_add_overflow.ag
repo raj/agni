@@ -1,0 +1,6 @@
+// Mode debug : un débordement signé avorte ; en release, il boucle (-128).
+karyam mukhyam() -> purnanka {
+  mana x: i8 = 127;
+  mudraya("%ld\n", (x + 1) as i64);
+  pratigaccha 0;
+}

@@ -1,0 +1,6 @@
+// L'opérateur unaire '-' exige un signé (ou un flottant).
+karyam mukhyam() -> purnanka {
+  mana a: u8 = 1;
+  mana b = -a;
+  pratigaccha 0;
+}

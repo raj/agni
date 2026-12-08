@@ -52,7 +52,14 @@ pub enum TokenKind {
     /// comme opérande d'un moins unaire (-9223372036854775808) ; seul, il
     /// est rejeté par le parser (hors limites).
     IntLitMinMagnitude,
-    FloatLit(f64),
+    /// Littéral entier au-dessus de 2^63 et jusqu'à `u64::MAX` : constante `u64`.
+    IntLitU64(u64),
+    /// Littéral flottant : valeur, et texte du source en chiffres ASCII, sans
+    /// signe (sert à émettre la constante directement en `f32`).
+    FloatLit {
+        value: f64,
+        text: String,
+    },
     StringLit(String),
 
     // Opérateurs
@@ -79,6 +86,8 @@ pub enum TokenKind {
     BitNot,       // ~ (NON bit à bit, unaire)
     Shl,          // << (décalage à gauche)
     Shr,          // >> (décalage à droite)
+    As,           // as (conversion explicite, vérifiée en mode debug)
+    AsBang,       // as! (conversion explicite, jamais vérifiée)
 
     // Ponctuation
     LParen,    // (

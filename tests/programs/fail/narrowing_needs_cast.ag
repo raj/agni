@@ -1,0 +1,7 @@
+// Un rétrécissement n'est jamais implicite.
+karyam mukhyam() -> purnanka {
+  parivartya a: u8 = 1;
+  mana b = 2;
+  a = b;
+  pratigaccha 0;
+}

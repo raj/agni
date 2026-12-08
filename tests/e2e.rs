@@ -9,6 +9,11 @@
 //!   stderr contenir l'une des sous-chaînes de `.err`.
 //! - `panic/<nom>.ag` + `<nom>.err` : le programme compile, s'exécute et sort
 //!   avec le code 1 ; stderr contient l'une des sous-chaînes (-O0 et -O2).
+//! - `debug_panic/<nom>.ag` + `<nom>.err` : compilé avec `--debug`, le programme
+//!   sort avec le code 1 et stderr contient l'une des sous-chaînes. Réservé aux
+//!   contrôles du mode debug (débordement signé, conversion `as` avec perte),
+//!   qui n'existent pas en release : le même programme doit finir normalement
+//!   sans `--debug`.
 //! - `examples/<nom>.stdin` : entrée fournie à `examples/<nom>.ag` s'il lit stdin.
 //!
 //! Fichiers `.err` : chaque ligne non vide est une sous-chaîne acceptée
@@ -274,17 +279,18 @@ fn indent(s: &str) -> String {
 }
 
 /// Compile `src` en `bin` avec `-O<opt>` ; Err(rapport) en cas d'échec.
-fn compile(src: &Path, bin: &Path, opt: &str) -> Result<(), String> {
-    let out = run_process(
-        agnic()
-            .arg("compile")
-            .arg(src)
-            .arg("-o")
-            .arg(bin)
-            .arg("-O")
-            .arg(opt),
-        None,
-    );
+fn compile(src: &Path, bin: &Path, opt: &str, debug: bool) -> Result<(), String> {
+    let mut cmd = agnic();
+    cmd.arg("compile")
+        .arg(src)
+        .arg("-o")
+        .arg(bin)
+        .arg("-O")
+        .arg(opt);
+    if debug {
+        cmd.arg("--debug");
+    }
+    let out = run_process(&mut cmd, None);
     if out.code == Some(0) && bin.exists() {
         Ok(())
     } else {
@@ -345,7 +351,7 @@ fn check_run_case(src: &Path, work: &Path) -> Vec<String> {
 
     for opt in OPT_LEVELS {
         let bin = work.join(format!("{}-O{}", name, opt));
-        if let Err(e) = compile(src, &bin, opt) {
+        if let Err(e) = compile(src, &bin, opt, false) {
             errs.push(format!("[-O{}] {}", opt, e));
             continue;
         }
@@ -389,7 +395,7 @@ fn check_panic_case(src: &Path, work: &Path) -> Vec<String> {
     let mut errs = Vec::new();
     for opt in OPT_LEVELS {
         let bin = work.join(format!("{}-O{}", name, opt));
-        if let Err(e) = compile(src, &bin, opt) {
+        if let Err(e) = compile(src, &bin, opt, false) {
             errs.push(format!("[-O{}] {}", opt, e));
             continue;
         }
@@ -442,7 +448,7 @@ fn check_example(src: &Path, work: &Path) -> Vec<String> {
     // Séquentiel par exemple : certains écrivent un fichier fixe (/tmp/...).
     for opt in OPT_LEVELS {
         let bin = work.join(format!("{}-O{}", name, opt));
-        if let Err(e) = compile(src, &bin, opt) {
+        if let Err(e) = compile(src, &bin, opt, false) {
             errs.push(format!("[-O{}] {}", opt, e));
             continue;
         }
@@ -486,12 +492,66 @@ fn run_programs() {
     report("run", results);
 }
 
+/// `debug_panic/` : compilé avec `--debug` (et -O2, pour que les contrôles
+/// viennent bien de `--debug` et non de l'absence d'optimisation), le programme
+/// doit avorter avec le message attendu ; sans `--debug`, il se termine
+/// normalement.
+fn check_debug_panic_case(src: &Path, work: &Path) -> Vec<String> {
+    let name = name_of(src);
+    let alts = match read_alternatives(&src.with_extension("err")) {
+        Ok(a) => a,
+        Err(e) => return vec![e],
+    };
+    let mut errs = Vec::new();
+    let bin = work.join(format!("{}-debug", name));
+    if let Err(e) = compile(src, &bin, "2", true) {
+        errs.push(format!("[--debug] {e}"));
+        return errs;
+    }
+    let out = run_process(&mut Command::new(&bin), None);
+    if out.code != Some(1) || !contains_any(&out.stderr, &alts) {
+        errs.push(format!(
+            "[--debug] attendu : code 1 et stderr contenant {:?}\n  obtenu : {}\n  stderr :\n{}\n  stdout :\n{}",
+            alts,
+            out.describe_status(),
+            indent(&out.stderr),
+            indent(&out.stdout)
+        ));
+    }
+    let bin = work.join(format!("{}-release", name));
+    if let Err(e) = compile(src, &bin, "2", false) {
+        errs.push(format!("[-O2] {e}"));
+        return errs;
+    }
+    let out = run_process(&mut Command::new(&bin), None);
+    if out.code != Some(0) {
+        errs.push(format!(
+            "[-O2] attendu : code 0 en release, obtenu : {}\n  stderr :\n{}",
+            out.describe_status(),
+            indent(&out.stderr)
+        ));
+    }
+    errs
+}
+
 #[test]
 fn panic_programs() {
     let work = WorkDir::new("panic");
     let progs = programs_in(&programs_dir("panic"));
     let results = par_map(&progs, |p| (name_of(p), check_panic_case(p, &work.0)));
     report("panic", results);
+}
+
+#[test]
+fn debug_panic_programs() {
+    let work = WorkDir::new("debug_panic");
+    let progs = programs_in(&programs_dir("debug_panic"));
+    assert!(
+        !progs.is_empty(),
+        "aucun programme dans tests/programs/debug_panic"
+    );
+    let results = par_map(&progs, |p| (name_of(p), check_debug_panic_case(p, &work.0)));
+    report("debug_panic", results);
 }
 
 #[test]

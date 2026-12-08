@@ -1,0 +1,6 @@
+// Mode debug : débordement d'une multiplication i16.
+karyam mukhyam() -> purnanka {
+  mana x: i16 = 32767;
+  mudraya("%ld\n", (x * 2) as i64);
+  pratigaccha 0;
+}

@@ -1,5 +1,6 @@
 use crate::ast::*;
 use crate::token::{Token, TokenKind};
+use crate::ty::{FloatKind, IntKind};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -579,8 +580,8 @@ impl Parser {
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::Nadi => Ok(Type::Nadi),
-            TokenKind::Purnanka => Ok(Type::Purnanka),
-            TokenKind::Dashamsha => Ok(Type::Dashamsha),
+            TokenKind::Purnanka => Ok(Type::Int(IntKind::I64)),
+            TokenKind::Dashamsha => Ok(Type::Float(FloatKind::F64)),
             TokenKind::Satyam => Ok(Type::Satyam),
             TokenKind::Vakya => Ok(Type::Vakya),
             TokenKind::Shunyam => Ok(Type::Shunyam),
@@ -593,7 +594,7 @@ impl Parser {
                     )?;
                     Ok(Type::Shreni(Box::new(inner)))
                 } else {
-                    Ok(Type::Shreni(Box::new(Type::Purnanka)))
+                    Ok(Type::Shreni(Box::new(Type::Int(IntKind::I64))))
                 }
             }
             TokenKind::LBracket => {
@@ -603,10 +604,10 @@ impl Parser {
             }
             TokenKind::Ident(ref s) => match s.as_str() {
                 "purnanka" | "i64" | "int" | "ankah" | "पूर्णाङ्कः" => {
-                    Ok(Type::Purnanka)
+                    Ok(Type::Int(IntKind::I64))
                 }
                 "dashamsha" | "dashamshah" | "f64" | "float" | "double" | "दशांशः" => {
-                    Ok(Type::Dashamsha)
+                    Ok(Type::Float(FloatKind::F64))
                 }
                 "satyam" | "bool" | "boolean" | "सत्यम्" => Ok(Type::Satyam),
                 "vakyam" | "string" | "str" | "वाक्यम्" => Ok(Type::Vakya),
@@ -621,10 +622,14 @@ impl Parser {
                         )?;
                         Ok(Type::Shreni(Box::new(inner)))
                     } else {
-                        Ok(Type::Shreni(Box::new(Type::Purnanka)))
+                        Ok(Type::Shreni(Box::new(Type::Int(IntKind::I64))))
                     }
                 }
-                _ => Ok(Type::Custom(s.clone())),
+                // `i8`…`u64` et `f32` : sinon, un nom de रूपम् / जाति.
+                other => Ok(IntKind::from_name(other)
+                    .map(Type::Int)
+                    .or_else(|| FloatKind::from_name(other).map(Type::Float))
+                    .unwrap_or_else(|| Type::Custom(other.to_string()))),
             },
             other => Err(format!(
                 "Type inconnu {:?} à {}:{}",
@@ -1074,6 +1079,29 @@ impl Parser {
     /// littéral est plié (`-5` → Number(-5)), ce qui permet d'écrire
     /// `-9223372036854775808` (i64::MIN).
     fn parse_unary(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_unary_operand()?;
+        // Conversions explicites `as` (vérifiée en mode debug) et `as!` (jamais
+        // vérifiée) : plus serrées que tout opérateur binaire (`a + b as u8`
+        // = `a + (b as u8)`), plus lâches que les unaires (`-x as u8` =
+        // `(-x) as u8`). Elles s'enchaînent : `x as u32 as f32`.
+        loop {
+            let checked = match self.peek_kind() {
+                TokenKind::As => true,
+                TokenKind::AsBang => false,
+                _ => break,
+            };
+            self.advance();
+            let ty = self.parse_type()?;
+            expr = Expr::Cast {
+                expr: Box::new(expr),
+                ty,
+                checked,
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_unary_operand(&mut self) -> Result<Expr, String> {
         match self.peek_kind() {
             TokenKind::Minus => {
                 self.advance();
@@ -1081,10 +1109,13 @@ impl Parser {
                     self.advance();
                     return Ok(Expr::Number(i64::MIN));
                 }
-                let inner = self.parse_unary()?;
+                let inner = self.parse_unary_operand()?;
                 match inner {
                     Expr::Number(n) if n != i64::MIN => Ok(Expr::Number(-n)),
-                    Expr::Float(f) => Ok(Expr::Float(-f)),
+                    Expr::FloatLit { value, text } => Ok(Expr::FloatLit {
+                        value: -value,
+                        text,
+                    }),
                     other => Ok(Expr::Unary {
                         op: UnOp::Neg,
                         expr: Box::new(other),
@@ -1093,7 +1124,7 @@ impl Parser {
             }
             TokenKind::BitNot => {
                 self.advance();
-                let inner = self.parse_unary()?;
+                let inner = self.parse_unary_operand()?;
                 Ok(Expr::Unary {
                     op: UnOp::BitNot,
                     expr: Box::new(inner),
@@ -1164,7 +1195,13 @@ impl Parser {
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::IntLit(val) => Ok(Expr::Number(val)),
-            TokenKind::FloatLit(val) => Ok(Expr::Float(val)),
+            TokenKind::IntLitU64(val) => Ok(Expr::BigInt(val)),
+            // Seul, 2^63 est une constante `u64` ; précédé de '-', c'est i64.MIN.
+            TokenKind::IntLitMinMagnitude => Ok(Expr::BigInt(1u64 << 63)),
+            TokenKind::FloatLit { value, text } => Ok(Expr::FloatLit {
+                value,
+                text: text.into(),
+            }),
             TokenKind::StringLit(s) => Ok(Expr::StringLit(s)),
             TokenKind::Satyam => Ok(Expr::BoolLit(true)),
             TokenKind::Mithya => Ok(Expr::BoolLit(false)),
@@ -1307,10 +1344,6 @@ impl Parser {
                 self.expect(&TokenKind::RParen, "attendu ')' fermante")?;
                 Ok(inner)
             }
-            TokenKind::IntLitMinMagnitude => Err(format!(
-                "Littéral entier 9223372036854775808 hors limites à {}:{} (maximum 9223372036854775807 ; seul -9223372036854775808 est représentable)",
-                tok.line, tok.col
-            )),
             other => Err(format!(
                 "Expression attendue, trouvé {:?} à {}:{}",
                 other, tok.line, tok.col
@@ -1440,6 +1473,14 @@ mod tests {
     }
 
     /// Expression `e` analysée dans `pratigaccha e;`.
+    /// Littéral flottant parsé : valeur, et texte du source (sans signe).
+    fn float(value: f64, text: &str) -> Expr {
+        Expr::FloatLit {
+            value,
+            text: text.into(),
+        }
+    }
+
     fn expr(e: &str) -> Expr {
         match main_body(&format!("pratigaccha {};", e)).pop() {
             Some(Statement::Return(Some(x))) => x,
@@ -1529,8 +1570,8 @@ mod tests {
 
     #[test]
     fn test_exponent_literal_in_expression() {
-        assert_eq!(expr("1e5"), Expr::Float(100000.0));
-        assert_eq!(expr("-2.5e-1"), Expr::Float(-0.25));
+        assert_eq!(expr("1e5"), float(100000.0, "1e5"));
+        assert_eq!(expr("-2.5e-1"), float(-0.25, "2.5e-1"));
         assert!(expr_err("1.0e").contains("exposant sans chiffres"));
     }
 
@@ -1562,15 +1603,19 @@ mod tests {
             expr("- -9223372036854775808"),
             un(UnOp::Neg, Expr::Number(i64::MIN))
         );
-        for e in [
-            "9223372036854775808",
-            "(9223372036854775808)",
-            "-(9223372036854775808)",
-            "1 - 9223372036854775808",
-        ] {
-            let err = expr_err(e);
-            assert!(err.contains("hors limites"), "{} -> {}", e, err);
-        }
+        // Seul ou entre parenthèses, 2^63 est une constante `u64`.
+        assert_eq!(expr("9223372036854775808"), Expr::BigInt(1u64 << 63));
+        assert_eq!(expr("(9223372036854775808)"), Expr::BigInt(1u64 << 63));
+        // Entre parenthèses, le moins unaire ne se plie plus : c'est la négation
+        // d'une constante `u64`, que le typechecker refuse.
+        assert!(matches!(
+            expr("-(9223372036854775808)"),
+            Expr::Unary { op: UnOp::Neg, .. }
+        ));
+        assert!(matches!(
+            expr("1 - 9223372036854775808"),
+            Expr::Binary { op: BinOp::Sub, .. }
+        ));
     }
 
     // --- 6. Types obligatoires des paramètres ---
@@ -1614,15 +1659,18 @@ mod tests {
         assert_eq!(
             tys,
             vec![
-                Type::Purnanka,
-                Type::Dashamsha,
+                Type::Int(IntKind::I64),
+                Type::Float(FloatKind::F64),
                 Type::Shreni(Box::new(Type::Vakya)),
                 Type::Nadi
             ]
         );
-        assert_eq!(f.return_type, Type::Purnanka);
-        assert_eq!(prog.functions[1].return_type, Type::Purnanka); // ':' toléré pour le retour
-        assert_eq!(prog.traits[0].methods[0].params[0].ty, Type::Purnanka);
+        assert_eq!(f.return_type, Type::Int(IntKind::I64));
+        assert_eq!(prog.functions[1].return_type, Type::Int(IntKind::I64)); // ':' toléré pour le retour
+        assert_eq!(
+            prog.traits[0].methods[0].params[0].ty,
+            Type::Int(IntKind::I64)
+        );
     }
 
     // --- 7. Précédence ---
@@ -1768,7 +1816,7 @@ mod tests {
         );
         assert_eq!(expr("-१०"), Expr::Number(-10));
         assert_eq!(expr("-(5)"), Expr::Number(-5));
-        assert_eq!(expr("-1.5"), Expr::Float(-1.5));
+        assert_eq!(expr("-1.5"), float(-1.5, "1.5"));
         assert_eq!(expr("- -3"), Expr::Number(3));
         assert_eq!(
             expr("1 - -3"),
@@ -1930,5 +1978,108 @@ mod tests {
             .map(|s| matches!(s, Statement::VarDecl { mutable: true, .. }))
             .collect();
         assert_eq!(mutable, vec![false, true, true]);
+    }
+
+    #[test]
+    fn test_sized_numeric_type_names() {
+        let prog = parse_ok("karyam f(a: i8, b: u32, c: f32, d: u64) -> i16 { pratigaccha 1 ; }");
+        let tys: Vec<Type> = prog.functions[0]
+            .params
+            .iter()
+            .map(|p| p.ty.clone())
+            .collect();
+        assert_eq!(
+            tys,
+            vec![
+                Type::Int(IntKind::I8),
+                Type::Int(IntKind::U32),
+                Type::Float(FloatKind::F32),
+                Type::Int(IntKind::U64),
+            ]
+        );
+        assert_eq!(prog.functions[0].return_type, Type::Int(IntKind::I16));
+        // Tous les noms sont reconnus ; un nom inconnu reste un type personnalisé.
+        for k in IntKind::ALL {
+            assert_eq!(
+                parse_ok(&format!("karyam f(a: {}) -> शून्यम् {{ }}", k.name())).functions[0].params
+                    [0]
+                .ty,
+                Type::Int(k)
+            );
+        }
+        assert_eq!(
+            parse_ok("karyam f(a: point) -> shunyam { }").functions[0].params[0].ty,
+            Type::Custom("point".to_string())
+        );
+        // Tableau d'entiers étroits.
+        assert_eq!(
+            parse_ok("karyam f(a: shreni[u8]) -> shunyam { }").functions[0].params[0].ty,
+            Type::Shreni(Box::new(Type::Int(IntKind::U8)))
+        );
+    }
+
+    #[test]
+    fn test_casts_bind_tighter_than_binary_operators() {
+        let cast = |e: &str, ty: Type, checked| Expr::Cast {
+            expr: Box::new(expr(e)),
+            ty,
+            checked,
+        };
+        assert_eq!(expr("x as u8"), cast("x", Type::Int(IntKind::U8), true));
+        assert_eq!(
+            expr("a + b as! u8"),
+            expr(format!("a + {}", "(b as! u8)").as_str())
+        );
+        assert_eq!(
+            expr("a + b as! u8"),
+            Expr::Binary {
+                op: BinOp::Add,
+                left: Box::new(expr("a")),
+                right: Box::new(cast("b", Type::Int(IntKind::U8), false)),
+            }
+        );
+        // Plus lâche que les unaires et les suffixes.
+        assert_eq!(expr("-x as i16"), cast("-x", Type::Int(IntKind::I16), true));
+        assert_eq!(
+            expr("t[0] as f32"),
+            cast("t[0]", Type::Float(FloatKind::F32), true)
+        );
+        // Plus serré que `*`.
+        assert_eq!(
+            expr("a * b as u8"),
+            Expr::Binary {
+                op: BinOp::Mul,
+                left: Box::new(expr("a")),
+                right: Box::new(cast("b", Type::Int(IntKind::U8), true)),
+            }
+        );
+        // Enchaînement.
+        assert_eq!(
+            expr("x as u32 as f32"),
+            cast("x as u32", Type::Float(FloatKind::F32), true)
+        );
+        // Cast d'un littéral : le pliage du moins unaire a eu lieu avant.
+        assert_eq!(expr("-1 as u8"), cast("-1", Type::Int(IntKind::U8), true));
+    }
+
+    #[test]
+    fn test_big_integer_literals() {
+        assert_eq!(expr("18446744073709551615"), Expr::BigInt(u64::MAX));
+        assert_eq!(expr("9223372036854775808"), Expr::BigInt(1u64 << 63));
+        assert_eq!(expr("-9223372036854775808"), Expr::Number(i64::MIN));
+        assert_eq!(expr("9223372036854775807"), Expr::Number(i64::MAX));
+        // Négatif, un littéral au-delà de i64::MIN n'est pas représentable : le parser
+        // le laisse en négation unaire, que le typechecker refusera (u64).
+        assert!(matches!(
+            expr("-9223372036854775809"),
+            Expr::Unary {
+                op: UnOp::Neg,
+                expr: _
+            }
+        ));
+        assert!(
+            parse_err("karyam mukhyam() -> purnanka { pratigaccha 18446744073709551616 ; }")
+                .contains("hors limites")
+        );
     }
 }

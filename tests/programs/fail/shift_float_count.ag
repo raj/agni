@@ -1,0 +1,6 @@
+// Le compteur d'un décalage est un entier.
+karyam mukhyam() -> purnanka {
+  mana a = 1;
+  mana c = a << 1.5;
+  pratigaccha 0;
+}

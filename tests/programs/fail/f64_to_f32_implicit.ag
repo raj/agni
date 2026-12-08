@@ -1,0 +1,6 @@
+// f64 vers f32 n'est jamais implicite (f32 vers f64 l'est).
+karyam mukhyam() -> purnanka {
+  mana g: f64 = 2.0;
+  mana h: f32 = g;
+  pratigaccha 0;
+}
