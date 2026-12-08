@@ -8,8 +8,8 @@ karyam main() -> purnanka {
     // 1. Recherche dans une shreni avec sortie anticipée via tyaj
     mana anka: shreni[purnanka] = [7, 14, 23, 38, 45, 60];
     mana lakshyam: purnanka = 38;
-    mana suchak: purnanka = 0;
-    mana sthanam: purnanka = -1;
+    parivartya suchak: purnanka = 0;
+    parivartya sthanam: purnanka = -1;
     yavat (suchak < anka.dairghyam()) {
         yadi (anka[suchak] == lakshyam) {
             sthanam = suchak;
@@ -20,8 +20,8 @@ karyam main() -> purnanka {
     mudraya("[1] Lakshyam %ld sthane %ld praptam (tyaj = sortie anticipée)\n", lakshyam, sthanam);
 
     // 2. Somme des impairs (parcours en sautant les éléments pairs via punah)
-    mana yogah: purnanka = 0;
-    mana ganak: purnanka = 0;
+    parivartya yogah: purnanka = 0;
+    parivartya ganak: purnanka = 0;
     yavat (ganak < 10) {
         ganak = ganak + 1;
         yadi (ganak % 2 == 0) {
@@ -33,7 +33,7 @@ karyam main() -> purnanka {
 
     // 3. kshetram + tyaj (chaque itération alloue dans un kshetram, puis sortie anticipée hors du bloc)
     mana arambha_smriti: purnanka = smriti_upayogah();
-    mana punarganak: purnanka = 0;
+    parivartya punarganak: purnanka = 0;
     yavat (punarganak < 5) {
         kshetram {
             // Data Stack : libérée par le rollback à la sortie du kshetram

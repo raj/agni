@@ -24,7 +24,7 @@ jati vikalpah {
 
 // Fonction a retour shunyam (vide) : parcourt une shreni de chaines
 karyam suchi_darshaya(t: shreni[vakyam]) -> shunyam {
-    mana suchakah = 0 ;
+    parivartya suchakah = 0 ;
     yavat (suchakah < t.dairghyam()) {
         mudraya("  [%ld] %s\n", suchakah, t[suchakah]) ;
         suchakah = suchakah + 1 ;

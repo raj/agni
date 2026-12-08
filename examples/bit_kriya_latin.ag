@@ -22,8 +22,8 @@ karyam mukhyam() -> purnanka {
     mudraya("1 | 2 ^ 6 & 4 = %ld\n", shreshthatam);
 
     // Échange XOR (sans variable temporaire)
-    mana ka = 15;
-    mana kha = 240;
+    parivartya ka = 15;
+    parivartya kha = 240;
     ka = ka ^ kha;
     kha = ka ^ kha;
     ka = ka ^ kha;

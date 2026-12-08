@@ -4,7 +4,7 @@ karyam mukhyam() -> purnanka {
   mana a = P { x: 1, y: 2 };
   mana b = a;
   b.x = 9;
-  mana c = P { x: 0, y: 0 };
+  parivartya c = P { x: 0, y: 0 };
   c = a;
   a.y = 5;
   mudraya("a=%ld,%ld b=%ld,%ld c=%ld,%ld\n", a.x, a.y, b.x, b.y, c.x, c.y);

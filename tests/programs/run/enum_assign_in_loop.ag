@@ -2,7 +2,7 @@
 // entry (sinon débordement de pile en -O0).
 jati c { r, g }
 karyam mukhyam() -> purnanka {
-  mana v: c = c::r; mana i = 0;
+  parivartya v: c = c::r; parivartya i = 0;
   yavat (i < 50000000) { v = c::g; i = i + 1; }
   mudraya("ok\n"); pratigaccha 0;
 }

@@ -33,8 +33,8 @@ karyam mukhyam() -> purnanka {
     // 4. pratijna (poignée de tâche) : la valeur rendue par 'pratigaccha'
     //    dans le corps de la tâche est récupérée avec 'pratikshasva'.
     mana t: pratijna = asamakalika {
-        mana yogah = 0;      // variables locales à la tâche : modifiables
-        mana i = 1;
+        parivartya yogah = 0;      // variables locales à la tâche : modifiables
+        parivartya i = 1;
         yavat (i <= 10) {
             yogah = yogah + i;
             i = i + 1;

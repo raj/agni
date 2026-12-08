@@ -3,8 +3,8 @@
 
 // Fonction calculant la somme d'un tableau d'entiers (parcours complet)
 karyam sankalaya(t: shreni[purnanka]) -> purnanka {
-    mana phalam: purnanka = 0;
-    mana suchakah: purnanka = 0;
+    parivartya phalam: purnanka = 0;
+    parivartya suchakah: purnanka = 0;
     yavat (suchakah < t.dairghyam()) {
         phalam = phalam + t[suchakah];
         suchakah = suchakah + 1;
@@ -49,7 +49,7 @@ karyam mukhyam() -> purnanka {
 
     // 8. riktatah srishtih (Construction dynamique en boucle depuis un tableau vide annoté)
     mana vargah: shreni[purnanka] = [];
-    mana ganakah = 1;
+    parivartya ganakah = 1;
     yavat (ganakah <= 5) {
         vargah.yojaya(ganakah * ganakah);
         ganakah = ganakah + 1;

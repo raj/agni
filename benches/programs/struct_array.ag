@@ -7,15 +7,15 @@ rupam bindu { x: purnanka, y: purnanka }
 
 karyam mukhyam() -> purnanka {
     mana pts: shreni[bindu] = [] ;
-    mana i: purnanka = 0 ;
+    parivartya i: purnanka = 0 ;
     yavat (i < 1500) {
         pts.yojaya(bindu { x: i, y: i % 97 }) ;
         i = i + 1 ;
     }
-    mana acc: purnanka = 0 ;
-    mana r: purnanka = 0 ;
+    parivartya acc: purnanka = 0 ;
+    parivartya r: purnanka = 0 ;
     yavat (r < 20000) {
-        mana j: purnanka = 0 ;
+        parivartya j: purnanka = 0 ;
         yavat (j < 1500) {
             mana p: bindu = pts[j] ;
             acc = acc + p.x - p.y ;

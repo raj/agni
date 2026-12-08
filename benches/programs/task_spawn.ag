@@ -1,7 +1,7 @@
 // task_spawn.ag - Lancement et jointure de tâches असमकालिक avec résultat.
 karyam work(n: purnanka) -> purnanka {
-    mana acc: purnanka = 0 ;
-    mana i: purnanka = 0 ;
+    parivartya acc: purnanka = 0 ;
+    parivartya i: purnanka = 0 ;
     yavat (i < 200) {
         acc = acc + i * n ;
         i = i + 1 ;
@@ -10,8 +10,8 @@ karyam work(n: purnanka) -> purnanka {
 }
 
 karyam mukhyam() -> purnanka {
-    mana total: purnanka = 0 ;
-    mana r: purnanka = 0 ;
+    parivartya total: purnanka = 0 ;
+    parivartya r: purnanka = 0 ;
     yavat (r < 10000) {
         mana t: pratijna = asamakalika {
             pratigaccha work(3) ;

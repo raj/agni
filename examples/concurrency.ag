@@ -33,8 +33,8 @@
     // ४. प्रतिज्ञा (poignée de tâche) : la valeur rendue par 'प्रतिगच्छ'
     //    dans le corps de la tâche est récupérée avec 'प्रतीक्षस्व'.
     मान कार्यम्_प्रतिज्ञा = असमकालिक {
-        मान योगः = ० ;      // variables locales à la tâche : modifiables
-        मान गणकः = १ ;
+        परिवर्त्य योगः = ० ;      // variables locales à la tâche : modifiables
+        परिवर्त्य गणकः = १ ;
         यावत् (गणकः <= १०) {
             योगः = योगः + गणकः ;
             गणकः = गणकः + १ ;

@@ -34,8 +34,8 @@ karyam mukhyam() -> purnanka {
 
     // 6. Somme d'une shreni de chaines numeriques
     mana panktih: shreni[vakyam] = ["10", "25", "37"] ;
-    mana yogah = 0 ;
-    mana suchakah = 0 ;
+    parivartya yogah = 0 ;
+    parivartya suchakah = 0 ;
     yavat (suchakah < panktih.dairghyam()) {
         yogah = yogah + anka_patha(panktih[suchakah]) ;
         suchakah = suchakah + 1 ;

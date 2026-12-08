@@ -26,8 +26,8 @@ karyam mukhyam() -> purnanka {
 
     // 5. Usage classique : moyenne d'une shreni
     mana ankani = [10, 25, 37, 48, 60] ;
-    mana yogah = 0 ;
-    mana suchakah = 0 ;
+    parivartya yogah = 0 ;
+    parivartya suchakah = 0 ;
     yavat (suchakah < ankani.dairghyam()) {
         yogah = yogah + ankani[suchakah] ;
         suchakah = suchakah + 1 ;

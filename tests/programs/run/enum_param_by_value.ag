@@ -2,7 +2,7 @@
 jati opt { asti(purnanka), nasti }
 karyam vide(o: opt) -> purnanka {
   o = opt::nasti;
-  mana r = 0;
+  parivartya r = 0;
   pariksha o {
     opt::asti(v) => { r = v; },
     opt::nasti => { r = -1; }

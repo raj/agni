@@ -5,8 +5,8 @@ karyam calc(a: purnanka, b: purnanka) -> purnanka {
 }
 
 karyam mukhyam() -> purnanka {
-    mana acc: purnanka = 0 ;
-    mana i: purnanka = 0 ;
+    parivartya acc: purnanka = 0 ;
+    parivartya i: purnanka = 0 ;
     yavat (i < 100000000) {
         acc = (acc + calc(i, i / 7)) % 1000000007 ;
         i = i + 1 ;

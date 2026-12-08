@@ -2,8 +2,8 @@
 karyam mukhyam() -> purnanka {
     mudraya("--- Agni-ganana (Calculs avec Agni) ---\n");
 
-    mana ganakah = 1;
-    mana yogaphalam = 0;
+    parivartya ganakah = 1;
+    parivartya yogaphalam = 0;
 
     yavat (ganakah <= 10) {
         yogaphalam = yogaphalam + ganakah;

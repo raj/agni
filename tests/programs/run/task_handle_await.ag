@@ -3,8 +3,8 @@ karyam mukhyam() -> purnanka {
   mana x = 20;
   mana t = asamakalika { pratigaccha x + 22; };
   mana t2: pratijna = asamakalika {
-    mana s = 0;
-    mana i = 1;
+    parivartya s = 0;
+    parivartya i = 1;
     yavat (i <= 10) { s = s + i; i = i + 1; }
     pratigaccha s;
   };

@@ -1,5 +1,5 @@
 karyam mukhyam() -> purnanka {
-  mana s = "init";
+  parivartya s = "init";
   kshetram {
     s = vakya_sankhya(12345);
   }
