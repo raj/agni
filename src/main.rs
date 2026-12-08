@@ -1,13 +1,5 @@
-mod ast;
-mod codegen;
-mod compiler;
-mod lexer;
-mod parser;
-mod token;
-mod typechecker;
-
+use agni::compiler::{Compiler, CompilerOptions, OptLevel, exit_code_for};
 use clap::{Parser as ClapParser, Subcommand};
-use compiler::{Compiler, CompilerOptions, OptLevel, exit_code_for};
 use std::path::PathBuf;
 use std::process::exit;
 

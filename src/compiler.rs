@@ -6,12 +6,13 @@
 //! vivent dans un répertoire temporaire UNIQUE par compilation, supprimé
 //! dans tous les cas (succès comme échec) par une garde RAII ([`TempDir`]).
 //! Le runtime C est compilé une seule fois en objet et mis en cache
-//! (voir [`runtime_object`]).
+//! (voir `runtime_object`).
 
 use crate::ast::Program;
 use crate::codegen::CodeGen;
 use crate::lexer::Lexer;
 use crate::parser::Parser;
+use crate::typechecker::TypeChecker;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
@@ -173,31 +174,51 @@ impl Compiler {
     }
 }
 
-/// Frontend commun à `compile`, `check` et `run` : lecture, analyse lexicale,
-/// analyse syntaxique (imports résolus depuis le répertoire du fichier) et
+/// Frontend sur un source déjà lu : 1. analyse lexicale, 2. analyse syntaxique
+/// (imports résolus depuis `base_dir` ; sans répertoire de base, un import
+/// relatif autre que `std/…` est résolu depuis le répertoire courant), 3.
 /// vérification sémantique / typage statique.
+pub fn frontend_str(source: &str, base_dir: Option<PathBuf>) -> Result<Program, String> {
+    // 1. Analyse lexicale
+    let tokens = Lexer::new(source).tokenize()?;
+
+    // 2. Analyse syntaxique
+    let ast = match base_dir {
+        Some(dir) => Parser::with_base_dir(tokens, dir).parse_program()?,
+        None => Parser::new(tokens).parse_program()?,
+    };
+
+    // 3. Vérification sémantique & typage statique
+    TypeChecker::new().check(&ast)?;
+
+    Ok(ast)
+}
+
+/// Module LLVM IR complet d'un source, produit entièrement en mémoire : aucun
+/// fichier intermédiaire, aucun appel à `llc` ni `gcc`. Prévu pour les outils
+/// qui ne veulent que le compilateur (fuzzing, serveur LSP).
+pub fn compile_to_ir(
+    source: &str,
+    base_dir: Option<PathBuf>,
+    debug_checks: bool,
+) -> Result<String, String> {
+    let ast = frontend_str(source, base_dir)?;
+    CodeGen::new(debug_checks).generate(&ast)
+}
+
+/// Frontend commun à `compile`, `check` et `run` : lecture du fichier, puis
+/// [`frontend_str`] (imports résolus depuis le répertoire du fichier).
 fn frontend(input_file: &Path) -> Result<Program, String> {
     let source = fs::read_to_string(input_file)
         .map_err(|e| format!("Impossible de lire le fichier {:?}: {}", input_file, e))?;
 
-    // 1. Analyse lexicale
-    let mut lexer = Lexer::new(&source);
-    let tokens = lexer.tokenize()?;
-
-    // 2. Analyse syntaxique
     let parent_dir = input_file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
-    let mut parser = Parser::with_base_dir(tokens, parent_dir);
-    let ast = parser.parse_program()?;
 
-    // 3. Vérification sémantique & typage statique
-    let typechecker = crate::typechecker::TypeChecker::new();
-    typechecker.check(&ast)?;
-
-    Ok(ast)
+    frontend_str(&source, Some(parent_dir))
 }
 
 /// Chaîne complète : frontend → LLVM IR → llc → gcc. Les intermédiaires sont

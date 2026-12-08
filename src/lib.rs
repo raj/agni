@@ -1,0 +1,23 @@
+//! Agni (अग्नि) : compilateur du langage Agni, écrit en Rust et générant du
+//! LLVM IR (assemblé par `llc`, puis lié par `gcc` avec le runtime C).
+//!
+//! La crate expose les passes du compilateur — [`lexer`], [`parser`],
+//! [`typechecker`], [`codegen`] et le pilote [`compiler`] — pour les outils
+//! qui ne veulent que le compilateur : fuzzing, serveur LSP, mesures du
+//! frontend. Le binaire `agnic` (`src/main.rs`) est une mince interface en
+//! ligne de commande au-dessus.
+//!
+//! Deux points d'entrée suffisent la plupart du temps :
+//!
+//! - [`frontend_str`] : lexage, parse et typage d'un source déjà lu ;
+//! - [`compile_to_ir`] : le module LLVM IR complet, entièrement en mémoire.
+
+pub mod ast;
+pub mod codegen;
+pub mod compiler;
+pub mod lexer;
+pub mod parser;
+pub mod token;
+pub mod typechecker;
+
+pub use compiler::{compile_to_ir, frontend_str};
