@@ -1,0 +1,44 @@
+# Cible de fuzzing du compilateur Agni (voir fuzz/README.md).
+#
+#   cargo fuzz run fuzz_lexer        # le lexer seul ne doit jamais paniquer
+#   cargo fuzz run fuzz_parser       # lexer + parser
+#   cargo fuzz run fuzz_frontend     # lexer + parser + typechecker + codegen
+#
+# `cargo fuzz` demande la toolchain nightly. Sans elle, les trois binaires
+# se construisent et se lancent quand même (fuzzing aveugle, sans couverture).
+
+[package]
+name = "agni-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.agni]
+path = ".."
+
+[[bin]]
+name = "fuzz_lexer"
+path = "fuzz_targets/fuzz_lexer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_parser"
+path = "fuzz_targets/fuzz_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_frontend"
+path = "fuzz_targets/fuzz_frontend.rs"
+test = false
+doc = false
+bench = false

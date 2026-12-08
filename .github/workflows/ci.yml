@@ -57,3 +57,36 @@ jobs:
 
       - name: Essai
         run: target/release/agnic run examples/namaste.ag
+
+  fuzz:
+    name: Fuzzing (nocturne ou lancement manuel)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Corpus (tous les .ag du dépôt)
+        run: fuzz/seed.sh
+
+      - name: fuzz_lexer
+        run: cargo +nightly fuzz run fuzz_lexer -- -dict=fuzz/fuzz.dict -max_total_time=900 fuzz/corpus/fuzz_lexer
+
+      - name: fuzz_parser
+        run: cargo +nightly fuzz run fuzz_parser -- -dict=fuzz/fuzz.dict -max_total_time=900 fuzz/corpus/fuzz_parser
+
+      - name: fuzz_frontend
+        run: cargo +nightly fuzz run fuzz_frontend -- -dict=fuzz/fuzz.dict -max_total_time=900 fuzz/corpus/fuzz_frontend
+
+      - name: Entrées fautives
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts

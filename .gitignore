@@ -8,3 +8,9 @@ output
 
 # Résultats de benchmarks locaux (la base de référence est benches/BASELINE.md)
 /benches/results/
+
+# Fuzzing : corpus et artefacts locaux (fuzz/seed.sh reconstruit les corpus)
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/
+/fuzz/target/
