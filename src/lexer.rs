@@ -1,3 +1,4 @@
+use crate::diag::{Diag, FileId, Span, intern_source};
 use crate::token::{Token, TokenKind};
 
 pub struct Lexer<'a> {
@@ -6,10 +7,19 @@ pub struct Lexer<'a> {
     line: usize,
     col: usize,
     _source: &'a str,
+    /// Fichier enregistré pour les diagnostics ([`crate::diag`]).
+    file: FileId,
 }
 
 impl<'a> Lexer<'a> {
+    /// Lexe un source sans nom (entrées en mémoire, tests).
     pub fn new(source: &'a str) -> Self {
+        Self::named("<source>", source)
+    }
+
+    /// Lexe le `source` d'un fichier, enregistré sous `name` pour les
+    /// diagnostics.
+    pub fn named(name: &str, source: &'a str) -> Self {
         let chars: Vec<(usize, char)> = source.char_indices().collect();
         Self {
             chars,
@@ -17,7 +27,49 @@ impl<'a> Lexer<'a> {
             line: 1,
             col: 1,
             _source: source,
+            file: intern_source(name, source),
         }
+    }
+
+    /// Erreur portant sur la portion allant de `start` (en octets) à la
+    /// position courante.
+    fn at(&self, start: usize, message: String) -> Diag {
+        Diag::error(message).with_span(
+            Span {
+                file: self.file,
+                start,
+                end: self.byte_pos(),
+            },
+            "",
+        )
+    }
+
+    /// Décalage en octets du prochain caractère.
+    fn byte_pos(&self) -> usize {
+        self.chars
+            .get(self.pos)
+            .map_or_else(|| self._source.len(), |&(b, _)| b)
+    }
+
+    /// Ajoute un jeton lu depuis `start` (en octets) jusqu'à la position courante.
+    fn push(
+        &self,
+        tokens: &mut Vec<Token>,
+        kind: TokenKind,
+        line: usize,
+        col: usize,
+        start: usize,
+    ) {
+        tokens.push(Token {
+            kind,
+            line,
+            col,
+            span: Span {
+                file: self.file,
+                start,
+                end: self.byte_pos(),
+            },
+        });
     }
 
     fn peek_char(&self) -> Option<char> {
@@ -83,46 +135,51 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    pub fn tokenize(&mut self) -> Result<Vec<Token>, String> {
+    pub fn tokenize(&mut self) -> Result<Vec<Token>, Diag> {
         let mut tokens = Vec::new();
 
         loop {
-            self.skip_whitespace_and_comments()?;
+            let comment_start = self.byte_pos();
+            self.skip_whitespace_and_comments()
+                .map_err(|e| self.at(comment_start, e))?;
 
             let token_line = self.line;
             let token_col = self.col;
+            let token_start = self.byte_pos();
 
             let c = match self.peek_char() {
                 Some(ch) => ch,
                 None => {
-                    tokens.push(Token {
-                        kind: TokenKind::Eof,
-                        line: token_line,
-                        col: token_col,
-                    });
+                    self.push(
+                        &mut tokens,
+                        TokenKind::Eof,
+                        token_line,
+                        token_col,
+                        token_start,
+                    );
                     break;
                 }
             };
 
             // Nombres (ASCII ou Devanāgarī : ० १ २ ३ ४ ५ ६ ७ ८ ९)
             if c.is_ascii_digit() || is_devanagari_digit(c) {
-                let kind = self.read_number(token_line, token_col)?;
-                tokens.push(Token {
-                    kind,
-                    line: token_line,
-                    col: token_col,
-                });
+                let kind = self
+                    .read_number(token_line, token_col)
+                    .map_err(|e| self.at(token_start, e))?;
+                self.push(&mut tokens, kind, token_line, token_col, token_start);
                 continue;
             }
 
             // Chaînes de caractères
             if c == '"' {
-                let s = self.read_string()?;
-                tokens.push(Token {
-                    kind: TokenKind::StringLit(s),
-                    line: token_line,
-                    col: token_col,
-                });
+                let s = self.read_string().map_err(|e| self.at(token_start, e))?;
+                self.push(
+                    &mut tokens,
+                    TokenKind::StringLit(s),
+                    token_line,
+                    token_col,
+                    token_start,
+                );
                 continue;
             }
 
@@ -141,11 +198,7 @@ impl<'a> Lexer<'a> {
                     self.advance();
                     kind = TokenKind::AsBang;
                 }
-                tokens.push(Token {
-                    kind,
-                    line: token_line,
-                    col: token_col,
-                });
+                self.push(&mut tokens, kind, token_line, token_col, token_start);
                 continue;
             }
 
@@ -180,9 +233,9 @@ impl<'a> Lexer<'a> {
                         self.advance();
                         TokenKind::BangEqual
                     } else {
-                        return Err(format!(
-                            "Caractère inattendu '!' à {}:{}",
-                            token_line, token_col
+                        return Err(self.at(
+                            token_start,
+                            format!("Caractère inattendu '!' à {}:{}", token_line, token_col),
                         ));
                     }
                 }
@@ -246,18 +299,17 @@ impl<'a> Lexer<'a> {
                 // terminent une instruction comme ';' (exclus des identifiants).
                 ';' | '।' | '॥' => TokenKind::Semicolon,
                 _ => {
-                    return Err(format!(
-                        "Caractère non reconnu '{}' à {}:{}",
-                        c, token_line, token_col
+                    return Err(self.at(
+                        token_start,
+                        format!(
+                            "Caractère non reconnu '{}' à {}:{}",
+                            c, token_line, token_col
+                        ),
                     ));
                 }
             };
 
-            tokens.push(Token {
-                kind,
-                line: token_line,
-                col: token_col,
-            });
+            self.push(&mut tokens, kind, token_line, token_col, token_start);
         }
 
         Ok(tokens)
@@ -541,7 +593,7 @@ mod tests {
     fn lex_err(src: &str) -> String {
         match Lexer::new(src).tokenize() {
             Ok(toks) => panic!("erreur attendue pour {:?}, obtenu {:?}", src, toks),
-            Err(e) => e,
+            Err(e) => e.to_string(),
         }
     }
 

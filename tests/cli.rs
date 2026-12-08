@@ -307,3 +307,25 @@ fn run_reports_death_by_signal() {
         text(&o)
     );
 }
+
+/// `agnic check` affiche fichier:ligne:colonne et un extrait du code souligné.
+#[test]
+fn check_prints_source_excerpts() {
+    let work = Work::new("diag");
+    let src = work.write(
+        "faux.ag",
+        "karyam mukhyam() -> purnanka {\n    mana x: u8 = 300 ;\n    pratigaccha 0 ;\n}\n",
+    );
+    let out = work
+        .agnic()
+        .arg("check")
+        .arg(&src)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr.contains("faux.ag:2:18"), "{stderr}");
+    assert!(stderr.contains("^^^"), "{stderr}");
+    assert!(stderr.contains("hors limites"), "{stderr}");
+}

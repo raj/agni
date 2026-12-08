@@ -10,6 +10,7 @@
 
 use crate::ast::Program;
 use crate::codegen::CodeGen;
+use crate::diag::{self, Diag, Err, Span};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::typechecker::TypeChecker;
@@ -62,7 +63,7 @@ impl OptLevel {
             "3" => Ok(OptLevel::O3),
             "s" => Ok(OptLevel::Os),
             "z" => Ok(OptLevel::Oz),
-            _ => Err(format!(
+            _ => Result::Err(format!(
                 "niveau d'optimisation invalide '{}' (valeurs acceptées : 0, 1, 2, 3, s, z)",
                 s
             )),
@@ -127,7 +128,7 @@ pub struct Compiler;
 
 impl Compiler {
     /// Compile `input_file` en exécutable natif ; renvoie le chemin du binaire.
-    pub fn compile(options: CompilerOptions) -> Result<PathBuf, String> {
+    pub fn compile(options: CompilerOptions) -> Result<PathBuf, Diag> {
         let output_bin = resolve_output_path(&options.input_file, options.output_file.as_deref())?;
         let ll_dest = if options.emit_llvm {
             let ll = llvm_ir_path_for(&output_bin);
@@ -152,7 +153,7 @@ impl Compiler {
     }
 
     /// Vérifie la syntaxe et le typage sans produire de binaire.
-    pub fn check(input_file: &Path) -> Result<(), String> {
+    pub fn check(input_file: &Path) -> Result<(), Diag> {
         frontend(input_file).map(|_| ())
     }
 
@@ -160,7 +161,7 @@ impl Compiler {
     /// (stdin/stdout/stderr hérités). Rien n'est écrit sur stdout par le
     /// compilateur lui-même : seuls les messages d'erreur vont sur stderr.
     /// Renvoie le statut de sortie du programme (voir [`exit_code_for`]).
-    pub fn run(input_file: &Path, debug_checks: bool) -> Result<ExitStatus, String> {
+    pub fn run(input_file: &Path, debug_checks: bool) -> Result<ExitStatus, Diag> {
         let tmp = TempDir::new("agni-run")
             .map_err(|e| format!("Impossible de créer le répertoire temporaire : {}", e))?;
         let bin = tmp.path().join("programme");
@@ -168,7 +169,7 @@ impl Compiler {
 
         Command::new(&bin)
             .status()
-            .map_err(|e| format!("Erreur lors de l'exécution du binaire : {}", e))
+            .map_err(|e| Diag::error(format!("Erreur lors de l'exécution du binaire : {}", e)))
         // `tmp` (et donc le binaire) est supprimé après la fin du programme.
     }
 }
@@ -177,9 +178,10 @@ impl Compiler {
 /// (imports résolus depuis `base_dir` ; sans répertoire de base, un import
 /// relatif autre que `std/…` est résolu depuis le répertoire courant), 3.
 /// vérification sémantique / typage statique.
-pub fn frontend_str(source: &str, base_dir: Option<PathBuf>) -> Result<Program, String> {
+pub fn frontend_str(source: &str, name: &str, base_dir: Option<PathBuf>) -> Result<Program, Diag> {
+    diag::set_current(Span::NONE);
     // 1. Analyse lexicale
-    let tokens = Lexer::new(source).tokenize()?;
+    let tokens = Lexer::named(name, source).tokenize()?;
 
     // 2. Analyse syntaxique
     let ast = match base_dir {
@@ -187,7 +189,9 @@ pub fn frontend_str(source: &str, base_dir: Option<PathBuf>) -> Result<Program, 
         None => Parser::new(tokens).parse_program()?,
     };
 
-    // 3. Vérification sémantique & typage statique
+    // 3. Vérification sémantique & typage statique. Plus de jeton « en cours » :
+    //    une erreur hors de toute instruction n'a pas de position à montrer.
+    diag::set_current(Span::NONE);
     TypeChecker::new().check(&ast)?;
 
     Ok(ast)
@@ -198,16 +202,18 @@ pub fn frontend_str(source: &str, base_dir: Option<PathBuf>) -> Result<Program, 
 /// qui ne veulent que le compilateur (fuzzing, serveur LSP).
 pub fn compile_to_ir(
     source: &str,
+    name: &str,
     base_dir: Option<PathBuf>,
     debug_checks: bool,
-) -> Result<String, String> {
-    let ast = frontend_str(source, base_dir)?;
+) -> Result<String, Diag> {
+    let ast = frontend_str(source, name, base_dir)?;
+    diag::set_current(Span::NONE);
     CodeGen::new(debug_checks).generate(&ast)
 }
 
 /// Frontend commun à `compile`, `check` et `run` : lecture du fichier, puis
 /// [`frontend_str`] (imports résolus depuis le répertoire du fichier).
-fn frontend(input_file: &Path) -> Result<Program, String> {
+fn frontend(input_file: &Path) -> Result<Program, Diag> {
     let source = fs::read_to_string(input_file)
         .map_err(|e| format!("Impossible de lire le fichier {:?}: {}", input_file, e))?;
 
@@ -217,7 +223,7 @@ fn frontend(input_file: &Path) -> Result<Program, String> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    frontend_str(&source, Some(parent_dir))
+    frontend_str(&source, &input_file.to_string_lossy(), Some(parent_dir))
 }
 
 /// Chaîne complète : frontend → LLVM IR → llc → gcc. Les intermédiaires sont
@@ -230,7 +236,7 @@ fn build(
     debug_checks: bool,
     ll_dest: Option<&Path>,
     tmp: &TempDir,
-) -> Result<(), String> {
+) -> Result<(), Diag> {
     let ast = frontend(input_file)?;
 
     // 4. Génération du code LLVM IR
@@ -238,6 +244,7 @@ fn build(
     // --debug est passé, ou implicitement quand aucune optimisation n'est
     // demandée (-O 0) — un build non optimisé est un build de debug.
     let debug_checks = debug_checks || opt == OptLevel::O0;
+    diag::set_current(Span::NONE);
     let llvm_ir = CodeGen::new(debug_checks).generate(&ast)?;
 
     let ll_path = tmp.path().join("module.ll");
@@ -286,7 +293,7 @@ fn build(
 /// écrit sur notre stdout. En cas d'échec, la sortie de l'outil est incluse
 /// dans le message d'erreur ; en cas de succès, ses éventuels avertissements
 /// sont relayés sur stderr.
-fn run_tool(cmd: &mut Command, name: &str) -> Result<(), String> {
+fn run_tool(cmd: &mut Command, name: &str) -> Result<(), Diag> {
     let out = cmd.stdin(Stdio::null()).output().map_err(|e| {
         format!(
             "Impossible de lancer {} ({:?}) : {}",
@@ -335,7 +342,7 @@ pub fn default_output_path(input: &Path) -> PathBuf {
 
 /// Calcule le chemin du binaire (`-o` ou défaut) et refuse qu'il désigne le
 /// fichier source lui-même (ou un répertoire).
-pub fn resolve_output_path(input: &Path, output: Option<&Path>) -> Result<PathBuf, String> {
+pub fn resolve_output_path(input: &Path, output: Option<&Path>) -> Result<PathBuf, Diag> {
     let out = match output {
         Some(o) => o.to_path_buf(),
         None => default_output_path(input),
@@ -351,7 +358,7 @@ pub fn resolve_output_path(input: &Path, output: Option<&Path>) -> Result<PathBu
 }
 
 /// Erreur si `path` désigne le même fichier que la source `input`.
-fn ensure_not_input(input: &Path, path: &Path) -> Result<(), String> {
+fn ensure_not_input(input: &Path, path: &Path) -> Result<(), Diag> {
     if same_file(input, path) {
         return Err(format!(
             "Le fichier de sortie {:?} est le fichier source lui-même : refus de l'écraser (choisissez un autre nom avec -o)",
@@ -501,11 +508,11 @@ impl TempDir {
             }
             match builder.create(&path) {
                 Ok(()) => return Ok(TempDir { path }),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
+                Result::Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Result::Err(e) => return Result::Err(e),
             }
         }
-        Err(io::Error::new(
+        Result::Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "impossible de trouver un nom de répertoire temporaire libre",
         ))
@@ -542,7 +549,7 @@ const RUNTIME_CFLAGS: &[&str] = &["-c", "-x", "c", "-fPIC", "-pthread"];
 /// mieux, publié dans le cache par écriture atomique (fichier temporaire +
 /// `rename`). Si le cache est inutilisable, on se replie sur la compilation
 /// directe. `AGNI_NO_CACHE=1` désactive le cache.
-fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, String> {
+fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, Diag> {
     let gcc_flag = opt.gcc_flag();
     let cache = if cache_disabled() { None } else { cache_dir() };
     let Some(dir) = cache else {
@@ -564,7 +571,7 @@ fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, String> {
     Ok(obj)
 }
 
-fn compile_runtime(tmp: &TempDir, gcc_flag: &str) -> Result<PathBuf, String> {
+fn compile_runtime(tmp: &TempDir, gcc_flag: &str) -> Result<PathBuf, Diag> {
     let src = tmp.path().join("agni_runtime.c");
     fs::write(&src, RUNTIME_C)
         .map_err(|e| format!("Impossible d'écrire le runtime C temporaire : {}", e))?;
@@ -646,7 +653,7 @@ fn runtime_cache_key(runtime_src: &str, gcc_flag: &str, version: &str) -> u64 {
 /// Localise `llc` : (1) variable `AGNI_LLC` (chemin, ou nom cherché dans le
 /// PATH) ; (2) outils LLVM de rustup (`<sysroot>/lib/rustlib/<hôte>/bin/llc`,
 /// hôte lu dans `rustc -vV`) ; (3) `llc` puis `llc-<N>` dans le PATH.
-fn find_llc() -> Result<PathBuf, String> {
+fn find_llc() -> Result<PathBuf, Diag> {
     if let Some(v) = std::env::var_os("AGNI_LLC").filter(|v| !v.is_empty()) {
         let p = PathBuf::from(&v);
         let found = if p.is_absolute() || p.components().count() > 1 {
@@ -655,10 +662,10 @@ fn find_llc() -> Result<PathBuf, String> {
             search_path(&v)
         };
         return found.ok_or_else(|| {
-            format!(
+            Diag::error(format!(
                 "AGNI_LLC={:?} ne désigne pas un exécutable llc (chemin inexistant ou non exécutable)",
                 v
-            )
+            ))
         });
     }
 
@@ -879,7 +886,7 @@ mod tests {
 
     #[test]
     fn temp_dir_removed_on_error_path() {
-        fn failing(keep: &mut PathBuf) -> Result<(), String> {
+        fn failing(keep: &mut PathBuf) -> Result<(), Diag> {
             let t = TempDir::new("agni-test").map_err(|e| e.to_string())?;
             *keep = t.path().to_path_buf();
             fs::write(t.path().join("x.o"), b"o").unwrap();

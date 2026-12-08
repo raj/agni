@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::diag::{Diag, Err};
 use crate::ty::{FloatKind, IntKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -161,7 +162,7 @@ impl CodeGen {
         idx
     }
 
-    pub fn generate(mut self, program: &Program) -> Result<String, String> {
+    pub fn generate(mut self, program: &Program) -> Result<String, Diag> {
         // 1. Enregistrer toutes les structures et enums
         for s in &program.structs {
             let mut fields = Vec::new();
@@ -375,7 +376,7 @@ impl CodeGen {
         val: &str,
         dst: &str,
         out: &mut String,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         match ty {
             Type::Custom(_) => {
                 let ty_str = self.llvm_type(ty);
@@ -453,7 +454,7 @@ impl CodeGen {
     ///
     /// Les bits bas sont conservés dans tous les cas : `emit_from_slot` retrouve
     /// la valeur exacte.
-    fn emit_to_slot(&mut self, val: &str, ty: &Type, out: &mut String) -> Result<String, String> {
+    fn emit_to_slot(&mut self, val: &str, ty: &Type, out: &mut String) -> Result<String, Diag> {
         let r = self.new_reg();
         match ty {
             Type::Int(k) => {
@@ -492,7 +493,7 @@ impl CodeGen {
 
     /// Lecture symétrique de `emit_to_slot` : pour une रूपम् / जाति, renvoie le
     /// pointeur vers la valeur stockée (modifiable en place).
-    fn emit_from_slot(&mut self, raw: &str, ty: &Type, out: &mut String) -> Result<String, String> {
+    fn emit_from_slot(&mut self, raw: &str, ty: &Type, out: &mut String) -> Result<String, Diag> {
         let r = self.new_reg();
         match ty {
             Type::Int(k) => {
@@ -549,7 +550,7 @@ impl CodeGen {
         struct_name: &str,
         field: &str,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let info = self
             .struct_map
             .get(struct_name)
@@ -574,7 +575,7 @@ impl CodeGen {
         expr: &Expr,
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(String, String), String> {
+    ) -> Result<(String, String), Diag> {
         let (p, ty) = self.generate_expr(expr, locals, out)?;
         match ty {
             Type::Custom(name) if self.struct_map.contains_key(&name) => Ok((p, name)),
@@ -636,7 +637,7 @@ impl CodeGen {
         param_tys: &[Type],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<Vec<String>, Diag> {
         let mut parts = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let (val, actual_ty) = self.generate_expr(a, locals, out)?;
@@ -652,7 +653,7 @@ impl CodeGen {
         stmts: &[Statement],
         locals: &mut Locals,
         out: &mut String,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Diag> {
         for s in stmts {
             if self.generate_statement(s, locals, out)? {
                 return Ok(true);
@@ -682,9 +683,9 @@ impl CodeGen {
         ret_type: &Type,
         body: &[Statement],
         prologue: F,
-    ) -> Result<String, String>
+    ) -> Result<String, Diag>
     where
-        F: FnOnce(&mut Self, &mut Locals, &mut String) -> Result<(), String>,
+        F: FnOnce(&mut Self, &mut Locals, &mut String) -> Result<(), Diag>,
     {
         let saved = std::mem::replace(&mut self.ctx, FnCtx::new(kind, ret_type.clone()));
         let result = self.emit_function_in_ctx(signature, body, prologue);
@@ -697,9 +698,9 @@ impl CodeGen {
         signature: String,
         body: &[Statement],
         prologue: F,
-    ) -> Result<String, String>
+    ) -> Result<String, Diag>
     where
-        F: FnOnce(&mut Self, &mut Locals, &mut String) -> Result<(), String>,
+        F: FnOnce(&mut Self, &mut Locals, &mut String) -> Result<(), Diag>,
     {
         let mut out = String::new();
         let mut locals = Locals::new();
@@ -748,7 +749,7 @@ impl CodeGen {
         params: &[Param],
         locals: &mut Locals,
         out: &mut String,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         for (i, p) in params.iter().enumerate() {
             let slot = self.alloca(&p.ty);
             self.store_value(&p.ty, &format!("%arg.{}", i), &slot, out)?;
@@ -765,7 +766,7 @@ impl CodeGen {
             .collect()
     }
 
-    fn generate_method(&mut self, struct_name: &str, f: &Function) -> Result<String, String> {
+    fn generate_method(&mut self, struct_name: &str, f: &Function) -> Result<String, Diag> {
         // Premier paramètre : pointeur sur l'instance de l'appelant (इदम् / idam),
         // NON copié (mutations visibles, comme `&mut self`).
         let self_ty = self.custom_ty(struct_name);
@@ -795,7 +796,7 @@ impl CodeGen {
         )
     }
 
-    fn generate_function(&mut self, f: &Function) -> Result<String, String> {
+    fn generate_function(&mut self, f: &Function) -> Result<String, Diag> {
         let (signature, kind) = if f.name == "main" {
             ("define i32 @main()".to_string(), FnKind::Main)
         } else {
@@ -828,7 +829,7 @@ impl CodeGen {
     /// tâches) : calcul de la valeur, jointure des tâches, promotion ou
     /// restauration des क्षेत्र, `ret`. `val = None` : `pratigaccha ;` ou
     /// retour par défaut en fin de corps.
-    fn emit_return(&mut self, val: Option<(String, Type)>, out: &mut String) -> Result<(), String> {
+    fn emit_return(&mut self, val: Option<(String, Type)>, out: &mut String) -> Result<(), Diag> {
         let ret_type = self.ctx.ret_type.clone();
         let has_val = val.is_some();
 
@@ -932,9 +933,11 @@ impl CodeGen {
         stmt: &Statement,
         locals: &mut Locals,
         out: &mut String,
-    ) -> Result<bool, String> {
-        match stmt {
-            Statement::VarDecl {
+    ) -> Result<bool, Diag> {
+        // Une erreur interne désigne l'instruction qui la provoque.
+        let _span = crate::diag::enter(stmt.span);
+        match stmt.kind() {
+            StatementKind::VarDecl {
                 name,
                 ty,
                 init,
@@ -954,7 +957,7 @@ impl CodeGen {
                 locals.insert(name.clone(), (slot, var_ty));
                 Ok(false)
             }
-            Statement::Assign { name, expr } => {
+            StatementKind::Assign { name, expr } => {
                 let (slot, var_ty) = locals
                     .get(name)
                     .cloned()
@@ -964,7 +967,7 @@ impl CodeGen {
                 self.store_value(&var_ty, &val, &slot, out)?;
                 Ok(false)
             }
-            Statement::FieldAssign {
+            StatementKind::FieldAssign {
                 object,
                 field,
                 expr,
@@ -976,7 +979,7 @@ impl CodeGen {
                 self.store_value(&f_ty, &val, &f_ptr, out)?;
                 Ok(false)
             }
-            Statement::If {
+            StatementKind::If {
                 cond,
                 then_branch,
                 else_branch,
@@ -1019,7 +1022,7 @@ impl CodeGen {
                     Ok(false)
                 }
             }
-            Statement::While { cond, body } => {
+            StatementKind::While { cond, body } => {
                 let cond_lbl = self.new_label("while.cond");
                 let body_lbl = self.new_label("while.body");
                 let end_lbl = self.new_label("while.end");
@@ -1050,8 +1053,8 @@ impl CodeGen {
                 out.push_str(&format!("{}:\n", end_lbl));
                 Ok(false)
             }
-            Statement::Break | Statement::Continue => {
-                let is_break = matches!(stmt, Statement::Break);
+            StatementKind::Break | StatementKind::Continue => {
+                let is_break = matches!(stmt.kind(), StatementKind::Break);
                 let loop_info = self.ctx.loop_stack.last().cloned().ok_or_else(|| {
                     format!(
                         "Erreur interne : '{}' rencontré en dehors de toute boucle 'यावत्' (while)",
@@ -1073,7 +1076,7 @@ impl CodeGen {
                 out.push_str(&format!("  br label %{}\n", target));
                 Ok(true)
             }
-            Statement::Return(expr_opt) => {
+            StatementKind::Return(expr_opt) => {
                 let val = match expr_opt {
                     Some(e) => {
                         let (val, val_ty) = self.generate_expr(e, locals, out)?;
@@ -1086,7 +1089,7 @@ impl CodeGen {
                 self.emit_return(val, out)?;
                 Ok(true)
             }
-            Statement::Scope(stmts) => {
+            StatementKind::Scope(stmts) => {
                 let mark_reg = self.new_reg();
                 out.push_str(&format!("  {} = call i64 @agni_stack_save()\n", mark_reg));
                 self.ctx.scope_stack.push(mark_reg.clone());
@@ -1103,7 +1106,7 @@ impl CodeGen {
                 }
                 Ok(terminated)
             }
-            Statement::IndexAssign { array, index, expr } => {
+            StatementKind::IndexAssign { array, index, expr } => {
                 let (arr_val, _) = self.generate_expr(array, locals, out)?;
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
@@ -1116,12 +1119,12 @@ impl CodeGen {
                 ));
                 Ok(false)
             }
-            Statement::Match { expr, arms } => self.generate_match(expr, arms, locals, out),
-            Statement::Async { task_var, body } => {
+            StatementKind::Match { expr, arms } => self.generate_match(expr, arms, locals, out),
+            StatementKind::Async { task_var, body } => {
                 self.generate_async(task_var.as_deref(), body, locals, out)?;
                 Ok(false)
             }
-            Statement::ChanSend { channel, expr } => {
+            StatementKind::ChanSend { channel, expr } => {
                 let ch = self.generate_channel(channel, locals, out)?;
                 let (val, val_ty) = self.generate_expr(expr, locals, out)?;
                 let val = self.emit_convert(&val, &val_ty, &Type::Int(IntKind::I64), out)?;
@@ -1131,12 +1134,12 @@ impl CodeGen {
                 ));
                 Ok(false)
             }
-            Statement::Expr(e) => {
-                if let Expr::MethodCall {
+            StatementKind::Expr(e) => {
+                if let ExprKind::MethodCall {
                     object,
                     method,
                     args,
-                } = e
+                } = e.kind()
                     && is_push_method(method)
                 {
                     self.generate_push_statement(object, args, locals, out)?;
@@ -1156,11 +1159,11 @@ impl CodeGen {
         args: &[Expr],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         let (new_ptr, _) = self.generate_shreni_push(object, args, locals, out)?;
-        match object {
+        match object.kind() {
             // Variable locale : stockage du pointeur étendu dans l'alloca
-            Expr::Variable(name) => {
+            ExprKind::Variable(name) => {
                 let (slot, var_ty) = locals
                     .get(name)
                     .cloned()
@@ -1177,7 +1180,7 @@ impl CodeGen {
                 ));
             }
             // Case de tableau imbriqué : réécriture via agni_array_set
-            Expr::IndexAccess { array, index } => {
+            ExprKind::IndexAccess { array, index } => {
                 let (outer_val, _) = self.generate_expr(array, locals, out)?;
                 let (idx_val, _) = self.generate_expr(index, locals, out)?;
                 let p2i = self.new_reg();
@@ -1188,7 +1191,7 @@ impl CodeGen {
                 ));
             }
             // Champ de structure : stockage dans le créneau du champ
-            Expr::FieldAccess {
+            ExprKind::FieldAccess {
                 object: f_obj,
                 field,
             } => {
@@ -1221,7 +1224,7 @@ impl CodeGen {
         arms: &[MatchArm],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Diag> {
         let (enum_ptr, enum_ty) = self.generate_expr(expr, locals, out)?;
         let enum_name = match enum_ty {
             Type::Custom(ref n) if self.is_enum(n) => n.clone(),
@@ -1347,7 +1350,7 @@ impl CodeGen {
         body: &[Statement],
         locals: &mut Locals,
         out: &mut String,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         // Variables capturées : celles du parent référencées dans le corps,
         // triées par nom (IR déterministe), dédupliquées par stockage
         // (इदम् / idam partagent le même pointeur).
@@ -1459,7 +1462,7 @@ impl CodeGen {
         expr: &Expr,
         locals: &Locals,
         out: &mut String,
-    ) -> Result<String, String> {
+    ) -> Result<String, Diag> {
         let (ch, ty) = self.generate_expr(expr, locals, out)?;
         if ty != Type::Nadi {
             return Err(format!("Un canal नाडी (nadi) est attendu, trouvé {}", ty));
@@ -1475,7 +1478,7 @@ impl CodeGen {
         args: &[Expr],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
         if !matches!(obj_ty, Type::Shreni(_)) {
             return Err(format!(
@@ -1651,16 +1654,20 @@ impl CodeGen {
         expr: &Expr,
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
-        match expr {
-            Expr::Number(val) => Ok((val.to_string(), Type::Int(IntKind::I64))),
-            Expr::BigInt(val) => Ok((val.to_string(), Type::Int(IntKind::U64))),
-            Expr::FloatLit { value, .. } => {
+    ) -> Result<(String, Type), Diag> {
+        // Une erreur interne désigne l'expression qui la provoque.
+        let _span = crate::diag::enter(expr.span);
+        match expr.kind() {
+            ExprKind::Number(val) => Ok((val.to_string(), Type::Int(IntKind::I64))),
+            ExprKind::BigInt(val) => Ok((val.to_string(), Type::Int(IntKind::U64))),
+            ExprKind::FloatLit { value, .. } => {
                 Ok((format_llvm_float(*value), Type::Float(FloatKind::F64)))
             }
-            Expr::Cast { expr, ty, checked } => self.generate_cast(expr, ty, *checked, locals, out),
-            Expr::BoolLit(b) => Ok((if *b { "1" } else { "0" }.to_string(), Type::Satyam)),
-            Expr::StringLit(s) => {
+            ExprKind::Cast { expr, ty, checked } => {
+                self.generate_cast(expr, ty, *checked, locals, out)
+            }
+            ExprKind::BoolLit(b) => Ok((if *b { "1" } else { "0" }.to_string(), Type::Satyam)),
+            ExprKind::StringLit(s) => {
                 let idx = self.get_or_create_string(s);
                 let (_, byte_len) = escape_llvm_string(s);
                 let ptr_reg = self.new_reg();
@@ -1673,7 +1680,7 @@ impl CodeGen {
                 ));
                 Ok((ptr_reg, Type::Vakya))
             }
-            Expr::Variable(name) => {
+            ExprKind::Variable(name) => {
                 let (addr, var_ty) = locals
                     .get(name)
                     .cloned()
@@ -1681,7 +1688,7 @@ impl CodeGen {
                 let v = self.load_value(&var_ty, &addr, out);
                 Ok((v, var_ty))
             }
-            Expr::Idam => {
+            ExprKind::Idam => {
                 let (reg, ty) =
                     IDAM_NAMES
                         .iter()
@@ -1691,7 +1698,7 @@ impl CodeGen {
                         })?;
                 Ok((reg.clone(), ty.clone()))
             }
-            Expr::StructInit { name, fields } => {
+            ExprKind::StructInit { name, fields } => {
                 let info = self
                     .struct_map
                     .get(name)
@@ -1720,14 +1727,14 @@ impl CodeGen {
                 }
                 Ok((tmp, s_ty))
             }
-            Expr::FieldAccess { object, field } => {
+            ExprKind::FieldAccess { object, field } => {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
                 // Champ रूपम् / जाति embarqué : son adresse est sa valeur
                 let v = self.load_value(&f_ty, &f_ptr, out);
                 Ok((v, f_ty))
             }
-            Expr::MethodCall {
+            ExprKind::MethodCall {
                 object,
                 method,
                 args,
@@ -1751,7 +1758,7 @@ impl CodeGen {
                 let (obj_ptr, obj_ty) = self.generate_expr(object, locals, out)?;
                 self.generate_method_call(obj_ptr, obj_ty, method, args, locals, out)
             }
-            Expr::Unary { op, expr } => {
+            ExprKind::Unary { op, expr } => {
                 let (val, ty) = self.generate_expr(expr, locals, out)?;
                 match (op, &ty) {
                     (UnOp::Neg, Type::Int(k)) if k.is_signed() => {
@@ -1802,7 +1809,7 @@ impl CodeGen {
                     )),
                 }
             }
-            Expr::Binary {
+            ExprKind::Binary {
                 op: op @ (BinOp::And | BinOp::Or),
                 left,
                 right,
@@ -1844,7 +1851,7 @@ impl CodeGen {
                     Ok((res, Type::Satyam))
                 }
             }
-            Expr::Binary { op, left, right } => {
+            ExprKind::Binary { op, left, right } => {
                 let (l_val, l_ty) = self.generate_expr(left, locals, out)?;
                 let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
                 self.generate_binary(
@@ -1862,8 +1869,8 @@ impl CodeGen {
                     out,
                 )
             }
-            Expr::Call { func, args } => self.generate_call(func, args, locals, out),
-            Expr::ArrayLit(elements) => {
+            ExprKind::Call { func, args } => self.generate_call(func, args, locals, out),
+            ExprKind::ArrayLit(elements) => {
                 let arr_reg = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64* @agni_array_new(i64 {})\n",
@@ -1884,7 +1891,7 @@ impl CodeGen {
                 }
                 Ok((arr_reg, Type::Shreni(Box::new(elem_ty))))
             }
-            Expr::IndexAccess { array, index } => {
+            ExprKind::IndexAccess { array, index } => {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let elem_ty = match arr_ty {
                     Type::Shreni(e) => *e,
@@ -1907,7 +1914,7 @@ impl CodeGen {
                 let v = self.emit_from_slot(&raw, &elem_ty, out)?;
                 Ok((v, elem_ty))
             }
-            Expr::EnumVariant {
+            ExprKind::EnumVariant {
                 enum_name,
                 variant,
                 payload,
@@ -1957,7 +1964,7 @@ impl CodeGen {
                 ));
                 Ok((tmp, e_ty))
             }
-            Expr::Await(e) => {
+            ExprKind::Await(e) => {
                 let (handle, ty) = self.generate_expr(e, locals, out)?;
                 if ty != Type::Pratijna {
                     return Err(format!(
@@ -1972,7 +1979,7 @@ impl CodeGen {
                 ));
                 Ok((r, Type::Int(IntKind::I64)))
             }
-            Expr::ChanRecv(ch) => {
+            ExprKind::ChanRecv(ch) => {
                 let ch = self.generate_channel(ch, locals, out)?;
                 let r = self.new_reg();
                 out.push_str(&format!("  {} = call i64 @agni_nadi_recv(i8* {})\n", r, ch));
@@ -1991,7 +1998,7 @@ impl CodeGen {
         args: &[Expr],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let type_name = match &obj_ty {
             Type::Custom(n) => n.clone(),
             other => {
@@ -2026,7 +2033,7 @@ impl CodeGen {
         left: Operand<'_>,
         right: Operand<'_>,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let Operand {
             expr: left_expr,
             val: l_val,
@@ -2151,7 +2158,7 @@ impl CodeGen {
         l_val: &str,
         r_val: &str,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let int = Type::Int(k);
         let ty = k.llvm();
         let res = self.new_reg();
@@ -2230,12 +2237,14 @@ impl CodeGen {
         ty: &Type,
         target: &Type,
         out: &mut String,
-    ) -> Result<String, String> {
+    ) -> Result<String, Diag> {
         let both_arrays = matches!(ty, Type::Shreni(_)) && matches!(target, Type::Shreni(_));
         if ty == target || both_arrays {
             return Ok(val);
         }
-        if let (Expr::FloatLit { value, text }, Type::Float(FloatKind::F32)) = (expr, target) {
+        if let (ExprKind::FloatLit { value, text }, Type::Float(FloatKind::F32)) =
+            (expr.kind(), target)
+        {
             return Ok(llvm_float32_constant(*value, text));
         }
         self.emit_convert(&val, ty, target, out)
@@ -2250,7 +2259,7 @@ impl CodeGen {
         from: &Type,
         to: &Type,
         out: &mut String,
-    ) -> Result<String, String> {
+    ) -> Result<String, Diag> {
         if from == to {
             return Ok(val.to_string());
         }
@@ -2383,7 +2392,7 @@ impl CodeGen {
         checked: bool,
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let (val, ty) = self.generate_expr(expr, locals, out)?;
         let check = checked && self.debug_checks && ty != *target;
         match (&ty, target) {
@@ -2479,7 +2488,7 @@ impl CodeGen {
         args: &[Expr],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let mut parts = Vec::new();
         for (i, ty) in arg_tys.iter().enumerate() {
             let e = args.get(i).ok_or_else(|| {
@@ -2525,7 +2534,7 @@ impl CodeGen {
         args: &[Expr],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         use Type::*;
         let rt = |cg: &mut Self, f: &str, ret: Type, tys: &[&str], out: &mut String| {
             cg.call_runtime(f, ret, tys, args, locals, out)
@@ -2636,7 +2645,7 @@ impl CodeGen {
         args: &[Expr],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let fmt = args
             .first()
             .ok_or_else(|| "mudraya() attend au moins une chaîne de format".to_string())?;
@@ -2696,7 +2705,7 @@ impl CodeGen {
         v: &str,
         ty: &Type,
         out: &mut String,
-    ) -> Result<(String, Type), String> {
+    ) -> Result<(String, Type), Diag> {
         let f64_ty = Type::Float(FloatKind::F64);
         let i64_ty = Type::Int(IntKind::I64);
         match ty {
@@ -2785,15 +2794,15 @@ fn is_len_method(m: &str) -> bool {
 /// Vrai si le corps lance (directement, hors corps de tâches imbriquées) une
 /// tâche असमकालिक : il faut alors joindre les tâches avant chaque `ret`.
 fn contains_async(stmts: &[Statement]) -> bool {
-    stmts.iter().any(|s| match s {
-        Statement::Async { .. } => true,
-        Statement::Scope(b) | Statement::While { body: b, .. } => contains_async(b),
-        Statement::If {
+    stmts.iter().any(|s| match s.kind() {
+        StatementKind::Async { .. } => true,
+        StatementKind::Scope(b) | StatementKind::While { body: b, .. } => contains_async(b),
+        StatementKind::If {
             then_branch,
             else_branch,
             ..
         } => contains_async(then_branch) || else_branch.as_deref().is_some_and(contains_async),
-        Statement::Match { arms, .. } => arms.iter().any(|a| contains_async(&a.body)),
+        StatementKind::Match { arms, .. } => arms.iter().any(|a| contains_async(&a.body)),
         _ => false,
     })
 }
@@ -2802,35 +2811,35 @@ fn contains_async(stmts: &[Statement]) -> bool {
 /// redéclaré dans le bloc est aussi compté). Sert au calcul des captures.
 fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
     for s in stmts {
-        match s {
-            Statement::VarDecl { init, .. } => collect_names_in_expr(init, names),
-            Statement::Assign { name, expr } => {
+        match s.kind() {
+            StatementKind::VarDecl { init, .. } => collect_names_in_expr(init, names),
+            StatementKind::Assign { name, expr } => {
                 names.insert(name.clone());
                 collect_names_in_expr(expr, names);
             }
-            Statement::FieldAssign { object, expr, .. } => {
+            StatementKind::FieldAssign { object, expr, .. } => {
                 collect_names_in_expr(object, names);
                 collect_names_in_expr(expr, names);
             }
-            Statement::IndexAssign { array, index, expr } => {
+            StatementKind::IndexAssign { array, index, expr } => {
                 collect_names_in_expr(array, names);
                 collect_names_in_expr(index, names);
                 collect_names_in_expr(expr, names);
             }
-            Statement::Scope(b) | Statement::Async { body: b, .. } => {
+            StatementKind::Scope(b) | StatementKind::Async { body: b, .. } => {
                 collect_names_in_block(b, names)
             }
-            Statement::Match { expr, arms } => {
+            StatementKind::Match { expr, arms } => {
                 collect_names_in_expr(expr, names);
                 for a in arms {
                     collect_names_in_block(&a.body, names);
                 }
             }
-            Statement::ChanSend { channel, expr } => {
+            StatementKind::ChanSend { channel, expr } => {
                 collect_names_in_expr(channel, names);
                 collect_names_in_expr(expr, names);
             }
-            Statement::If {
+            StatementKind::If {
                 cond,
                 then_branch,
                 else_branch,
@@ -2841,57 +2850,59 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
                     collect_names_in_block(e, names);
                 }
             }
-            Statement::While { cond, body } => {
+            StatementKind::While { cond, body } => {
                 collect_names_in_expr(cond, names);
                 collect_names_in_block(body, names);
             }
-            Statement::Return(Some(e)) | Statement::Expr(e) => collect_names_in_expr(e, names),
-            Statement::Return(None) | Statement::Break | Statement::Continue => {}
+            StatementKind::Return(Some(e)) | StatementKind::Expr(e) => {
+                collect_names_in_expr(e, names)
+            }
+            StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
         }
     }
 }
 
 fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
-    match e {
-        Expr::Variable(n) => {
+    match e.kind() {
+        ExprKind::Variable(n) => {
             names.insert(n.clone());
         }
-        Expr::Idam => {
+        ExprKind::Idam => {
             for n in IDAM_NAMES {
                 names.insert(n.to_string());
             }
         }
-        Expr::Number(_)
-        | Expr::BigInt(_)
-        | Expr::FloatLit { .. }
-        | Expr::StringLit(_)
-        | Expr::BoolLit(_) => {}
-        Expr::Cast { expr, .. } => collect_names_in_expr(expr, names),
-        Expr::Unary { expr, .. } => collect_names_in_expr(expr, names),
-        Expr::StructInit { fields, .. } => fields
+        ExprKind::Number(_)
+        | ExprKind::BigInt(_)
+        | ExprKind::FloatLit { .. }
+        | ExprKind::StringLit(_)
+        | ExprKind::BoolLit(_) => {}
+        ExprKind::Cast { expr, .. } => collect_names_in_expr(expr, names),
+        ExprKind::Unary { expr, .. } => collect_names_in_expr(expr, names),
+        ExprKind::StructInit { fields, .. } => fields
             .iter()
             .for_each(|(_, f)| collect_names_in_expr(f, names)),
-        Expr::FieldAccess { object, .. } => collect_names_in_expr(object, names),
-        Expr::MethodCall { object, args, .. } => {
+        ExprKind::FieldAccess { object, .. } => collect_names_in_expr(object, names),
+        ExprKind::MethodCall { object, args, .. } => {
             collect_names_in_expr(object, names);
             args.iter().for_each(|a| collect_names_in_expr(a, names));
         }
-        Expr::ArrayLit(items) => items.iter().for_each(|a| collect_names_in_expr(a, names)),
-        Expr::IndexAccess { array, index } => {
+        ExprKind::ArrayLit(items) => items.iter().for_each(|a| collect_names_in_expr(a, names)),
+        ExprKind::IndexAccess { array, index } => {
             collect_names_in_expr(array, names);
             collect_names_in_expr(index, names);
         }
-        Expr::Binary { left, right, .. } => {
+        ExprKind::Binary { left, right, .. } => {
             collect_names_in_expr(left, names);
             collect_names_in_expr(right, names);
         }
-        Expr::Call { args, .. } => args.iter().for_each(|a| collect_names_in_expr(a, names)),
-        Expr::EnumVariant { payload, .. } => {
+        ExprKind::Call { args, .. } => args.iter().for_each(|a| collect_names_in_expr(a, names)),
+        ExprKind::EnumVariant { payload, .. } => {
             if let Some(p) = payload {
                 collect_names_in_expr(p, names);
             }
         }
-        Expr::Await(x) | Expr::ChanRecv(x) => collect_names_in_expr(x, names),
+        ExprKind::Await(x) | ExprKind::ChanRecv(x) => collect_names_in_expr(x, names),
     }
 }
 
@@ -3730,9 +3741,9 @@ mod tests {
         let body = main_body_mut(&mut program);
         let task = body
             .iter_mut()
-            .find(|s| matches!(s, Statement::Async { .. }))
+            .find(|s| matches!(s.kind(), StatementKind::Async { .. }))
             .expect("asamakalika dans main");
-        if let Statement::Async { task_var, .. } = task {
+        if let StatementKind::Async { task_var, .. } = &mut task.kind {
             *task_var = Some("t".to_string());
         }
         program
@@ -3766,7 +3777,7 @@ mod tests {
     fn match_program_with_wildcard(variant: &str) -> Program {
         let mut program = parse_only(MATCH_SRC);
         for s in main_body_mut(&mut program).iter_mut() {
-            if let Statement::Match { arms, .. } = s {
+            if let StatementKind::Match { arms, .. } = &mut s.kind {
                 let arm = arms.iter_mut().find(|a| a.variant == variant).unwrap();
                 arm.is_wildcard = true;
                 arm.enum_name = None;

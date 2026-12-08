@@ -16,7 +16,7 @@
 //!   signé strictement plus large, `f32` vers `f64`, tout entier vers un
 //!   flottant. Jamais l'inverse.
 
-use crate::ast::{BinOp, Expr, Type, UnOp};
+use crate::ast::{BinOp, Expr, ExprKind, Type, UnOp};
 
 /// Largeur et signe d'un type entier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -151,10 +151,10 @@ impl FloatKind {
 /// Valeur d'une expression constante entière : un littéral, ou un littéral
 /// précédé de `-`. `None` pour tout le reste.
 pub fn int_const(expr: &Expr) -> Option<i128> {
-    match expr {
-        Expr::Number(v) => Some(i128::from(*v)),
-        Expr::BigInt(v) => Some(i128::from(*v)),
-        Expr::Unary {
+    match expr.kind() {
+        ExprKind::Number(v) => Some(i128::from(*v)),
+        ExprKind::BigInt(v) => Some(i128::from(*v)),
+        ExprKind::Unary {
             op: UnOp::Neg,
             expr,
         } => int_const(expr).map(|v| -v),
@@ -164,7 +164,7 @@ pub fn int_const(expr: &Expr) -> Option<i128> {
 
 /// L'expression est-elle un littéral flottant (`1.5`, `2e-3`) ?
 pub fn is_float_literal(expr: &Expr) -> bool {
-    matches!(expr, Expr::FloatLit { .. })
+    matches!(expr.kind(), ExprKind::FloatLit { .. })
 }
 
 /// Conversion implicite `from` → `to` : élargissement de même signe, non
@@ -279,11 +279,11 @@ mod tests {
     }
 
     fn lit(v: i64) -> Expr {
-        Expr::Number(v)
+        ExprKind::Number(v).into()
     }
 
     fn var() -> Expr {
-        Expr::Variable("x".to_string())
+        ExprKind::Variable("x".to_string()).into()
     }
 
     #[test]
@@ -349,12 +349,12 @@ mod tests {
             Ok(ty("f64"))
         );
         // Littéral flottant vers f32, littéral entier hors limites.
-        let f = Expr::FloatLit {
+        let f = &Expr::from(ExprKind::FloatLit {
             value: 0.5,
             text: "0.5".into(),
-        };
+        });
         assert_eq!(
-            common_type(add, &(ty("f64"), &f), &(ty("f32"), &x)),
+            common_type(add, &(ty("f64"), f), &(ty("f32"), &x)),
             Ok(ty("f32"))
         );
         assert!(common_type(add, &(ty("i64"), &lit(300)), &(ty("u8"), &x)).is_err());
@@ -387,27 +387,27 @@ mod tests {
     fn int_constants() {
         assert_eq!(int_const(&lit(3)), Some(3));
         assert_eq!(
-            int_const(&Expr::Unary {
+            int_const(&Expr::from(ExprKind::Unary {
                 op: UnOp::Neg,
                 expr: Box::new(lit(3))
-            }),
+            })),
             Some(-3)
         );
         assert_eq!(
-            int_const(&Expr::BigInt(u64::MAX)),
+            int_const(&Expr::from(ExprKind::BigInt(u64::MAX))),
             Some(i128::from(u64::MAX))
         );
         assert_eq!(int_const(&var()), None);
-        assert!(is_float_literal(&Expr::FloatLit {
+        assert!(is_float_literal(&Expr::from(ExprKind::FloatLit {
             value: 0.5,
             text: "0.5".into(),
-        }));
+        })));
         assert_eq!(
-            int_const(&Expr::Cast {
+            int_const(&Expr::from(ExprKind::Cast {
                 expr: Box::new(lit(3)),
                 ty: Type::Int(IntKind::U8),
                 checked: true
-            }),
+            })),
             None
         );
     }

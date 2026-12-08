@@ -1,3 +1,5 @@
+use crate::diag::Span;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // Mots-clés en sanskrit (Devanāgarī et Latin)
@@ -105,9 +107,97 @@ pub enum TokenKind {
     Eof,
 }
 
+/// Un jeton : sa nature, sa position ligne/colonne (1-based) et la portion
+/// de source qui le produit, en octets.
 #[derive(Debug, Clone)]
 pub struct Token {
     pub kind: TokenKind,
     pub line: usize,
     pub col: usize,
+    pub span: Span,
+}
+
+/// Description d'un jeton pour les messages d'erreur : son texte dans le
+/// source, ou son nom quand il n'en a pas un unique.
+impl std::fmt::Display for TokenKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TokenKind::Ident(s) => write!(f, "identifiant '{}'", s),
+            TokenKind::IntLit(v) => write!(f, "nombre {}", v),
+            TokenKind::IntLitU64(v) => write!(f, "nombre {}", v),
+            TokenKind::IntLitMinMagnitude => write!(f, "nombre 9223372036854775808"),
+            TokenKind::FloatLit { text, .. } => write!(f, "nombre {}", text),
+            TokenKind::StringLit(s) => write!(f, "chaîne \"{}\"", s),
+            TokenKind::Eof => write!(f, "fin de fichier"),
+            TokenKind::Karyam => write!(f, "'कार्यम् / karyam'"),
+            TokenKind::Mukhyam => write!(f, "'मुख्यम् / mukhyam'"),
+            TokenKind::Purnanka => write!(f, "'पूर्णाङ्कः / purnanka'"),
+            TokenKind::Dashamsha => write!(f, "'दशांशः / dashamsha'"),
+            TokenKind::Vakya => write!(f, "'वाक्यम् / vakyam'"),
+            TokenKind::Shunyam => write!(f, "'शून्यम् / shunyam'"),
+            TokenKind::Mana => write!(f, "'मान / mana'"),
+            TokenKind::Parivartya => write!(f, "'परिवर्त्य / parivartya'"),
+            TokenKind::Yadi => write!(f, "'यदि / yadi'"),
+            TokenKind::Tarhi => write!(f, "'तर्हि / tarhi'"),
+            TokenKind::Anyatha => write!(f, "'अन्यथा / anyatha'"),
+            TokenKind::Yavat => write!(f, "'यावत् / yavat'"),
+            TokenKind::Pratigaccha => write!(f, "'प्रतिगच्छ / pratigaccha'"),
+            TokenKind::Mudraya => write!(f, "'मुद्रय / mudraya'"),
+            TokenKind::Tyaj => write!(f, "'त्यज / tyaj'"),
+            TokenKind::Punah => write!(f, "'पुनः / punah'"),
+            TokenKind::Satyam => write!(f, "'सत्यम् / satyam'"),
+            TokenKind::Mithya => write!(f, "'मिथ्या / mithya'"),
+            TokenKind::Rupam => write!(f, "'रूपम् / rupam'"),
+            TokenKind::Dharma => write!(f, "'धर्म / dharma'"),
+            TokenKind::Sadhayati => write!(f, "'साधयति / sadhayati'"),
+            TokenKind::Idam => write!(f, "'इदम् / idam'"),
+            TokenKind::Jati => write!(f, "'जाति / jati'"),
+            TokenKind::Pariksha => write!(f, "'परीक्ष / pariksha'"),
+            TokenKind::Kshetram => write!(f, "'क्षेत्रम् / kshetram'"),
+            TokenKind::Shreni => write!(f, "'श्रेणी / shreni'"),
+            TokenKind::Asamakalika => write!(f, "'असमकालिक / asamakalika'"),
+            TokenKind::Pratikshasva => write!(f, "'प्रतीक्षस्व / pratikshasva'"),
+            TokenKind::Nadi => write!(f, "'नाडी / nadi'"),
+            TokenKind::Preshaya => write!(f, "'प्रेषय / preshaya'"),
+            TokenKind::Svikuru => write!(f, "'स्वीकुरु / svikuru'"),
+            TokenKind::Samarpana => write!(f, "'समर्पण / samarpana'"),
+            TokenKind::Ayaata => write!(f, "'आयात / aayaata'"),
+            TokenKind::Plus => write!(f, "'+'"),
+            TokenKind::Minus => write!(f, "'-'"),
+            TokenKind::Star => write!(f, "'*'"),
+            TokenKind::Slash => write!(f, "'/'"),
+            TokenKind::Percent => write!(f, "'%'"),
+            TokenKind::Equal => write!(f, "'='"),
+            TokenKind::EqualEqual => write!(f, "'=='"),
+            TokenKind::BangEqual => write!(f, "'!='"),
+            TokenKind::Less => write!(f, "'<'"),
+            TokenKind::LessEqual => write!(f, "'<='"),
+            TokenKind::Greater => write!(f, "'>'"),
+            TokenKind::GreaterEqual => write!(f, "'>='"),
+            TokenKind::FatArrow => write!(f, "'=>'"),
+            TokenKind::DoubleColon => write!(f, "'::'"),
+            TokenKind::Underscore => write!(f, "'_'"),
+            TokenKind::LogicalOr => write!(f, "'||'"),
+            TokenKind::LogicalAnd => write!(f, "'&&'"),
+            TokenKind::BitAnd => write!(f, "'&'"),
+            TokenKind::BitOr => write!(f, "'|'"),
+            TokenKind::BitXor => write!(f, "'^'"),
+            TokenKind::BitNot => write!(f, "'~'"),
+            TokenKind::Shl => write!(f, "'<<'"),
+            TokenKind::Shr => write!(f, "'>>'"),
+            TokenKind::As => write!(f, "'as'"),
+            TokenKind::AsBang => write!(f, "'as!'"),
+            TokenKind::LParen => write!(f, "'('"),
+            TokenKind::RParen => write!(f, "')'"),
+            TokenKind::LBrace => write!(f, "'{{'"),
+            TokenKind::RBrace => write!(f, "'}}'"),
+            TokenKind::LBracket => write!(f, "'['"),
+            TokenKind::RBracket => write!(f, "']'"),
+            TokenKind::Comma => write!(f, "','"),
+            TokenKind::Colon => write!(f, "':'"),
+            TokenKind::Dot => write!(f, "'.'"),
+            TokenKind::Semicolon => write!(f, "; / । / ॥"),
+            TokenKind::Arrow => write!(f, "'->'"),
+        }
+    }
 }

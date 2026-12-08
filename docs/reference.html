@@ -600,7 +600,11 @@ p.darshaya() ;</code></pre>
 <p><strong>Paramètres typés obligatoirement.</strong> Chaque paramètre s'écrit <code>nom: type</code> — il n'y a pas de type par défaut, et <code>-&gt;</code> n'est pas accepté pour un paramètre (il est réservé au type de retour). La règle vaut pour les fonctions, les méthodes et les signatures de <code>धर्म</code>&nbsp;:</p>
 
 <pre><code><span class="kw">karyam</span> gunaya(ka: <span class="kw">purnanka</span>, kha) -&gt; <span class="kw">purnanka</span> { ... }   <span class="cm">// kha n'a pas de type</span></code></pre>
-<pre class="output">❌ Erreur de vérification : Erreur de syntaxe à 1:29 : type obligatoire pour le paramètre 'kha' (ex. 'kha: पूर्णाङ्कः' / 'kha: purnanka')</pre>
+<pre class="output">❌ error: Erreur de syntaxe : type obligatoire pour le paramètre 'kha' (ex. 'kha: पूर्णाङ्कः' / 'kha: purnanka')<br>
+  ┌─ exemple.ag:1:32<br>
+  │<br>
+1 │ karyam gunaya(ka: purnanka, kha) -&gt; purnanka { ... }   // kha n'a pas de type<br>
+  │                                ^</pre>
 
 <p>Le type de retour suit <code>-&gt;</code> (<code>:</code> est toléré)&nbsp;; sans type de retour, la fonction retourne <code>शून्यम्</code>. Une fonction qui retourne une valeur doit le faire sur tous les chemins.</p>
 
@@ -674,7 +678,15 @@ p.darshaya() ;</code></pre>
 
 <p><strong>Échappements latéraux rejetés statiquement.</strong> Assigner une allocation fraîche à une variable déclarée hors du <code>क्षेत्र</code>, ou pousser (<code>योजय</code>) dans un tableau externe depuis le bloc, reste une erreur de compilation. La fraîcheur est <em>interprocédurale</em> (calculée par point fixe)&nbsp;: appeler une fonction dont un retour alloue compte comme allocation au niveau courant, tandis qu'une fonction « emprunteuse » (qui retransmet son paramètre) reste libre d'emploi&nbsp;:</p>
 
-<pre class="output">❌ Erreur : Incohérence d'échappement : la valeur allouée dans le क्षेत्र serait libérée à sa sortie alors que la variable 'बाह्य' (déclarée hors du क्षेत्र) lui survit ; déclarez la श्रेणी / le वाक्यम् dans le क्षेत्र, ou allouez-la à l'extérieur avant d'y entrer</pre>
+<pre><code><span class="kw">parivartya</span> bahya = [9, 99, 999] ;
+<span class="kw">kshetram</span> {
+    bahya = [1, 2, 3] ;   <span class="cm">// refusé : le tableau survit au क्षेत्र</span>
+}</code></pre>
+<pre class="output">❌ error: Incohérence d'échappement : la valeur allouée dans le क्षेत्र serait libérée à sa sortie alors que la variable 'bahya' lui survit (déclaration hors du क्षेत्र) ; déclarez la श्रेणी / le वाक्यम् dans le क्षेत्र, ou allouez-la à l'extérieur avant d'y entrer<br>
+  ┌─ exemple.ag:4:9<br>
+  │<br>
+4 │         bahya = [1, 2, 3] ;<br>
+  │         ^^^^^^^^^^^^^^^^^^^</pre>
 
 <p>Les scalaires, les littéraux de chaînes (constantes globales) et les résultats d'appels non fraîches ne sont jamais concernés. Seule limite actuelle&nbsp;: une <code>रूपम्</code> dont un champ vit sur la Data Stack n'est pas promue — son retour depuis un <code>क्षेत्र</code> est rejeté.</p>
 
@@ -813,6 +825,24 @@ agnic check exemple.ag                    <span class="cm"># vérifie syntaxe + 
 agnic run exemple.ag                      <span class="cm"># compile et exécute</span></code></pre>
 
 <p>Les erreurs statiques (lexing, parsing, typage, échappement) s'affichent en français avec ligne et colonne ; les erreurs dynamiques prennent la forme <code>🔥 [अग्नि-प्रमाद / Agni Panic]</code>. La division et le modulo entiers par zéro, ainsi que <code>i64::MIN / -1</code>, paniquent <strong>dans tous les modes</strong>, optimisé compris. En mode debug (<code>--debug</code> ou <code>-O 0</code>), les débordements d'entiers (<code>+ - *</code>) et <code>-i64::MIN</code> paniquent aussi avec un message explicite&nbsp;; en mode optimisé, ces opérations bouclent silencieusement (sémantique wrap).</p>
+
+<h3>Messages d'erreur</h3>
+
+<p>Chaque erreur statique (lexique, syntaxe, typage, échappement) s'affiche en français avec le fichier, la ligne et la colonne, puis un extrait du code où la faute est soulignée. Quand deux endroits sont en cause, une annotation secondaire les relie&nbsp;: le type de chaque opérande d'une opération incohérente, ou la déclaration d'une variable qu'on réaffecte alors qu'elle est immuable.</p>
+
+<pre><code><span class="kw">mana</span> g: <span class="kw">u32</span> = 1 ;
+<span class="kw">mana</span> i: <span class="kw">i32</span> = 2 ;
+<span class="kw">mana</span> c = g + i ;</code></pre>
+<pre class="output">❌ error: Incohérence de type pour l'opérateur Add : 'u32 (entier 32 bits, non signé)' et 'i32 (entier 32 bits, signé)' n'ont pas de type commun ; un cast explicite (`as` ou `as!`) est requis<br>
+  ┌─ exemple.ag:3:14<br>
+  │<br>
+3 │ mana c = g + i ;<br>
+  │              ^^^^^<br>
+  │              │   │<br>
+  │              │   opérande droit : 'i32 (entier 32 bits, signé)'<br>
+  │              opérande gauche : 'u32 (entier 32 bits, non signé)'</pre>
+
+<p>Sur un terminal, le message et les soulignements sont en couleur&nbsp;; <code>NO_COLOR=1</code> ou une sortie redirigée donnent le texte brut ci-dessus. Une erreur dans un module importé désigne son propre fichier.</p>
 
 <hr>
 

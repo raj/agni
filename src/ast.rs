@@ -1,3 +1,4 @@
+use crate::diag::Span;
 use crate::ty::{FloatKind, IntKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,8 +117,9 @@ pub enum BinOp {
     Shr,    // >>
 }
 
+/// Nature d'une expression. Voir [`Expr`], qui l'accompagne de sa position.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
+pub enum ExprKind {
     Number(i64),
     /// Littéral entier au-dessus de `i64::MAX` (jusqu'à `u64::MAX`) : constante `u64`.
     BigInt(u64),
@@ -179,6 +181,92 @@ pub enum Expr {
     ChanRecv(Box<Expr>),
 }
 
+/// Une expression : sa nature et la portion de source qui la produit.
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+impl Expr {
+    pub fn new(kind: ExprKind, span: Span) -> Expr {
+        Expr { kind, span }
+    }
+
+    pub fn kind(&self) -> &ExprKind {
+        &self.kind
+    }
+}
+
+/// Deux expressions sont égales par leur nature : la position ne compte pas.
+impl PartialEq for Expr {
+    fn eq(&self, other: &Expr) -> bool {
+        self.kind == other.kind
+    }
+}
+
+/// Une instruction : sa nature et la portion de source qui la produit.
+#[derive(Debug, Clone)]
+pub struct Statement {
+    pub kind: StatementKind,
+    pub span: Span,
+}
+
+impl Statement {
+    pub fn new(kind: StatementKind, span: Span) -> Statement {
+        Statement { kind, span }
+    }
+
+    pub fn kind(&self) -> &StatementKind {
+        &self.kind
+    }
+}
+
+impl From<ExprKind> for Expr {
+    /// Nature sans position : pour les tests et les nœuds fabriqués.
+    fn from(kind: ExprKind) -> Expr {
+        Expr::new(kind, Span::NONE)
+    }
+}
+
+impl PartialEq<ExprKind> for Expr {
+    fn eq(&self, other: &ExprKind) -> bool {
+        self.kind == *other
+    }
+}
+
+impl PartialEq<Expr> for ExprKind {
+    fn eq(&self, other: &Expr) -> bool {
+        *self == other.kind
+    }
+}
+
+impl From<StatementKind> for Statement {
+    /// Nature sans position : pour les tests et les nœuds fabriqués.
+    fn from(kind: StatementKind) -> Statement {
+        Statement::new(kind, Span::NONE)
+    }
+}
+
+impl PartialEq<StatementKind> for Statement {
+    fn eq(&self, other: &StatementKind) -> bool {
+        self.kind == *other
+    }
+}
+
+impl PartialEq<Statement> for StatementKind {
+    fn eq(&self, other: &Statement) -> bool {
+        *self == other.kind
+    }
+}
+
+/// Deux instructions sont égales par leur nature : la position ne compte pas.
+impl PartialEq for Statement {
+    fn eq(&self, other: &Statement) -> bool {
+        self.kind == other.kind
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     pub enum_name: Option<String>,
@@ -188,8 +276,9 @@ pub struct MatchArm {
     pub body: Vec<Statement>,
 }
 
+/// Nature d'une instruction. Voir [`Statement`], qui l'accompagne de sa position.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Statement {
+pub enum StatementKind {
     /// `मान x = e;` (immuable) ou `परिवर्त्य x = e;` (réassignable).
     VarDecl {
         name: String,

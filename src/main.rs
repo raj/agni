@@ -87,7 +87,8 @@ fn main() {
                     println!("✨ Succès ! Binaire natif généré : {:?}", out_path);
                 }
                 Err(e) => {
-                    eprintln!("❌ Erreur : {}", e);
+                    eprint!("❌ ");
+                    agni::diag::print(&e);
                     exit(1);
                 }
             }
@@ -101,7 +102,8 @@ fn main() {
                     );
                 }
                 Err(e) => {
-                    eprintln!("❌ Erreur de vérification : {}", e);
+                    eprint!("❌ ");
+                    agni::diag::print(&e);
                     exit(1);
                 }
             }
@@ -118,7 +120,8 @@ fn main() {
                     exit(code);
                 }
                 Err(e) => {
-                    eprintln!("❌ Erreur : {}", e);
+                    eprint!("❌ ");
+                    agni::diag::print(&e);
                     exit(1);
                 }
             }

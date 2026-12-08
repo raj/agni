@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::diag::{Diag, Err, Span};
 use crate::ty::{FloatKind, IntKind};
 use std::collections::{HashMap, HashSet};
 
@@ -192,7 +193,7 @@ enum FmtClass {
 /// Analyse une chaîne de format printf et renvoie la classe attendue de
 /// chaque argument (contrat : flags / largeur / précision autorisés, `*`,
 /// `%n` et `%p` interdits, `%%` littéral).
-fn parse_printf_format(fmt: &str) -> Result<Vec<(String, FmtClass)>, String> {
+fn parse_printf_format(fmt: &str) -> Result<Vec<(String, FmtClass)>, Diag> {
     let chars: Vec<char> = fmt.chars().collect();
     let mut specs = Vec::new();
     let mut i = 0;
@@ -391,6 +392,8 @@ struct VarInfo {
     /// La variable peut être réaffectée : déclarée avec परिवर्त्य / parivartya,
     /// ou paramètre de fonction.
     mutable: bool,
+    /// Portée de la déclaration, pour « déclarée ici ».
+    decl_span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -491,7 +494,7 @@ impl TypeChecker {
         }
     }
 
-    pub fn check(mut self, program: &Program) -> Result<(), String> {
+    pub fn check(mut self, program: &Program) -> Result<(), Diag> {
         self.register_types(program)?;
         self.validate_type_defs(program)?;
         self.check_recursive_structs(program)?;
@@ -507,7 +510,7 @@ impl TypeChecker {
     // Enregistrement des déclarations
     // ---------------------------------------------------------------------
 
-    fn register_types(&mut self, program: &Program) -> Result<(), String> {
+    fn register_types(&mut self, program: &Program) -> Result<(), Diag> {
         for s in &program.structs {
             if self.structs.contains_key(&s.name) {
                 return Err(format!(
@@ -555,7 +558,7 @@ impl TypeChecker {
     /// Vérifie qu'un type est bien formé à la position donnée : types
     /// personnalisés connus, 'शून्यम्' uniquement en retour, 'प्रतिज्ञा'
     /// uniquement en variable locale.
-    fn validate_type(&self, ty: &Type, pos: TypePos, ctx: &str) -> Result<(), String> {
+    fn validate_type(&self, ty: &Type, pos: TypePos, ctx: &str) -> Result<(), Diag> {
         let where_ = if pos == TypePos::Element {
             format!("un élément de श्रेणी ({})", ctx)
         } else {
@@ -597,7 +600,7 @@ impl TypeChecker {
         }
     }
 
-    fn validate_type_defs(&self, program: &Program) -> Result<(), String> {
+    fn validate_type_defs(&self, program: &Program) -> Result<(), Diag> {
         for s in &program.structs {
             for f in &s.fields {
                 self.validate_type(
@@ -624,13 +627,13 @@ impl TypeChecker {
     /// Une रूपम् embarque ses champs रूपम् PAR VALEUR : un cycle (direct ou
     /// indirect) donnerait un type de taille infinie. Les जाति et les श्रेणी
     /// introduisent une indirection (pointeur) et coupent les cycles.
-    fn check_recursive_structs(&self, program: &Program) -> Result<(), String> {
+    fn check_recursive_structs(&self, program: &Program) -> Result<(), Diag> {
         fn visit(
             tc: &TypeChecker,
             name: &str,
             state: &mut HashMap<String, u8>,
             path: &mut Vec<String>,
-        ) -> Result<(), String> {
+        ) -> Result<(), Diag> {
             match state.get(name) {
                 Some(2) => return Ok(()),
                 Some(1) => {
@@ -668,7 +671,7 @@ impl TypeChecker {
         Ok(())
     }
 
-    fn validate_params(&self, params: &[Param], owner: &str) -> Result<(), String> {
+    fn validate_params(&self, params: &[Param], owner: &str) -> Result<(), Diag> {
         let mut seen = HashSet::new();
         for p in params {
             if !seen.insert(&p.name) {
@@ -686,7 +689,7 @@ impl TypeChecker {
         Ok(())
     }
 
-    fn register_traits(&mut self, program: &Program) -> Result<(), String> {
+    fn register_traits(&mut self, program: &Program) -> Result<(), Diag> {
         for t in &program.traits {
             if self.traits.contains_key(&t.name) {
                 return Err(format!(
@@ -715,7 +718,7 @@ impl TypeChecker {
         Ok(())
     }
 
-    fn register_methods(&mut self, program: &Program) -> Result<(), String> {
+    fn register_methods(&mut self, program: &Program) -> Result<(), Diag> {
         for impl_block in &program.impls {
             let s_name = &impl_block.struct_name;
             if !self.structs.contains_key(s_name) {
@@ -800,7 +803,7 @@ impl TypeChecker {
         Ok(())
     }
 
-    fn register_functions(&mut self, program: &Program) -> Result<(), String> {
+    fn register_functions(&mut self, program: &Program) -> Result<(), Diag> {
         for func in &program.functions {
             if self.functions.contains_key(&func.name) {
                 return Err(format!(
@@ -860,7 +863,7 @@ impl TypeChecker {
     /// Vérifie tous les corps en calculant les résumés (fraîcheur, fuite)
     /// par point fixe. Les résumés ne font que croître (monotones) : au plus
     /// 3 bits par fonction/méthode, d'où la borne sur le nombre de tours.
-    fn check_bodies_fixpoint(&mut self, program: &Program) -> Result<(), String> {
+    fn check_bodies_fixpoint(&mut self, program: &Program) -> Result<(), Diag> {
         let n_methods: usize = program.impls.iter().map(|i| i.methods.len()).sum();
         let n = program.functions.len() + n_methods;
         let max_rounds = 3 * n + 2;
@@ -923,7 +926,7 @@ impl TypeChecker {
         ret_type: &Type,
         kind: CtxKind,
         receiver: Option<&String>,
-    ) -> Result<Summary, String> {
+    ) -> Result<Summary, Diag> {
         let mut env = Env {
             vars: HashMap::new(),
             level: 1,
@@ -938,6 +941,7 @@ impl TypeChecker {
                     prov: Prov::EXTERN,
                     captured: false,
                     mutable: false,
+                    decl_span: Span::NONE,
                 },
             );
         }
@@ -957,6 +961,7 @@ impl TypeChecker {
                     prov,
                     captured: false,
                     mutable: true,
+                    decl_span: Span::NONE,
                 },
             );
         }
@@ -975,7 +980,7 @@ impl TypeChecker {
     // Chemins de retour (une fonction non-void doit toujours retourner)
     // ---------------------------------------------------------------------
 
-    fn check_return_paths(&self, program: &Program) -> Result<(), String> {
+    fn check_return_paths(&self, program: &Program) -> Result<(), Diag> {
         for func in &program.functions {
             if func.name != "main"
                 && func.return_type != Type::Shunyam
@@ -1050,23 +1055,27 @@ impl TypeChecker {
             return true;
         }
         if matches!(expected, Type::Shreni(_))
-            && matches!(expr, Expr::ArrayLit(elements) if elements.is_empty())
+            && matches!(expr.kind(), ExprKind::ArrayLit(elements) if elements.is_empty())
         {
             return true;
         }
         if let (Some(c), Type::Int(k)) = (crate::ty::int_const(expr), expected) {
             return k.fits(c);
         }
-        if matches!(expr, Expr::FloatLit { .. }) && expected.is_float() {
+        if matches!(expr.kind(), ExprKind::FloatLit { .. }) && expected.is_float() {
             return true;
         }
         crate::ty::is_implicit(actual, expected)
     }
 
-    /// Message d'erreur d'une affectation : le cas particulier d'un littéral
-    /// hors des limites du type attendu, sinon le message courant du site.
-    fn mismatch(expected: &Type, expr: &Expr, contextual: String) -> String {
-        crate::ty::literal_out_of_range(expected, expr).unwrap_or(contextual)
+    /// Erreur d'une affectation : dans le cas particulier d'un littéral hors des
+    /// limites du type attendu, un message dédié qui souligne le littéral ;
+    /// sinon le message courant du site.
+    fn mismatch(expected: &Type, expr: &Expr, contextual: String) -> Diag {
+        match crate::ty::literal_out_of_range(expected, expr) {
+            Some(message) => Diag::error(message).with_span(expr.span, ""),
+            None => contextual.into(),
+        }
     }
 
     fn mask(&self, ty: &Type, prov: Prov) -> Prov {
@@ -1079,26 +1088,26 @@ impl TypeChecker {
 
     /// Variable racine d'un emplacement `a.b[i].c` (ou इदम्).
     fn place_root(place: &Expr) -> Option<String> {
-        match place {
-            Expr::Variable(v) => Some(v.clone()),
-            Expr::Idam => Some(IDAM.to_string()),
-            Expr::FieldAccess { object, .. } => Self::place_root(object),
-            Expr::IndexAccess { array, .. } => Self::place_root(array),
+        match place.kind() {
+            ExprKind::Variable(v) => Some(v.clone()),
+            ExprKind::Idam => Some(IDAM.to_string()),
+            ExprKind::FieldAccess { object, .. } => Self::place_root(object),
+            ExprKind::IndexAccess { array, .. } => Self::place_root(array),
             _ => None,
         }
     }
 
     /// Niveau de vie du stockage d'une valeur रूपम् désignée par `place`
     /// (là où l'on écrit pour `place.champ = v`).
-    fn place_storage(&self, place: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<usize, String> {
-        match place {
-            Expr::Variable(v) => Ok(env.vars.get(v).map(|i| i.decl).unwrap_or(env.level)),
-            Expr::Idam => Ok(0),
+    fn place_storage(&self, place: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<usize, Diag> {
+        match place.kind() {
+            ExprKind::Variable(v) => Ok(env.vars.get(v).map(|i| i.decl).unwrap_or(env.level)),
+            ExprKind::Idam => Ok(0),
             // Champ रूपम् embarqué par valeur : même stockage que l'objet.
-            Expr::FieldAccess { object, .. } => self.place_storage(object, env, cx),
+            ExprKind::FieldAccess { object, .. } => self.place_storage(object, env, cx),
             // Élément रूपम् d'une श्रेणी : copie Data Stack, au moins aussi
             // durable que la श्रेणी elle-même.
-            Expr::IndexAccess { array, .. } => {
+            ExprKind::IndexAccess { array, .. } => {
                 let (_, p) = self.check_expr(array, env, cx)?;
                 Ok(p.top.min(env.level))
             }
@@ -1112,7 +1121,7 @@ impl TypeChecker {
         root: &Option<String>,
         env: &Env,
         action: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         if let Some(r) = root
             && let Some(info) = env.vars.get(r)
             && info.captured
@@ -1154,7 +1163,7 @@ impl TypeChecker {
         cx: &mut FnCtx,
         target: &str,
         call: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         let task_err = || match call {
             Some(f) => format!(
                 "Incohérence d'échappement : dans une tâche असमकालिक, l'appel à '{}' peut stocker une valeur pointant vers la Data Stack dans un objet capturé (visible hors de la tâche)",
@@ -1204,7 +1213,7 @@ impl TypeChecker {
         env: &Env,
         cx: &mut FnCtx,
         label: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         if !(summary.leak_fresh || summary.leak_args) {
             return Ok(());
         }
@@ -1239,12 +1248,7 @@ impl TypeChecker {
     // Instructions
     // ---------------------------------------------------------------------
 
-    fn check_block(
-        &self,
-        stmts: &[Statement],
-        env: &mut Env,
-        cx: &mut FnCtx,
-    ) -> Result<(), String> {
+    fn check_block(&self, stmts: &[Statement], env: &mut Env, cx: &mut FnCtx) -> Result<(), Diag> {
         for s in stmts {
             self.check_statement(s, env, cx)?;
         }
@@ -1257,7 +1261,7 @@ impl TypeChecker {
         env: &mut Env,
         cx: &mut FnCtx,
         what: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         let (cond_ty, _) = self.check_expr(cond, env, cx)?;
         if cond_ty != Type::Satyam && !cond_ty.is_numeric() {
             return Err(format!(
@@ -1268,14 +1272,11 @@ impl TypeChecker {
         Ok(())
     }
 
-    fn check_statement(
-        &self,
-        stmt: &Statement,
-        env: &mut Env,
-        cx: &mut FnCtx,
-    ) -> Result<(), String> {
-        match stmt {
-            Statement::VarDecl {
+    fn check_statement(&self, stmt: &Statement, env: &mut Env, cx: &mut FnCtx) -> Result<(), Diag> {
+        // Les erreurs levées ici désignent cette instruction.
+        let _span = crate::diag::enter(stmt.span);
+        match stmt.kind() {
+            StatementKind::VarDecl {
                 name,
                 ty,
                 init,
@@ -1317,11 +1318,12 @@ impl TypeChecker {
                         prov,
                         captured: false,
                         mutable: *mutable,
+                        decl_span: stmt.span,
                     },
                 );
                 Ok(())
             }
-            Statement::Assign { name, expr } => {
+            StatementKind::Assign { name, expr } => {
                 let info = env
                     .vars
                     .get(name)
@@ -1329,10 +1331,14 @@ impl TypeChecker {
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
                 self.check_not_captured(&Some(name.clone()), env, "réassignation")?;
                 if !info.mutable {
-                    return Err(format!(
+                    let mut diag = Diag::error(format!(
                         "Erreur de typage : la variable '{}' est immuable (déclarée avec मान / mana) et ne peut pas être réassignée ; déclarez-la avec परिवर्त्य / parivartya pour la modifier",
                         name
                     ));
+                    if info.decl_span != Span::NONE {
+                        diag = diag.with_label(info.decl_span, "déclarée avec मान / mana");
+                    }
+                    return Err(diag);
                 }
                 if info.ty == Type::Pratijna {
                     return Err(format!(
@@ -1358,7 +1364,7 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            Statement::FieldAssign {
+            StatementKind::FieldAssign {
                 object,
                 field,
                 expr,
@@ -1406,7 +1412,7 @@ impl TypeChecker {
                 Self::absorb_into_root(&root, v, env);
                 Ok(())
             }
-            Statement::IndexAssign { array, index, expr } => {
+            StatementKind::IndexAssign { array, index, expr } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if !idx_ty.is_integer() {
@@ -1454,7 +1460,7 @@ impl TypeChecker {
                 Self::absorb_into_root(&root, v, env);
                 Ok(())
             }
-            Statement::If {
+            StatementKind::If {
                 cond,
                 then_branch,
                 else_branch,
@@ -1470,7 +1476,7 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            Statement::While { cond, body } => {
+            StatementKind::While { cond, body } => {
                 // Itération jusqu'au point fixe des provenances (l'itération
                 // suivante voit l'état de fin de corps). Treillis fini : la
                 // borne n'est qu'un garde-fou.
@@ -1491,8 +1497,8 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            Statement::Return(expr_opt) => self.check_return(expr_opt.as_ref(), env, cx),
-            Statement::Scope(stmts) => {
+            StatementKind::Return(expr_opt) => self.check_return(expr_opt.as_ref(), env, cx),
+            StatementKind::Scope(stmts) => {
                 // Entrée dans un क्षेत्र : niveau + 1 ; les déclarations du bloc
                 // disparaissent à la sortie (miroir du rollback de la Data Stack).
                 let mut inner = env.clone();
@@ -1501,8 +1507,8 @@ impl TypeChecker {
                 env.join_from(&inner);
                 Ok(())
             }
-            Statement::Match { expr, arms } => self.check_match(expr, arms, env, cx),
-            Statement::Async { task_var, body } => {
+            StatementKind::Match { expr, arms } => self.check_match(expr, arms, env, cx),
+            StatementKind::Async { task_var, body } => {
                 // Corps de tâche : fonction séparée ; toutes les variables
                 // visibles sont capturées par valeur, en lecture seule, et
                 // référencent des objets EXTERNES à la tâche.
@@ -1523,6 +1529,7 @@ impl TypeChecker {
                                 prov,
                                 captured: true,
                                 mutable: v.mutable,
+                                decl_span: Span::NONE,
                             },
                         )
                     })
@@ -1543,12 +1550,13 @@ impl TypeChecker {
                             prov: Prov::NONE,
                             captured: false,
                             mutable: false,
+                            decl_span: Span::NONE,
                         },
                     );
                 }
                 Ok(())
             }
-            Statement::ChanSend { channel, expr } => {
+            StatementKind::ChanSend { channel, expr } => {
                 let (ch_ty, _) = self.check_expr(channel, env, cx)?;
                 if ch_ty != Type::Nadi {
                     return Err(format!(
@@ -1571,8 +1579,8 @@ impl TypeChecker {
             }
             // 'त्यज' (break) et 'पुनः' (continue) : le parser garantit déjà
             // qu'ils n'apparaissent qu'à l'intérieur d'une boucle 'यावत्'.
-            Statement::Break | Statement::Continue => Ok(()),
-            Statement::Expr(e) => {
+            StatementKind::Break | StatementKind::Continue => Ok(()),
+            StatementKind::Expr(e) => {
                 self.check_expr(e, env, cx)?;
                 Ok(())
             }
@@ -1584,7 +1592,7 @@ impl TypeChecker {
         expr_opt: Option<&Expr>,
         env: &mut Env,
         cx: &mut FnCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         let (actual_ty, prov) = match expr_opt {
             Some(e) => self.check_expr(e, env, cx)?,
             None => (Type::Shunyam, Prov::NONE),
@@ -1631,7 +1639,7 @@ impl TypeChecker {
                     );
                     return Err(match expr_opt {
                         Some(e) => Self::mismatch(&ret_type, e, contextual),
-                        None => contextual,
+                        None => contextual.into(),
                     });
                 }
                 let v = self.mask(&ret_type, prov);
@@ -1668,7 +1676,7 @@ impl TypeChecker {
         arms: &[MatchArm],
         env: &mut Env,
         cx: &mut FnCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         let (expr_ty, scrut_prov) = self.check_expr(expr, env, cx)?;
         let enum_def = match &expr_ty {
             Type::Custom(name) => self.enums.get(name).ok_or_else(|| {
@@ -1744,6 +1752,7 @@ impl TypeChecker {
                             prov,
                             captured: false,
                             mutable: false,
+                            decl_span: Span::NONE,
                         },
                     );
                 }
@@ -1778,20 +1787,17 @@ impl TypeChecker {
     // Expressions : (type, provenance)
     // ---------------------------------------------------------------------
 
-    fn check_expr(
-        &self,
-        expr: &Expr,
-        env: &mut Env,
-        cx: &mut FnCtx,
-    ) -> Result<(Type, Prov), String> {
+    fn check_expr(&self, expr: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<(Type, Prov), Diag> {
+        // Les erreurs levées ici désignent cette expression.
+        let _span = crate::diag::enter(expr.span);
         let level = env.level;
-        match expr {
+        match expr.kind() {
             // Un littéral n'a pas de type à lui : il prend celui du contexte s'il
             // y tient (`compatible`). Sans contexte, `i64`, ou `u64` au-delà.
-            Expr::Number(_) => Ok((Type::Int(IntKind::I64), Prov::NONE)),
-            Expr::BigInt(_) => Ok((Type::Int(IntKind::U64), Prov::NONE)),
-            Expr::FloatLit { .. } => Ok((Type::Float(FloatKind::F64), Prov::NONE)),
-            Expr::Cast { expr, ty, .. } => {
+            ExprKind::Number(_) => Ok((Type::Int(IntKind::I64), Prov::NONE)),
+            ExprKind::BigInt(_) => Ok((Type::Int(IntKind::U64), Prov::NONE)),
+            ExprKind::FloatLit { .. } => Ok((Type::Float(FloatKind::F64), Prov::NONE)),
+            ExprKind::Cast { expr, ty, .. } => {
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
                 if !inner_ty.is_numeric() {
                     return Err(format!(
@@ -1807,10 +1813,10 @@ impl TypeChecker {
                 }
                 Ok((ty.clone(), Prov::NONE))
             }
-            Expr::BoolLit(_) => Ok((Type::Satyam, Prov::NONE)),
+            ExprKind::BoolLit(_) => Ok((Type::Satyam, Prov::NONE)),
             // Les littéraux de chaîne sont des constantes globales.
-            Expr::StringLit(_) => Ok((Type::Vakya, Prov::NONE)),
-            Expr::Variable(name) => {
+            ExprKind::StringLit(_) => Ok((Type::Vakya, Prov::NONE)),
+            ExprKind::Variable(name) => {
                 let info = env
                     .vars
                     .get(name)
@@ -1823,13 +1829,13 @@ impl TypeChecker {
                 }
                 Ok((info.ty.clone(), self.mask(&info.ty, info.prov)))
             }
-            Expr::Idam => {
+            ExprKind::Idam => {
                 let info = env.vars.get(IDAM).ok_or_else(|| {
                     "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
                 })?;
                 Ok((info.ty.clone(), self.mask(&info.ty, Prov::EXTERN)))
             }
-            Expr::StructInit { name, fields } => {
+            ExprKind::StructInit { name, fields } => {
                 let s_info = self.structs.get(name).ok_or_else(|| {
                     if self.enums.contains_key(name) {
                         format!("'{}' est une जाति, pas une रूपम् : instanciez une variante avec '{}::...'", name, name)
@@ -1879,7 +1885,7 @@ impl TypeChecker {
                 let prov = self.mask(&ty, prov);
                 Ok((ty, prov))
             }
-            Expr::FieldAccess { object, field } => {
+            ExprKind::FieldAccess { object, field } => {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
                 match &obj_ty {
                     Type::Custom(s_name) if self.structs.contains_key(s_name) => {
@@ -1903,12 +1909,12 @@ impl TypeChecker {
                     )),
                 }
             }
-            Expr::MethodCall {
+            ExprKind::MethodCall {
                 object,
                 method,
                 args,
             } => self.check_method_call(object, method, args, env, cx),
-            Expr::ArrayLit(elements) => {
+            ExprKind::ArrayLit(elements) => {
                 if elements.is_empty() {
                     return Ok((
                         Type::Shreni(Box::new(Type::Int(IntKind::I64))),
@@ -1941,7 +1947,7 @@ impl TypeChecker {
                 prov.top = level;
                 Ok((Type::Shreni(Box::new(first_ty)), prov))
             }
-            Expr::IndexAccess { array, index } => {
+            ExprKind::IndexAccess { array, index } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if !idx_ty.is_integer() {
@@ -1961,7 +1967,7 @@ impl TypeChecker {
                     )),
                 }
             }
-            Expr::Unary { op, expr } => {
+            ExprKind::Unary { op, expr } => {
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
                 match op {
                     UnOp::Neg => match inner_ty {
@@ -1985,10 +1991,16 @@ impl TypeChecker {
                     },
                 }
             }
-            Expr::Binary { op, left, right } => {
+            ExprKind::Binary { op, left, right } => {
                 let (left_ty, _) = self.check_expr(left, env, cx)?;
                 let (right_ty, _) = self.check_expr(right, env, cx)?;
-                let ty = self.check_binary(op, left, &left_ty, right, &right_ty)?;
+                // En cas d'incohérence, chaque opérande est annoté de son type.
+                let ty = self
+                    .check_binary(op, left, &left_ty, right, &right_ty)
+                    .map_err(|d| {
+                        d.with_label(left.span, format!("opérande gauche : '{}'", left_ty))
+                            .with_label(right.span, format!("opérande droit : '{}'", right_ty))
+                    })?;
                 // Concaténation de chaînes : nouveau वाक्यम् sur la Data Stack.
                 let prov = if *op == BinOp::Add && ty == Type::Vakya {
                     Prov::fresh(level)
@@ -1997,7 +2009,7 @@ impl TypeChecker {
                 };
                 Ok((ty, prov))
             }
-            Expr::Call { func, args } => {
+            ExprKind::Call { func, args } => {
                 if let Some((b, canonical)) = lookup_builtin(func) {
                     return self.check_builtin_call(b, func, canonical, args, env, cx);
                 }
@@ -2038,7 +2050,7 @@ impl TypeChecker {
                 let prov = self.call_result_prov(&sig.return_type, summary, &ds_args, None, level);
                 Ok((sig.return_type.clone(), prov))
             }
-            Expr::EnumVariant {
+            ExprKind::EnumVariant {
                 enum_name,
                 variant,
                 payload,
@@ -2095,7 +2107,7 @@ impl TypeChecker {
                 let prov = self.mask(&ty, prov);
                 Ok((ty, prov))
             }
-            Expr::Await(e) => {
+            ExprKind::Await(e) => {
                 let (t, _) = self.check_expr(e, env, cx)?;
                 if t != Type::Pratijna {
                     return Err(format!(
@@ -2105,7 +2117,7 @@ impl TypeChecker {
                 }
                 Ok((Type::Int(IntKind::I64), Prov::NONE))
             }
-            Expr::ChanRecv(ch) => {
+            ExprKind::ChanRecv(ch) => {
                 let (t, _) = self.check_expr(ch, env, cx)?;
                 if t != Type::Nadi {
                     return Err(format!(
@@ -2127,7 +2139,7 @@ impl TypeChecker {
         left_ty: &Type,
         right: &Expr,
         right_ty: &Type,
-    ) -> Result<Type, String> {
+    ) -> Result<Type, Diag> {
         let both = |t: Type| *left_ty == t && *right_ty == t;
         let is_cmp = matches!(
             op,
@@ -2256,7 +2268,7 @@ impl TypeChecker {
         args: &[Expr],
         env: &mut Env,
         cx: &mut FnCtx,
-    ) -> Result<(Type, Prov), String> {
+    ) -> Result<(Type, Prov), Diag> {
         let level = env.level;
         let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
         match &obj_ty {
@@ -2305,8 +2317,8 @@ impl TypeChecker {
                     if root.is_some() {
                         self.check_not_captured(&root, env, "योजय / push")?;
                     }
-                    match object {
-                        Expr::Variable(obj_name) => {
+                    match object.kind() {
+                        ExprKind::Variable(obj_name) => {
                             let decl = env.vars.get(obj_name).map(|i| i.decl).unwrap_or(level);
                             if decl < level {
                                 return Err(format!(
@@ -2318,7 +2330,7 @@ impl TypeChecker {
                                 info.prov = new_prov;
                             }
                         }
-                        Expr::FieldAccess {
+                        ExprKind::FieldAccess {
                             object: inner,
                             field,
                         } => {
@@ -2335,7 +2347,7 @@ impl TypeChecker {
                             )?;
                             Self::absorb_into_root(&root, new_prov, env);
                         }
-                        Expr::IndexAccess { array, .. } => {
+                        ExprKind::IndexAccess { array, .. } => {
                             let (_, ap) = self.check_expr(array, env, cx)?;
                             self.store_check(
                                 new_prov,
@@ -2434,7 +2446,7 @@ impl TypeChecker {
         args: &[Expr],
         env: &mut Env,
         cx: &mut FnCtx,
-    ) -> Result<(Type, Prov), String> {
+    ) -> Result<(Type, Prov), Diag> {
         let shown = if func == canonical {
             format!("'{}'", func)
         } else {
@@ -2519,9 +2531,9 @@ impl TypeChecker {
         args: &[Expr],
         env: &mut Env,
         cx: &mut FnCtx,
-    ) -> Result<(Type, Prov), String> {
-        let fmt = match args.first() {
-            Some(Expr::StringLit(s)) => s,
+    ) -> Result<(Type, Prov), Diag> {
+        let fmt = match args.first().map(|a| a.kind()) {
+            Some(ExprKind::StringLit(s)) => s,
             Some(_) => {
                 return Err(
                     "Le premier argument de 'मुद्रय' (mudraya) doit être une chaîne de format LITTÉRALE (vérifiée à la compilation)"
@@ -2579,33 +2591,32 @@ fn block_terminates(stmts: &[Statement]) -> bool {
 }
 
 fn stmt_terminates(stmt: &Statement) -> bool {
-    match stmt {
-        Statement::Return(_) => true,
-        Statement::If {
+    match stmt.kind() {
+        StatementKind::Return(_) => true,
+        StatementKind::If {
             then_branch,
             else_branch: Some(else_branch),
             ..
         } => block_terminates(then_branch) && block_terminates(else_branch),
-        Statement::Scope(body) => block_terminates(body),
+        StatementKind::Scope(body) => block_terminates(body),
         // Le typeur garantit l'exhaustivité du परीक्ष.
-        Statement::Match { arms, .. } => {
+        StatementKind::Match { arms, .. } => {
             !arms.is_empty() && arms.iter().all(|a| block_terminates(&a.body))
         }
         // Seule une boucle infinie littérale sans 'त्यज' qui la cible ne
         // rend jamais la main.
-        Statement::While {
-            cond: Expr::BoolLit(true),
-            body,
-        } => !block_breaks(body),
+        StatementKind::While { cond, body } if matches!(cond.kind(), ExprKind::BoolLit(true)) => {
+            !block_breaks(body)
+        }
         _ => false,
     }
 }
 
 /// Le bloc contient-il un 'त्यज' (break) ciblant la boucle englobante ?
 fn block_breaks(stmts: &[Statement]) -> bool {
-    stmts.iter().any(|s| match s {
-        Statement::Break => true,
-        Statement::If {
+    stmts.iter().any(|s| match s.kind() {
+        StatementKind::Break => true,
+        StatementKind::If {
             then_branch,
             else_branch,
             ..
@@ -2616,8 +2627,8 @@ fn block_breaks(stmts: &[Statement]) -> bool {
                     .map(|e| block_breaks(e))
                     .unwrap_or(false)
         }
-        Statement::Scope(body) => block_breaks(body),
-        Statement::Match { arms, .. } => arms.iter().any(|a| block_breaks(&a.body)),
+        StatementKind::Scope(body) => block_breaks(body),
+        StatementKind::Match { arms, .. } => arms.iter().any(|a| block_breaks(&a.body)),
         // Les boucles imbriquées et les corps de tâches ont leurs propres cibles.
         _ => false,
     })
@@ -2629,7 +2640,7 @@ mod tests {
     use crate::lexer::Lexer;
     use crate::parser::Parser;
 
-    fn parse_and_check(code: &str) -> Result<(), String> {
+    fn parse_and_check(code: &str) -> Result<(), Diag> {
         let mut lexer = Lexer::new(code);
         let tokens = lexer.tokenize()?;
         let mut parser = Parser::new(tokens);
@@ -2642,7 +2653,7 @@ mod tests {
     //
     // `NADI_T` / `PRATIJNA_T` (types fictifs) deviennent `Type::Nadi` /
     // `Type::Pratijna`, et la séquence `mana TASKVAR_t = 0; asamakalika {...}`
-    // devient `Statement::Async { task_var: Some("t"), .. }` (forme produite
+    // devient `StatementKind::Async { task_var: Some("t"), .. }` (forme produite
     // par le parser pour `mana t = asamakalika { ... };`).
 
     fn subst_ty(t: &mut Type) {
@@ -2656,9 +2667,9 @@ mod tests {
 
     fn rewrite_stmts(stmts: &mut Vec<Statement>) {
         for s in stmts.iter_mut() {
-            match s {
-                Statement::VarDecl { ty: Some(t), .. } => subst_ty(t),
-                Statement::If {
+            match &mut s.kind {
+                StatementKind::VarDecl { ty: Some(t), .. } => subst_ty(t),
+                StatementKind::If {
                     then_branch,
                     else_branch,
                     ..
@@ -2668,10 +2679,10 @@ mod tests {
                         rewrite_stmts(e);
                     }
                 }
-                Statement::While { body, .. }
-                | Statement::Scope(body)
-                | Statement::Async { body, .. } => rewrite_stmts(body),
-                Statement::Match { arms, .. } => {
+                StatementKind::While { body, .. }
+                | StatementKind::Scope(body)
+                | StatementKind::Async { body, .. } => rewrite_stmts(body),
+                StatementKind::Match { arms, .. } => {
                     for a in arms.iter_mut() {
                         rewrite_stmts(&mut a.body);
                     }
@@ -2682,21 +2693,22 @@ mod tests {
         let mut out = Vec::new();
         let mut pending: Option<String> = None;
         for s in stmts.drain(..) {
-            match s {
-                Statement::VarDecl { ref name, .. } if name.starts_with("TASKVAR_") => {
+            let span = s.span;
+            let kind = match s.kind {
+                StatementKind::VarDecl { ref name, .. } if name.starts_with("TASKVAR_") => {
                     pending = Some(name["TASKVAR_".len()..].to_string());
+                    continue;
                 }
-                Statement::Async {
+                StatementKind::Async {
                     task_var: None,
                     body,
-                } if pending.is_some() => {
-                    out.push(Statement::Async {
-                        task_var: pending.take(),
-                        body,
-                    });
-                }
-                other => out.push(other),
-            }
+                } if pending.is_some() => StatementKind::Async {
+                    task_var: pending.take(),
+                    body,
+                },
+                other => other,
+            };
+            out.push(Statement::new(kind, span));
         }
         *stmts = out;
     }
@@ -2709,7 +2721,7 @@ mod tests {
         rewrite_stmts(&mut f.body);
     }
 
-    fn parse_ext_and_check(code: &str) -> Result<(), String> {
+    fn parse_ext_and_check(code: &str) -> Result<(), Diag> {
         let mut lexer = Lexer::new(code);
         let tokens = lexer.tokenize()?;
         let mut parser = Parser::new(tokens);
@@ -2747,7 +2759,7 @@ mod tests {
 
     #[track_caller]
     fn ok(code: &str) {
-        if let Err(e) = parse_ext_and_check(code) {
+        if let Result::Err(e) = parse_ext_and_check(code) {
             panic!("programme rejeté à tort : {}", e);
         }
     }
@@ -2756,7 +2768,7 @@ mod tests {
     fn err(code: &str, needles: &[&str]) {
         match parse_ext_and_check(code) {
             Ok(()) => panic!("programme accepté à tort (attendu : {:?})", needles),
-            Err(e) => {
+            Result::Err(e) => {
                 for n in needles {
                     assert!(e.contains(n), "message {:?} ne contient pas {:?}", e, n);
                 }
@@ -3703,7 +3715,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -3729,7 +3741,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -3848,7 +3860,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -3866,7 +3878,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -3906,7 +3918,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -3923,7 +3935,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -3938,7 +3950,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -3975,7 +3987,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -3992,7 +4004,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4010,7 +4022,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4030,7 +4042,7 @@ mod tests {
             }
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4051,7 +4063,7 @@ mod tests {
             }
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4073,7 +4085,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4095,7 +4107,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4117,7 +4129,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4164,7 +4176,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4250,7 +4262,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(ok) {
+        if let Result::Err(e) = parse_and_check(ok) {
             panic!("ERROR: {}", e);
         }
 
@@ -4292,7 +4304,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4309,7 +4321,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4357,7 +4369,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4470,7 +4482,7 @@ mod tests {
             प्रतिगच्छ गणकः ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4491,7 +4503,7 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        if let Err(e) = parse_and_check(code) {
+        if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
     }
@@ -4825,5 +4837,40 @@ mod tests {
             "mudraya(\"%ld %f\\n\", a, c) ; mana d = parivartaya(a) ; mana e = parivartaya(c) ; ",
             "mana f = paramamulyam(b) ; mana n = nadi_new(a) ; pratigaccha f ; }",
         ));
+    }
+
+    #[test]
+    fn test_errors_carry_their_source_span() {
+        // L'erreur désigne l'instruction fautive ; la déclaration est annotée.
+        let code = concat!(
+            "karyam mukhyam() -> purnanka {\n",
+            "    mana x = 1 ;\n",
+            "    x = 2 ;\n",
+            "    pratigaccha x ;\n",
+            "}",
+        );
+        let err = parse_and_check(code).unwrap_err();
+        let text = crate::diag::render(&err);
+        assert!(text.contains(":3:5"), "la réaffectation, ligne 3 :\n{text}");
+        assert!(
+            text.contains("déclarée avec मान / mana"),
+            "la déclaration est annotée :\n{text}"
+        );
+        // Erreur dans une sous-expression : c'est elle qui est soulignée.
+        let code = concat!(
+            "karyam mukhyam() -> purnanka {\n",
+            "    mana a = 1 ;\n",
+            "    mana b = a + inconnu ;\n",
+            "    pratigaccha b ;\n",
+            "}",
+        );
+        let err = parse_and_check(code).unwrap_err();
+        let text = crate::diag::render(&err);
+        assert!(text.contains(":3:18"), "'inconnu' :\n{text}");
+        // Sept carets, la longueur de `inconnu` : rien d'autre n'est souligné.
+        assert!(
+            text.contains("^^^^^^^\n"),
+            "seul l'identifiant est souligné :\n{text}"
+        );
     }
 }

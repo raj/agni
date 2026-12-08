@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::diag::{Diag, Err, Span, set_current};
 use crate::token::{Token, TokenKind};
 use crate::ty::{FloatKind, IntKind};
 use std::cell::RefCell;
@@ -89,8 +90,12 @@ impl Parser {
         }
     }
 
+    /// Jeton courant. C'est aussi la portion de source « en cours » : une
+    /// erreur levée juste après le signale.
     fn peek(&self) -> &Token {
-        &self.tokens[self.pos.min(self.tokens.len() - 1)]
+        let tok = &self.tokens[self.pos.min(self.tokens.len() - 1)];
+        set_current(tok.span);
+        tok
     }
 
     fn peek_kind(&self) -> &TokenKind {
@@ -118,20 +123,33 @@ impl Parser {
         }
     }
 
-    fn expect(&mut self, kind: &TokenKind, msg: &str) -> Result<Token, String> {
+    fn expect(&mut self, kind: &TokenKind, msg: &str) -> Result<Token, Diag> {
         let tok = self.peek().clone();
         if &tok.kind == kind {
             self.advance();
             Ok(tok)
         } else {
             Err(format!(
-                "Erreur de syntaxe à {}:{} : attendu {:?}, trouvé {:?} ({})",
+                "Erreur de syntaxe à {}:{} : attendu {:?}, trouvé {} ({})",
                 tok.line, tok.col, kind, tok.kind, msg
             ))
         }
     }
 
-    pub fn parse_program(&mut self) -> Result<Program, String> {
+    /// Portée du jeton courant.
+    fn peek_span(&self) -> Span {
+        self.tokens.get(self.pos).map_or(Span::NONE, |t| t.span)
+    }
+
+    /// Portée du dernier jeton consommé.
+    fn prev_span(&self) -> Span {
+        self.pos
+            .checked_sub(1)
+            .and_then(|i| self.tokens.get(i))
+            .map_or(Span::NONE, |t| t.span)
+    }
+
+    pub fn parse_program(&mut self) -> Result<Program, Diag> {
         let mut structs = Vec::new();
         let mut enums = Vec::new();
         let mut traits = Vec::new();
@@ -201,12 +219,12 @@ impl Parser {
         })
     }
 
-    fn parse_enum(&mut self) -> Result<EnumDef, String> {
+    fn parse_enum(&mut self) -> Result<EnumDef, Diag> {
         self.advance(); // consume 'jati'
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
-            other => return Err(format!("Nom de जाति (enum) attendu, trouvé {:?}", other)),
+            other => return Err(format!("Nom de जाति (enum) attendu, trouvé {}", other)),
         };
         self.expect(&TokenKind::LBrace, "attendu '{' après le nom de जाति")?;
         let mut variants = Vec::new();
@@ -217,7 +235,7 @@ impl Parser {
                     Some(n) => n,
                     None => {
                         return Err(format!(
-                            "Nom de variante d'enum attendu, trouvé {:?}",
+                            "Nom de variante d'enum attendu, trouvé {}",
                             v_tok.kind
                         ));
                     }
@@ -251,14 +269,14 @@ impl Parser {
         traits: &mut Vec<TraitDef>,
         impls: &mut Vec<ImplBlock>,
         functions: &mut Vec<Function>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Diag> {
         self.advance(); // consume 'aayaata'
         let path_tok = self.advance().clone();
         let path_str = match path_tok.kind {
             TokenKind::StringLit(s) => s,
             other => {
                 return Err(format!(
-                    "Chemin de fichier attendu sous forme de chaîne après 'आयात', trouvé {:?}",
+                    "Chemin de fichier attendu sous forme de chaîne après 'आयात', trouvé {}",
                     other
                 ));
             }
@@ -269,7 +287,7 @@ impl Parser {
 
         let canonical = match std::fs::canonicalize(&resolved_path) {
             Ok(p) => p,
-            Err(_) => resolved_path.clone(),
+            Result::Err(_) => resolved_path.clone(),
         };
 
         // Détection d'import circulaire
@@ -292,7 +310,7 @@ impl Parser {
                 path_str, resolved_path, e
             )
         })?;
-        let mut lexer = crate::lexer::Lexer::new(&code);
+        let mut lexer = crate::lexer::Lexer::named(&path_str, &code);
         let tokens = lexer.tokenize()?;
 
         let sub_base = resolved_path.parent().map(|p| p.to_path_buf());
@@ -318,7 +336,7 @@ impl Parser {
         Ok(())
     }
 
-    fn parse_struct(&mut self) -> Result<StructDef, String> {
+    fn parse_struct(&mut self) -> Result<StructDef, Diag> {
         self.expect(&TokenKind::Rupam, "attendu mot-clé 'रूपम्' ou 'rupam'")?;
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
@@ -326,7 +344,7 @@ impl Parser {
             TokenKind::Kshetram => "क्षेत्र".to_string(),
             other => {
                 return Err(format!(
-                    "Nom de structure attendu, trouvé {:?} à {}:{}",
+                    "Nom de structure attendu, trouvé {} à {}:{}",
                     other, name_tok.line, name_tok.col
                 ));
             }
@@ -340,7 +358,7 @@ impl Parser {
                 TokenKind::Ident(n) => n,
                 other => {
                     return Err(format!(
-                        "Nom de champ attendu, trouvé {:?} à {}:{}",
+                        "Nom de champ attendu, trouvé {} à {}:{}",
                         other, f_tok.line, f_tok.col
                     ));
                 }
@@ -360,7 +378,7 @@ impl Parser {
         Ok(StructDef { name, fields })
     }
 
-    fn parse_trait(&mut self) -> Result<TraitDef, String> {
+    fn parse_trait(&mut self) -> Result<TraitDef, Diag> {
         self.expect(&TokenKind::Dharma, "attendu mot-clé 'धर्म' ou 'dharma'")?;
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
@@ -368,7 +386,7 @@ impl Parser {
             TokenKind::Kshetram => "क्षेत्र".to_string(),
             other => {
                 return Err(format!(
-                    "Nom de trait attendu, trouvé {:?} à {}:{}",
+                    "Nom de trait attendu, trouvé {} à {}:{}",
                     other, name_tok.line, name_tok.col
                 ));
             }
@@ -386,7 +404,7 @@ impl Parser {
                 TokenKind::Ident(n) => n,
                 other => {
                     return Err(format!(
-                        "Nom de méthode attendu, trouvé {:?} à {}:{}",
+                        "Nom de méthode attendu, trouvé {} à {}:{}",
                         other, m_name_tok.line, m_name_tok.col
                     ));
                 }
@@ -418,7 +436,7 @@ impl Parser {
         Ok(TraitDef { name, methods })
     }
 
-    fn parse_impl(&mut self) -> Result<ImplBlock, String> {
+    fn parse_impl(&mut self) -> Result<ImplBlock, Diag> {
         let (struct_name, trait_name) = if self.check(&TokenKind::Sadhayati) {
             self.advance(); // consume 'sadhayati'
             let s_tok = self.advance().clone();
@@ -426,7 +444,7 @@ impl Parser {
                 TokenKind::Ident(n) => n,
                 other => {
                     return Err(format!(
-                        "Nom de structure attendu après sadhayati, trouvé {:?} à {}:{}",
+                        "Nom de structure attendu après sadhayati, trouvé {} à {}:{}",
                         other, s_tok.line, s_tok.col
                     ));
                 }
@@ -445,7 +463,7 @@ impl Parser {
                 TokenKind::Ident(n) => n,
                 other => {
                     return Err(format!(
-                        "Nom de structure attendu, trouvé {:?} à {}:{}",
+                        "Nom de structure attendu, trouvé {} à {}:{}",
                         other, s_tok.line, s_tok.col
                     ));
                 }
@@ -482,7 +500,7 @@ impl Parser {
         })
     }
 
-    fn parse_function(&mut self) -> Result<Function, String> {
+    fn parse_function(&mut self) -> Result<Function, Diag> {
         self.expect(&TokenKind::Karyam, "attendu mot-clé 'कार्यम्' ou 'karyam'")?;
 
         // Nom de la fonction (soit un identifiant, soit 'mukhyam' / 'मुख्यम्' qui correspond à main)
@@ -531,7 +549,7 @@ impl Parser {
     /// Liste de paramètres (sans les parenthèses) d'une fonction, d'une méthode
     /// ou d'une signature de धर्म : chaque paramètre DOIT être annoté avec
     /// `nom: type` — pas de type par défaut, et `->` est réservé au type de retour.
-    fn parse_params(&mut self) -> Result<Vec<Param>, String> {
+    fn parse_params(&mut self) -> Result<Vec<Param>, Diag> {
         let mut params = Vec::new();
         if self.check(&TokenKind::RParen) {
             return Ok(params);
@@ -576,7 +594,7 @@ impl Parser {
         Ok(params)
     }
 
-    fn parse_type(&mut self) -> Result<Type, String> {
+    fn parse_type(&mut self) -> Result<Type, Diag> {
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::Nadi => Ok(Type::Nadi),
@@ -631,14 +649,20 @@ impl Parser {
                     .or_else(|| FloatKind::from_name(other).map(Type::Float))
                     .unwrap_or_else(|| Type::Custom(other.to_string()))),
             },
-            other => Err(format!(
-                "Type inconnu {:?} à {}:{}",
-                other, tok.line, tok.col
-            )),
+            other => Err(format!("Type inconnu {} à {}:{}", other, tok.line, tok.col)),
         }
     }
 
-    fn parse_statement(&mut self) -> Result<Statement, String> {
+    /// Une instruction : sa nature, et la portion de source qui va de son
+    /// premier jeton au dernier.
+    fn parse_statement(&mut self) -> Result<Statement, Diag> {
+        let start = self.peek_span();
+        let kind = self.parse_statement_kind()?;
+        let span = start.to(self.prev_span());
+        Ok(Statement::new(kind, span))
+    }
+
+    fn parse_statement_kind(&mut self) -> Result<StatementKind, Diag> {
         match self.peek_kind() {
             TokenKind::Mana | TokenKind::Parivartya => self.parse_var_decl(),
             TokenKind::Yadi => self.parse_if(),
@@ -659,7 +683,7 @@ impl Parser {
                         tok.line, tok.col
                     ));
                 }
-                Ok(Statement::Break)
+                Ok(StatementKind::Break)
             }
             TokenKind::Punah => {
                 let tok = self.advance().clone();
@@ -673,7 +697,7 @@ impl Parser {
                         tok.line, tok.col
                     ));
                 }
-                Ok(Statement::Continue)
+                Ok(StatementKind::Continue)
             }
             TokenKind::Kshetram => {
                 if self.pos + 1 < self.tokens.len()
@@ -688,7 +712,7 @@ impl Parser {
         }
     }
 
-    fn parse_match(&mut self) -> Result<Statement, String> {
+    fn parse_match(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'pariksha'
         let has_paren = self.match_token(&TokenKind::LParen);
         let expr = self.parse_expr(0)?;
@@ -713,10 +737,10 @@ impl Parser {
         self.loop_depth = saved_loop_depth;
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc परीक्ष")?;
         self.match_token(&TokenKind::Semicolon);
-        Ok(Statement::Match { expr, arms })
+        Ok(StatementKind::Match { expr, arms })
     }
 
-    fn parse_match_arm(&mut self) -> Result<MatchArm, String> {
+    fn parse_match_arm(&mut self) -> Result<MatchArm, Diag> {
         if self.match_token(&TokenKind::Underscore) || self.match_token(&TokenKind::Anyatha) {
             self.expect(&TokenKind::FatArrow, "attendu '=>' après '_'")?;
             let body = self.parse_block_or_statement()?;
@@ -734,7 +758,7 @@ impl Parser {
             Some(n) => n,
             None => {
                 return Err(format!(
-                    "Nom de motif attendu dans परीक्ष, trouvé {:?}",
+                    "Nom de motif attendu dans परीक्ष, trouvé {}",
                     first_tok.kind
                 ));
             }
@@ -746,7 +770,7 @@ impl Parser {
                 Some(n) => n,
                 None => {
                     return Err(format!(
-                        "Nom de variante attendu après '::', trouvé {:?}",
+                        "Nom de variante attendu après '::', trouvé {}",
                         v_tok.kind
                     ));
                 }
@@ -763,7 +787,7 @@ impl Parser {
                 TokenKind::Ident(n) => n,
                 other => {
                     return Err(format!(
-                        "Nom de variable attendu pour lier la valeur, trouvé {:?}",
+                        "Nom de variable attendu pour lier la valeur, trouvé {}",
                         other
                     ));
                 }
@@ -784,7 +808,7 @@ impl Parser {
         })
     }
 
-    fn parse_block_or_statement(&mut self) -> Result<Vec<Statement>, String> {
+    fn parse_block_or_statement(&mut self) -> Result<Vec<Statement>, Diag> {
         if self.match_token(&TokenKind::LBrace) {
             let mut stmts = Vec::new();
             while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
@@ -800,13 +824,13 @@ impl Parser {
 
     /// `असमकालिक { ... }` sans poignée : tâche lancée puis jointe
     /// automatiquement (concurrence structurée).
-    fn parse_async(&mut self) -> Result<Statement, String> {
+    fn parse_async(&mut self) -> Result<StatementKind, Diag> {
         self.parse_async_with(None)
     }
 
     /// Corps d'un `असमकालिक` ; `task_var` = nom de la poignée pour
     /// `मान t = असमकालिक { ... };` (type प्रतिज्ञा / pratijna).
-    fn parse_async_with(&mut self, task_var: Option<String>) -> Result<Statement, String> {
+    fn parse_async_with(&mut self, task_var: Option<String>) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'asamakalika'
         self.expect(&TokenKind::LBrace, "attendu '{' après 'असमकालिक'")?;
         let mut body = Vec::new();
@@ -821,10 +845,10 @@ impl Parser {
         self.loop_depth = saved_loop_depth;
         self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'असमकालिक'")?;
         self.match_token(&TokenKind::Semicolon);
-        Ok(Statement::Async { task_var, body })
+        Ok(StatementKind::Async { task_var, body })
     }
 
-    fn parse_chan_send(&mut self) -> Result<Statement, String> {
+    fn parse_chan_send(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'preshaya'
         self.expect(&TokenKind::LParen, "attendu '(' après 'प्रेषय'")?;
         let channel = self.parse_expr(0)?;
@@ -832,10 +856,10 @@ impl Parser {
         let expr = self.parse_expr(0)?;
         self.expect(&TokenKind::RParen, "attendu ')' après la valeur")?;
         self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après प्रेषय")?;
-        Ok(Statement::ChanSend { channel, expr })
+        Ok(StatementKind::ChanSend { channel, expr })
     }
 
-    fn parse_expr_or_assign(&mut self) -> Result<Statement, String> {
+    fn parse_expr_or_assign(&mut self) -> Result<StatementKind, Diag> {
         let expr = self.parse_expr(0)?;
         if self.match_token(&TokenKind::Equal) {
             let rhs = self.parse_expr(0)?;
@@ -843,14 +867,14 @@ impl Parser {
                 &TokenKind::Semicolon,
                 "attendu ';' ou '॥' après l'assignation",
             )?;
-            match expr {
-                Expr::Variable(name) => Ok(Statement::Assign { name, expr: rhs }),
-                Expr::FieldAccess { object, field } => Ok(Statement::FieldAssign {
+            match expr.kind {
+                ExprKind::Variable(name) => Ok(StatementKind::Assign { name, expr: rhs }),
+                ExprKind::FieldAccess { object, field } => Ok(StatementKind::FieldAssign {
                     object: *object,
                     field,
                     expr: rhs,
                 }),
-                Expr::IndexAccess { array, index } => Ok(Statement::IndexAssign {
+                ExprKind::IndexAccess { array, index } => Ok(StatementKind::IndexAssign {
                     array: *array,
                     index: *index,
                     expr: rhs,
@@ -862,11 +886,11 @@ impl Parser {
                 &TokenKind::Semicolon,
                 "attendu ';' ou '॥' après l'instruction",
             )?;
-            Ok(Statement::Expr(expr))
+            Ok(StatementKind::Expr(expr))
         }
     }
 
-    fn parse_scope(&mut self) -> Result<Statement, String> {
+    fn parse_scope(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'kshetram' / 'क्षेत्र'
         self.expect(&TokenKind::LBrace, "attendu '{' pour ouvrir le bloc 'क्षेत्र'")?;
         let mut body = Vec::new();
@@ -875,10 +899,10 @@ impl Parser {
         }
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc 'क्षेत्र'")?;
         self.match_token(&TokenKind::Semicolon);
-        Ok(Statement::Scope(body))
+        Ok(StatementKind::Scope(body))
     }
 
-    fn parse_var_decl(&mut self) -> Result<Statement, String> {
+    fn parse_var_decl(&mut self) -> Result<StatementKind, Diag> {
         // मान / mana : immuable ; परिवर्त्य / parivartya : réassignable.
         let mutable = self.advance().kind == TokenKind::Parivartya;
         let name_tok = self.advance().clone();
@@ -887,7 +911,7 @@ impl Parser {
             TokenKind::Kshetram => "क्षेत्र".to_string(),
             other => {
                 return Err(format!(
-                    "Nom de variable attendu, trouvé {:?} à {}:{}",
+                    "Nom de variable attendu, trouvé {} à {}:{}",
                     other, name_tok.line, name_tok.col
                 ));
             }
@@ -930,7 +954,7 @@ impl Parser {
             "attendu ';' ou '॥' après la déclaration",
         )?;
 
-        Ok(Statement::VarDecl {
+        Ok(StatementKind::VarDecl {
             name,
             ty,
             init,
@@ -938,7 +962,7 @@ impl Parser {
         })
     }
 
-    fn parse_if(&mut self) -> Result<Statement, String> {
+    fn parse_if(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'yadi'
 
         let has_paren = self.match_token(&TokenKind::LParen);
@@ -968,14 +992,14 @@ impl Parser {
             else_branch = Some(else_stmts);
         }
 
-        Ok(Statement::If {
+        Ok(StatementKind::If {
             cond,
             then_branch,
             else_branch,
         })
     }
 
-    fn parse_while(&mut self) -> Result<Statement, String> {
+    fn parse_while(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'yavat'
 
         let has_paren = self.match_token(&TokenKind::LParen);
@@ -997,10 +1021,10 @@ impl Parser {
         self.loop_depth -= 1;
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer la boucle")?;
 
-        Ok(Statement::While { cond, body })
+        Ok(StatementKind::While { cond, body })
     }
 
-    fn parse_return(&mut self) -> Result<Statement, String> {
+    fn parse_return(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'pratigaccha'
         let expr = if self.check(&TokenKind::Semicolon) {
             None
@@ -1008,14 +1032,14 @@ impl Parser {
             Some(self.parse_expr(0)?)
         };
         self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après return")?;
-        Ok(Statement::Return(expr))
+        Ok(StatementKind::Return(expr))
     }
 
     // Parsing d'expressions par précédence (Pratt), alignée sur Rust, du plus
     // fort au plus faible :
     //   unaire - ~  >  * / %  >  + -  >  << >>  >  &  >  ^  >  |
     //   >  comparaisons == != < <= > >= (NON associatives)  >  &&  >  ||
-    fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, String> {
+    fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, Diag> {
         let mut lhs = self.parse_unary()?;
         // Vrai si `lhs` est une comparaison construite dans CETTE boucle :
         // `a < b < c` / `a == b == c` sont rejetés (écrire `(a < b) == c`).
@@ -1062,11 +1086,15 @@ impl Parser {
 
             self.advance(); // consume operator
             let rhs = self.parse_expr(r_bp)?;
-            lhs = Expr::Binary {
-                op,
-                left: Box::new(lhs),
-                right: Box::new(rhs),
-            };
+            let span = lhs.span.to(rhs.span);
+            lhs = Expr::new(
+                ExprKind::Binary {
+                    op,
+                    left: Box::new(lhs),
+                    right: Box::new(rhs),
+                },
+                span,
+            );
             lhs_is_comparison = is_comparison;
         }
 
@@ -1078,7 +1106,7 @@ impl Parser {
     /// (`-a.b` = `-(a.b)`, `-t[i]` = `-(t[i])`). Le moins appliqué à un
     /// littéral est plié (`-5` → Number(-5)), ce qui permet d'écrire
     /// `-9223372036854775808` (i64::MIN).
-    fn parse_unary(&mut self) -> Result<Expr, String> {
+    fn parse_unary(&mut self) -> Result<Expr, Diag> {
         let mut expr = self.parse_unary_operand()?;
         // Conversions explicites `as` (vérifiée en mode debug) et `as!` (jamais
         // vérifiée) : plus serrées que tout opérateur binaire (`a + b as u8`
@@ -1092,49 +1120,62 @@ impl Parser {
             };
             self.advance();
             let ty = self.parse_type()?;
-            expr = Expr::Cast {
-                expr: Box::new(expr),
-                ty,
-                checked,
-            };
+            let span = expr.span.to(self.prev_span());
+            expr = Expr::new(
+                ExprKind::Cast {
+                    expr: Box::new(expr),
+                    ty,
+                    checked,
+                },
+                span,
+            );
         }
         Ok(expr)
     }
 
-    fn parse_unary_operand(&mut self) -> Result<Expr, String> {
+    fn parse_unary_operand(&mut self) -> Result<Expr, Diag> {
         match self.peek_kind() {
             TokenKind::Minus => {
+                let minus = self.peek_span();
                 self.advance();
                 if self.check(&TokenKind::IntLitMinMagnitude) {
+                    let lit = self.peek_span();
                     self.advance();
-                    return Ok(Expr::Number(i64::MIN));
+                    return Ok(Expr::new(ExprKind::Number(i64::MIN), minus.to(lit)));
                 }
                 let inner = self.parse_unary_operand()?;
-                match inner {
-                    Expr::Number(n) if n != i64::MIN => Ok(Expr::Number(-n)),
-                    Expr::FloatLit { value, text } => Ok(Expr::FloatLit {
+                let span = minus.to(inner.span);
+                let kind = match inner.kind {
+                    ExprKind::Number(n) if n != i64::MIN => ExprKind::Number(-n),
+                    ExprKind::FloatLit { value, text } => ExprKind::FloatLit {
                         value: -value,
                         text,
-                    }),
-                    other => Ok(Expr::Unary {
+                    },
+                    other => ExprKind::Unary {
                         op: UnOp::Neg,
-                        expr: Box::new(other),
-                    }),
-                }
+                        expr: Box::new(Expr::new(other, inner.span)),
+                    },
+                };
+                Ok(Expr::new(kind, span))
             }
             TokenKind::BitNot => {
+                let tilde = self.peek_span();
                 self.advance();
                 let inner = self.parse_unary_operand()?;
-                Ok(Expr::Unary {
-                    op: UnOp::BitNot,
-                    expr: Box::new(inner),
-                })
+                let span = tilde.to(inner.span);
+                Ok(Expr::new(
+                    ExprKind::Unary {
+                        op: UnOp::BitNot,
+                        expr: Box::new(inner),
+                    },
+                    span,
+                ))
             }
             _ => self.parse_primary(),
         }
     }
 
-    fn parse_primary(&mut self) -> Result<Expr, String> {
+    fn parse_primary(&mut self) -> Result<Expr, Diag> {
         let mut expr = self.parse_base_primary()?;
 
         // Postfix loop : .field, .method(...) ou [index]
@@ -1145,7 +1186,7 @@ impl Parser {
                     TokenKind::Ident(n) => n,
                     other => {
                         return Err(format!(
-                            "Nom de champ ou de méthode attendu après '.', trouvé {:?} à {}:{}",
+                            "Nom de champ ou de méthode attendu après '.', trouvé {} à {}:{}",
                             other, member_tok.line, member_tok.col
                         ));
                     }
@@ -1165,24 +1206,36 @@ impl Parser {
                         &TokenKind::RParen,
                         "attendu ')' après les arguments de méthode",
                     )?;
-                    expr = Expr::MethodCall {
-                        object: Box::new(expr),
-                        method: member_name,
-                        args,
-                    };
+                    let span = expr.span.to(self.prev_span());
+                    expr = Expr::new(
+                        ExprKind::MethodCall {
+                            object: Box::new(expr),
+                            method: member_name,
+                            args,
+                        },
+                        span,
+                    );
                 } else {
-                    expr = Expr::FieldAccess {
-                        object: Box::new(expr),
-                        field: member_name,
-                    };
+                    let span = expr.span.to(self.prev_span());
+                    expr = Expr::new(
+                        ExprKind::FieldAccess {
+                            object: Box::new(expr),
+                            field: member_name,
+                        },
+                        span,
+                    );
                 }
             } else if self.match_token(&TokenKind::LBracket) {
                 let index = self.parse_expr(0)?;
                 self.expect(&TokenKind::RBracket, "attendu ']' après l'index du tableau")?;
-                expr = Expr::IndexAccess {
-                    array: Box::new(expr),
-                    index: Box::new(index),
-                };
+                let span = expr.span.to(self.prev_span());
+                expr = Expr::new(
+                    ExprKind::IndexAccess {
+                        array: Box::new(expr),
+                        index: Box::new(index),
+                    },
+                    span,
+                );
             } else {
                 break;
             }
@@ -1191,22 +1244,31 @@ impl Parser {
         Ok(expr)
     }
 
-    fn parse_base_primary(&mut self) -> Result<Expr, String> {
+    /// Un primaire : sa nature, et la portion de source qui va de son premier
+    /// jeton au dernier (parenthèses comprises).
+    fn parse_base_primary(&mut self) -> Result<Expr, Diag> {
+        let start = self.peek_span();
+        let kind = self.parse_base_primary_kind()?;
+        let span = start.to(self.prev_span());
+        Ok(Expr::new(kind, span))
+    }
+
+    fn parse_base_primary_kind(&mut self) -> Result<ExprKind, Diag> {
         let tok = self.advance().clone();
         match tok.kind {
-            TokenKind::IntLit(val) => Ok(Expr::Number(val)),
-            TokenKind::IntLitU64(val) => Ok(Expr::BigInt(val)),
+            TokenKind::IntLit(val) => Ok(ExprKind::Number(val)),
+            TokenKind::IntLitU64(val) => Ok(ExprKind::BigInt(val)),
             // Seul, 2^63 est une constante `u64` ; précédé de '-', c'est i64.MIN.
-            TokenKind::IntLitMinMagnitude => Ok(Expr::BigInt(1u64 << 63)),
-            TokenKind::FloatLit { value, text } => Ok(Expr::FloatLit {
+            TokenKind::IntLitMinMagnitude => Ok(ExprKind::BigInt(1u64 << 63)),
+            TokenKind::FloatLit { value, text } => Ok(ExprKind::FloatLit {
                 value,
                 text: text.into(),
             }),
-            TokenKind::StringLit(s) => Ok(Expr::StringLit(s)),
-            TokenKind::Satyam => Ok(Expr::BoolLit(true)),
-            TokenKind::Mithya => Ok(Expr::BoolLit(false)),
-            TokenKind::Idam => Ok(Expr::Idam),
-            TokenKind::Kshetram => Ok(Expr::Variable("क्षेत्र".to_string())),
+            TokenKind::StringLit(s) => Ok(ExprKind::StringLit(s)),
+            TokenKind::Satyam => Ok(ExprKind::BoolLit(true)),
+            TokenKind::Mithya => Ok(ExprKind::BoolLit(false)),
+            TokenKind::Idam => Ok(ExprKind::Idam),
+            TokenKind::Kshetram => Ok(ExprKind::Variable("क्षेत्र".to_string())),
             TokenKind::LBracket => {
                 let mut elements = Vec::new();
                 if !self.check(&TokenKind::RBracket) {
@@ -1218,7 +1280,7 @@ impl Parser {
                     }
                 }
                 self.expect(&TokenKind::RBracket, "attendu ']' pour fermer le tableau")?;
-                Ok(Expr::ArrayLit(elements))
+                Ok(ExprKind::ArrayLit(elements))
             }
             TokenKind::Mudraya => {
                 // मुद्रय(...) correspond à mudraya(args...)
@@ -1236,7 +1298,7 @@ impl Parser {
                     &TokenKind::RParen,
                     "attendu ')' après les arguments de मुद्रय",
                 )?;
-                Ok(Expr::Call {
+                Ok(ExprKind::Call {
                     func: "mudraya".to_string(),
                     args,
                 })
@@ -1248,19 +1310,19 @@ impl Parser {
                     &TokenKind::RParen,
                     "attendu ')' après l'expression de प्रतीक्षस्व",
                 )?;
-                Ok(Expr::Await(Box::new(e)))
+                Ok(ExprKind::Await(Box::new(e)))
             }
             TokenKind::Svikuru => {
                 self.expect(&TokenKind::LParen, "attendu '(' après 'स्वीकुरु'")?;
                 let ch = self.parse_expr(0)?;
                 self.expect(&TokenKind::RParen, "attendu ')' après le canal de स्वीकुरु")?;
-                Ok(Expr::ChanRecv(Box::new(ch)))
+                Ok(ExprKind::ChanRecv(Box::new(ch)))
             }
             TokenKind::Samarpana => {
                 if self.match_token(&TokenKind::LParen) {
                     self.expect(&TokenKind::RParen, "attendu ')' après 'समर्पण'")?;
                 }
-                Ok(Expr::Call {
+                Ok(ExprKind::Call {
                     func: "samarpana".to_string(),
                     args: Vec::new(),
                 })
@@ -1272,7 +1334,7 @@ impl Parser {
                         Some(n) => n,
                         None => {
                             return Err(format!(
-                                "Nom de variante attendu après '::', trouvé {:?}",
+                                "Nom de variante attendu après '::', trouvé {}",
                                 v_tok.kind
                             ));
                         }
@@ -1287,7 +1349,7 @@ impl Parser {
                     } else {
                         None
                     };
-                    Ok(Expr::EnumVariant {
+                    Ok(ExprKind::EnumVariant {
                         enum_name: name,
                         variant: v_name,
                         payload,
@@ -1303,7 +1365,7 @@ impl Parser {
                         }
                     }
                     self.expect(&TokenKind::RParen, "attendu ')' après les arguments")?;
-                    Ok(Expr::Call { func: name, args })
+                    Ok(ExprKind::Call { func: name, args })
                 } else if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
                     self.advance(); // consume '{'
                     let mut fields = Vec::new();
@@ -1314,7 +1376,7 @@ impl Parser {
                                 TokenKind::Ident(n) => n,
                                 other => {
                                     return Err(format!(
-                                        "Nom de champ attendu, trouvé {:?} à {}:{}",
+                                        "Nom de champ attendu, trouvé {} à {}:{}",
                                         other, f_tok.line, f_tok.col
                                     ));
                                 }
@@ -1334,18 +1396,18 @@ impl Parser {
                         &TokenKind::RBrace,
                         "attendu '}' fermant l'instanciation de structure",
                     )?;
-                    Ok(Expr::StructInit { name, fields })
+                    Ok(ExprKind::StructInit { name, fields })
                 } else {
-                    Ok(Expr::Variable(name))
+                    Ok(ExprKind::Variable(name))
                 }
             }
             TokenKind::LParen => {
                 let inner = self.parse_expr(0)?;
                 self.expect(&TokenKind::RParen, "attendu ')' fermante")?;
-                Ok(inner)
+                Ok(inner.kind)
             }
             other => Err(format!(
-                "Expression attendue, trouvé {:?} à {}:{}",
+                "Expression attendue, trouvé {} à {}:{}",
                 other, tok.line, tok.col
             )),
         }
@@ -1450,7 +1512,7 @@ mod tests {
     // Utilitaires
     // ---------------------------------------------------------------------
 
-    fn parse(code: &str) -> Result<Program, String> {
+    fn parse(code: &str) -> Result<Program, Diag> {
         let tokens = crate::lexer::Lexer::new(code).tokenize()?;
         Parser::new(tokens).parse_program()
     }
@@ -1462,7 +1524,7 @@ mod tests {
     fn parse_err(code: &str) -> String {
         match parse(code) {
             Ok(p) => panic!("erreur attendue pour {:?}, obtenu {:?}", code, p),
-            Err(e) => e,
+            Result::Err(e) => e.to_string(),
         }
     }
 
@@ -1472,19 +1534,23 @@ mod tests {
         prog.functions.into_iter().next().unwrap().body
     }
 
-    /// Expression `e` analysée dans `pratigaccha e;`.
     /// Littéral flottant parsé : valeur, et texte du source (sans signe).
     fn float(value: f64, text: &str) -> Expr {
-        Expr::FloatLit {
+        ExprKind::FloatLit {
             value,
             text: text.into(),
         }
+        .into()
     }
 
+    /// Expression `e` analysée dans `pratigaccha e;`.
     fn expr(e: &str) -> Expr {
         match main_body(&format!("pratigaccha {};", e)).pop() {
-            Some(Statement::Return(Some(x))) => x,
-            other => panic!("retour attendu, obtenu {:?}", other),
+            Some(s) => match s.kind {
+                StatementKind::Return(Some(x)) => x,
+                other => panic!("retour attendu, obtenu {:?}", other),
+            },
+            None => panic!("aucune instruction dans {{pratigaccha {e};}}"),
         }
     }
 
@@ -1496,22 +1562,24 @@ mod tests {
     }
 
     fn var(n: &str) -> Expr {
-        Expr::Variable(n.to_string())
+        ExprKind::Variable(n.to_string()).into()
     }
 
-    fn bin(op: BinOp, l: Expr, r: Expr) -> Expr {
-        Expr::Binary {
+    fn bin(op: BinOp, l: impl Into<Expr>, r: impl Into<Expr>) -> Expr {
+        ExprKind::Binary {
             op,
-            left: Box::new(l),
-            right: Box::new(r),
+            left: Box::new(l.into()),
+            right: Box::new(r.into()),
         }
+        .into()
     }
 
-    fn un(op: UnOp, e: Expr) -> Expr {
-        Expr::Unary {
+    fn un(op: UnOp, e: impl Into<Expr>) -> Expr {
+        ExprKind::Unary {
             op,
-            expr: Box::new(e),
+            expr: Box::new(e.into()),
         }
+        .into()
     }
 
     // --- 1. Danda ---
@@ -1522,17 +1590,17 @@ mod tests {
         assert_eq!(body.len(), 3);
         assert_eq!(
             body[0],
-            Statement::VarDecl {
+            StatementKind::VarDecl {
                 name: "क".to_string(),
                 ty: None,
-                init: Expr::Number(10),
+                init: ExprKind::Number(10).into(),
                 mutable: false,
             }
         );
         assert!(
-            matches!(&body[1], Statement::Expr(Expr::Call { func, args }) if func == "mudraya" && args.len() == 2)
+            matches!(body[1].kind(), StatementKind::Expr(e) if matches!(e.kind(), ExprKind::Call { func, args } if func == "mudraya" && args.len() == 2))
         );
-        assert_eq!(body[2], Statement::Return(Some(var("क"))));
+        assert_eq!(body[2], StatementKind::Return(Some(var("क"))));
     }
 
     // --- 2. Joker '_' ---
@@ -1541,8 +1609,8 @@ mod tests {
     fn test_wildcard_match_arm() {
         let body =
             main_body("pariksha v { E::a => { mudraya(\"a\"); }, _ => { mudraya(\"autre\"); } }");
-        match &body[0] {
-            Statement::Match { arms, .. } => {
+        match body[0].kind() {
+            StatementKind::Match { arms, .. } => {
                 assert_eq!(arms.len(), 2);
                 assert!(!arms[0].is_wildcard);
                 assert!(
@@ -1557,10 +1625,10 @@ mod tests {
         // '_x' reste un identifiant ordinaire (nom de variable valide).
         assert_eq!(
             main_body("mana _x = 1;")[0],
-            Statement::VarDecl {
+            StatementKind::VarDecl {
                 name: "_x".to_string(),
                 ty: None,
-                init: Expr::Number(1),
+                init: ExprKind::Number(1).into(),
                 mutable: false,
             }
         );
@@ -1592,29 +1660,29 @@ mod tests {
 
     #[test]
     fn test_i64_min_literal() {
-        assert_eq!(expr("-9223372036854775808"), Expr::Number(i64::MIN));
-        assert_eq!(expr("-9223372036854775807"), Expr::Number(-i64::MAX));
+        assert_eq!(expr("-9223372036854775808"), ExprKind::Number(i64::MIN));
+        assert_eq!(expr("-9223372036854775807"), ExprKind::Number(-i64::MAX));
         assert_eq!(
             expr("-9223372036854775808 + 1"),
-            bin(BinOp::Add, Expr::Number(i64::MIN), Expr::Number(1))
+            bin(BinOp::Add, ExprKind::Number(i64::MIN), ExprKind::Number(1))
         );
         // Double négation : pas de pliage (débordement), reste un moins unaire.
         assert_eq!(
             expr("- -9223372036854775808"),
-            un(UnOp::Neg, Expr::Number(i64::MIN))
+            un(UnOp::Neg, ExprKind::Number(i64::MIN))
         );
         // Seul ou entre parenthèses, 2^63 est une constante `u64`.
-        assert_eq!(expr("9223372036854775808"), Expr::BigInt(1u64 << 63));
-        assert_eq!(expr("(9223372036854775808)"), Expr::BigInt(1u64 << 63));
+        assert_eq!(expr("9223372036854775808"), ExprKind::BigInt(1u64 << 63));
+        assert_eq!(expr("(9223372036854775808)"), ExprKind::BigInt(1u64 << 63));
         // Entre parenthèses, le moins unaire ne se plie plus : c'est la négation
         // d'une constante `u64`, que le typechecker refuse.
         assert!(matches!(
-            expr("-(9223372036854775808)"),
-            Expr::Unary { op: UnOp::Neg, .. }
+            expr("-(9223372036854775808)").kind(),
+            ExprKind::Unary { op: UnOp::Neg, .. }
         ));
         assert!(matches!(
-            expr("1 - 9223372036854775808"),
-            Expr::Binary { op: BinOp::Sub, .. }
+            expr("1 - 9223372036854775808").kind(),
+            ExprKind::Binary { op: BinOp::Sub, .. }
         ));
     }
 
@@ -1687,7 +1755,7 @@ mod tests {
             bin(
                 BinOp::Ne,
                 bin(BinOp::BitOr, var("a"), var("b")),
-                Expr::Number(0)
+                ExprKind::Number(0)
             )
         );
         assert_eq!(
@@ -1716,7 +1784,7 @@ mod tests {
                 bin(
                     BinOp::Shl,
                     var("b"),
-                    bin(BinOp::Add, Expr::Number(1), Expr::Number(2))
+                    bin(BinOp::Add, ExprKind::Number(1), ExprKind::Number(2))
                 )
             )
         );
@@ -1764,8 +1832,8 @@ mod tests {
         );
         // Deux comparaisons séparées par && : autorisé
         assert!(matches!(
-            expr("a < b && b < c"),
-            Expr::Binary { op: BinOp::And, .. }
+            expr("a < b && b < c").kind(),
+            ExprKind::Binary { op: BinOp::And, .. }
         ));
     }
 
@@ -1793,7 +1861,7 @@ mod tests {
             expr("-a.b"),
             un(
                 UnOp::Neg,
-                Expr::FieldAccess {
+                ExprKind::FieldAccess {
                     object: Box::new(var("a")),
                     field: "b".to_string()
                 }
@@ -1803,24 +1871,24 @@ mod tests {
             expr("-t[0]"),
             un(
                 UnOp::Neg,
-                Expr::IndexAccess {
+                ExprKind::IndexAccess {
                     array: Box::new(var("t")),
-                    index: Box::new(Expr::Number(0))
+                    index: Box::new(ExprKind::Number(0).into())
                 }
             )
         );
         // Pliage des littéraux négatifs conservé
         assert_eq!(
             expr("-2 * 3"),
-            bin(BinOp::Mul, Expr::Number(-2), Expr::Number(3))
+            bin(BinOp::Mul, ExprKind::Number(-2), ExprKind::Number(3))
         );
-        assert_eq!(expr("-१०"), Expr::Number(-10));
-        assert_eq!(expr("-(5)"), Expr::Number(-5));
+        assert_eq!(expr("-१०"), ExprKind::Number(-10));
+        assert_eq!(expr("-(5)"), ExprKind::Number(-5));
         assert_eq!(expr("-1.5"), float(-1.5, "1.5"));
-        assert_eq!(expr("- -3"), Expr::Number(3));
+        assert_eq!(expr("- -3"), ExprKind::Number(3));
         assert_eq!(
             expr("1 - -3"),
-            bin(BinOp::Sub, Expr::Number(1), Expr::Number(-3))
+            bin(BinOp::Sub, ExprKind::Number(1), ExprKind::Number(-3))
         );
     }
 
@@ -1915,15 +1983,15 @@ mod tests {
             "mana c: nadi = nadi_new(5); mana d: नाडी = c; mana t: pratijna = asamakalika { pratigaccha 1; };",
         );
         assert!(matches!(
-            &body[0],
-            Statement::VarDecl {
+            body[0].kind(),
+            StatementKind::VarDecl {
                 ty: Some(Type::Nadi),
                 ..
             }
         ));
         assert!(matches!(
-            &body[1],
-            Statement::VarDecl {
+            body[1].kind(),
+            StatementKind::VarDecl {
                 ty: Some(Type::Nadi),
                 ..
             }
@@ -1943,18 +2011,27 @@ mod tests {
              मान प = असमकालिक { प्रतिगच्छ ५ ; } ;
              pratigaccha pratikshasva(t);",
         );
-        match &body[0] {
-            Statement::Async { task_var, body } => {
+        match body[0].kind() {
+            StatementKind::Async { task_var, body } => {
                 assert_eq!(task_var.as_deref(), Some("t"));
                 assert_eq!(body.len(), 2);
-                assert!(matches!(body[1], Statement::Return(Some(_))));
+                assert!(matches!(body[1].kind(), StatementKind::Return(Some(_))));
             }
             other => panic!("Async attendu, obtenu {:?}", other),
         }
-        assert!(matches!(&body[1], Statement::Async { task_var: Some(n), .. } if n == "u"));
-        assert!(matches!(&body[2], Statement::Async { task_var: None, .. }));
-        assert!(matches!(&body[3], Statement::Async { task_var: Some(n), .. } if n == "प"));
-        assert!(matches!(&body[4], Statement::Return(Some(Expr::Await(_)))));
+        assert!(
+            matches!(body[1].kind(), StatementKind::Async { task_var: Some(n), .. } if n == "u")
+        );
+        assert!(matches!(
+            body[2].kind(),
+            StatementKind::Async { task_var: None, .. }
+        ));
+        assert!(
+            matches!(body[3].kind(), StatementKind::Async { task_var: Some(n), .. } if n == "प")
+        );
+        assert!(
+            matches!(body[4].kind(), StatementKind::Return(Some(x)) if matches!(x.kind(), ExprKind::Await(_)))
+        );
     }
 
     #[test]
@@ -1975,7 +2052,7 @@ mod tests {
         let body = main_body("mana a = 1; parivartya b = 2; परिवर्त्य c = 3;");
         let mutable: Vec<bool> = body
             .iter()
-            .map(|s| matches!(s, Statement::VarDecl { mutable: true, .. }))
+            .map(|s| matches!(s.kind(), StatementKind::VarDecl { mutable: true, .. }))
             .collect();
         assert_eq!(mutable, vec![false, true, true]);
     }
@@ -2020,10 +2097,13 @@ mod tests {
 
     #[test]
     fn test_casts_bind_tighter_than_binary_operators() {
-        let cast = |e: &str, ty: Type, checked| Expr::Cast {
-            expr: Box::new(expr(e)),
-            ty,
-            checked,
+        let cast = |e: &str, ty: Type, checked| -> Expr {
+            ExprKind::Cast {
+                expr: Box::new(expr(e)),
+                ty,
+                checked,
+            }
+            .into()
         };
         assert_eq!(expr("x as u8"), cast("x", Type::Int(IntKind::U8), true));
         assert_eq!(
@@ -2032,7 +2112,7 @@ mod tests {
         );
         assert_eq!(
             expr("a + b as! u8"),
-            Expr::Binary {
+            ExprKind::Binary {
                 op: BinOp::Add,
                 left: Box::new(expr("a")),
                 right: Box::new(cast("b", Type::Int(IntKind::U8), false)),
@@ -2047,7 +2127,7 @@ mod tests {
         // Plus serré que `*`.
         assert_eq!(
             expr("a * b as u8"),
-            Expr::Binary {
+            ExprKind::Binary {
                 op: BinOp::Mul,
                 left: Box::new(expr("a")),
                 right: Box::new(cast("b", Type::Int(IntKind::U8), true)),
@@ -2064,15 +2144,15 @@ mod tests {
 
     #[test]
     fn test_big_integer_literals() {
-        assert_eq!(expr("18446744073709551615"), Expr::BigInt(u64::MAX));
-        assert_eq!(expr("9223372036854775808"), Expr::BigInt(1u64 << 63));
-        assert_eq!(expr("-9223372036854775808"), Expr::Number(i64::MIN));
-        assert_eq!(expr("9223372036854775807"), Expr::Number(i64::MAX));
+        assert_eq!(expr("18446744073709551615"), ExprKind::BigInt(u64::MAX));
+        assert_eq!(expr("9223372036854775808"), ExprKind::BigInt(1u64 << 63));
+        assert_eq!(expr("-9223372036854775808"), ExprKind::Number(i64::MIN));
+        assert_eq!(expr("9223372036854775807"), ExprKind::Number(i64::MAX));
         // Négatif, un littéral au-delà de i64::MIN n'est pas représentable : le parser
         // le laisse en négation unaire, que le typechecker refusera (u64).
         assert!(matches!(
-            expr("-9223372036854775809"),
-            Expr::Unary {
+            expr("-9223372036854775809").kind(),
+            ExprKind::Unary {
                 op: UnOp::Neg,
                 expr: _
             }

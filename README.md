@@ -16,6 +16,7 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 - 📜 **Ponctuation sanskrite** : Le danda `।` et le double danda `॥` terminent une instruction exactement comme `;` (`मान क = १० ॥`, `मुद्रय("%ld\n", क)॥`).
 - 🧱 **Types de valeur** : Les structures (`रूपम्`) et enums (`जाति`) sont copiés à l'affectation, au passage en paramètre et au retour ; les champs de type structure sont embarqués par valeur.
 - 🧵 **Concurrence structurée** : Tâches `असमकालिक` jointes automatiquement en fin de portée, poignées typées `प्रतिज्ञा` / `pratijna`, canaux typés `नाडी` / `nadi`.
+- 🧭 **Diagnostics** : chaque erreur donne le fichier, la ligne et la colonne, un extrait du code souligné et, quand deux endroits sont en cause, une annotation secondaire (type de chaque opérande, « déclarée ici »).
 - 🔢 **Entiers dimensionnés** : `i8`…`u64` et `f32`, arithmétique à la largeur du type, conversions explicites `as` (vérifiée en `--debug`) et `as!` (troncature).
 - 🛡️ **Sûreté** : Division par zéro → panic Agni explicite (même en mode optimisé), formats de `मुद्रय` vérifiés à la compilation, analyse d'échappement statique de la pile de données.
 
