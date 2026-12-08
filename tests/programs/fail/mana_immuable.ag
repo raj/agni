@@ -1,0 +1,6 @@
+// Une variable मान / mana ne se réassigne pas : il faut परिवर्त्य / parivartya.
+karyam mukhyam() -> purnanka {
+  mana x = 1;
+  x = 2;
+  pratigaccha x;
+}

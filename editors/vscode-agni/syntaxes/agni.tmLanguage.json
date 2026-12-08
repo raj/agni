@@ -20,7 +20,7 @@
     },
     {
       "name": "keyword.control.agni",
-      "match": "\\b(कार्यम्|मान|प्रतिगच्छ|त्यज|पुनः|यदि|अन्यथा|यावत्|जाति|परीक्ष|नाडी|असमकालिक|प्रतीक्षस्व|समर्पण|आयात|रूपम्|धर्मः|साधयति|इदम्|क्षेत्रम्|karyam|mana|pratigaccha|tyaj|punah|yadi|anyatha|yavat|jati|pariksha|nadi|asamakalika|pratikshasva|samarpana|import|aayaata|rupam|dharma|sadhayati|idam|kshetram)\\b"
+      "match": "\\b(कार्यम्|मान|परिवर्त्य|प्रतिगच्छ|त्यज|पुनः|यदि|अन्यथा|यावत्|जाति|परीक्ष|नाडी|असमकालिक|प्रतीक्षस्व|समर्पण|आयात|रूपम्|धर्मः|साधयति|इदम्|क्षेत्रम्|karyam|mana|parivartya|pratigaccha|tyaj|punah|yadi|anyatha|yavat|jati|pariksha|nadi|asamakalika|pratikshasva|samarpana|import|aayaata|rupam|dharma|sadhayati|idam|kshetram)\\b"
     },
     {
       "name": "storage.type.agni",

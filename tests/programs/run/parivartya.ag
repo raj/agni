@@ -1,0 +1,20 @@
+// परिवर्त्य / parivartya : variable réassignable. मान / mana : variable immuable,
+// dont les champs et les éléments restent modifiables.
+rupam bindu { x: purnanka }
+
+karyam mukhyam() -> purnanka {
+  parivartya ganakah = 0;
+  parivartya yogah = 0;
+  yavat (ganakah < 5) {
+    ganakah = ganakah + 1;
+    yogah = yogah + ganakah;
+  }
+  mana p: bindu = bindu { x: 10 };
+  p.x = 30;
+  mana ankani = [1, 2, 3];
+  ankani[0] = 100;
+  mana phalam = 7;
+  mana phalam = phalam + 1;
+  mudraya("%ld %ld %ld %ld\n", ganakah, yogah, p.x, ankani[0] + phalam);
+  pratigaccha 0;
+}

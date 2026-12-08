@@ -1303,6 +1303,12 @@ impl TypeChecker {
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
                 self.check_not_captured(&Some(name.clone()), env, "réassignation")?;
+                if !info.mutable {
+                    return Err(format!(
+                        "Erreur de typage : la variable '{}' est immuable (déclarée avec मान / mana) et ne peut pas être réassignée ; déclarez-la avec परिवर्त्य / parivartya pour la modifier",
+                        name
+                    ));
+                }
                 if info.ty == Type::Pratijna {
                     return Err(format!(
                         "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas être réassignée",
@@ -2658,7 +2664,7 @@ mod tests {
         // t_alias.ag
         err(
             r#"karyam mukhyam() -> purnanka {
-              mana outer = [0, 0, 0];
+              parivartya outer = [0, 0, 0];
               kshetram { mana t = [7, 8, 9]; outer = t; }
               pratigaccha outer[0];
             }"#,
@@ -2670,7 +2676,7 @@ mod tests {
     fn test_a1_alias_inside_kshetram_valid() {
         ok(r#"karyam mukhyam() -> purnanka {
               mana outer = [0];
-              kshetram { mana t = [7, 8, 9]; mana u = t; u = outer; t = u; mana x = t[0]; }
+              kshetram { parivartya t = [7, 8, 9]; parivartya u = t; u = outer; t = u; mana x = t[0]; }
               pratigaccha 0;
             }"#);
     }
@@ -2681,10 +2687,10 @@ mod tests {
         // remonte au bloc englobant.
         err(
             r#"karyam mukhyam() -> purnanka {
-              mana o = [0];
+              parivartya o = [0];
               kshetram {
                 mana t = [7];
-                mana y = o;
+                parivartya y = o;
                 kshetram { y = t; }
                 o = y;
               }
@@ -2699,11 +2705,11 @@ mod tests {
         // Branche : la variable devient locale dans le 'yadi'.
         err(
             r#"karyam mukhyam() -> purnanka {
-              mana o = [0];
+              parivartya o = [0];
               mana c = 1;
               kshetram {
                 mana t = [7];
-                mana y = o;
+                parivartya y = o;
                 yadi (c > 0) { y = t; }
                 o = y;
               }
@@ -2714,11 +2720,11 @@ mod tests {
         // Boucle : l'itération suivante voit l'état de fin de corps.
         err(
             r#"karyam mukhyam() -> purnanka {
-              mana o = [0];
-              mana i = 0;
+              parivartya o = [0];
+              parivartya i = 0;
               kshetram {
                 mana t = [7];
-                mana y = o;
+                parivartya y = o;
                 yavat (i < 2) { o = y; y = t; i = i + 1; }
               }
               pratigaccha 0;
@@ -2732,7 +2738,7 @@ mod tests {
         // t_builtin_esc.ag
         err(
             r#"karyam mukhyam() -> purnanka {
-              mana s = "init";
+              parivartya s = "init";
               kshetram { s = vakya_sankhya(12345); }
               pratigaccha 0;
             }"#,
@@ -2740,7 +2746,7 @@ mod tests {
         );
         err(
             r#"karyam mukhyam() -> purnanka {
-              mana s = "init";
+              parivartya s = "init";
               kshetram { s = sanchika_patha("/tmp/x"); }
               pratigaccha 0;
             }"#,
@@ -2748,7 +2754,7 @@ mod tests {
         );
         err(
             r#"karyam mukhyam() -> purnanka {
-              mana s = "init";
+              parivartya s = "init";
               kshetram { s = patha_pankti(); }
               pratigaccha 0;
             }"#,
@@ -2759,7 +2765,7 @@ mod tests {
     #[test]
     fn test_a2_non_allocating_builtins_valid() {
         ok(r#"karyam mukhyam() -> purnanka {
-              mana n = 0;
+              parivartya n = 0;
               kshetram { mana s = vakya_sankhya(42); n = vakya_dairghyam(s); }
               pratigaccha n;
             }"#);
@@ -2853,7 +2859,7 @@ mod tests {
         err(
             r#"karyam ident(a: shreni[purnanka]) -> shreni[purnanka] { pratigaccha a; }
             karyam mukhyam() -> purnanka {
-              mana outer = [0];
+              parivartya outer = [0];
               kshetram { mana t = [7]; outer = ident(t); }
               pratigaccha 0;
             }"#,
@@ -2866,7 +2872,7 @@ mod tests {
         err(
             r#"rupam S { s: vakyam }
             karyam mukhyam() -> purnanka {
-              mana outer = "x";
+              parivartya outer = "x";
               kshetram { mana ls = S { s: "a" + "b" }; outer = ls.s; }
               pratigaccha 0;
             }"#,
@@ -2874,7 +2880,7 @@ mod tests {
         );
         err(
             r#"karyam mukhyam() -> purnanka {
-              mana outer = "x";
+              parivartya outer = "x";
               kshetram { mana la = ["a" + "b"]; outer = la[0]; }
               pratigaccha 0;
             }"#,
@@ -2882,7 +2888,7 @@ mod tests {
         );
         // Un scalaire extrait d'une valeur locale n'échappe pas.
         ok(r#"karyam mukhyam() -> purnanka {
-              mana outer = 0;
+              parivartya outer = 0;
               kshetram { mana la = [4, 5]; outer = la[0]; }
               pratigaccha outer;
             }"#);
@@ -2895,7 +2901,7 @@ mod tests {
         err(
             r#"karyam f() -> shreni[purnanka] { mana a = [1, 2]; pratigaccha a; }
             karyam mukhyam() -> purnanka {
-              mana outer = [0];
+              parivartya outer = [0];
               kshetram { outer = f(); }
               pratigaccha 0;
             }"#,
@@ -2948,12 +2954,12 @@ mod tests {
             ));
         }
         let rejected = format!(
-            "{}karyam mukhyam() -> purnanka {{ mana o = [0]; kshetram {{ o = f1(); }} pratigaccha 0; }}",
+            "{}karyam mukhyam() -> purnanka {{ parivartya o = [0]; kshetram {{ o = f1(); }} pratigaccha 0; }}",
             src
         );
         err(&rejected, &[ESC]);
         let accepted = format!(
-            "{}karyam mukhyam() -> purnanka {{ mana o = [0]; kshetram {{ mana l = f1(); }} o = f1(); pratigaccha 0; }}",
+            "{}karyam mukhyam() -> purnanka {{ parivartya o = [0]; kshetram {{ mana l = f1(); }} o = f1(); pratigaccha 0; }}",
             src
         );
         ok(&accepted);
@@ -2968,7 +2974,7 @@ mod tests {
             sadhayati Frais { karyam get() -> vakyam { pratigaccha "a" + "b"; } }"#;
         ok(&format!(
             r#"{} karyam mukhyam() -> purnanka {{
-              mana g = Garde {{ s: "x" }}; mana o = "o";
+              mana g = Garde {{ s: "x" }}; parivartya o = "o";
               kshetram {{ o = g.get(); }}
               pratigaccha 0; }}"#,
             defs
@@ -2976,7 +2982,7 @@ mod tests {
         err(
             &format!(
                 r#"{} karyam mukhyam() -> purnanka {{
-                  mana f = Frais {{ n: 1 }}; mana o = "o";
+                  mana f = Frais {{ n: 1 }}; parivartya o = "o";
                   kshetram {{ o = f.get(); }}
                   pratigaccha 0; }}"#,
                 defs
@@ -3351,7 +3357,7 @@ mod tests {
     #[test]
     fn test_b14_task_captures_read_only() {
         err(
-            "karyam mukhyam() -> purnanka { mana x = 1; asamakalika { x = 2; } pratigaccha 0; }",
+            "karyam mukhyam() -> purnanka { parivartya x = 1; asamakalika { x = 2; } pratigaccha 0; }",
             &["capturée", "'x'"],
         );
         err(
@@ -3385,7 +3391,7 @@ mod tests {
         // Variables déclarées dans le corps : libres.
         ok(r#"karyam mukhyam() -> purnanka {
               mana a = [1];
-              asamakalika { mana b = [a[0]]; b[0] = 5; b.push(6); mana s = "x" + "y"; s = s + "z"; }
+              asamakalika { mana b = [a[0]]; b[0] = 5; b.push(6); parivartya s = "x" + "y"; s = s + "z"; }
               pratigaccha 0;
             }"#);
     }
@@ -3788,7 +3794,7 @@ mod tests {
     fn test_kshetram_scope_memory() {
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            मान बाह्य: पूर्णाङ्कः = १०० ;
+            परिवर्त्य बाह्य: पूर्णाङ्कः = १०० ;
             क्षेत्र {
                 मान आन्तरिक: श्रेणी = [१, २, ३, ४] ;
                 बाह्य = बाह्य + आन्तरिक[०] ;
@@ -4005,7 +4011,7 @@ mod tests {
             प्रतिगच्छ [१०, २०] ;
         }
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            मान बाह्य: श्रेणी[पूर्णाङ्कः] = [] ;
+            परिवर्त्य बाह्य: श्रेणी[पूर्णाङ्कः] = [] ;
             क्षेत्र {
                 बाह्य = निर्माणम्() ;
             }
@@ -4029,7 +4035,7 @@ mod tests {
             प्रतिगच्छ त ;
         }
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            मान बाह्य: श्रेणी[पूर्णाङ्कः] = [७, ८] ;
+            परिवर्त्य बाह्य: श्रेणी[पूर्णाङ्कः] = [७, ८] ;
             क्षेत्र {
                 बाह्य = आत्मा(बाह्य) ;
             }
@@ -4073,7 +4079,7 @@ mod tests {
         // depuis un क्षेत्र : l'allocation serait libérée au rollback.
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            मान बाह्य: श्रेणी[पूर्णाङ्कः] = [१] ;
+            परिवर्त्य बाह्य: श्रेणी[पूर्णाङ्कः] = [१] ;
             क्षेत्र {
                 बाह्य = [२, ३] ;
             }
@@ -4154,8 +4160,8 @@ mod tests {
         // valide — purnanka et les littéraux de वाक्यम् n'allouent pas sur la pile.
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            मान योग: पूर्णाङ्कः = ० ;
-            मान नाम: वाक्यम् = "अग्नि" ;
+            परिवर्त्य योग: पूर्णाङ्कः = ० ;
+            परिवर्त्य नाम: वाक्यम् = "अग्नि" ;
             क्षेत्र {
                 मान अन्त: श्रेणी[पूर्णाङ्कः] = [१, २] ;
                 योग = योग + अन्त[१] ;
@@ -4220,7 +4226,7 @@ mod tests {
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
             मान क = १२ ;
             मान ख = १० ;
-            मान च = क & ख ;
+            परिवर्त्य च = क & ख ;
             च = क | ख ;
             च = क ^ ख ;
             च = ~क ;
@@ -4330,7 +4336,7 @@ mod tests {
     fn test_tyaj_and_punah_inside_yavat_valid() {
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            मान गणकः: पूर्णाङ्कः = ० ;
+            परिवर्त्य गणकः: पूर्णाङ्कः = ० ;
             यावत् (गणकः < १०) {
                 गणकः = गणकः + १ ;
                 यदि (गणकः % २ == ०) {
@@ -4352,7 +4358,7 @@ mod tests {
     fn test_tyaj_inside_kshetram_inside_loop_valid() {
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            मान गणकः: पूर्णाङ्कः = ० ;
+            परिवर्त्य गणकः: पूर्णाङ्कः = ० ;
             यावत् (गणकः < ५) {
                 क्षेत्र {
                     मान आन्तरिकी: श्रेणी[पूर्णाङ्कः] = [गणकः, गणकः * २] ;
@@ -4408,5 +4414,64 @@ mod tests {
         let err = parse_and_check(code).unwrap_err();
         assert!(err.contains("en dehors d'une boucle"), "message: {}", err);
         assert!(err.contains("त्यज"), "message: {}", err);
+    }
+
+    #[test]
+    fn test_mana_variable_cannot_be_reassigned() {
+        for code in [
+            "karyam mukhyam() -> purnanka { mana x = 1 ; x = 2 ; pratigaccha x ; }",
+            "कार्यम् मुख्यम्() -> पूर्णाङ्कः { मान ख = १ ; ख = २ ; प्रतिगच्छ ख ; }",
+        ] {
+            let err = parse_and_check(code).unwrap_err();
+            assert!(
+                err.contains("'x' est immuable") || err.contains("'ख' est immuable"),
+                "{code} -> {err}"
+            );
+            assert!(err.contains("परिवर्त्य"), "message: {err}");
+            assert!(err.contains("parivartya"), "message: {err}");
+        }
+    }
+
+    #[test]
+    fn test_parivartya_variable_can_be_reassigned() {
+        for code in [
+            "karyam mukhyam() -> purnanka { parivartya x = 1 ; x = x + 1 ; pratigaccha x ; }",
+            "कार्यम् मुख्यम्() -> पूर्णाङ्कः { परिवर्त्य ख = १ ; ख = ख + १ ; प्रतिगच्छ ख ; }",
+        ] {
+            parse_and_check(code).unwrap_or_else(|e| panic!("{code} -> {e}"));
+        }
+    }
+
+    #[test]
+    fn test_mana_contents_stay_writable() {
+        // Immuabilité superficielle : मान fige le lien, pas les champs ni les
+        // éléments ; une nouvelle déclaration de même nom masque l'ancienne.
+        let code = r#"
+        rupam bindu { x: purnanka }
+        karyam mukhyam() -> purnanka {
+            mana p: bindu = bindu { x: 1 } ;
+            p.x = 2 ;
+            mana a = [1, 2] ;
+            a[0] = 9 ;
+            mana x = 1 ;
+            mana x = x + 1 ;
+            pratigaccha p.x + a[0] + x ;
+        }
+        "#;
+        parse_and_check(code).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[test]
+    fn test_captured_parivartya_variable_is_still_read_only() {
+        // La capture par une tâche l'emporte sur la mutabilité.
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            parivartya x = 0 ;
+            asamakalika { x = 5 ; }
+            pratigaccha x ;
+        }
+        "#;
+        let err = parse_and_check(code).unwrap_err();
+        assert!(err.contains("capturée"), "message: {err}");
     }
 }

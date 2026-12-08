@@ -1,0 +1,41 @@
+// parivartya.ag - Variables immuables (मान) et réassignables (परिवर्त्य)
+// स्थिरचर (मान) और पुनर्नियोजन योग्य चर (परिवर्त्य)
+
+रूपम् बिन्दु { x: पूर्णाङ्कः, y: पूर्णाङ्कः }
+
+// Un paramètre reste réassignable ; une variable locale मान relie un nom à une valeur.
+कार्यम् गणकः(n: पूर्णाङ्कः) -> पूर्णाङ्कः {
+    मान अधिकः: पूर्णाङ्कः = n * २ ;
+    प्रतिगच्छ अधिकः + १ ;
+}
+
+// Point d'entrée principal
+कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+    मुद्रय("=== Agni - मान / परिवर्त्य (Devanāgarī) ===\n\n") ;
+
+    // १. मान : la variable ne se réassigne pas
+    मान नाम = "अग्नि" ;
+    मुद्रय("[1] नाम = %s\n", नाम) ;
+
+    // २. परिवर्त्य : la variable se réassigne
+    परिवर्त्य गणकः = ० ;
+    यावत् (गणकः < ५) {
+        गणकः = गणकः + १ ;
+    }
+    मुद्रय("[2] गणकः = %ld\n", गणकः) ;
+
+    // ३. मान : le lien est figé, pas le contenu (champs et éléments restent modifiables)
+    मान बिन्दुः: बिन्दु = बिन्दु { x: १०, y: २० } ;
+    बिन्दुः.x = ३० ;
+    मान अङ्कानि = [1, 2, 3] ;
+    अङ्कानि[0] = 100 ;
+    मुद्रय("[3] x = %ld, y = %ld, अङ्कानि[0] = %ld\n", बिन्दुः.x, बिन्दुः.y, अङ्कानि[0]) ;
+
+    // ४. मान : une nouvelle déclaration du même nom masque la précédente
+    मान फलम् = गणकः(२०) ;
+    मान फलम् = फलम् + १ ;
+    मुद्रय("[4] फलम् = %ld\n", फलम्) ;
+
+    मुद्रय("\nसर्वाः परिवर्त्य-सङ्ख्याः सफलाः (Tous les tests मान / परिवर्त्य ont réussi) !\n") ;
+    प्रतिगच्छ ० ;
+}

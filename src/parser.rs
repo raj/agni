@@ -1921,4 +1921,14 @@ mod tests {
         );
         assert!(e.contains("en dehors d'une boucle"), "{}", e);
     }
+
+    #[test]
+    fn test_var_decl_records_mutability() {
+        let body = main_body("mana a = 1; parivartya b = 2; परिवर्त्य c = 3;");
+        let mutable: Vec<bool> = body
+            .iter()
+            .map(|s| matches!(s, Statement::VarDecl { mutable: true, .. }))
+            .collect();
+        assert_eq!(mutable, vec![false, true, true]);
+    }
 }

@@ -2792,7 +2792,7 @@ mod tests {
         // placé dans le bloc entry (jamais dans le corps de la boucle).
         let code = r#"
         karyam mukhyam() -> purnanka {
-            mana i = 0 ;
+            parivartya i = 0 ;
             yavat (i < 5) {
                 mana v = i * 2 ;
                 mudraya("%ld\n", v) ;
@@ -2970,7 +2970,7 @@ mod tests {
     fn test_break_branches_to_while_end_label() {
         let code = r#"
         karyam mukhyam() -> purnanka {
-            mana i = 0 ;
+            parivartya i = 0 ;
             yavat (i < 10) {
                 yadi (i == 5) {
                     tyaj ;
@@ -3001,7 +3001,7 @@ mod tests {
     fn test_break_inside_kshetram_restores_stack_before_branch() {
         let code = r#"
         karyam mukhyam() -> purnanka {
-            mana i = 0 ;
+            parivartya i = 0 ;
             yavat (i < 5) {
                 kshetram {
                     mana antarani: shreni[purnanka] = [i, i * 2] ;
@@ -3179,7 +3179,7 @@ mod tests {
         arr[0] = q;
         arr.push(mk(31, 32));
         mudraya("%ld %ld\n", arr[3].yogah(), e.a);
-        mana i = 0;
+        parivartya i = 0;
         yavat (i < 10) {
             mana t = mko(i);
             pariksha t {
@@ -3190,7 +3190,7 @@ mod tests {
                 opt::asti(w) => { mudraya("%ld\n", w.b); },
                 opt::nasti => { mudraya("x\n"); }
             }
-            mana k = opt::sankhya(2.5);
+            parivartya k = opt::sankhya(2.5);
             k = opt::shabda("s");
             k = opt::suchi([1, 2]);
             i = i + 1;
@@ -3353,7 +3353,7 @@ mod tests {
         let loop_src = r#"
         jati c { r, g }
         karyam mukhyam() -> purnanka {
-            mana v: c = c::r; mana i = 0;
+            parivartya v: c = c::r; parivartya i = 0;
             yavat (i < 50000000) { v = c::g; i = i + 1; }
             pratigaccha 0;
         }

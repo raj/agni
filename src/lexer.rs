@@ -696,4 +696,16 @@ mod tests {
             vec![TokenKind::Nadi, TokenKind::Nadi, TokenKind::Eof]
         );
     }
+
+    #[test]
+    fn test_parivartya_keyword_in_both_scripts() {
+        for src in ["parivartya x = 1 ;", "परिवर्त्य x = 1 ;"] {
+            assert_eq!(kinds(src)[0], TokenKind::Parivartya, "{src}");
+        }
+        // Pas de préfixe : un identifiant plus long reste un identifiant.
+        assert_eq!(
+            kinds("parivartyam")[0],
+            TokenKind::Ident("parivartyam".to_string())
+        );
+    }
 }

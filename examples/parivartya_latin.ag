@@ -1,0 +1,41 @@
+// parivartya_latin.ag - Variables immuables (mana) et reassignables (parivartya)
+// Version en translittération latine de parivartya.ag
+
+rupam bindu { x: purnanka, y: purnanka }
+
+// Un parametre reste reassignable ; une variable locale mana relie un nom a une valeur.
+karyam gunakah(n: purnanka) -> purnanka {
+    mana adhikah: purnanka = n * 2 ;
+    pratigaccha adhikah + 1 ;
+}
+
+// Point d'entree principal
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni - mana / parivartya (Latin) ===\n\n") ;
+
+    // 1. mana : la variable ne se reassigne pas
+    mana nam = "Agni" ;
+    mudraya("[1] nam = %s\n", nam) ;
+
+    // 2. parivartya : la variable se reassigne
+    parivartya ganakah = 0 ;
+    yavat (ganakah < 5) {
+        ganakah = ganakah + 1 ;
+    }
+    mudraya("[2] ganakah = %ld\n", ganakah) ;
+
+    // 3. mana : le lien est fige, pas le contenu (champs et elements restent modifiables)
+    mana binduh: bindu = bindu { x: 10, y: 20 } ;
+    binduh.x = 30 ;
+    mana ankani = [1, 2, 3] ;
+    ankani[0] = 100 ;
+    mudraya("[3] x = %ld, y = %ld, ankani[0] = %ld\n", binduh.x, binduh.y, ankani[0]) ;
+
+    // 4. mana : une nouvelle declaration du meme nom masque la precedente
+    mana phalam = gunakah(20) ;
+    mana phalam = phalam + 1 ;
+    mudraya("[4] phalam = %ld\n", phalam) ;
+
+    mudraya("\nSarvah parivartya-sankhyah saphalah (Tous les tests mana / parivartya ont reussi) !\n") ;
+    pratigaccha 0 ;
+}

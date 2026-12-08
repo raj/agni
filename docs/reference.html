@@ -287,7 +287,23 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 
 <p>L'annotation s'écrit toujours avec <code>:</code>&nbsp;; <code>-&gt;</code> est réservé au type de retour des fonctions et <code>mana x -&gt; purnanka = 1 ;</code> est une erreur de syntaxe.</p>
 
-<p>Les variables sont mutables et se réassignent avec <code>=</code>. Chaque déclaration doit initialiser. Le littéral vide <code>[]</code> n'est accepté qu'avec une annotation <code>shreni[T]</code>&nbsp;: sans élément, le type vient de l'annotation.</p>
+<h3 id="s3-immuables">Immuables par défaut</h3>
+
+<p>Une variable déclarée avec <code>मान</code> / <code>mana</code> est <strong>immuable</strong>&nbsp;: elle ne peut pas être réaffectée. Une variable qu'on modifie se déclare avec <code>परिवर्त्य</code> / <code>parivartya</code>&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> nam = "अग्नि" ;               <span class="cm">// immuable</span>
+<span class="kw">parivartya</span> ganakah = 0 ;                <span class="cm">// réassignable</span>
+<span class="kw">yavat</span> (ganakah &lt; 5) { ganakah = ganakah + 1 ; }
+
+<span class="kw">mana</span> p: bindu = bindu { x: १०, y: २० } ;
+p.x = ३० ;                            <span class="cm">// valide : seul le lien p est figé, pas ses champs</span>
+
+<span class="kw">mana</span> ankani = [1, 2, 3] ;
+ankani[0] = 100 ;                     <span class="cm">// valide : les éléments restent modifiables</span></code></pre>
+
+<p>L'immuabilité est <strong>superficielle</strong>, comme dans Goose&nbsp;: <code>मान</code> interdit de réaffecter la variable elle-même, pas d'écrire dans ce qu'elle contient. Une nouvelle déclaration de même nom masque la précédente. Les paramètres d'une fonction restent réassignables.</p>
+
+<p>Chaque déclaration doit initialiser. Le littéral vide <code>[]</code> n'est accepté qu'avec une annotation <code>shreni[T]</code>&nbsp;: sans élément, le type vient de l'annotation.</p>
 
 <hr>
 
@@ -651,8 +667,8 @@ p.darshaya() ;</code></pre>
 <p>Une tâche peut rendre un résultat&nbsp;: déclarée avec <code>मान</code>, elle produit une poignée de type <code>प्रतिज्ञा</code> / <code>pratijna</code> (alias <code>task</code>, annotation optionnelle), que <code>प्रतीक्षस्व</code> / <code>pratikshasva</code> attend. Le corps renvoie un <code>purnanka</code> avec <code>pratigaccha</code> (<code>pratigaccha ;</code> seul vaut 0) — ce retour termine la <em>tâche</em>, pas la fonction englobante, et son type est indépendant du type de retour de celle-ci&nbsp;:</p>
 
 <pre><code><span class="kw">mana</span> t: pratijna = <span class="kw">asamakalika</span> {      <span class="cm">// ou : mana t = asamakalika { … } ;</span>
-    <span class="kw">mana</span> yogah = 0 ;                     <span class="cm">// variables propres à la tâche : modifiables</span>
-    <span class="kw">mana</span> i = 1 ;
+    <span class="kw">parivartya</span> yogah = 0 ;              <span class="cm">// variables propres à la tâche : réassignables</span>
+    <span class="kw">parivartya</span> i = 1 ;
     <span class="kw">yavat</span> (i &lt;= 10) { yogah = yogah + i ; i = i + 1 ; }
     <span class="kw">pratigaccha</span> yogah ;
 } ;
@@ -777,7 +793,8 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <tr><td><code>शून्यम्</code></td><td><code>shunyam</code></td><td><code>void</code></td><td>Type vide</td></tr>
 <tr><td><code>सत्यम्</code></td><td><code>satyam</code></td><td><code>bool</code>, <code>boolean</code></td><td>Vrai / type booléen</td></tr>
 <tr><td><code>मिथ्या</code></td><td><code>mithya</code></td><td>—</td><td>Faux</td></tr>
-<tr><td><code>मान</code></td><td><code>mana</code></td><td>—</td><td>Déclaration de variable</td></tr>
+<tr><td><code>मान</code></td><td><code>mana</code></td><td>—</td><td>Déclaration de variable immuable</td></tr>
+<tr><td><code>परिवर्त्य</code></td><td><code>parivartya</code></td><td>—</td><td>Déclaration de variable réassignable</td></tr>
 <tr><td><code>यदि</code></td><td><code>yadi</code></td><td>—</td><td>Condition</td></tr>
 <tr><td><code>तर्हि</code></td><td><code>tarhi</code></td><td>—</td><td>Alors (optionnel)</td></tr>
 <tr><td><code>अन्यथा</code></td><td><code>anyatha</code></td><td>—</td><td>Sinon / motif générique</td></tr>
