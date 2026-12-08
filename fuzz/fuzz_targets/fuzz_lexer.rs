@@ -6,6 +6,8 @@ use libfuzzer_sys::fuzz_target;
 // `fs::read_to_string`, qui refuse l'UTF-8 invalide avant lui : ces entrées
 // sont donc écartées ici aussi.
 fuzz_target!(|data: &[u8]| {
+    // Chaque itération est une compilation : ne pas garder les sources des précédentes.
+    agni::diag::reset();
     let Ok(source) = std::str::from_utf8(data) else {
         return;
     };

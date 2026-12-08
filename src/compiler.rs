@@ -179,7 +179,8 @@ impl Compiler {
 /// relatif autre que `std/…` est résolu depuis le répertoire courant), 3.
 /// vérification sémantique / typage statique.
 pub fn frontend_str(source: &str, name: &str, base_dir: Option<PathBuf>) -> Result<Program, Diag> {
-    diag::set_current(Span::NONE);
+    // Nouvelle compilation : oublier les sources de la précédente.
+    diag::reset();
     // 1. Analyse lexicale
     let tokens = Lexer::named(name, source).tokenize()?;
 

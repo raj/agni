@@ -56,6 +56,14 @@ pub fn intern_source(name: impl Into<String>, source: impl Into<String>) -> File
     })
 }
 
+/// Oublie les fichiers enregistrés et la portion en cours. À appeler au début
+/// de chaque compilation dans un processus qui en enchaîne plusieurs (fuzzing,
+/// serveur LSP) : le registre grossit sinon à chaque source lexé.
+pub fn reset() {
+    SOURCES.with(|sources| sources.borrow_mut().clear());
+    set_current(Span::NONE);
+}
+
 /// Annonce la portion de source examinée en cours.
 pub fn set_current(span: Span) {
     CURRENT.with(|current| current.set(span));
@@ -299,6 +307,24 @@ mod tests {
             "Erreur de syntaxe : suite"
         );
         assert_eq!(strip_trailing_position("sans position"), "sans position");
+    }
+
+    #[test]
+    fn reset_forgets_the_registered_sources() {
+        let file = intern_source("a.ag", "मान x = १ ;\n");
+        let span = Span {
+            file,
+            start: 10,
+            end: 13,
+        };
+        let diag = Diag::error("un").with_span(span, "");
+        assert!(render(&diag).contains("a.ag:1:5"));
+        reset();
+        // Plus de source à montrer : le message reste, sans position ni extrait.
+        assert_eq!(render(&diag).trim_end(), "error: un");
+        // Les identifiants repartent de zéro.
+        assert_eq!(intern_source("b.ag", ""), 0);
+        reset();
     }
 
     #[test]

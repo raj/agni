@@ -9,6 +9,8 @@ use libfuzzer_sys::fuzz_target;
 // qui supposent un programme bien typé : un programme accepté par le
 // typechecker ne doit jamais y tomber, en mode release comme en mode debug.
 fuzz_target!(|data: &[u8]| {
+    // Chaque itération est une compilation : ne pas garder les sources des précédentes.
+    agni::diag::reset();
     let Ok(source) = std::str::from_utf8(data) else {
         return;
     };
