@@ -69,7 +69,10 @@ fn main() {
             opt_level,
             debug,
         } => {
-            println!("🔥 Compilation d'Agni : {:?} [Opt: {}] ...", file, opt_level);
+            println!(
+                "🔥 Compilation d'Agni : {:?} [Opt: {}] ...",
+                file, opt_level
+            );
             if debug {
                 println!("🐞 Mode debug : contrôles d'overflow arithmétique activés");
             }
@@ -93,7 +96,9 @@ fn main() {
             println!("🔍 Vérification statique de {:?} ...", file);
             match Compiler::check(&file) {
                 Ok(()) => {
-                    println!("✨ Code Agni valide : syntaxe et typage statique vérifiés avec succès !");
+                    println!(
+                        "✨ Code Agni valide : syntaxe et typage statique vérifiés avec succès !"
+                    );
                 }
                 Err(e) => {
                     eprintln!("❌ Erreur de vérification : {}", e);

@@ -65,9 +65,13 @@ impl Output {
 /// Lance `cmd` avec `stdin` (vide si None), capture stdout/stderr, tue le
 /// processus au-delà de [`TIMEOUT`].
 fn run_process(cmd: &mut Command, stdin: Option<&[u8]>) -> Output {
-    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.stdin(if stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -157,7 +161,8 @@ impl WorkDir {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let p = Path::new(TARGET_TMPDIR).join(format!("e2e-{}-{}-{}", tag, std::process::id(), nanos));
+        let p =
+            Path::new(TARGET_TMPDIR).join(format!("e2e-{}-{}-{}", tag, std::process::id(), nanos));
         fs::create_dir_all(&p).expect("création du répertoire de travail");
         WorkDir(p)
     }
@@ -183,17 +188,24 @@ fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> 
     let results: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
     std::thread::scope(|s| {
         for _ in 0..workers {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= items.len() {
-                    break;
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= items.len() {
+                        break;
+                    }
+                    let r = f(&items[i]);
+                    results.lock().unwrap()[i] = Some(r);
                 }
-                let r = f(&items[i]);
-                results.lock().unwrap()[i] = Some(r);
             });
         }
     });
-    results.into_inner().unwrap().into_iter().map(|r| r.unwrap()).collect()
+    results
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.unwrap())
+        .collect()
 }
 
 /// Programmes `.ag` d'un répertoire, triés.
@@ -208,7 +220,10 @@ fn programs_in(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn programs_dir(kind: &str) -> PathBuf {
-    Path::new(MANIFEST_DIR).join("tests").join("programs").join(kind)
+    Path::new(MANIFEST_DIR)
+        .join("tests")
+        .join("programs")
+        .join(kind)
 }
 
 fn name_of(p: &Path) -> String {
@@ -252,13 +267,22 @@ fn indent(s: &str) -> String {
     if s.is_empty() {
         return "    <vide>".to_string();
     }
-    s.lines().map(|l| format!("    | {}", l)).collect::<Vec<_>>().join("\n")
+    s.lines()
+        .map(|l| format!("    | {}", l))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Compile `src` en `bin` avec `-O<opt>` ; Err(rapport) en cas d'échec.
 fn compile(src: &Path, bin: &Path, opt: &str) -> Result<(), String> {
     let out = run_process(
-        agnic().arg("compile").arg(src).arg("-o").arg(bin).arg("-O").arg(opt),
+        agnic()
+            .arg("compile")
+            .arg(src)
+            .arg("-o")
+            .arg(bin)
+            .arg("-O")
+            .arg(opt),
         None,
     );
     if out.code == Some(0) && bin.exists() {
@@ -325,7 +349,10 @@ fn check_run_case(src: &Path, work: &Path) -> Vec<String> {
             errs.push(format!("[-O{}] {}", opt, e));
             continue;
         }
-        let out = run_process(&mut Command::new(&bin), Some(stdin.as_deref().unwrap_or(b"")));
+        let out = run_process(
+            &mut Command::new(&bin),
+            Some(stdin.as_deref().unwrap_or(b"")),
+        );
         let mut problems = Vec::new();
         if out.code != Some(expected_code) {
             problems.push(format!(
@@ -518,11 +545,19 @@ fn harness_detects_mismatches() {
 
     // Sortie attendue erronée -> échec signalé pour chaque niveau.
     let src = dir.join("faux.ag");
-    fs::write(&src, "karyam mukhyam() -> purnanka { mudraya(\"a\\n\"); pratigaccha 3; }\n").unwrap();
+    fs::write(
+        &src,
+        "karyam mukhyam() -> purnanka { mudraya(\"a\\n\"); pratigaccha 3; }\n",
+    )
+    .unwrap();
     fs::write(dir.join("faux.stdout"), "b\n").unwrap();
     let errs = check_run_case(&src, &work.0);
     assert_eq!(errs.len(), OPT_LEVELS.len(), "{:#?}", errs);
-    assert!(errs[0].contains("stdout différent") && errs[0].contains("code de sortie"), "{}", errs[0]);
+    assert!(
+        errs[0].contains("stdout différent") && errs[0].contains("code de sortie"),
+        "{}",
+        errs[0]
+    );
 
     // Même programme avec les bons attendus -> aucun échec.
     fs::write(dir.join("faux.stdout"), "a\n").unwrap();
@@ -537,8 +572,16 @@ fn harness_detects_mismatches() {
     // Un programme invalide est bien un cas `fail` (sous-chaîne insensible à la casse).
     let bad = dir.join("mauvais.ag");
     fs::write(&bad, "karyam mukhyam() -> purnanka { pratigaccha y; }\n").unwrap();
-    fs::write(dir.join("mauvais.err"), "introuvable\nVARIABLE NON DÉCLARÉE\n").unwrap();
-    assert!(check_fail_case(&bad).is_empty(), "{:#?}", check_fail_case(&bad));
+    fs::write(
+        dir.join("mauvais.err"),
+        "introuvable\nVARIABLE NON DÉCLARÉE\n",
+    )
+    .unwrap();
+    assert!(
+        check_fail_case(&bad).is_empty(),
+        "{:#?}",
+        check_fail_case(&bad)
+    );
     fs::write(dir.join("mauvais.err"), "introuvable\n").unwrap();
     assert_eq!(check_fail_case(&bad).len(), 1);
 

@@ -128,8 +128,7 @@ pub struct Compiler;
 impl Compiler {
     /// Compile `input_file` en exécutable natif ; renvoie le chemin du binaire.
     pub fn compile(options: CompilerOptions) -> Result<PathBuf, String> {
-        let output_bin =
-            resolve_output_path(&options.input_file, options.output_file.as_deref())?;
+        let output_bin = resolve_output_path(&options.input_file, options.output_file.as_deref())?;
         let ll_dest = if options.emit_llvm {
             let ll = llvm_ir_path_for(&output_bin);
             ensure_not_input(&options.input_file, &ll)?;
@@ -242,8 +241,12 @@ fn build(
     let llvm_ir = CodeGen::new(debug_checks).generate(&ast)?;
 
     let ll_path = tmp.path().join("module.ll");
-    fs::write(&ll_path, &llvm_ir)
-        .map_err(|e| format!("Impossible d'écrire le fichier LLVM IR {:?}: {}", ll_path, e))?;
+    fs::write(&ll_path, &llvm_ir).map_err(|e| {
+        format!(
+            "Impossible d'écrire le fichier LLVM IR {:?}: {}",
+            ll_path, e
+        )
+    })?;
     if let Some(dest) = ll_dest {
         fs::copy(&ll_path, dest)
             .map_err(|e| format!("Impossible d'écrire le fichier LLVM IR {:?}: {}", dest, e))?;
@@ -284,10 +287,14 @@ fn build(
 /// dans le message d'erreur ; en cas de succès, ses éventuels avertissements
 /// sont relayés sur stderr.
 fn run_tool(cmd: &mut Command, name: &str) -> Result<(), String> {
-    let out = cmd
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Impossible de lancer {} ({:?}) : {}", name, cmd.get_program(), e))?;
+    let out = cmd.stdin(Stdio::null()).output().map_err(|e| {
+        format!(
+            "Impossible de lancer {} ({:?}) : {}",
+            name,
+            cmd.get_program(),
+            e
+        )
+    })?;
     let mut diag = String::from_utf8_lossy(&out.stderr).into_owned();
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !stdout.trim().is_empty() {
@@ -316,9 +323,7 @@ fn run_tool(cmd: &mut Command, name: &str) -> Result<(), String> {
 /// (`prog`, `prog.txt`) → `<nom>.out`, pour ne jamais écraser la source.
 /// Le binaire est produit dans le répertoire courant (comme auparavant).
 pub fn default_output_path(input: &Path) -> PathBuf {
-    let name = input
-        .file_name()
-        .unwrap_or_else(|| OsStr::new("sortie"));
+    let name = input.file_name().unwrap_or_else(|| OsStr::new("sortie"));
     if input.extension() == Some(OsStr::new("ag")) {
         PathBuf::from(input.file_stem().unwrap_or(name))
     } else {
@@ -410,10 +415,17 @@ pub fn exit_code_for(status: &ExitStatus) -> (i32, Option<String>) {
             let name = signal_name(sig)
                 .map(|n| format!(" ({})", n))
                 .unwrap_or_default();
-            let core = if status.core_dumped() { ", core dump" } else { "" };
+            let core = if status.core_dumped() {
+                ", core dump"
+            } else {
+                ""
+            };
             return (
                 128 + sig,
-                Some(format!("programme terminé par le signal {}{}{}", sig, name, core)),
+                Some(format!(
+                    "programme terminé par le signal {}{}{}",
+                    sig, name, core
+                )),
             );
         }
     }
@@ -539,7 +551,10 @@ fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, String> {
 
     let key = runtime_cache_key(RUNTIME_C, gcc_flag, AGNIC_VERSION);
     let cached = dir.join(format!("runtime-{:016x}.o", key));
-    if fs::metadata(&cached).map(|m| m.is_file() && m.len() > 0).unwrap_or(false) {
+    if fs::metadata(&cached)
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
+    {
         return Ok(cached);
     }
 
@@ -676,7 +691,11 @@ fn find_llc() -> Result<PathBuf, String> {
 /// `<sysroot>/lib/rustlib/<hôte>/bin/llc` d'après `rustc --print sysroot` et
 /// la ligne `host:` de `rustc -vV`.
 fn llc_from_rustc_sysroot() -> Option<PathBuf> {
-    let vv = Command::new("rustc").arg("-vV").stdin(Stdio::null()).output().ok()?;
+    let vv = Command::new("rustc")
+        .arg("-vV")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
     if !vv.status.success() {
         return None;
     }
@@ -779,13 +798,19 @@ mod tests {
 
     #[test]
     fn default_output_paths() {
-        assert_eq!(default_output_path(Path::new("prog.ag")), PathBuf::from("prog"));
+        assert_eq!(
+            default_output_path(Path::new("prog.ag")),
+            PathBuf::from("prog")
+        );
         assert_eq!(
             default_output_path(Path::new("examples/namaste.ag")),
             PathBuf::from("namaste")
         );
         // Sans extension .ag : jamais le nom de la source.
-        assert_eq!(default_output_path(Path::new("prog")), PathBuf::from("prog.out"));
+        assert_eq!(
+            default_output_path(Path::new("prog")),
+            PathBuf::from("prog.out")
+        );
         assert_eq!(
             default_output_path(Path::new("dir/prog.txt")),
             PathBuf::from("prog.txt.out")
@@ -809,7 +834,10 @@ mod tests {
         assert!(err.contains("source"), "{}", err);
 
         // Défaut : `prog` -> `prog.out` (relatif au répertoire courant)
-        assert_eq!(resolve_output_path(&src, None).unwrap(), PathBuf::from("prog.out"));
+        assert_eq!(
+            resolve_output_path(&src, None).unwrap(),
+            PathBuf::from("prog.out")
+        );
 
         // Autre fichier : accepté
         let other = tmp.path().join("bin");
@@ -819,9 +847,18 @@ mod tests {
         assert!(resolve_output_path(&src, Some(tmp.path())).is_err());
 
         // --emit-llvm : `x.ll` comme binaire -> IR dans `x.ll.ll`
-        assert_eq!(llvm_ir_path_for(Path::new("a/x.ll")), PathBuf::from("a/x.ll.ll"));
-        assert_eq!(llvm_ir_path_for(Path::new("a/prog")), PathBuf::from("a/prog.ll"));
-        assert_eq!(llvm_ir_path_for(Path::new("prog.out")), PathBuf::from("prog.ll"));
+        assert_eq!(
+            llvm_ir_path_for(Path::new("a/x.ll")),
+            PathBuf::from("a/x.ll.ll")
+        );
+        assert_eq!(
+            llvm_ir_path_for(Path::new("a/prog")),
+            PathBuf::from("a/prog.ll")
+        );
+        assert_eq!(
+            llvm_ir_path_for(Path::new("prog.out")),
+            PathBuf::from("prog.ll")
+        );
     }
 
     #[test]

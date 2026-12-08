@@ -74,7 +74,10 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["dairghyam", "दीर्घता"], Builtin::Dairghyam),
     (&["parivartaya", "परिवर्तय", "convert"], Builtin::Parivartaya),
     (&["anka_patha", "अङ्क_पठ", "parse_int"], Builtin::AnkaPatha),
-    (&["dashamsha_patha", "दशांश_पठ", "parse_float"], Builtin::DashamshaPatha),
+    (
+        &["dashamsha_patha", "दशांश_पठ", "parse_float"],
+        Builtin::DashamshaPatha,
+    ),
     (&["nadi_new", "नाडी_नवीन"], Builtin::NadiNew),
     (&["vargamulam", "वर्गमूलम्"], Builtin::Vargamulam),
     (&["ghatam", "घातम्"], Builtin::Ghatam),
@@ -86,7 +89,10 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["samarpana", "समर्पण"], Builtin::Samarpana),
     (&["samaya_mili", "समय_मिलि"], Builtin::SamayaMili),
     (&["vakya_dairghyam", "वाक्य_दीर्घता"], Builtin::VakyaDairghyam),
-    (&["vakya_antarbhavati", "वाक्य_अंतर्भवति"], Builtin::VakyaAntarbhavati),
+    (
+        &["vakya_antarbhavati", "वाक्य_अंतर्भवति"],
+        Builtin::VakyaAntarbhavati,
+    ),
     (&["vakya_tulana", "वाक्य_तुलना"], Builtin::VakyaTulana),
     (&["vakya_sankhya", "वाक्य_संख्या"], Builtin::VakyaSankhya),
 ];
@@ -153,7 +159,11 @@ fn builtin_sig(b: Builtin) -> BuiltinSig {
         Builtin::VakyaTulana => (vec![Ty(v.clone()), Ty(v)], RetSpec::Ty(p), false),
         Builtin::VakyaSankhya => (vec![Ty(p)], RetSpec::Ty(v), true),
     };
-    BuiltinSig { params, ret, allocates }
+    BuiltinSig {
+        params,
+        ret,
+        allocates,
+    }
 }
 
 fn describe_param_spec(spec: &ParamSpec) -> String {
@@ -193,7 +203,10 @@ fn parse_printf_format(fmt: &str) -> Result<Vec<(String, FmtClass)>, String> {
         let start = i;
         i += 1;
         if i >= chars.len() {
-            return Err("'%' isolé en fin de chaîne de format (utilisez '%%' pour un '%' littéral)".to_string());
+            return Err(
+                "'%' isolé en fin de chaîne de format (utilisez '%%' pour un '%' littéral)"
+                    .to_string(),
+            );
         }
         if chars[i] == '%' {
             i += 1;
@@ -203,7 +216,8 @@ fn parse_printf_format(fmt: &str) -> Result<Vec<(String, FmtClass)>, String> {
             i += 1;
         }
         let star_err = || {
-            "la largeur ou la précision '*' n'est pas prise en charge dans un format de मुद्रय".to_string()
+            "la largeur ou la précision '*' n'est pas prise en charge dans un format de मुद्रय"
+                .to_string()
         };
         if i < chars.len() && chars[i] == '*' {
             return Err(star_err());
@@ -252,7 +266,10 @@ fn parse_printf_format(fmt: &str) -> Result<Vec<(String, FmtClass)>, String> {
                 FmtClass::Str
             }
             'n' | 'p' => {
-                return Err(format!("la spécification '{}' est interdite dans un format de मुद्रय", spec));
+                return Err(format!(
+                    "la spécification '{}' est interdite dans un format de मुद्रय",
+                    spec
+                ));
             }
             _ => {
                 return Err(format!("spécification de format inconnue '{}'", spec));
@@ -302,13 +319,25 @@ struct Prov {
 
 impl Prov {
     /// Aucune référence vers la Data Stack (scalaires, littéraux de chaîne).
-    const NONE: Prov = Prov { hi: 0, top: INF, all: INF };
+    const NONE: Prov = Prov {
+        hi: 0,
+        top: INF,
+        all: INF,
+    };
     /// Référence vers des objets de l'appelant (paramètres, इदम्, captures).
-    const EXTERN: Prov = Prov { hi: 0, top: 0, all: 0 };
+    const EXTERN: Prov = Prov {
+        hi: 0,
+        top: 0,
+        all: 0,
+    };
 
     /// Allocation fraîche au niveau `level`.
     fn fresh(level: usize) -> Prov {
-        Prov { hi: level, top: level, all: level }
+        Prov {
+            hi: level,
+            top: level,
+            all: level,
+        }
     }
 
     fn join(self, o: Prov) -> Prov {
@@ -322,7 +351,11 @@ impl Prov {
     /// Provenance d'une valeur extraite de `self` (champ, élément, retour
     /// d'appel...) : l'objet extrait peut être n'importe quel objet atteignable.
     fn inner(self) -> Prov {
-        Prov { hi: self.hi, top: self.all, all: self.all }
+        Prov {
+            hi: self.hi,
+            top: self.all,
+            all: self.all,
+        }
     }
 }
 
@@ -369,14 +402,16 @@ impl Env {
     fn join_from(&mut self, child: &Env) {
         for (name, info) in self.vars.iter_mut() {
             if let Some(c) = child.vars.get(name)
-                && c.decl == info.decl {
-                    info.prov = info.prov.join(c.prov);
-                }
+                && c.decl == info.decl
+            {
+                info.prov = info.prov.join(c.prov);
+            }
         }
     }
 
     fn provs(&self) -> Vec<(String, Prov)> {
-        let mut v: Vec<(String, Prov)> = self.vars.iter().map(|(k, i)| (k.clone(), i.prov)).collect();
+        let mut v: Vec<(String, Prov)> =
+            self.vars.iter().map(|(k, i)| (k.clone(), i.prov)).collect();
         v.sort_by(|a, b| a.0.cmp(&b.0));
         v
     }
@@ -488,7 +523,8 @@ impl TypeChecker {
                 fields.insert(f.name.clone(), f.ty.clone());
                 order.push(f.name.clone());
             }
-            self.structs.insert(s.name.clone(), StructTypeInfo { fields, order });
+            self.structs
+                .insert(s.name.clone(), StructTypeInfo { fields, order });
         }
 
         for e in &program.enums {
@@ -610,9 +646,10 @@ impl TypeChecker {
             if let Some(info) = tc.structs.get(name) {
                 for f in &info.order {
                     if let Some(Type::Custom(child)) = info.fields.get(f)
-                        && tc.structs.contains_key(child) {
-                            visit(tc, child, state, path)?;
-                        }
+                        && tc.structs.contains_key(child)
+                    {
+                        visit(tc, child, state, path)?;
+                    }
                 }
             }
             path.pop();
@@ -729,7 +766,10 @@ impl TypeChecker {
                         let fmt_sig = |ps: &[&Type], r: &Type| {
                             format!(
                                 "({}) -> {}",
-                                ps.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "),
+                                ps.iter()
+                                    .map(|t| t.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
                                 r
                             )
                         };
@@ -786,11 +826,19 @@ impl TypeChecker {
             );
         }
 
-        let main = program.functions.iter().find(|f| f.name == "main").ok_or_else(|| {
-            "Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme".to_string()
-        })?;
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .ok_or_else(|| {
+                "Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme"
+                    .to_string()
+            })?;
         if !main.params.is_empty() {
-            return Err("Erreur de typage : la fonction principale 'मुख्यम्' (main) n'accepte aucun paramètre".to_string());
+            return Err(
+                "Erreur de typage : la fonction principale 'मुख्यम्' (main) n'accepte aucun paramètre"
+                    .to_string(),
+            );
         }
         if main.return_type != Type::Purnanka && main.return_type != Type::Shunyam {
             return Err(format!(
@@ -838,7 +886,13 @@ impl TypeChecker {
                 } else {
                     CtxKind::Function(func.name.clone())
                 };
-                let s = self.check_callable_body(&func.params, &func.body, &func.return_type, kind, None)?;
+                let s = self.check_callable_body(
+                    &func.params,
+                    &func.body,
+                    &func.return_type,
+                    kind,
+                    None,
+                )?;
                 if s != Summary::default() {
                     new.insert(Callee::Func(func.name.clone()), s);
                 }
@@ -866,7 +920,10 @@ impl TypeChecker {
         kind: CtxKind,
         receiver: Option<&String>,
     ) -> Result<Summary, String> {
-        let mut env = Env { vars: HashMap::new(), level: 1 };
+        let mut env = Env {
+            vars: HashMap::new(),
+            level: 1,
+        };
         if let Some(s_name) = receiver {
             // इदम् pointe vers l'objet de l'appelant : stockage EXTERNE.
             env.vars.insert(
@@ -882,13 +939,26 @@ impl TypeChecker {
         for p in params {
             // Le paramètre est une variable locale (niveau 1) dont la valeur
             // référence des objets de l'appelant.
-            let prov = if self.holds_ds(&p.ty) { Prov::EXTERN } else { Prov::NONE };
+            let prov = if self.holds_ds(&p.ty) {
+                Prov::EXTERN
+            } else {
+                Prov::NONE
+            };
             env.vars.insert(
                 p.name.clone(),
-                VarInfo { ty: p.ty.clone(), decl: 1, prov, captured: false },
+                VarInfo {
+                    ty: p.ty.clone(),
+                    decl: 1,
+                    prov,
+                    captured: false,
+                },
             );
         }
-        let mut cx = FnCtx { kind, ret_type: ret_type.clone(), summary: Summary::default() };
+        let mut cx = FnCtx {
+            kind,
+            ret_type: ret_type.clone(),
+            summary: Summary::default(),
+        };
         for stmt in body {
             self.check_statement(stmt, &mut env, &mut cx)?;
         }
@@ -901,7 +971,10 @@ impl TypeChecker {
 
     fn check_return_paths(&self, program: &Program) -> Result<(), String> {
         for func in &program.functions {
-            if func.name != "main" && func.return_type != Type::Shunyam && !block_terminates(&func.body) {
+            if func.name != "main"
+                && func.return_type != Type::Shunyam
+                && !block_terminates(&func.body)
+            {
                 return Err(format!(
                     "Erreur de typage : la fonction '{}' (type de retour '{}') peut atteindre la fin de son corps sans 'प्रतिगच्छ' (pratigaccha)",
                     func.name, func.return_type
@@ -971,11 +1044,7 @@ impl TypeChecker {
     }
 
     fn mask(&self, ty: &Type, prov: Prov) -> Prov {
-        if self.holds_ds(ty) {
-            prov
-        } else {
-            Prov::NONE
-        }
+        if self.holds_ds(ty) { prov } else { Prov::NONE }
     }
 
     // ---------------------------------------------------------------------
@@ -1012,16 +1081,26 @@ impl TypeChecker {
         }
     }
 
-    fn check_not_captured(&self, root: &Option<String>, env: &Env, action: &str) -> Result<(), String> {
+    fn check_not_captured(
+        &self,
+        root: &Option<String>,
+        env: &Env,
+        action: &str,
+    ) -> Result<(), String> {
         if let Some(r) = root
             && let Some(info) = env.vars.get(r)
-                && info.captured {
-                    let shown = if r == IDAM { "इदम् (idam)".to_string() } else { format!("'{}'", r) };
-                    return Err(format!(
-                        "Erreur de typage : la variable {} est capturée par la tâche असमकालिक et y est en lecture seule ({} interdit)",
-                        shown, action
-                    ));
-                }
+            && info.captured
+        {
+            let shown = if r == IDAM {
+                "इदम् (idam)".to_string()
+            } else {
+                format!("'{}'", r)
+            };
+            return Err(format!(
+                "Erreur de typage : la variable {} est capturée par la tâche असमकालिक et y est en lecture seule ({} interdit)",
+                shown, action
+            ));
+        }
         Ok(())
     }
 
@@ -1134,14 +1213,25 @@ impl TypeChecker {
     // Instructions
     // ---------------------------------------------------------------------
 
-    fn check_block(&self, stmts: &[Statement], env: &mut Env, cx: &mut FnCtx) -> Result<(), String> {
+    fn check_block(
+        &self,
+        stmts: &[Statement],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(), String> {
         for s in stmts {
             self.check_statement(s, env, cx)?;
         }
         Ok(())
     }
 
-    fn check_condition(&self, cond: &Expr, env: &mut Env, cx: &mut FnCtx, what: &str) -> Result<(), String> {
+    fn check_condition(
+        &self,
+        cond: &Expr,
+        env: &mut Env,
+        cx: &mut FnCtx,
+        what: &str,
+    ) -> Result<(), String> {
         let (cond_ty, _) = self.check_expr(cond, env, cx)?;
         if cond_ty != Type::Satyam && cond_ty != Type::Purnanka && cond_ty != Type::Dashamsha {
             return Err(format!(
@@ -1152,7 +1242,12 @@ impl TypeChecker {
         Ok(())
     }
 
-    fn check_statement(&self, stmt: &Statement, env: &mut Env, cx: &mut FnCtx) -> Result<(), String> {
+    fn check_statement(
+        &self,
+        stmt: &Statement,
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(), String> {
         match stmt {
             Statement::VarDecl { name, ty, init } => {
                 let (init_ty, init_prov) = self.check_expr(init, env, cx)?;
@@ -1163,7 +1258,11 @@ impl TypeChecker {
                     ));
                 }
                 let var_ty = if let Some(declared_ty) = ty {
-                    self.validate_type(declared_ty, TypePos::Var, &format!("la variable '{}'", name))?;
+                    self.validate_type(
+                        declared_ty,
+                        TypePos::Var,
+                        &format!("la variable '{}'", name),
+                    )?;
                     if !Self::compatible(declared_ty, init, &init_ty) {
                         return Err(format!(
                             "Incohérence de type pour la variable '{}' : déclarée comme '{}', mais initialisée avec '{}'",
@@ -1177,7 +1276,12 @@ impl TypeChecker {
                 let prov = self.mask(&var_ty, init_prov);
                 env.vars.insert(
                     name.clone(),
-                    VarInfo { ty: var_ty, decl: env.level, prov, captured: false },
+                    VarInfo {
+                        ty: var_ty,
+                        decl: env.level,
+                        prov,
+                        captured: false,
+                    },
                 );
                 Ok(())
             }
@@ -1208,7 +1312,11 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            Statement::FieldAssign { object, field, expr } => {
+            Statement::FieldAssign {
+                object,
+                field,
+                expr,
+            } => {
                 let (obj_ty, _) = self.check_expr(object, env, cx)?;
                 let s_name = match &obj_ty {
                     Type::Custom(n) if self.structs.contains_key(n) => n.clone(),
@@ -1216,12 +1324,16 @@ impl TypeChecker {
                         return Err(format!(
                             "Impossible d'assigner le champ '{}' sur un type non-structure '{}'",
                             field, other
-                        ))
+                        ));
                     }
                 };
-                let f_ty = self.structs[&s_name].fields.get(field).cloned().ok_or_else(|| {
-                    format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
-                })?;
+                let f_ty = self.structs[&s_name]
+                    .fields
+                    .get(field)
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
+                    })?;
                 let root = Self::place_root(object);
                 self.check_not_captured(&root, env, "modification de champ")?;
                 let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
@@ -1234,7 +1346,9 @@ impl TypeChecker {
                 let v = self.mask(&f_ty, expr_prov);
                 let c = self.place_storage(object, env, cx)?;
                 let target = match &root {
-                    Some(r) if r == IDAM => format!("le champ '{}' de इदम् (objet de l'appelant)", field),
+                    Some(r) if r == IDAM => {
+                        format!("le champ '{}' de इदम् (objet de l'appelant)", field)
+                    }
                     Some(r) => format!("le champ '{}' de '{}'", field, r),
                     None => format!("le champ '{}'", field),
                 };
@@ -1257,7 +1371,7 @@ impl TypeChecker {
                         return Err(format!(
                             "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
                             other
-                        ))
+                        ));
                     }
                 };
                 let root = Self::place_root(array);
@@ -1276,7 +1390,9 @@ impl TypeChecker {
                 }
                 let c = arr_prov.top.min(env.level);
                 let target = match &root {
-                    Some(r) if r == IDAM => "un élément d'une श्रेणी de इदम् (objet de l'appelant)".to_string(),
+                    Some(r) if r == IDAM => {
+                        "un élément d'une श्रेणी de इदम् (objet de l'appelant)".to_string()
+                    }
                     Some(r) => format!("un élément de la श्रेणी '{}'", r),
                     None => "un élément de la श्रेणी".to_string(),
                 };
@@ -1284,7 +1400,11 @@ impl TypeChecker {
                 Self::absorb_into_root(&root, v, env);
                 Ok(())
             }
-            Statement::If { cond, then_branch, else_branch } => {
+            Statement::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
                 self.check_condition(cond, env, cx, "'यदि' (si)")?;
                 let mut then_env = env.clone();
                 self.check_block(then_branch, &mut then_env, cx)?;
@@ -1336,8 +1456,20 @@ impl TypeChecker {
                     .vars
                     .iter()
                     .map(|(k, v)| {
-                        let prov = if self.holds_ds(&v.ty) { Prov::EXTERN } else { Prov::NONE };
-                        (k.clone(), VarInfo { ty: v.ty.clone(), decl: 0, prov, captured: true })
+                        let prov = if self.holds_ds(&v.ty) {
+                            Prov::EXTERN
+                        } else {
+                            Prov::NONE
+                        };
+                        (
+                            k.clone(),
+                            VarInfo {
+                                ty: v.ty.clone(),
+                                decl: 0,
+                                prov,
+                                captured: true,
+                            },
+                        )
                     })
                     .collect();
                 let mut task_env = Env { vars, level: 1 };
@@ -1350,7 +1482,12 @@ impl TypeChecker {
                 if let Some(t) = task_var {
                     env.vars.insert(
                         t.clone(),
-                        VarInfo { ty: Type::Pratijna, decl: env.level, prov: Prov::NONE, captured: false },
+                        VarInfo {
+                            ty: Type::Pratijna,
+                            decl: env.level,
+                            prov: Prov::NONE,
+                            captured: false,
+                        },
                     );
                 }
                 Ok(())
@@ -1382,7 +1519,12 @@ impl TypeChecker {
         }
     }
 
-    fn check_return(&self, expr_opt: Option<&Expr>, env: &mut Env, cx: &mut FnCtx) -> Result<(), String> {
+    fn check_return(
+        &self,
+        expr_opt: Option<&Expr>,
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(), String> {
         let (actual_ty, prov) = match expr_opt {
             Some(e) => self.check_expr(e, env, cx)?,
             None => (Type::Shunyam, Prov::NONE),
@@ -1456,11 +1598,20 @@ impl TypeChecker {
         }
     }
 
-    fn check_match(&self, expr: &Expr, arms: &[MatchArm], env: &mut Env, cx: &mut FnCtx) -> Result<(), String> {
+    fn check_match(
+        &self,
+        expr: &Expr,
+        arms: &[MatchArm],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(), String> {
         let (expr_ty, scrut_prov) = self.check_expr(expr, env, cx)?;
         let enum_def = match &expr_ty {
             Type::Custom(name) => self.enums.get(name).ok_or_else(|| {
-                format!("Filtrage par motif (परीक्ष) impossible sur le type non-enum '{}'", name)
+                format!(
+                    "Filtrage par motif (परीक्ष) impossible sur le type non-enum '{}'",
+                    name
+                )
             })?,
             other => {
                 return Err(format!(
@@ -1483,15 +1634,23 @@ impl TypeChecker {
                 has_wildcard = true;
             } else {
                 if let Some(en) = &arm.enum_name
-                    && en != &enum_def.name {
-                        return Err(format!(
-                            "Erreur de typage : le motif '{}::{}' ne correspond pas au type '{}' de la valeur filtrée",
-                            en, arm.variant, enum_def.name
-                        ));
-                    }
-                let variant = enum_def.variants.iter().find(|v| v.name == arm.variant).ok_or_else(|| {
-                    format!("Variante inconnue '{}' pour la जाति '{}'", arm.variant, enum_def.name)
-                })?;
+                    && en != &enum_def.name
+                {
+                    return Err(format!(
+                        "Erreur de typage : le motif '{}::{}' ne correspond pas au type '{}' de la valeur filtrée",
+                        en, arm.variant, enum_def.name
+                    ));
+                }
+                let variant = enum_def
+                    .variants
+                    .iter()
+                    .find(|v| v.name == arm.variant)
+                    .ok_or_else(|| {
+                        format!(
+                            "Variante inconnue '{}' pour la जाति '{}'",
+                            arm.variant, enum_def.name
+                        )
+                    })?;
                 if !seen.insert(variant.name.as_str()) {
                     return Err(format!(
                         "Erreur de typage : la variante '{}::{}' apparaît dans plusieurs bras du परीक्ष",
@@ -1515,7 +1674,12 @@ impl TypeChecker {
                     };
                     arm_env.vars.insert(
                         var_name.clone(),
-                        VarInfo { ty: payload_ty.clone(), decl, prov, captured: false },
+                        VarInfo {
+                            ty: payload_ty.clone(),
+                            decl,
+                            prov,
+                            captured: false,
+                        },
                     );
                 }
             }
@@ -1534,7 +1698,11 @@ impl TypeChecker {
                 return Err(format!(
                     "Erreur de typage : परीक्ष non exhaustif sur la जाति '{}' : variante(s) non traitée(s) {} (ajoutez un bras, ou un joker '_' / 'अन्यथा')",
                     enum_def.name,
-                    missing.iter().map(|m| format!("'{}'", m)).collect::<Vec<_>>().join(", ")
+                    missing
+                        .iter()
+                        .map(|m| format!("'{}'", m))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ));
             }
         }
@@ -1545,7 +1713,12 @@ impl TypeChecker {
     // Expressions : (type, provenance)
     // ---------------------------------------------------------------------
 
-    fn check_expr(&self, expr: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<(Type, Prov), String> {
+    fn check_expr(
+        &self,
+        expr: &Expr,
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), String> {
         let level = env.level;
         match expr {
             Expr::Number(_) => Ok((Type::Purnanka, Prov::NONE)),
@@ -1567,10 +1740,9 @@ impl TypeChecker {
                 Ok((info.ty.clone(), self.mask(&info.ty, info.prov)))
             }
             Expr::Idam => {
-                let info = env
-                    .vars
-                    .get(IDAM)
-                    .ok_or_else(|| "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string())?;
+                let info = env.vars.get(IDAM).ok_or_else(|| {
+                    "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
+                })?;
                 Ok((info.ty.clone(), self.mask(&info.ty, Prov::EXTERN)))
             }
             Expr::StructInit { name, fields } => {
@@ -1623,9 +1795,17 @@ impl TypeChecker {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
                 match &obj_ty {
                     Type::Custom(s_name) if self.structs.contains_key(s_name) => {
-                        let f_ty = self.structs[s_name].fields.get(field).cloned().ok_or_else(|| {
-                            format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
-                        })?;
+                        let f_ty =
+                            self.structs[s_name]
+                                .fields
+                                .get(field)
+                                .cloned()
+                                .ok_or_else(|| {
+                                    format!(
+                                        "Champ inconnu '{}' sur la structure '{}'",
+                                        field, s_name
+                                    )
+                                })?;
                         let p = self.mask(&f_ty, obj_prov.inner());
                         Ok((f_ty, p))
                     }
@@ -1635,7 +1815,11 @@ impl TypeChecker {
                     )),
                 }
             }
-            Expr::MethodCall { object, method, args } => self.check_method_call(object, method, args, env, cx),
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            } => self.check_method_call(object, method, args, env, cx),
             Expr::ArrayLit(elements) => {
                 if elements.is_empty() {
                     return Ok((Type::Shreni(Box::new(Type::Purnanka)), Prov::fresh(level)));
@@ -1751,13 +1935,25 @@ impl TypeChecker {
                 let prov = self.call_result_prov(&sig.return_type, summary, &ds_args, None, level);
                 Ok((sig.return_type.clone(), prov))
             }
-            Expr::EnumVariant { enum_name, variant, payload } => {
-                let enum_def = self.enums.get(enum_name).ok_or_else(|| {
-                    format!("जाति (enum) inconnue '{}'", enum_name)
-                })?;
-                let v = enum_def.variants.iter().find(|v| &v.name == variant).ok_or_else(|| {
-                    format!("Variante inconnue '{}' pour la जाति '{}'", variant, enum_name)
-                })?;
+            Expr::EnumVariant {
+                enum_name,
+                variant,
+                payload,
+            } => {
+                let enum_def = self
+                    .enums
+                    .get(enum_name)
+                    .ok_or_else(|| format!("जाति (enum) inconnue '{}'", enum_name))?;
+                let v = enum_def
+                    .variants
+                    .iter()
+                    .find(|v| &v.name == variant)
+                    .ok_or_else(|| {
+                        format!(
+                            "Variante inconnue '{}' pour la जाति '{}'",
+                            variant, enum_name
+                        )
+                    })?;
                 let mut prov = Prov::NONE;
                 match (&v.payload_ty, payload) {
                     (Some(expected), Some(actual_expr)) => {
@@ -1884,7 +2080,9 @@ impl TypeChecker {
                     ));
                 }
                 match left_ty {
-                    Type::Purnanka | Type::Dashamsha | Type::Satyam | Type::Vakya => Ok(Type::Satyam),
+                    Type::Purnanka | Type::Dashamsha | Type::Satyam | Type::Vakya => {
+                        Ok(Type::Satyam)
+                    }
                     other => Err(format!(
                         "Erreur de typage : la comparaison '{:?}' n'est pas définie pour le type '{}' (seuls 'पूर्णाङ्कः', 'दशांशः', 'सत्यम्' et 'वाक्यम्' sont comparables ; comparez champ par champ ou avec परीक्ष)",
                         op, other
@@ -1918,7 +2116,11 @@ impl TypeChecker {
         if !self.holds_ds(ret) {
             return Prov::NONE;
         }
-        let mut p = Prov { hi: 0, top: level, all: level };
+        let mut p = Prov {
+            hi: 0,
+            top: level,
+            all: level,
+        };
         for a in args.iter().chain(receiver.iter()) {
             p = p.join(a.inner());
         }
@@ -1993,13 +2195,19 @@ impl TypeChecker {
                                 info.prov = new_prov;
                             }
                         }
-                        Expr::FieldAccess { object: inner, field } => {
+                        Expr::FieldAccess {
+                            object: inner,
+                            field,
+                        } => {
                             let c = self.place_storage(inner, env, cx)?;
                             self.store_check(
                                 new_prov,
                                 c,
                                 cx,
-                                &format!("le champ '{}' étendu par '{}' (योजय / push)", field, method),
+                                &format!(
+                                    "le champ '{}' étendu par '{}' (योजय / push)",
+                                    field, method
+                                ),
                                 None,
                             )?;
                             Self::absorb_into_root(&root, new_prov, env);
@@ -2025,7 +2233,12 @@ impl TypeChecker {
                 let m_info = self
                     .methods
                     .get(&(s_name.clone(), method.to_string()))
-                    .ok_or_else(|| format!("Méthode inconnue '{}' sur la structure '{}'", method, s_name))?;
+                    .ok_or_else(|| {
+                        format!(
+                            "Méthode inconnue '{}' sur la structure '{}'",
+                            method, s_name
+                        )
+                    })?;
                 if args.len() != m_info.param_types.len() {
                     return Err(format!(
                         "Nombre d'arguments incorrect pour la méthode '{}' de '{}' : attendu {}, trouvé {}",
@@ -2107,11 +2320,18 @@ impl TypeChecker {
         if args.len() != sig.params.len() {
             let expected = match sig.params.len() {
                 0 => "n'attend aucun argument".to_string(),
-                1 => format!("attend exactement un argument ({})", describe_param_spec(&sig.params[0])),
+                1 => format!(
+                    "attend exactement un argument ({})",
+                    describe_param_spec(&sig.params[0])
+                ),
                 n => format!(
                     "attend exactement {} arguments ({})",
                     n,
-                    sig.params.iter().map(describe_param_spec).collect::<Vec<_>>().join(", ")
+                    sig.params
+                        .iter()
+                        .map(describe_param_spec)
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
             };
             return Err(format!(
@@ -2156,12 +2376,21 @@ impl TypeChecker {
                 }
             }
         };
-        let prov = if sig.allocates { Prov::fresh(env.level) } else { Prov::NONE };
+        let prov = if sig.allocates {
+            Prov::fresh(env.level)
+        } else {
+            Prov::NONE
+        };
         Ok((ret, prov))
     }
 
     /// मुद्रय : le format doit être un littéral, vérifié contre les arguments.
-    fn check_mudraya(&self, args: &[Expr], env: &mut Env, cx: &mut FnCtx) -> Result<(Type, Prov), String> {
+    fn check_mudraya(
+        &self,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), String> {
         let fmt = match args.first() {
             Some(Expr::StringLit(s)) => s,
             Some(_) => {
@@ -2223,15 +2452,22 @@ fn block_terminates(stmts: &[Statement]) -> bool {
 fn stmt_terminates(stmt: &Statement) -> bool {
     match stmt {
         Statement::Return(_) => true,
-        Statement::If { then_branch, else_branch: Some(else_branch), .. } => {
-            block_terminates(then_branch) && block_terminates(else_branch)
-        }
+        Statement::If {
+            then_branch,
+            else_branch: Some(else_branch),
+            ..
+        } => block_terminates(then_branch) && block_terminates(else_branch),
         Statement::Scope(body) => block_terminates(body),
         // Le typeur garantit l'exhaustivité du परीक्ष.
-        Statement::Match { arms, .. } => !arms.is_empty() && arms.iter().all(|a| block_terminates(&a.body)),
+        Statement::Match { arms, .. } => {
+            !arms.is_empty() && arms.iter().all(|a| block_terminates(&a.body))
+        }
         // Seule une boucle infinie littérale sans 'त्यज' qui la cible ne
         // rend jamais la main.
-        Statement::While { cond: Expr::BoolLit(true), body } => !block_breaks(body),
+        Statement::While {
+            cond: Expr::BoolLit(true),
+            body,
+        } => !block_breaks(body),
         _ => false,
     }
 }
@@ -2240,8 +2476,16 @@ fn stmt_terminates(stmt: &Statement) -> bool {
 fn block_breaks(stmts: &[Statement]) -> bool {
     stmts.iter().any(|s| match s {
         Statement::Break => true,
-        Statement::If { then_branch, else_branch, .. } => {
-            block_breaks(then_branch) || else_branch.as_ref().map(|e| block_breaks(e)).unwrap_or(false)
+        Statement::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            block_breaks(then_branch)
+                || else_branch
+                    .as_ref()
+                    .map(|e| block_breaks(e))
+                    .unwrap_or(false)
         }
         Statement::Scope(body) => block_breaks(body),
         Statement::Match { arms, .. } => arms.iter().any(|a| block_breaks(&a.body)),
@@ -2285,15 +2529,19 @@ mod tests {
         for s in stmts.iter_mut() {
             match s {
                 Statement::VarDecl { ty: Some(t), .. } => subst_ty(t),
-                Statement::If { then_branch, else_branch, .. } => {
+                Statement::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
                     rewrite_stmts(then_branch);
                     if let Some(e) = else_branch {
                         rewrite_stmts(e);
                     }
                 }
-                Statement::While { body, .. } | Statement::Scope(body) | Statement::Async { body, .. } => {
-                    rewrite_stmts(body)
-                }
+                Statement::While { body, .. }
+                | Statement::Scope(body)
+                | Statement::Async { body, .. } => rewrite_stmts(body),
                 Statement::Match { arms, .. } => {
                     for a in arms.iter_mut() {
                         rewrite_stmts(&mut a.body);
@@ -2309,8 +2557,14 @@ mod tests {
                 Statement::VarDecl { ref name, .. } if name.starts_with("TASKVAR_") => {
                     pending = Some(name["TASKVAR_".len()..].to_string());
                 }
-                Statement::Async { task_var: None, body } if pending.is_some() => {
-                    out.push(Statement::Async { task_var: pending.take(), body });
+                Statement::Async {
+                    task_var: None,
+                    body,
+                } if pending.is_some() => {
+                    out.push(Statement::Async {
+                        task_var: pending.take(),
+                        body,
+                    });
                 }
                 other => out.push(other),
             }
@@ -2671,9 +2925,7 @@ mod tests {
     #[test]
     fn test_a5_long_freshness_chain_converges() {
         // 12 fonctions chaînées : au-delà des 8 tours de l'ancienne borne.
-        let mut src = String::from(
-            "karyam f12() -> shreni[purnanka] { pratigaccha [1]; }\n",
-        );
+        let mut src = String::from("karyam f12() -> shreni[purnanka] { pratigaccha [1]; }\n");
         for i in (1..12).rev() {
             src.push_str(&format!(
                 "karyam f{}() -> shreni[purnanka] {{ pratigaccha f{}(); }}\n",
@@ -2867,49 +3119,97 @@ mod tests {
     fn test_b11_traits() {
         let s = "rupam S { x: purnanka }\n";
         err(
-            &format!("{} S sadhayati Inconnu {{ karyam m() -> purnanka {{ pratigaccha 1; }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s),
+            &format!(
+                "{} S sadhayati Inconnu {{ karyam m() -> purnanka {{ pratigaccha 1; }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}",
+                s
+            ),
             &["'Inconnu'", "n'est pas déclaré"],
         );
         let t = "dharma T { karyam m(a: purnanka) -> purnanka; karyam n() -> shunyam; }\n";
         // Méthode manquante.
         err(
-            &format!("{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s, t),
+            &format!(
+                "{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}",
+                s, t
+            ),
             &["'n'", "pas implémentée"],
         );
         // Type de paramètre différent.
         err(
-            &format!("{}{} S sadhayati T {{ karyam m(a: dashamsha) -> purnanka {{ pratigaccha 1; }} karyam n() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s, t),
+            &format!(
+                "{}{} S sadhayati T {{ karyam m(a: dashamsha) -> purnanka {{ pratigaccha 1; }} karyam n() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}",
+                s, t
+            ),
             &["signature", "'m'"],
         );
         // Type de retour différent.
         err(
-            &format!("{}{} S sadhayati T {{ karyam m(a: purnanka) -> vakyam {{ pratigaccha \"a\"; }} karyam n() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s, t),
+            &format!(
+                "{}{} S sadhayati T {{ karyam m(a: purnanka) -> vakyam {{ pratigaccha \"a\"; }} karyam n() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}",
+                s, t
+            ),
             &["signature", "'m'"],
         );
         // Méthode supplémentaire dans un bloc de trait.
         err(
-            &format!("{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} karyam n() -> shunyam {{ }} karyam z() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", s, t),
+            &format!(
+                "{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} karyam n() -> shunyam {{ }} karyam z() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}",
+                s, t
+            ),
             &["'z'", "ne fait pas partie"],
         );
         // Conforme + bloc libre.
-        ok(&format!("{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} karyam n() -> shunyam {{ }} }} sadhayati S {{ karyam z() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ mana s = S {{ x: 1 }}; s.z(); pratigaccha s.m(2); }}", s, t));
+        ok(&format!(
+            "{}{} S sadhayati T {{ karyam m(a: purnanka) -> purnanka {{ pratigaccha a; }} karyam n() -> shunyam {{ }} }} sadhayati S {{ karyam z() -> shunyam {{ }} }} karyam mukhyam() -> purnanka {{ mana s = S {{ x: 1 }}; s.z(); pratigaccha s.m(2); }}",
+            s, t
+        ));
     }
 
     #[test]
     fn test_b12_builtins_table() {
-        for name in ["vargamulam", "वर्गमूलम्", "convert", "sanchika_patha", "nadi_new"] {
+        for name in [
+            "vargamulam",
+            "वर्गमूलम्",
+            "convert",
+            "sanchika_patha",
+            "nadi_new",
+        ] {
             err(
-                &format!("karyam {}(x: dashamsha) -> dashamsha {{ pratigaccha x; }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}", name),
+                &format!(
+                    "karyam {}(x: dashamsha) -> dashamsha {{ pratigaccha x; }} karyam mukhyam() -> purnanka {{ pratigaccha 0; }}",
+                    name
+                ),
                 &["fonction intégrée"],
             );
         }
-        err("karyam mukhyam() -> purnanka { virama(); pratigaccha 0; }", &["exactement un argument"]);
-        err("karyam mukhyam() -> purnanka { mana r = vargamulam(4); pratigaccha 0; }", &["दशांशः"]);
-        err("karyam mukhyam() -> purnanka { mana r = ghatam(2.0); pratigaccha 0; }", &["exactement 2 arguments"]);
-        err("karyam mukhyam() -> purnanka { mana r = sanchika_likha(\"p\", 3); pratigaccha 0; }", &["L'argument 2", "वाक्यम्"]);
-        err("karyam mukhyam() -> purnanka { mana r = samaya_mili(1); pratigaccha 0; }", &["n'attend aucun argument"]);
-        err("karyam mukhyam() -> purnanka { mana r = vakya_sankhya(\"x\"); pratigaccha 0; }", &["पूर्णाङ्कः"]);
-        err("karyam mukhyam() -> purnanka { mana r = dairghyam(5); pratigaccha 0; }", &["श्रेणी"]);
+        err(
+            "karyam mukhyam() -> purnanka { virama(); pratigaccha 0; }",
+            &["exactement un argument"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana r = vargamulam(4); pratigaccha 0; }",
+            &["दशांशः"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana r = ghatam(2.0); pratigaccha 0; }",
+            &["exactement 2 arguments"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana r = sanchika_likha(\"p\", 3); pratigaccha 0; }",
+            &["L'argument 2", "वाक्यम्"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana r = samaya_mili(1); pratigaccha 0; }",
+            &["n'attend aucun argument"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana r = vakya_sankhya(\"x\"); pratigaccha 0; }",
+            &["पूर्णाङ्कः"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana r = dairghyam(5); pratigaccha 0; }",
+            &["श्रेणी"],
+        );
         ok(r#"karyam mukhyam() -> purnanka {
               mana a = [1, 2];
               mana l = dairghyam(a) + paramamulyam(-3) + vakya_tulana("a", "b") + smriti_upayogah();
@@ -2923,16 +3223,46 @@ mod tests {
     #[test]
     fn test_b13_mudraya_format() {
         // t_printf.ag
-        err(r#"karyam mukhyam() -> purnanka { mudraya("%s\n", 42); pratigaccha 0; }"#, &["'%s'", "वाक्यम्"]);
-        err(r#"karyam mukhyam() -> purnanka { mana f = "%ld"; mudraya(f, 1); pratigaccha 0; }"#, &["LITTÉRALE"]);
-        err(r#"karyam mukhyam() -> purnanka { mudraya("%ld %ld\n", 1); pratigaccha 0; }"#, &["attend 2", "trouvé 1"]);
-        err(r#"karyam mukhyam() -> purnanka { mudraya("x\n", 1); pratigaccha 0; }"#, &["attend 0"]);
-        err(r#"karyam mukhyam() -> purnanka { mudraya("%n", 1); pratigaccha 0; }"#, &["interdite"]);
-        err(r#"karyam mukhyam() -> purnanka { mudraya("%*d", 1, 2); pratigaccha 0; }"#, &["'*'"]);
-        err(r#"karyam mukhyam() -> purnanka { mudraya("%f", 1); pratigaccha 0; }"#, &["दशांशः"]);
-        err(r#"karyam mukhyam() -> purnanka { mudraya("%d", 1.5); pratigaccha 0; }"#, &["पूर्णाङ्कः"]);
-        err(r#"karyam mukhyam() -> purnanka { mudraya("%lld%", 1); pratigaccha 0; }"#, &["fin de chaîne"]);
-        err(r#"karyam mukhyam() -> purnanka { mudraya("%hs", "a"); pratigaccha 0; }"#, &["longueur"]);
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("%s\n", 42); pratigaccha 0; }"#,
+            &["'%s'", "वाक्यम्"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mana f = "%ld"; mudraya(f, 1); pratigaccha 0; }"#,
+            &["LITTÉRALE"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("%ld %ld\n", 1); pratigaccha 0; }"#,
+            &["attend 2", "trouvé 1"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("x\n", 1); pratigaccha 0; }"#,
+            &["attend 0"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("%n", 1); pratigaccha 0; }"#,
+            &["interdite"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("%*d", 1, 2); pratigaccha 0; }"#,
+            &["'*'"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("%f", 1); pratigaccha 0; }"#,
+            &["दशांशः"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("%d", 1.5); pratigaccha 0; }"#,
+            &["पूर्णाङ्कः"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("%lld%", 1); pratigaccha 0; }"#,
+            &["fin de chaîne"],
+        );
+        err(
+            r#"karyam mukhyam() -> purnanka { mudraya("%hs", "a"); pratigaccha 0; }"#,
+            &["longueur"],
+        );
         ok(r#"karyam mukhyam() -> purnanka {
               mudraya("%-5ld|%05.2f|%s|%%|%x|%d|%c|%lf|%e\n", 42, 3.14, "ok", 255, satyam, 65, 1.0, 2.0);
               pratigaccha 0;
@@ -2942,12 +3272,25 @@ mod tests {
     #[test]
     fn test_b14_channels_typed() {
         // t_await.ag
-        err("karyam mukhyam() -> purnanka { mana r = svikuru(12345); pratigaccha r; }", &["नाडी"]);
-        err("karyam mukhyam() -> purnanka { preshaya(5, 1); pratigaccha 0; }", &["नाडी"]);
-        err("karyam mukhyam() -> purnanka { mana c = nadi_new(1); preshaya(c, 1.5); pratigaccha 0; }", &["entiers"]);
-        err("karyam mukhyam() -> purnanka { mana c = nadi_new(1); mana x: purnanka = c; pratigaccha 0; }", &["Incohérence de type"]);
+        err(
+            "karyam mukhyam() -> purnanka { mana r = svikuru(12345); pratigaccha r; }",
+            &["नाडी"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { preshaya(5, 1); pratigaccha 0; }",
+            &["नाडी"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana c = nadi_new(1); preshaya(c, 1.5); pratigaccha 0; }",
+            &["entiers"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana c = nadi_new(1); mana x: purnanka = c; pratigaccha 0; }",
+            &["Incohérence de type"],
+        );
         // t_async_float.ag + type explicite
-        ok(r#"karyam envoyer(c: NADI_T, v: purnanka) -> shunyam { preshaya(c, v); }
+        ok(
+            r#"karyam envoyer(c: NADI_T, v: purnanka) -> shunyam { preshaya(c, v); }
             karyam mukhyam() -> purnanka {
               mana f = 1.5;
               mana ca: NADI_T = nadi_new(1);
@@ -2955,7 +3298,8 @@ mod tests {
               mana r = svikuru(ca);
               mudraya("%ld %f\n", r, f);
               pratigaccha 0;
-            }"#);
+            }"#,
+        );
     }
 
     #[test]
@@ -2976,7 +3320,10 @@ mod tests {
               }
               pratigaccha 0;
             }"#);
-        err("karyam mukhyam() -> purnanka { mana r = pratikshasva(3); pratigaccha 0; }", &["प्रतिज्ञा"]);
+        err(
+            "karyam mukhyam() -> purnanka { mana r = pratikshasva(3); pratigaccha 0; }",
+            &["प्रतिज्ञा"],
+        );
         err(
             "karyam mukhyam() -> purnanka { asamakalika { pratigaccha 1.5; } pratigaccha 0; }",
             &["पूर्णाङ्कः"],
@@ -3032,11 +3379,29 @@ mod tests {
     #[test]
     fn test_b14_pratijna_only_local() {
         let main = "karyam mukhyam() -> purnanka { pratigaccha 0; }";
-        err(&format!("karyam f(t: PRATIJNA_T) -> shunyam {{ }} {}", main), &["variable locale"]);
-        err(&format!("karyam f() -> PRATIJNA_T {{ mana TASKVAR_t = 0; asamakalika {{ }} pratigaccha t; }} {}", main), &["variable locale"]);
-        err(&format!("rupam S {{ t: PRATIJNA_T }} {}", main), &["variable locale"]);
-        err(&format!("karyam f(a: shreni[PRATIJNA_T]) -> shunyam {{ }} {}", main), &["élément de श्रेणी"]);
-        err(&format!("jati E {{ a(PRATIJNA_T) }} {}", main), &["variable locale"]);
+        err(
+            &format!("karyam f(t: PRATIJNA_T) -> shunyam {{ }} {}", main),
+            &["variable locale"],
+        );
+        err(
+            &format!(
+                "karyam f() -> PRATIJNA_T {{ mana TASKVAR_t = 0; asamakalika {{ }} pratigaccha t; }} {}",
+                main
+            ),
+            &["variable locale"],
+        );
+        err(
+            &format!("rupam S {{ t: PRATIJNA_T }} {}", main),
+            &["variable locale"],
+        );
+        err(
+            &format!("karyam f(a: shreni[PRATIJNA_T]) -> shunyam {{ }} {}", main),
+            &["élément de श्रेणी"],
+        );
+        err(
+            &format!("jati E {{ a(PRATIJNA_T) }} {}", main),
+            &["variable locale"],
+        );
         err(
             "karyam mukhyam() -> purnanka { mana TASKVAR_t = 0; asamakalika { } mana TASKVAR_u = 0; asamakalika { } t = u; pratigaccha 0; }",
             &["réassignée"],
@@ -3054,19 +3419,46 @@ mod tests {
     #[test]
     fn test_b15_recursive_and_unknown_types() {
         let main = "karyam mukhyam() -> purnanka { pratigaccha 0; }";
-        err(&format!("rupam N {{ v: purnanka, next: N }} {}", main), &["récursive par valeur", "N -> N"]);
-        err(&format!("rupam A {{ b: B }} rupam B {{ c: C }} rupam C {{ a: A }} {}", main), &["récursive par valeur"]);
+        err(
+            &format!("rupam N {{ v: purnanka, next: N }} {}", main),
+            &["récursive par valeur", "N -> N"],
+        );
+        err(
+            &format!(
+                "rupam A {{ b: B }} rupam B {{ c: C }} rupam C {{ a: A }} {}",
+                main
+            ),
+            &["récursive par valeur"],
+        );
         // Indirection par श्रेणी ou par जाति : permis.
         ok(&format!(
             "rupam N {{ v: purnanka, enfants: shreni[N] }} jati L {{ cons(Cell), nil }} rupam Cell {{ v: purnanka, suite: L }} {}",
             main
         ));
-        err(&format!("karyam f(x: Inconnu) -> shunyam {{ }} {}", main), &["type inconnu 'Inconnu'"]);
-        err(&format!("karyam f() -> Inconnu {{ pratigaccha 0; }} {}", main), &["type inconnu"]);
-        err(&format!("rupam S {{ x: Inconnu }} {}", main), &["type inconnu"]);
-        err(&format!("jati E {{ a(Inconnu) }} {}", main), &["type inconnu"]);
-        err("karyam mukhyam() -> purnanka { mana x: Inconnu = 1; pratigaccha 0; }", &["type inconnu"]);
-        err("karyam mukhyam() -> purnanka { mana x: shreni[Inconnu] = []; pratigaccha 0; }", &["type inconnu"]);
+        err(
+            &format!("karyam f(x: Inconnu) -> shunyam {{ }} {}", main),
+            &["type inconnu 'Inconnu'"],
+        );
+        err(
+            &format!("karyam f() -> Inconnu {{ pratigaccha 0; }} {}", main),
+            &["type inconnu"],
+        );
+        err(
+            &format!("rupam S {{ x: Inconnu }} {}", main),
+            &["type inconnu"],
+        );
+        err(
+            &format!("jati E {{ a(Inconnu) }} {}", main),
+            &["type inconnu"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana x: Inconnu = 1; pratigaccha 0; }",
+            &["type inconnu"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana x: shreni[Inconnu] = []; pratigaccha 0; }",
+            &["type inconnu"],
+        );
     }
 
     #[test]
@@ -3079,7 +3471,10 @@ mod tests {
             ("mana p = nadi_new(1); mana q = nadi_new(1);", "p == q"),
         ] {
             err(
-                &format!("{} karyam mukhyam() -> purnanka {{ {} yadi ({}) {{ }} pratigaccha 0; }}", defs, decl, cmp),
+                &format!(
+                    "{} karyam mukhyam() -> purnanka {{ {} yadi ({}) {{ }} pratigaccha 0; }}",
+                    defs, decl, cmp
+                ),
                 &["n'est pas définie"],
             );
         }
@@ -3091,23 +3486,49 @@ mod tests {
 
     #[test]
     fn test_b17_condition_types() {
-        err(r#"karyam mukhyam() -> purnanka { yadi ("x") { } pratigaccha 0; }"#, &["condition", "यदि"]);
+        err(
+            r#"karyam mukhyam() -> purnanka { yadi ("x") { } pratigaccha 0; }"#,
+            &["condition", "यदि"],
+        );
         err(
             "rupam P { x: purnanka } karyam mukhyam() -> purnanka { mana p = P { x: 1 }; yavat (p) { } pratigaccha 0; }",
             &["condition", "यावत्"],
         );
-        ok("karyam mukhyam() -> purnanka { yadi (1) { } yavat (0.0) { } yadi (satyam) { } pratigaccha 0; }");
+        ok(
+            "karyam mukhyam() -> purnanka { yadi (1) { } yavat (0.0) { } yadi (satyam) { } pratigaccha 0; }",
+        );
     }
 
     #[test]
     fn test_b18_void_and_main_misuse() {
-        err("karyam f() -> shunyam { pratigaccha virama(1); } karyam mukhyam() -> purnanka { pratigaccha 0; }", &["शून्यम्"]);
-        err("karyam mukhyam() -> purnanka { pratigaccha virama(1); }", &["शून्यम्"]);
-        err("karyam mukhyam() -> purnanka { mana a = [virama(1)]; pratigaccha 0; }", &["शून्यम्"]);
-        err("karyam f(x: shunyam) -> shunyam { } karyam mukhyam() -> purnanka { pratigaccha 0; }", &["शून्यम्"]);
-        err("karyam mukhyam(x: purnanka) -> purnanka { pratigaccha 0; }", &["aucun paramètre"]);
-        err("karyam mukhyam() -> vakyam { pratigaccha \"x\"; }", &["मुख्यम्"]);
-        err("karyam f() -> purnanka { pratigaccha; } karyam mukhyam() -> purnanka { pratigaccha 0; }", &["Incohérence de type pour le retour"]);
+        err(
+            "karyam f() -> shunyam { pratigaccha virama(1); } karyam mukhyam() -> purnanka { pratigaccha 0; }",
+            &["शून्यम्"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { pratigaccha virama(1); }",
+            &["शून्यम्"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana a = [virama(1)]; pratigaccha 0; }",
+            &["शून्यम्"],
+        );
+        err(
+            "karyam f(x: shunyam) -> shunyam { } karyam mukhyam() -> purnanka { pratigaccha 0; }",
+            &["शून्यम्"],
+        );
+        err(
+            "karyam mukhyam(x: purnanka) -> purnanka { pratigaccha 0; }",
+            &["aucun paramètre"],
+        );
+        err(
+            "karyam mukhyam() -> vakyam { pratigaccha \"x\"; }",
+            &["मुख्यम्"],
+        );
+        err(
+            "karyam f() -> purnanka { pratigaccha; } karyam mukhyam() -> purnanka { pratigaccha 0; }",
+            &["Incohérence de type pour le retour"],
+        );
     }
 
     #[test]
@@ -3218,7 +3639,9 @@ mod tests {
         }
         "#;
         let err = parse_and_check(code).unwrap_err();
-        assert!(err.contains("Nombre d'arguments incorrect pour l'appel à la fonction 'गुणय' : attendu 2, trouvé 1"));
+        assert!(err.contains(
+            "Nombre d'arguments incorrect pour l'appel à la fonction 'गुणय' : attendu 2, trouvé 1"
+        ));
     }
 
     #[test]
@@ -3576,7 +3999,11 @@ mod tests {
         }
         "#;
         let err = parse_and_check(code).unwrap_err();
-        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
+        assert!(
+            err.contains("Incohérence d'échappement"),
+            "message: {}",
+            err
+        );
     }
 
     #[test]
@@ -3619,7 +4046,11 @@ mod tests {
         }
         "#;
         let err = parse_and_check(code).unwrap_err();
-        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
+        assert!(
+            err.contains("Incohérence d'échappement"),
+            "message: {}",
+            err
+        );
     }
 
     #[test]
@@ -3636,7 +4067,11 @@ mod tests {
         }
         "#;
         let err = parse_and_check(code).unwrap_err();
-        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
+        assert!(
+            err.contains("Incohérence d'échappement"),
+            "message: {}",
+            err
+        );
         assert!(err.contains("'बाह्य'"), "message: {}", err);
         assert!(err.contains("क्षेत्र"), "message: {}", err);
     }
@@ -3655,7 +4090,11 @@ mod tests {
         }
         "#;
         let err = parse_and_check(code).unwrap_err();
-        assert!(err.contains("Incohérence d'échappement"), "message: {}", err);
+        assert!(
+            err.contains("Incohérence d'échappement"),
+            "message: {}",
+            err
+        );
         assert!(err.contains("योजय"), "message: {}", err);
         assert!(err.contains("'बाह्य'"), "message: {}", err);
     }
@@ -3796,7 +4235,11 @@ mod tests {
             "message: {}",
             err
         );
-        assert!(err.contains("दशांशः"), "les types trouvés doivent être mentionnés : {}", err);
+        assert!(
+            err.contains("दशांशः"),
+            "les types trouvés doivent être mentionnés : {}",
+            err
+        );
     }
 
     #[test]
@@ -3814,7 +4257,11 @@ mod tests {
             "message: {}",
             err
         );
-        assert!(err.contains("वाक्यम्"), "le type fautif doit être mentionné : {}", err);
+        assert!(
+            err.contains("वाक्यम्"),
+            "le type fautif doit être mentionné : {}",
+            err
+        );
     }
 
     #[test]
@@ -3827,7 +4274,11 @@ mod tests {
         }
         "#;
         let err = parse_and_check(code).unwrap_err();
-        assert!(err.contains("~"), "l'opérateur fautif doit être mentionné : {}", err);
+        assert!(
+            err.contains("~"),
+            "l'opérateur fautif doit être mentionné : {}",
+            err
+        );
         assert!(err.contains("पूर्णाङ्कः"), "message: {}", err);
     }
 

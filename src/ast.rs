@@ -1,14 +1,14 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
-    Purnanka,       // पूर्णाङ्कः / i64
-    Dashamsha,      // दशांशः / f64 (double)
-    Satyam,         // सत्यम् / bool
-    Vakya,          // वाक्यम् / String (i8*)
-    Shunyam,        // शून्यम् / Void
-    Custom(String), // Nom de structure (ex: "बिन्दु" / "bindu")
+    Purnanka,          // पूर्णाङ्कः / i64
+    Dashamsha,         // दशांशः / f64 (double)
+    Satyam,            // सत्यम् / bool
+    Vakya,             // वाक्यम् / String (i8*)
+    Shunyam,           // शून्यम् / Void
+    Custom(String),    // Nom de structure (ex: "बिन्दु" / "bindu")
     Shreni(Box<Type>), // श्रेणी / Tableau sur Data Stack
-    Nadi,           // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
-    Pratijna,       // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
+    Nadi,              // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
+    Pratijna,          // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -247,7 +247,10 @@ impl CodeGen {
 
         // Déclarations des types d'énumérations (जाति) : { tag, payload }
         for e in &program.enums {
-            full_ll.push_str(&format!("{} = type {{ i64, i64 }}\n", enum_type_name(&e.name)));
+            full_ll.push_str(&format!(
+                "{} = type {{ i64, i64 }}\n",
+                enum_type_name(&e.name)
+            ));
         }
         if !program.enums.is_empty() {
             full_ll.push('\n');
@@ -331,9 +334,12 @@ impl CodeGen {
     fn alloca(&mut self, ty: &Type) -> String {
         let reg = self.new_reg();
         let ty_str = self.llvm_type(ty);
-        self.ctx
-            .pending_allocas
-            .push(format!("  {} = alloca {}, align {}\n", reg, ty_str, llvm_align(ty)));
+        self.ctx.pending_allocas.push(format!(
+            "  {} = alloca {}, align {}\n",
+            reg,
+            ty_str,
+            llvm_align(ty)
+        ));
         reg
     }
 
@@ -348,14 +354,20 @@ impl CodeGen {
 
     /// Stocke une valeur Agni à l'adresse `dst`. Pour une रूपम् / जाति, `val`
     /// est un pointeur et la valeur est COPIÉE (sémantique par valeur).
-    fn store_value(&mut self, ty: &Type, val: &str, dst: &str, out: &mut String) -> Result<(), String> {
+    fn store_value(
+        &mut self,
+        ty: &Type,
+        val: &str,
+        dst: &str,
+        out: &mut String,
+    ) -> Result<(), String> {
         match ty {
             Type::Custom(_) => {
                 let ty_str = self.llvm_type(ty);
                 self.emit_copy(&ty_str, val, dst, out);
             }
             Type::Shunyam => {
-                return Err("Impossible de stocker une valeur 'शून्यम्' (shunyam / vide)".to_string())
+                return Err("Impossible de stocker une valeur 'शून्यम्' (shunyam / vide)".to_string());
             }
             _ => {
                 let ty_str = self.llvm_type(ty);
@@ -403,9 +415,15 @@ impl CodeGen {
             size_ptr, ty_str, ty_str
         ));
         let size = self.new_reg();
-        out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", size, ty_str, size_ptr));
+        out.push_str(&format!(
+            "  {} = ptrtoint {}* {} to i64\n",
+            size, ty_str, size_ptr
+        ));
         let raw = self.new_reg();
-        out.push_str(&format!("  {} = call i8* @agni_stack_alloc(i64 {})\n", raw, size));
+        out.push_str(&format!(
+            "  {} = call i8* @agni_stack_alloc(i64 {})\n",
+            raw, size
+        ));
         let dst = self.new_reg();
         out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", dst, raw, ty_str));
         self.emit_copy(&ty_str, src, &dst, out);
@@ -432,7 +450,9 @@ impl CodeGen {
                 out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", r, ty_str, copy));
             }
             Type::Shunyam => {
-                return Err("Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être stockée".to_string())
+                return Err(
+                    "Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être stockée".to_string(),
+                );
             }
         }
         Ok(r)
@@ -451,7 +471,7 @@ impl CodeGen {
                 out.push_str(&format!("  {} = inttoptr i64 {} to {}\n", r, raw, ty_str));
             }
             Type::Shunyam => {
-                return Err("Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être lue".to_string())
+                return Err("Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être lue".to_string());
             }
         }
         Ok(r)
@@ -501,18 +521,32 @@ impl CodeGen {
     }
 
     /// Évalue une expression de type रूपम् et renvoie (pointeur, nom).
-    fn generate_struct_ptr(&mut self, expr: &Expr, locals: &Locals, out: &mut String) -> Result<(String, String), String> {
+    fn generate_struct_ptr(
+        &mut self,
+        expr: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, String), String> {
         let (p, ty) = self.generate_expr(expr, locals, out)?;
         match ty {
             Type::Custom(name) if self.struct_map.contains_key(&name) => Ok((p, name)),
-            other => Err(format!("L'expression n'est pas une रूपम् (structure) : {}", other)),
+            other => Err(format!(
+                "L'expression n'est pas une रूपम् (structure) : {}",
+                other
+            )),
         }
     }
 
     /// Émet un appel de fonction / méthode Agni. Un résultat रूपम् / जाति
     /// (agrégat LLVM) est stocké dans un alloca temporaire hoisté, dont le
     /// pointeur est renvoyé.
-    fn emit_call(&mut self, symbol: &str, ret_ty: &Type, args: &[String], out: &mut String) -> (String, Type) {
+    fn emit_call(
+        &mut self,
+        symbol: &str,
+        ret_ty: &Type,
+        args: &[String],
+        out: &mut String,
+    ) -> (String, Type) {
         match ret_ty {
             Type::Shunyam => {
                 out.push_str(&format!("  call void @{}({})\n", symbol, args.join(", ")));
@@ -521,7 +555,13 @@ impl CodeGen {
             Type::Custom(name) => {
                 let ty_str = self.custom_ty(name);
                 let v = self.new_reg();
-                out.push_str(&format!("  {} = call {} @{}({})\n", v, ty_str, symbol, args.join(", ")));
+                out.push_str(&format!(
+                    "  {} = call {} @{}({})\n",
+                    v,
+                    ty_str,
+                    symbol,
+                    args.join(", ")
+                ));
                 let tmp = self.alloca(ret_ty);
                 out.push_str(&format!("  store {} {}, {}* {}\n", ty_str, v, ty_str, tmp));
                 (tmp, ret_ty.clone())
@@ -529,7 +569,13 @@ impl CodeGen {
             _ => {
                 let ty_str = self.llvm_type(ret_ty);
                 let v = self.new_reg();
-                out.push_str(&format!("  {} = call {} @{}({})\n", v, ty_str, symbol, args.join(", ")));
+                out.push_str(&format!(
+                    "  {} = call {} @{}({})\n",
+                    v,
+                    ty_str,
+                    symbol,
+                    args.join(", ")
+                ));
                 (v, ret_ty.clone())
             }
         }
@@ -552,7 +598,12 @@ impl CodeGen {
         Ok(parts)
     }
 
-    fn generate_block(&mut self, stmts: &[Statement], locals: &mut Locals, out: &mut String) -> Result<bool, String> {
+    fn generate_block(
+        &mut self,
+        stmts: &[Statement],
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<bool, String> {
         for s in stmts {
             if self.generate_statement(s, locals, out)? {
                 return Ok(true);
@@ -592,7 +643,12 @@ impl CodeGen {
         result
     }
 
-    fn emit_function_in_ctx<F>(&mut self, signature: String, body: &[Statement], prologue: F) -> Result<String, String>
+    fn emit_function_in_ctx<F>(
+        &mut self,
+        signature: String,
+        body: &[Statement],
+        prologue: F,
+    ) -> Result<String, String>
     where
         F: FnOnce(&mut Self, &mut Locals, &mut String) -> Result<(), String>,
     {
@@ -605,7 +661,9 @@ impl CodeGen {
 
         // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
         // retourne une valeur vivant sur la Data Stack (श्रेणी / वाक्यम्).
-        if self.ctx.kind == FnKind::Normal && matches!(self.ctx.ret_type, Type::Shreni(_) | Type::Vakya) {
+        if self.ctx.kind == FnKind::Normal
+            && matches!(self.ctx.ret_type, Type::Shreni(_) | Type::Vakya)
+        {
             let entry_top = self.new_reg();
             out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
             let marks0 = self.new_reg();
@@ -628,12 +686,20 @@ impl CodeGen {
         }
 
         let allocas: String = self.ctx.pending_allocas.concat();
-        Ok(format!("{} {{\nentry:\n{}{}}}\n\n", signature, allocas, out))
+        Ok(format!(
+            "{} {{\nentry:\n{}{}}}\n\n",
+            signature, allocas, out
+        ))
     }
 
     /// Lie les paramètres `%arg.<i>` à des variables locales. Une रूपम् /
     /// जाति reçue par pointeur est COPIÉE dans un alloca local (par valeur).
-    fn bind_params(&mut self, params: &[Param], locals: &mut Locals, out: &mut String) -> Result<(), String> {
+    fn bind_params(
+        &mut self,
+        params: &[Param],
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<(), String> {
         for (i, p) in params.iter().enumerate() {
             let slot = self.alloca(&p.ty);
             self.store_value(&p.ty, &format!("%arg.{}", i), &slot, out)?;
@@ -663,12 +729,21 @@ impl CodeGen {
             params.join(", ")
         );
         let self_type = Type::Custom(struct_name.to_string());
-        self.emit_function(signature, FnKind::Normal, &f.return_type, &f.body, |cg, locals, out| {
-            for name in IDAM_NAMES {
-                locals.insert(name.to_string(), ("%arg.idam".to_string(), self_type.clone()));
-            }
-            cg.bind_params(&f.params, locals, out)
-        })
+        self.emit_function(
+            signature,
+            FnKind::Normal,
+            &f.return_type,
+            &f.body,
+            |cg, locals, out| {
+                for name in IDAM_NAMES {
+                    locals.insert(
+                        name.to_string(),
+                        ("%arg.idam".to_string(), self_type.clone()),
+                    );
+                }
+                cg.bind_params(&f.params, locals, out)
+            },
+        )
     }
 
     fn generate_function(&mut self, f: &Function) -> Result<String, String> {
@@ -685,13 +760,19 @@ impl CodeGen {
                 FnKind::Normal,
             )
         };
-        self.emit_function(signature, kind, &f.return_type, &f.body, |cg, locals, out| {
-            if kind == FnKind::Main {
-                Ok(())
-            } else {
-                cg.bind_params(&f.params, locals, out)
-            }
-        })
+        self.emit_function(
+            signature,
+            kind,
+            &f.return_type,
+            &f.body,
+            |cg, locals, out| {
+                if kind == FnKind::Main {
+                    Ok(())
+                } else {
+                    cg.bind_params(&f.params, locals, out)
+                }
+            },
+        )
     }
 
     /// Épilogue unique de toutes les fonctions (main, fonctions, méthodes,
@@ -735,7 +816,10 @@ impl CodeGen {
                     let v = match val {
                         Some((p, _)) => {
                             let r = self.new_reg();
-                            out.push_str(&format!("  {} = load {}, {}* {}\n", r, ty_str, ty_str, p));
+                            out.push_str(&format!(
+                                "  {} = load {}, {}* {}\n",
+                                r, ty_str, ty_str, p
+                            ));
                             r
                         }
                         None => "zeroinitializer".to_string(),
@@ -794,7 +878,12 @@ impl CodeGen {
     // Instructions
     // =====================================================================
 
-    fn generate_statement(&mut self, stmt: &Statement, locals: &mut Locals, out: &mut String) -> Result<bool, String> {
+    fn generate_statement(
+        &mut self,
+        stmt: &Statement,
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<bool, String> {
         match stmt {
             Statement::VarDecl { name, ty, init } => {
                 let (val, init_ty) = self.generate_expr(init, locals, out)?;
@@ -819,21 +908,33 @@ impl CodeGen {
                 self.store_value(&var_ty, &val, &slot, out)?;
                 Ok(false)
             }
-            Statement::FieldAssign { object, field, expr } => {
+            Statement::FieldAssign {
+                object,
+                field,
+                expr,
+            } => {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
                 let (val, _) = self.generate_expr(expr, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
                 self.store_value(&f_ty, &val, &f_ptr, out)?;
                 Ok(false)
             }
-            Statement::If { cond, then_branch, else_branch } => {
+            Statement::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
                 let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
                 let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
 
                 let then_lbl = self.new_label("then");
                 let else_lbl = self.new_label("else");
                 let merge_lbl = self.new_label("merge");
-                let false_target = if else_branch.is_some() { &else_lbl } else { &merge_lbl };
+                let false_target = if else_branch.is_some() {
+                    &else_lbl
+                } else {
+                    &merge_lbl
+                };
                 out.push_str(&format!(
                     "  br i1 {}, label %{}, label %{}\n",
                     cond_bool, then_lbl, false_target
@@ -897,13 +998,21 @@ impl CodeGen {
                 let loop_info = self.ctx.loop_stack.last().cloned().ok_or_else(|| {
                     format!(
                         "Erreur interne : '{}' rencontré en dehors de toute boucle 'यावत्' (while)",
-                        if is_break { "त्यज (tyaj / break)" } else { "पुनः (punah / continue)" }
+                        if is_break {
+                            "त्यज (tyaj / break)"
+                        } else {
+                            "पुनः (punah / continue)"
+                        }
                     )
                 })?;
                 // Rollback des क्षेत्र ouverts dans le corps de la boucle
                 // (du plus profond au plus externe) avant de sauter.
                 self.emit_stack_restores(loop_info.entry_scope_depth, out);
-                let target = if is_break { loop_info.end_label } else { loop_info.cond_label };
+                let target = if is_break {
+                    loop_info.end_label
+                } else {
+                    loop_info.cond_label
+                };
                 out.push_str(&format!("  br label %{}\n", target));
                 Ok(true)
             }
@@ -925,7 +1034,10 @@ impl CodeGen {
                 self.ctx.scope_stack.pop();
                 let terminated = terminated?;
                 if !terminated {
-                    out.push_str(&format!("  call void @agni_stack_restore(i64 {})\n", mark_reg));
+                    out.push_str(&format!(
+                        "  call void @agni_stack_restore(i64 {})\n",
+                        mark_reg
+                    ));
                 }
                 Ok(terminated)
             }
@@ -948,11 +1060,18 @@ impl CodeGen {
             Statement::ChanSend { channel, expr } => {
                 let ch = self.generate_channel(channel, locals, out)?;
                 let (val, _) = self.generate_expr(expr, locals, out)?;
-                out.push_str(&format!("  call void @agni_nadi_send(i8* {}, i64 {})\n", ch, val));
+                out.push_str(&format!(
+                    "  call void @agni_nadi_send(i8* {}, i64 {})\n",
+                    ch, val
+                ));
                 Ok(false)
             }
             Statement::Expr(e) => {
-                if let Expr::MethodCall { object, method, args } = e
+                if let Expr::MethodCall {
+                    object,
+                    method,
+                    args,
+                } = e
                     && is_push_method(method)
                 {
                     self.generate_push_statement(object, args, locals, out)?;
@@ -966,7 +1085,13 @@ impl CodeGen {
 
     /// Push dynamique (योजय) en position d'instruction : réécriture du
     /// pointeur (déplacé en cas de recopie) dans le conteneur d'origine.
-    fn generate_push_statement(&mut self, object: &Expr, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(), String> {
+    fn generate_push_statement(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(), String> {
         let (new_ptr, _) = self.generate_shreni_push(object, args, locals, out)?;
         match object {
             // Variable locale : stockage du pointeur étendu dans l'alloca
@@ -981,7 +1106,10 @@ impl CodeGen {
                         name
                     ));
                 }
-                out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", new_ptr, slot));
+                out.push_str(&format!(
+                    "  store i64* {}, i64** {}, align 8\n",
+                    new_ptr, slot
+                ));
             }
             // Case de tableau imbriqué : réécriture via agni_array_set
             Expr::IndexAccess { array, index } => {
@@ -995,13 +1123,19 @@ impl CodeGen {
                 ));
             }
             // Champ de structure : stockage dans le créneau du champ
-            Expr::FieldAccess { object: f_obj, field } => {
+            Expr::FieldAccess {
+                object: f_obj,
+                field,
+            } => {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(f_obj, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
                 if !matches!(f_ty, Type::Shreni(_)) {
                     return Err(format!("Le champ '{}' n'est pas une श्रेणी (tableau)", field));
                 }
-                out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", new_ptr, f_ptr));
+                out.push_str(&format!(
+                    "  store i64* {}, i64** {}, align 8\n",
+                    new_ptr, f_ptr
+                ));
             }
             other => {
                 return Err(format!(
@@ -1016,11 +1150,22 @@ impl CodeGen {
     /// परीक्ष (pariksha / match) : switch sur l'étiquette. Le premier bras
     /// joker (`_` / अन्यथा) reçoit tous les cas non traités par les bras qui
     /// le précèdent ; les bras suivants sont inatteignables et ignorés.
-    fn generate_match(&mut self, expr: &Expr, arms: &[MatchArm], locals: &Locals, out: &mut String) -> Result<bool, String> {
+    fn generate_match(
+        &mut self,
+        expr: &Expr,
+        arms: &[MatchArm],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<bool, String> {
         let (enum_ptr, enum_ty) = self.generate_expr(expr, locals, out)?;
         let enum_name = match enum_ty {
             Type::Custom(ref n) if self.is_enum(n) => n.clone(),
-            other => return Err(format!("परीक्ष (match) attend une जाति (enum), trouvé {}", other)),
+            other => {
+                return Err(format!(
+                    "परीक्ष (match) attend une जाति (enum), trouvé {}",
+                    other
+                ));
+            }
         };
         let enum_def = self.enum_map[&enum_name].clone();
         let enum_ty_str = enum_type_name(&enum_name);
@@ -1031,7 +1176,10 @@ impl CodeGen {
             tag_ptr, enum_ty_str, enum_ty_str, enum_ptr
         ));
         let tag_val = self.new_reg();
-        out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", tag_val, tag_ptr));
+        out.push_str(&format!(
+            "  {} = load i64, i64* {}, align 8\n",
+            tag_val, tag_ptr
+        ));
 
         // Bras effectivement générés : (bras, index de variante, label)
         let mut planned: Vec<(&MatchArm, usize, String)> = Vec::new();
@@ -1046,7 +1194,12 @@ impl CodeGen {
                 .variants
                 .iter()
                 .position(|v| v.name == arm.variant)
-                .ok_or_else(|| format!("Variante inconnue '{}' pour la जाति '{}'", arm.variant, enum_name))?;
+                .ok_or_else(|| {
+                    format!(
+                        "Variante inconnue '{}' pour la जाति '{}'",
+                        arm.variant, enum_name
+                    )
+                })?;
             // Une variante déjà traitée ne peut plus être atteinte
             if seen.insert(v_idx) {
                 let lbl = self.new_label(&format!("match.case{}", v_idx));
@@ -1080,7 +1233,10 @@ impl CodeGen {
                     payload_ptr, enum_ty_str, enum_ty_str, enum_ptr
                 ));
                 let raw = self.new_reg();
-                out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", raw, payload_ptr));
+                out.push_str(&format!(
+                    "  {} = load i64, i64* {}, align 8\n",
+                    raw, payload_ptr
+                ));
                 let val = self.emit_from_slot(&raw, payload_ty, out)?;
                 let slot = self.alloca(payload_ty);
                 self.store_value(payload_ty, &val, &slot, out)?;
@@ -1120,7 +1276,13 @@ impl CodeGen {
     /// VALEUR. Une रूपम् / जाति capturée est copiée sur la Data Stack du
     /// parent (instantané ; valide car la tâche est jointe avant le rollback
     /// de cette zone). Les प्रतिज्ञा ne sont jamais capturées.
-    fn generate_async(&mut self, task_var: Option<&str>, body: &[Statement], locals: &mut Locals, out: &mut String) -> Result<(), String> {
+    fn generate_async(
+        &mut self,
+        task_var: Option<&str>,
+        body: &[Statement],
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<(), String> {
         // Variables capturées : celles du parent référencées dans le corps,
         // triées par nom (IR déterministe), dédupliquées par stockage
         // (इदम् / idam partagent le même pointeur).
@@ -1150,7 +1312,10 @@ impl CodeGen {
             slots.len().max(1) * 8
         ));
         let env_i64 = self.new_reg();
-        out.push_str(&format!("  {} = bitcast i8* {} to i64*\n", env_i64, env_raw));
+        out.push_str(&format!(
+            "  {} = bitcast i8* {} to i64*\n",
+            env_i64, env_raw
+        ));
         for (i, (addr, ty)) in slots.iter().enumerate() {
             let val = self.load_value(ty, addr, out);
             let raw = self.emit_to_slot(&val, ty, out)?;
@@ -1159,43 +1324,55 @@ impl CodeGen {
                 "  {} = getelementptr inbounds i64, i64* {}, i64 {}\n",
                 slot_ptr, env_i64, i
             ));
-            out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", raw, slot_ptr));
+            out.push_str(&format!(
+                "  store i64 {}, i64* {}, align 8\n",
+                raw, slot_ptr
+            ));
         }
 
         let task_name = format!("agni_task.{}", self.task_counter);
         self.task_counter += 1;
         let signature = format!("define internal i8* @{}(i8* %env)", task_name);
-        let task_text = self.emit_function(signature, FnKind::Task, &Type::Purnanka, body, |cg, t_locals, t_out| {
-            let env = cg.new_reg();
-            t_out.push_str(&format!("  {} = bitcast i8* %env to i64*\n", env));
-            let mut addrs = Vec::new();
-            for (i, (_, ty)) in slots.iter().enumerate() {
-                let slot_ptr = cg.new_reg();
-                t_out.push_str(&format!(
-                    "  {} = getelementptr inbounds i64, i64* {}, i64 {}\n",
-                    slot_ptr, env, i
-                ));
-                let raw = cg.new_reg();
-                t_out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", raw, slot_ptr));
-                let val = cg.emit_from_slot(&raw, ty, t_out)?;
-                let addr = match ty {
-                    // Pointeur vers la copie Data Stack : stockage de la variable
-                    Type::Custom(_) => val,
-                    _ => {
-                        let a = cg.alloca(ty);
-                        cg.store_value(ty, &val, &a, t_out)?;
-                        a
-                    }
-                };
-                addrs.push(addr);
-            }
-            for (name, idx) in &name_slots {
-                t_locals.insert(name.clone(), (addrs[*idx].clone(), slots[*idx].1.clone()));
-            }
-            // L'environnement (heap) est déballé : libération immédiate
-            t_out.push_str("  call void @agni_env_free(i8* %env)\n");
-            Ok(())
-        })?;
+        let task_text = self.emit_function(
+            signature,
+            FnKind::Task,
+            &Type::Purnanka,
+            body,
+            |cg, t_locals, t_out| {
+                let env = cg.new_reg();
+                t_out.push_str(&format!("  {} = bitcast i8* %env to i64*\n", env));
+                let mut addrs = Vec::new();
+                for (i, (_, ty)) in slots.iter().enumerate() {
+                    let slot_ptr = cg.new_reg();
+                    t_out.push_str(&format!(
+                        "  {} = getelementptr inbounds i64, i64* {}, i64 {}\n",
+                        slot_ptr, env, i
+                    ));
+                    let raw = cg.new_reg();
+                    t_out.push_str(&format!(
+                        "  {} = load i64, i64* {}, align 8\n",
+                        raw, slot_ptr
+                    ));
+                    let val = cg.emit_from_slot(&raw, ty, t_out)?;
+                    let addr = match ty {
+                        // Pointeur vers la copie Data Stack : stockage de la variable
+                        Type::Custom(_) => val,
+                        _ => {
+                            let a = cg.alloca(ty);
+                            cg.store_value(ty, &val, &a, t_out)?;
+                            a
+                        }
+                    };
+                    addrs.push(addr);
+                }
+                for (name, idx) in &name_slots {
+                    t_locals.insert(name.clone(), (addrs[*idx].clone(), slots[*idx].1.clone()));
+                }
+                // L'environnement (heap) est déballé : libération immédiate
+                t_out.push_str("  call void @agni_env_free(i8* %env)\n");
+                Ok(())
+            },
+        )?;
         self.aux_functions.push_str(&task_text);
 
         let handle = self.new_reg();
@@ -1212,7 +1389,12 @@ impl CodeGen {
     }
 
     /// Évalue une expression de type नाडी (canal) : pointeur `i8*`.
-    fn generate_channel(&mut self, expr: &Expr, locals: &Locals, out: &mut String) -> Result<String, String> {
+    fn generate_channel(
+        &mut self,
+        expr: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<String, String> {
         let (ch, ty) = self.generate_expr(expr, locals, out)?;
         if ty != Type::Nadi {
             return Err(format!("Un canal नाडी (nadi) est attendu, trouvé {}", ty));
@@ -1222,7 +1404,13 @@ impl CodeGen {
 
     /// Génère l'appel au push dynamique (योजय / yojaya / push) sur une श्रेणी.
     /// Retourne le registre du tableau étendu (nouveau pointeur en cas de recopie).
-    fn generate_shreni_push(&mut self, object: &Expr, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
+    fn generate_shreni_push(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
         let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
         if !matches!(obj_ty, Type::Shreni(_)) {
             return Err(format!(
@@ -1231,7 +1419,9 @@ impl CodeGen {
             ));
         }
         if args.len() != 1 {
-            return Err("La méthode 'योजय' (yojaya / push) attend exactement un argument".to_string());
+            return Err(
+                "La méthode 'योजय' (yojaya / push) attend exactement un argument".to_string(),
+            );
         }
         let (val, val_ty) = self.generate_expr(&args[0], locals, out)?;
         let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
@@ -1266,14 +1456,23 @@ impl CodeGen {
     fn emit_panic_if(&mut self, cond: &str, msg: &str, out: &mut String) {
         let panic_lbl = self.new_label("panic");
         let cont_lbl = self.new_label("cont");
-        out.push_str(&format!("  br i1 {}, label %{}, label %{}\n", cond, panic_lbl, cont_lbl));
+        out.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n",
+            cond, panic_lbl, cont_lbl
+        ));
         out.push_str(&format!("{}:\n", panic_lbl));
         self.emit_panic(msg, out);
         out.push_str(&format!("{}:\n", cont_lbl));
     }
 
     /// `+ - *` vérifiés (mode debug) via `@llvm.s*.with.overflow.i64`.
-    fn generate_checked_add_sub_mul(&mut self, op: &BinOp, l_val: &str, r_val: &str, out: &mut String) -> String {
+    fn generate_checked_add_sub_mul(
+        &mut self,
+        op: &BinOp,
+        l_val: &str,
+        r_val: &str,
+        out: &mut String,
+    ) -> String {
         let (intrinsic, op_label) = match op {
             BinOp::Add => ("llvm.sadd.with.overflow.i64", "addition"),
             BinOp::Sub => ("llvm.ssub.with.overflow.i64", "soustraction"),
@@ -1286,12 +1485,21 @@ impl CodeGen {
             pair, intrinsic, l_val, r_val
         ));
         let val = self.new_reg();
-        out.push_str(&format!("  {} = extractvalue {{ i64, i1 }} {}, 0\n", val, pair));
+        out.push_str(&format!(
+            "  {} = extractvalue {{ i64, i1 }} {}, 0\n",
+            val, pair
+        ));
         let ov = self.new_reg();
-        out.push_str(&format!("  {} = extractvalue {{ i64, i1 }} {}, 1\n", ov, pair));
+        out.push_str(&format!(
+            "  {} = extractvalue {{ i64, i1 }} {}, 1\n",
+            ov, pair
+        ));
         self.emit_panic_if(
             &ov,
-            &format!("Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites", op_label),
+            &format!(
+                "Débordement arithmétique : {} de पूर्णाङ्कः (i64) hors limites",
+                op_label
+            ),
             out,
         );
         val
@@ -1300,7 +1508,13 @@ impl CodeGen {
     /// `/ %` sur पूर्णाङ्कः : gardes TOUJOURS émises (release inclus) contre la
     /// division par zéro et i64.MIN / -1 (comportement indéfini en LLVM,
     /// SIGFPE sur x86), puis sdiv / srem.
-    fn generate_checked_div(&mut self, op: &BinOp, l_val: &str, r_val: &str, out: &mut String) -> String {
+    fn generate_checked_div(
+        &mut self,
+        op: &BinOp,
+        l_val: &str,
+        r_val: &str,
+        out: &mut String,
+    ) -> String {
         let (op_label, instr) = if matches!(op, BinOp::Div) {
             ("division", "sdiv")
         } else {
@@ -1308,10 +1522,17 @@ impl CodeGen {
         };
         let zero = self.new_reg();
         out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", zero, r_val));
-        self.emit_panic_if(&zero, &format!("Division par zéro : {} de पूर्णाङ्कः (i64)", op_label), out);
+        self.emit_panic_if(
+            &zero,
+            &format!("Division par zéro : {} de पूर्णाङ्कः (i64)", op_label),
+            out,
+        );
 
         let is_min = self.new_reg();
-        out.push_str(&format!("  {} = icmp eq i64 {}, -9223372036854775808\n", is_min, l_val));
+        out.push_str(&format!(
+            "  {} = icmp eq i64 {}, -9223372036854775808\n",
+            is_min, l_val
+        ));
         let is_neg1 = self.new_reg();
         out.push_str(&format!("  {} = icmp eq i64 {}, -1\n", is_neg1, r_val));
         let bad = self.new_reg();
@@ -1337,7 +1558,12 @@ impl CodeGen {
     /// Évalue une expression. Pour une valeur रूपम् / जाति, renvoie un
     /// POINTEUR vers son stockage (variable, champ, élément, ou temporaire
     /// hoisté) : le consommateur copie s'il doit posséder la valeur.
-    fn generate_expr(&mut self, expr: &Expr, locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
+    fn generate_expr(
+        &mut self,
+        expr: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
         match expr {
             Expr::Number(val) => Ok((val.to_string(), Type::Purnanka)),
             Expr::Float(val) => Ok((format_llvm_float(*val), Type::Dashamsha)),
@@ -1364,10 +1590,13 @@ impl CodeGen {
                 Ok((v, var_ty))
             }
             Expr::Idam => {
-                let (reg, ty) = IDAM_NAMES
-                    .iter()
-                    .find_map(|n| locals.get(*n))
-                    .ok_or_else(|| "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string())?;
+                let (reg, ty) =
+                    IDAM_NAMES
+                        .iter()
+                        .find_map(|n| locals.get(*n))
+                        .ok_or_else(|| {
+                            "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
+                        })?;
                 Ok((reg.clone(), ty.clone()))
             }
             Expr::StructInit { name, fields } => {
@@ -1379,9 +1608,16 @@ impl CodeGen {
                 let s_ty = Type::Custom(name.clone());
                 let tmp = self.alloca(&s_ty);
                 // Champs manquants (rejetés par le typechecker) : mise à zéro
-                if info.fields.iter().any(|(f, _)| !fields.iter().any(|(n, _)| n == f)) {
+                if info
+                    .fields
+                    .iter()
+                    .any(|(f, _)| !fields.iter().any(|(n, _)| n == f))
+                {
                     let ty_str = self.llvm_type(&s_ty);
-                    out.push_str(&format!("  store {} zeroinitializer, {}* {}\n", ty_str, ty_str, tmp));
+                    out.push_str(&format!(
+                        "  store {} zeroinitializer, {}* {}\n",
+                        ty_str, ty_str, tmp
+                    ));
                 }
                 // Évaluation dans l'ordre du source
                 for (f_name, f_expr) in fields {
@@ -1398,12 +1634,19 @@ impl CodeGen {
                 let v = self.load_value(&f_ty, &f_ptr, out);
                 Ok((v, f_ty))
             }
-            Expr::MethodCall { object, method, args } => {
+            Expr::MethodCall {
+                object,
+                method,
+                args,
+            } => {
                 if is_len_method(method) {
                     let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
                     if let Type::Shreni(_) = obj_ty {
                         let len_reg = self.new_reg();
-                        out.push_str(&format!("  {} = call i64 @agni_array_len(i64* {})\n", len_reg, obj_val));
+                        out.push_str(&format!(
+                            "  {} = call i64 @agni_array_len(i64* {})\n",
+                            len_reg, obj_val
+                        ));
                         return Ok((len_reg, Type::Purnanka));
                     }
                     return self.generate_method_call(obj_val, obj_ty, method, args, locals, out);
@@ -1422,7 +1665,10 @@ impl CodeGen {
                         // Mode debug : -i64.MIN déborde (aucun opposé positif)
                         if self.debug_checks {
                             let is_min = self.new_reg();
-                            out.push_str(&format!("  {} = icmp eq i64 {}, -9223372036854775808\n", is_min, val));
+                            out.push_str(&format!(
+                                "  {} = icmp eq i64 {}, -9223372036854775808\n",
+                                is_min, val
+                            ));
                             self.emit_panic_if(
                                 &is_min,
                                 "Débordement arithmétique : négation de पूर्णाङ्कः (i64) hors limites (-i64.MIN)",
@@ -1444,11 +1690,21 @@ impl CodeGen {
                         out.push_str(&format!("  {} = xor i64 {}, -1\n", r, val));
                         Ok((r, Type::Purnanka))
                     }
-                    (UnOp::Neg, other) => Err(format!("L'opérateur '-' ne peut pas s'appliquer au type '{}'", other)),
-                    (UnOp::BitNot, other) => Err(format!("L'opérateur '~' ne peut pas s'appliquer au type '{}'", other)),
+                    (UnOp::Neg, other) => Err(format!(
+                        "L'opérateur '-' ne peut pas s'appliquer au type '{}'",
+                        other
+                    )),
+                    (UnOp::BitNot, other) => Err(format!(
+                        "L'opérateur '~' ne peut pas s'appliquer au type '{}'",
+                        other
+                    )),
                 }
             }
-            Expr::Binary { op: op @ (BinOp::And | BinOp::Or), left, right } => {
+            Expr::Binary {
+                op: op @ (BinOp::And | BinOp::Or),
+                left,
+                right,
+            } => {
                 // '&&' / '||' : évaluation court-circuitée (l'opérande droit
                 // n'est évalué que si nécessaire, ex. `i < n && arr[i] > 0`).
                 // Le résultat transite par un alloca i1 hoisté : pas besoin de
@@ -1461,8 +1717,15 @@ impl CodeGen {
                 out.push_str(&format!("  store i1 {}, i1* {}, align 1\n", l_bool, slot));
                 let rhs_lbl = self.new_label(if is_and { "and.rhs" } else { "or.rhs" });
                 let end_lbl = self.new_label(if is_and { "and.end" } else { "or.end" });
-                let (on_true, on_false) = if is_and { (&rhs_lbl, &end_lbl) } else { (&end_lbl, &rhs_lbl) };
-                out.push_str(&format!("  br i1 {}, label %{}, label %{}\n", l_bool, on_true, on_false));
+                let (on_true, on_false) = if is_and {
+                    (&rhs_lbl, &end_lbl)
+                } else {
+                    (&end_lbl, &rhs_lbl)
+                };
+                out.push_str(&format!(
+                    "  br i1 {}, label %{}, label %{}\n",
+                    l_bool, on_true, on_false
+                ));
                 out.push_str(&format!("{}:\n", rhs_lbl));
                 let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
                 let r_bool = self.emit_condition(r_val, &r_ty, out);
@@ -1487,7 +1750,11 @@ impl CodeGen {
             Expr::Call { func, args } => self.generate_call(func, args, locals, out),
             Expr::ArrayLit(elements) => {
                 let arr_reg = self.new_reg();
-                out.push_str(&format!("  {} = call i64* @agni_array_new(i64 {})\n", arr_reg, elements.len()));
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_new(i64 {})\n",
+                    arr_reg,
+                    elements.len()
+                ));
                 let mut elem_ty = Type::Purnanka;
                 for (i, elem) in elements.iter().enumerate() {
                     let (val, val_ty) = self.generate_expr(elem, locals, out)?;
@@ -1506,7 +1773,12 @@ impl CodeGen {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let elem_ty = match arr_ty {
                     Type::Shreni(e) => *e,
-                    other => return Err(format!("L'indexation attend une श्रेणी (tableau), trouvé {}", other)),
+                    other => {
+                        return Err(format!(
+                            "L'indexation attend une श्रेणी (tableau), trouvé {}",
+                            other
+                        ));
+                    }
                 };
                 let (idx_val, _) = self.generate_expr(index, locals, out)?;
                 let raw = self.new_reg();
@@ -1518,7 +1790,11 @@ impl CodeGen {
                 let v = self.emit_from_slot(&raw, &elem_ty, out)?;
                 Ok((v, elem_ty))
             }
-            Expr::EnumVariant { enum_name, variant, payload } => {
+            Expr::EnumVariant {
+                enum_name,
+                variant,
+                payload,
+            } => {
                 let v_idx = self
                     .enum_map
                     .get(enum_name)
@@ -1526,7 +1802,12 @@ impl CodeGen {
                     .variants
                     .iter()
                     .position(|v| &v.name == variant)
-                    .ok_or_else(|| format!("Variante inconnue '{}' pour la जाति '{}'", variant, enum_name))?;
+                    .ok_or_else(|| {
+                        format!(
+                            "Variante inconnue '{}' pour la जाति '{}'",
+                            variant, enum_name
+                        )
+                    })?;
 
                 let payload_val = match payload {
                     Some(p) => {
@@ -1544,13 +1825,19 @@ impl CodeGen {
                     "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
                     tag_ptr, enum_ty_str, enum_ty_str, tmp
                 ));
-                out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", v_idx, tag_ptr));
+                out.push_str(&format!(
+                    "  store i64 {}, i64* {}, align 8\n",
+                    v_idx, tag_ptr
+                ));
                 let payload_ptr = self.new_reg();
                 out.push_str(&format!(
                     "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
                     payload_ptr, enum_ty_str, enum_ty_str, tmp
                 ));
-                out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", payload_val, payload_ptr));
+                out.push_str(&format!(
+                    "  store i64 {}, i64* {}, align 8\n",
+                    payload_val, payload_ptr
+                ));
                 Ok((tmp, e_ty))
             }
             Expr::Await(e) => {
@@ -1562,7 +1849,10 @@ impl CodeGen {
                     ));
                 }
                 let r = self.new_reg();
-                out.push_str(&format!("  {} = call i64 @agni_task_await(i8* {})\n", r, handle));
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_task_await(i8* {})\n",
+                    r, handle
+                ));
                 Ok((r, Type::Purnanka))
             }
             Expr::ChanRecv(ch) => {
@@ -1587,13 +1877,23 @@ impl CodeGen {
     ) -> Result<(String, Type), String> {
         let type_name = match &obj_ty {
             Type::Custom(n) => n.clone(),
-            other => return Err(format!("Méthode '{}' appelée sur une valeur non-structure ({})", method, other)),
+            other => {
+                return Err(format!(
+                    "Méthode '{}' appelée sur une valeur non-structure ({})",
+                    method, other
+                ));
+            }
         };
         let m_info = self
             .method_map
             .get(&(type_name.clone(), method.to_string()))
             .cloned()
-            .ok_or_else(|| format!("Méthode inconnue '{}' sur structure '{}'", method, type_name))?;
+            .ok_or_else(|| {
+                format!(
+                    "Méthode inconnue '{}' sur structure '{}'",
+                    method, type_name
+                )
+            })?;
         let param_tys: Vec<Type> = m_info.params.iter().map(|p| p.ty.clone()).collect();
         let mut arg_parts = vec![format!("{}* {}", self.custom_ty(&type_name), obj)];
         arg_parts.extend(self.generate_args(args, &param_tys, locals, out)?);
@@ -1630,7 +1930,10 @@ impl CodeGen {
                     out.push_str(&format!("  {} = icmp {} i64 {}, 0\n", res, pred, cmp));
                     Ok((res, Type::Satyam))
                 }
-                _ => Err(format!("Opération binaire non supportée sur वाक्यम् : {:?}", op)),
+                _ => Err(format!(
+                    "Opération binaire non supportée sur वाक्यम् : {:?}",
+                    op
+                )),
             };
         }
 
@@ -1681,18 +1984,33 @@ impl CodeGen {
 
         match op {
             // Division / modulo : toujours vérifiés (release inclus)
-            BinOp::Div | BinOp::Mod => return Ok((self.generate_checked_div(op, l_val, r_val, out), Type::Purnanka)),
+            BinOp::Div | BinOp::Mod => {
+                return Ok((
+                    self.generate_checked_div(op, l_val, r_val, out),
+                    Type::Purnanka,
+                ));
+            }
             // Mode debug : débordement de + - * vérifié
             BinOp::Add | BinOp::Sub | BinOp::Mul if self.debug_checks => {
-                return Ok((self.generate_checked_add_sub_mul(op, l_val, r_val, out), Type::Purnanka))
+                return Ok((
+                    self.generate_checked_add_sub_mul(op, l_val, r_val, out),
+                    Type::Purnanka,
+                ));
             }
             BinOp::Shl | BinOp::Shr => {
                 // LLVM rend poison si le compteur >= 64 : masquage à la Rust
                 // (cnt & 63) ; décalage arithmétique à droite (signé)
                 let masked = self.new_reg();
                 out.push_str(&format!("  {} = and i64 {}, 63\n", masked, r_val));
-                let instr = if matches!(op, BinOp::Shl) { "shl" } else { "ashr" };
-                out.push_str(&format!("  {} = {} i64 {}, {}\n", res, instr, l_val, masked));
+                let instr = if matches!(op, BinOp::Shl) {
+                    "shl"
+                } else {
+                    "ashr"
+                };
+                out.push_str(&format!(
+                    "  {} = {} i64 {}, {}\n",
+                    res, instr, l_val, masked
+                ));
                 return Ok((res, Type::Purnanka));
             }
             _ => {}
@@ -1730,13 +2048,21 @@ impl CodeGen {
         let mut parts = Vec::new();
         for (i, ty) in arg_tys.iter().enumerate() {
             let e = args.get(i).ok_or_else(|| {
-                format!("Erreur interne : argument {} manquant pour '{}'", i + 1, runtime_fn)
+                format!(
+                    "Erreur interne : argument {} manquant pour '{}'",
+                    i + 1,
+                    runtime_fn
+                )
             })?;
             let (v, _) = self.generate_expr(e, locals, out)?;
             parts.push(format!("{} {}", ty, v));
         }
         if ret == Type::Shunyam {
-            out.push_str(&format!("  call void @{}({})\n", runtime_fn, parts.join(", ")));
+            out.push_str(&format!(
+                "  call void @{}({})\n",
+                runtime_fn,
+                parts.join(", ")
+            ));
             return Ok(("0".to_string(), Type::Shunyam));
         }
         let r = self.new_reg();
@@ -1750,35 +2076,73 @@ impl CodeGen {
         Ok((r, ret))
     }
 
-    fn generate_call(&mut self, func: &str, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
+    fn generate_call(
+        &mut self,
+        func: &str,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
         use Type::*;
         let rt = |cg: &mut Self, f: &str, ret: Type, tys: &[&str], out: &mut String| {
             cg.call_runtime(f, ret, tys, args, locals, out)
         };
         match func {
             "mudraya" => self.generate_mudraya(args, locals, out),
-            "smriti_upayogah" | "स्मृति_उपयोगः" => rt(self, "agni_stack_used", Purnanka, &[], out),
-            "dairghyam" | "दीर्घता" => rt(self, "agni_array_len", Purnanka, &["i64*"], out),
-            "nadi_new" | "नाडी_नवीन" => rt(self, "agni_nadi_new", Nadi, &["i64"], out),
-            "vargamulam" | "वर्गमूलम्" => rt(self, "agni_vargamulam", Dashamsha, &["double"], out),
-            "ghatam" | "घातम्" => rt(self, "agni_ghatam", Dashamsha, &["double", "double"], out),
-            "paramamulyam" | "परममूल्यम्" => rt(self, "agni_paramamulyam", Purnanka, &["i64"], out),
-            "anka_patha" | "अङ्क_पठ" | "parse_int" => rt(self, "agni_anka_patha", Purnanka, &["i8*"], out),
+            "smriti_upayogah" | "स्मृति_उपयोगः" => {
+                rt(self, "agni_stack_used", Purnanka, &[], out)
+            }
+            "dairghyam" | "दीर्घता" => {
+                rt(self, "agni_array_len", Purnanka, &["i64*"], out)
+            }
+            "nadi_new" | "नाडी_नवीन" => {
+                rt(self, "agni_nadi_new", Nadi, &["i64"], out)
+            }
+            "vargamulam" | "वर्गमूलम्" => {
+                rt(self, "agni_vargamulam", Dashamsha, &["double"], out)
+            }
+            "ghatam" | "घातम्" => {
+                rt(self, "agni_ghatam", Dashamsha, &["double", "double"], out)
+            }
+            "paramamulyam" | "परममूल्यम्" => {
+                rt(self, "agni_paramamulyam", Purnanka, &["i64"], out)
+            }
+            "anka_patha" | "अङ्क_पठ" | "parse_int" => {
+                rt(self, "agni_anka_patha", Purnanka, &["i8*"], out)
+            }
             "dashamsha_patha" | "दशांश_पठ" | "parse_float" => {
                 rt(self, "agni_dashamsha_patha", Dashamsha, &["i8*"], out)
             }
-            "sanchika_patha" | "सञ्चिका_पठ" => rt(self, "agni_sanchika_patha", Vakya, &["i8*"], out),
-            "sanchika_likha" | "सञ्चिका_लिख" => rt(self, "agni_sanchika_likha", Purnanka, &["i8*", "i8*"], out),
-            "patha_pankti" | "पठ_पङ्क्ति" => rt(self, "agni_patha_pankti", Vakya, &[], out),
+            "sanchika_patha" | "सञ्चिका_पठ" => {
+                rt(self, "agni_sanchika_patha", Vakya, &["i8*"], out)
+            }
+            "sanchika_likha" | "सञ्चिका_लिख" => {
+                rt(self, "agni_sanchika_likha", Purnanka, &["i8*", "i8*"], out)
+            }
+            "patha_pankti" | "पठ_पङ्क्ति" => {
+                rt(self, "agni_patha_pankti", Vakya, &[], out)
+            }
             "virama" | "विराम" => rt(self, "agni_virama", Shunyam, &["i64"], out),
             "samarpana" | "समर्पण" => rt(self, "agni_samarpana", Shunyam, &[], out),
-            "samaya_mili" | "समय_मिलि" => rt(self, "agni_samaya_mili", Purnanka, &[], out),
-            "vakya_dairghyam" | "वाक्य_दीर्घता" => rt(self, "agni_vakya_dairghyam", Purnanka, &["i8*"], out),
-            "vakya_antarbhavati" | "वाक्य_अंतर्भवति" => {
-                rt(self, "agni_vakya_antarbhavati", Purnanka, &["i8*", "i8*"], out)
+            "samaya_mili" | "समय_मिलि" => {
+                rt(self, "agni_samaya_mili", Purnanka, &[], out)
             }
-            "vakya_tulana" | "वाक्य_तुलना" => rt(self, "agni_vakya_tulana", Purnanka, &["i8*", "i8*"], out),
-            "vakya_sankhya" | "वाक्य_संख्या" => rt(self, "agni_vakya_sankhya", Vakya, &["i64"], out),
+            "vakya_dairghyam" | "वाक्य_दीर्घता" => {
+                rt(self, "agni_vakya_dairghyam", Purnanka, &["i8*"], out)
+            }
+            "vakya_antarbhavati" | "वाक्य_अंतर्भवति" => rt(
+                self,
+                "agni_vakya_antarbhavati",
+                Purnanka,
+                &["i8*", "i8*"],
+                out,
+            ),
+            "vakya_tulana" | "वाक्य_तुलना" => {
+                rt(self, "agni_vakya_tulana", Purnanka, &["i8*", "i8*"], out)
+            }
+            "vakya_sankhya" | "वाक्य_संख्या" => {
+                rt(self, "agni_vakya_sankhya", Vakya, &["i64"], out)
+            }
             "parivartaya" | "परिवर्तय" | "convert" => {
                 let e = args
                     .first()
@@ -1800,7 +2164,12 @@ impl CodeGen {
 
     /// मुद्रय (printf) : satyam promu en i64 (zext), purnanka i64, dashamsha
     /// double, vakyam i8*.
-    fn generate_mudraya(&mut self, args: &[Expr], locals: &Locals, out: &mut String) -> Result<(String, Type), String> {
+    fn generate_mudraya(
+        &mut self,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
         let fmt = args
             .first()
             .ok_or_else(|| "mudraya() attend au moins une chaîne de format".to_string())?;
@@ -1817,7 +2186,12 @@ impl CodeGen {
                     out.push_str(&format!("  {} = zext i1 {} to i64\n", z, val));
                     parts.push(format!("i64 {}", z));
                 }
-                other => return Err(format!("mudraya() ne peut pas afficher une valeur de type {}", other)),
+                other => {
+                    return Err(format!(
+                        "mudraya() ne peut pas afficher une valeur de type {}",
+                        other
+                    ));
+                }
             }
         }
         let call_reg = self.new_reg();
@@ -1832,7 +2206,12 @@ impl CodeGen {
         Ok((r, Type::Purnanka))
     }
 
-    fn generate_parivartaya(&mut self, v: &str, ty: &Type, out: &mut String) -> Result<(String, Type), String> {
+    fn generate_parivartaya(
+        &mut self,
+        v: &str,
+        ty: &Type,
+        out: &mut String,
+    ) -> Result<(String, Type), String> {
         match ty {
             Type::Purnanka => {
                 // पूर्णाङ्कः -> दशांशः
@@ -1849,7 +2228,10 @@ impl CodeGen {
                 let nan_reg = self.new_reg();
                 out.push_str(&format!("  {} = fcmp une double {}, {}\n", nan_reg, v, v));
                 let nan_sel = self.new_reg();
-                out.push_str(&format!("  {} = select i1 {}, i64 0, i64 {}\n", nan_sel, nan_reg, trunc_reg));
+                out.push_str(&format!(
+                    "  {} = select i1 {}, i64 0, i64 {}\n",
+                    nan_sel, nan_reg, trunc_reg
+                ));
                 // Borne basse : -2^63 est exactement représentable, en dessous -> MIN
                 let under_reg = self.new_reg();
                 out.push_str(&format!(
@@ -1863,7 +2245,10 @@ impl CodeGen {
                 ));
                 // Borne haute : 2^63 (le premier f64 au-dessus de i64.MAX) et au-delà -> MAX
                 let over_reg = self.new_reg();
-                out.push_str(&format!("  {} = fcmp oge double {}, 9.223372036854775808e18\n", over_reg, v));
+                out.push_str(&format!(
+                    "  {} = fcmp oge double {}, 9.223372036854775808e18\n",
+                    over_reg, v
+                ));
                 let res = self.new_reg();
                 out.push_str(&format!(
                     "  {} = select i1 {}, i64 9223372036854775807, i64 {}\n",
@@ -1941,9 +2326,11 @@ fn contains_async(stmts: &[Statement]) -> bool {
     stmts.iter().any(|s| match s {
         Statement::Async { .. } => true,
         Statement::Scope(b) | Statement::While { body: b, .. } => contains_async(b),
-        Statement::If { then_branch, else_branch, .. } => {
-            contains_async(then_branch) || else_branch.as_deref().is_some_and(contains_async)
-        }
+        Statement::If {
+            then_branch,
+            else_branch,
+            ..
+        } => contains_async(then_branch) || else_branch.as_deref().is_some_and(contains_async),
         Statement::Match { arms, .. } => arms.iter().any(|a| contains_async(&a.body)),
         _ => false,
     })
@@ -1968,7 +2355,9 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
                 collect_names_in_expr(index, names);
                 collect_names_in_expr(expr, names);
             }
-            Statement::Scope(b) | Statement::Async { body: b, .. } => collect_names_in_block(b, names),
+            Statement::Scope(b) | Statement::Async { body: b, .. } => {
+                collect_names_in_block(b, names)
+            }
             Statement::Match { expr, arms } => {
                 collect_names_in_expr(expr, names);
                 for a in arms {
@@ -1979,7 +2368,11 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
                 collect_names_in_expr(channel, names);
                 collect_names_in_expr(expr, names);
             }
-            Statement::If { cond, then_branch, else_branch } => {
+            Statement::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
                 collect_names_in_expr(cond, names);
                 collect_names_in_block(then_branch, names);
                 if let Some(e) = else_branch {
@@ -2008,7 +2401,9 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
         }
         Expr::Number(_) | Expr::Float(_) | Expr::StringLit(_) | Expr::BoolLit(_) => {}
         Expr::Unary { expr, .. } => collect_names_in_expr(expr, names),
-        Expr::StructInit { fields, .. } => fields.iter().for_each(|(_, f)| collect_names_in_expr(f, names)),
+        Expr::StructInit { fields, .. } => fields
+            .iter()
+            .for_each(|(_, f)| collect_names_in_expr(f, names)),
         Expr::FieldAccess { object, .. } => collect_names_in_expr(object, names),
         Expr::MethodCall { object, args, .. } => {
             collect_names_in_expr(object, names);
@@ -2155,7 +2550,10 @@ mod tests {
             .find(|l| l.starts_with("define ") && l.contains(needle))
             .map(|l| ir.find(l).unwrap())
             .unwrap_or_else(|| panic!("fonction '{}' absente :\n{}", needle, ir));
-        let end = ir[start..].find("\n}\n").map(|e| start + e + 3).unwrap_or(ir.len());
+        let end = ir[start..]
+            .find("\n}\n")
+            .map(|e| start + e + 3)
+            .unwrap_or(ir.len());
         &ir[start..end]
     }
 
@@ -2176,12 +2574,24 @@ mod tests {
             "l'IR debug doit appeler l'intrinsic sadd.with.overflow :\n{}",
             ir
         );
-        assert!(ir.contains("extractvalue { i64, i1 }"), "champs de paire extraits");
-        assert!(ir.contains("call void @agni_panic("), "panic runtime appelée");
-        assert!(ir.contains("unreachable"), "bloc de débordement terminé par unreachable");
+        assert!(
+            ir.contains("extractvalue { i64, i1 }"),
+            "champs de paire extraits"
+        );
+        assert!(
+            ir.contains("call void @agni_panic("),
+            "panic runtime appelée"
+        );
+        assert!(
+            ir.contains("unreachable"),
+            "bloc de débordement terminé par unreachable"
+        );
         // Le message FR est échappé octet par octet dans l'IR ('é' -> \C3\A9),
         // on vérifie donc un préfixe ASCII pur.
-        assert!(ir.contains("bordement arithm"), "message FR présent (échappé)");
+        assert!(
+            ir.contains("bordement arithm"),
+            "message FR présent (échappé)"
+        );
     }
 
     #[test]
@@ -2199,7 +2609,10 @@ mod tests {
             !ir.contains("call void @agni_panic("),
             "l'IR non-debug ne doit pas appeler agni_panic pour + - *"
         );
-        assert!(ir.contains(" = add i64 "), "addition i64 brute (wrap silencieux)");
+        assert!(
+            ir.contains(" = add i64 "),
+            "addition i64 brute (wrap silencieux)"
+        );
     }
 
     #[test]
@@ -2211,17 +2624,39 @@ mod tests {
         "#;
         let ir = generate_ir(code, false);
         let d = function_body(&ir, "@agni_f.d(");
-        assert!(d.contains("icmp eq i64 %arg") || d.contains("icmp eq i64 %r"), "garde du diviseur :\n{}", d);
-        assert!(d.contains(", -9223372036854775808"), "garde i64.MIN / -1 :\n{}", d);
-        assert!(d.contains("call void @agni_panic("), "panique en release :\n{}", d);
+        assert!(
+            d.contains("icmp eq i64 %arg") || d.contains("icmp eq i64 %r"),
+            "garde du diviseur :\n{}",
+            d
+        );
+        assert!(
+            d.contains(", -9223372036854775808"),
+            "garde i64.MIN / -1 :\n{}",
+            d
+        );
+        assert!(
+            d.contains("call void @agni_panic("),
+            "panique en release :\n{}",
+            d
+        );
         // La garde précède l'instruction (pas de sdiv brut avant le test)
         let guard = d.find("icmp eq i64").unwrap();
         let sdiv = d.find(" = sdiv i64 ").expect("sdiv émis");
         assert!(guard < sdiv, "garde avant sdiv :\n{}", d);
         let m = function_body(&ir, "@agni_f.m(");
-        assert!(m.contains(" = srem i64 ") && m.contains("call void @agni_panic("), "srem gardé :\n{}", m);
-        assert!(ir.contains("Division par z"), "message « Division par zéro »");
-        assert!(!ir.contains("with.overflow"), "pas d'intrinsic d'overflow en release");
+        assert!(
+            m.contains(" = srem i64 ") && m.contains("call void @agni_panic("),
+            "srem gardé :\n{}",
+            m
+        );
+        assert!(
+            ir.contains("Division par z"),
+            "message « Division par zéro »"
+        );
+        assert!(
+            !ir.contains("with.overflow"),
+            "pas d'intrinsic d'overflow en release"
+        );
     }
 
     #[test]
@@ -2238,16 +2673,28 @@ mod tests {
         "#;
         let ir = generate_ir(code, true);
         // Garde division par zéro
-        assert!(ir.contains("icmp eq i64"), "comparaison explicite du diviseur");
-        assert!(ir.contains("Division par z"), "message division par zéro présent");
+        assert!(
+            ir.contains("icmp eq i64"),
+            "comparaison explicite du diviseur"
+        );
+        assert!(
+            ir.contains("Division par z"),
+            "message division par zéro présent"
+        );
         // Garde i64.MIN / -1
         assert!(
             ir.contains("-9223372036854775808"),
             "constante i64.MIN comparée"
         );
         // Les opérations réelles survivent dans les blocs de continuation
-        assert!(ir.contains(" = sdiv i64 "), "sdiv toujours émis après les gardes");
-        assert!(ir.contains(" = srem i64 "), "srem toujours émis après les gardes");
+        assert!(
+            ir.contains(" = sdiv i64 "),
+            "sdiv toujours émis après les gardes"
+        );
+        assert!(
+            ir.contains(" = srem i64 "),
+            "srem toujours émis après les gardes"
+        );
         // Aucun intrinsic d'overflow requis pour / et %
         assert!(!ir.contains("with.overflow"));
     }
@@ -2267,7 +2714,10 @@ mod tests {
             "négation debug : comparaison à i64.MIN"
         );
         assert!(ir.contains("call void @agni_panic("), "panic sur -i64.MIN");
-        assert!(ir.contains(" = sub i64 0, "), "négation émise après la garde");
+        assert!(
+            ir.contains(" = sub i64 0, "),
+            "négation émise après la garde"
+        );
     }
 
     #[test]
@@ -2300,7 +2750,11 @@ mod tests {
         }
         "#;
         let ir = generate_ir(code, false);
-        assert!(ir.contains(" = sitofp i64 "), "conversion i64 -> double par sitofp :\n{}", ir);
+        assert!(
+            ir.contains(" = sitofp i64 "),
+            "conversion i64 -> double par sitofp :\n{}",
+            ir
+        );
         assert!(!ir.contains("fptosi"), "aucune conversion inverse attendue");
     }
 
@@ -2370,7 +2824,10 @@ mod tests {
         }
         "#;
         let ir = generate_ir(code, false);
-        assert!(ir.contains(" = fptosi double "), "conversion double -> i64 par fptosi");
+        assert!(
+            ir.contains(" = fptosi double "),
+            "conversion double -> i64 par fptosi"
+        );
         // Saturation aux bornes (sémantique Rust `as`, jamais de UB)
         assert!(ir.contains("fcmp une double"), "garde NaN (x != x)");
         assert!(ir.contains("fcmp olt double"), "garde borne basse (-2^63)");
@@ -2392,9 +2849,21 @@ mod tests {
         }
         "#;
         let ir = generate_ir(code, false);
-        assert!(ir.contains(" = and i64 "), "ET bit à bit sur पूर्णाङ्कः :\n{}", ir);
-        assert!(ir.contains(" = or i64 "), "OU bit à bit sur पूर्णाङ्कः :\n{}", ir);
-        assert!(ir.contains(" = xor i64 "), "XOR bit à bit sur पूर्णाङ्कः :\n{}", ir);
+        assert!(
+            ir.contains(" = and i64 "),
+            "ET bit à bit sur पूर्णाङ्कः :\n{}",
+            ir
+        );
+        assert!(
+            ir.contains(" = or i64 "),
+            "OU bit à bit sur पूर्णाङ्कः :\n{}",
+            ir
+        );
+        assert!(
+            ir.contains(" = xor i64 "),
+            "XOR bit à bit sur पूर्णाङ्कः :\n{}",
+            ir
+        );
     }
 
     #[test]
@@ -2407,8 +2876,16 @@ mod tests {
         }
         "#;
         let ir = generate_ir(code, false);
-        assert!(ir.contains(" = xor i64 "), "complément à un (~x == x ^ -1) :\n{}", ir);
-        assert!(ir.contains(" = xor i64 %"), "compteur et opérande réels :\n{}", ir);
+        assert!(
+            ir.contains(" = xor i64 "),
+            "complément à un (~x == x ^ -1) :\n{}",
+            ir
+        );
+        assert!(
+            ir.contains(" = xor i64 %"),
+            "compteur et opérande réels :\n{}",
+            ir
+        );
         assert!(ir.contains("-1"), "masque tous bits à 1 :\n{}", ir);
     }
 
@@ -2431,8 +2908,15 @@ mod tests {
             ir
         );
         assert!(ir.contains(" = shl i64 "), "décalage à gauche :\n{}", ir);
-        assert!(ir.contains(" = ashr i64 "), "décalage arithmétique à droite pour le signé :\n{}", ir);
-        assert!(!ir.contains(" = lshr i64 "), "pas de décalage logique pour पूर्णाङ्कः (i64 signé)");
+        assert!(
+            ir.contains(" = ashr i64 "),
+            "décalage arithmétique à droite pour le signé :\n{}",
+            ir
+        );
+        assert!(
+            !ir.contains(" = lshr i64 "),
+            "pas de décalage logique pour पूर्णाङ्कः (i64 signé)"
+        );
     }
 
     #[test]
@@ -2453,8 +2937,16 @@ mod tests {
             "aucune garde de débordement pour les opérateurs bit à bit (aucun débordement possible après masquage) :\n{}",
             ir
         );
-        assert!(!ir.contains("call void @agni_panic("), "aucun appel de panique émis :\n{}", ir);
-        assert!(ir.contains(" = and i64 "), "les opérations bit à bit restent émises en mode debug :\n{}", ir);
+        assert!(
+            !ir.contains("call void @agni_panic("),
+            "aucun appel de panique émis :\n{}",
+            ir
+        );
+        assert!(
+            ir.contains(" = and i64 "),
+            "les opérations bit à bit restent émises en mode debug :\n{}",
+            ir
+        );
     }
 
     // --- त्यज (tyaj / break) & पुनः (punah / continue) ---
@@ -2484,7 +2976,11 @@ mod tests {
         }
         "#;
         let ir = generate_ir(code, false);
-        assert!(ir.contains("while.cond."), "labels while.cond présents :\n{}", ir);
+        assert!(
+            ir.contains("while.cond."),
+            "labels while.cond présents :\n{}",
+            ir
+        );
         let end_label = find_label(&ir, "while.end").to_string();
         // 'tyaj' émet un branchement INCONDITIONNEL vers while.end (le
         // branchement naturel vers while.end est conditionnel : `br i1 ...`).
@@ -2545,7 +3041,9 @@ mod tests {
         "#;
         let ir = generate_ir(code, false);
         let cond_label = find_label(&ir, "while.cond").to_string();
-        let count = ir.matches(format!("br label %{}", cond_label).as_str()).count();
+        let count = ir
+            .matches(format!("br label %{}", cond_label).as_str())
+            .count();
         assert_eq!(
             count, 2,
             "entrée de boucle + punah attendus comme branchements vers {} :\n{}",
@@ -2570,7 +3068,11 @@ mod tests {
             } else if line.ends_with(':') && !line.starts_with(' ') {
                 in_entry = false;
             } else if line.contains(" = alloca ") {
-                assert!(in_entry, "alloca hors du bloc entry dans {} : {}\n{}", current, line, ir);
+                assert!(
+                    in_entry,
+                    "alloca hors du bloc entry dans {} : {}\n{}",
+                    current, line, ir
+                );
             }
         }
     }
@@ -2581,14 +3083,18 @@ mod tests {
         let mut rest = ir;
         while let Some(start) = rest.find("\ndefine ") {
             let body_start = start + 1;
-            let end = rest[body_start..].find("\n}\n").map(|e| body_start + e).unwrap_or(rest.len());
+            let end = rest[body_start..]
+                .find("\n}\n")
+                .map(|e| body_start + e)
+                .unwrap_or(rest.len());
             let body = &rest[body_start..end];
             let mut defined = HashSet::new();
             for l in body.lines() {
                 if let Some(def) = l.trim_start().strip_prefix("%r")
-                    && let Some(eq) = def.find(" = ") {
-                        defined.insert(format!("%r{}", &def[..eq]));
-                    }
+                    && let Some(eq) = def.find(" = ")
+                {
+                    defined.insert(format!("%r{}", &def[..eq]));
+                }
             }
             let bytes = body.as_bytes();
             let mut i = 0;
@@ -2812,9 +3318,21 @@ mod tests {
     fn test_enum_returned_by_value() {
         let ir = ir_of(VALUES_SRC);
         let mko = function_body(&ir, "@agni_f.mko(");
-        assert!(mko.starts_with("define %enum.opt @agni_f.mko(i64 %arg.0)"), "{}", mko);
-        assert!(mko.contains("ret %enum.opt %r"), "retour d'agrégat :\n{}", mko);
-        assert!(!mko.contains("ret %enum.opt*"), "jamais de pointeur vers la pile de l'appelé :\n{}", mko);
+        assert!(
+            mko.starts_with("define %enum.opt @agni_f.mko(i64 %arg.0)"),
+            "{}",
+            mko
+        );
+        assert!(
+            mko.contains("ret %enum.opt %r"),
+            "retour d'agrégat :\n{}",
+            mko
+        );
+        assert!(
+            !mko.contains("ret %enum.opt*"),
+            "jamais de pointeur vers la pile de l'appelé :\n{}",
+            mko
+        );
         let main = function_body(&ir, "@main(");
         assert!(main.contains(" = call %enum.opt @agni_f.mko("), "{}", main);
         // Variable जाति : stockage propre (alloca de l'agrégat, pas d'un pointeur)
@@ -2837,14 +3355,23 @@ mod tests {
         "#;
         let ir = ir_of(loop_src);
         assert_allocas_in_entry(&ir);
-        assert_eq!(ir.matches(" = alloca %enum.c").count(), 3, "v + deux temporaires :\n{}", ir);
+        assert_eq!(
+            ir.matches(" = alloca %enum.c").count(),
+            3,
+            "v + deux temporaires :\n{}",
+            ir
+        );
     }
 
     // --- Point 3 : champs रूपम् embarqués par valeur ---
     #[test]
     fn test_nested_struct_fields_embedded_by_value() {
         let ir = ir_of(VALUES_SRC);
-        assert!(ir.contains("%struct.Out = type { %struct.In, i64, i1 }"), "{}", ir);
+        assert!(
+            ir.contains("%struct.Out = type { %struct.In, i64, i1 }"),
+            "{}",
+            ir
+        );
         assert!(ir.contains("%struct.In = type { i64, i64 }"));
         // Accès o.i.b : GEP sur le GEP du champ, jamais un chargement de pointeur
         assert!(!ir.contains("load %struct.In*"), "{}", ir);
@@ -2864,17 +3391,37 @@ mod tests {
     fn test_struct_returned_by_value_from_functions_and_methods() {
         let ir = ir_of(VALUES_SRC);
         let mk = function_body(&ir, "@agni_f.mk(");
-        assert!(mk.starts_with("define %struct.In @agni_f.mk(i64 %arg.0, i64 %arg.1)"), "{}", mk);
+        assert!(
+            mk.starts_with("define %struct.In @agni_f.mk(i64 %arg.0, i64 %arg.1)"),
+            "{}",
+            mk
+        );
         assert!(mk.contains("ret %struct.In %r"), "{}", mk);
         let ex = function_body(&ir, "@agni_f.ex(");
-        assert!(ex.contains("ret %struct.In %r"), "retour d'un champ embarqué :\n{}", ex);
+        assert!(
+            ex.contains("ret %struct.In %r"),
+            "retour d'un champ embarqué :\n{}",
+            ex
+        );
         let m = function_body(&ir, "@agni_m.In.dvigunam(");
-        assert!(m.starts_with("define %struct.In @agni_m.In.dvigunam(%struct.In* %arg.idam)"), "{}", m);
+        assert!(
+            m.starts_with("define %struct.In @agni_m.In.dvigunam(%struct.In* %arg.idam)"),
+            "{}",
+            m
+        );
         assert!(m.contains("ret %struct.In %r"), "{}", m);
         let main = function_body(&ir, "@main(");
         // Résultats d'appel utilisés comme objets : champ direct et méthode chaînée
-        assert!(main.contains(" = call %struct.In @agni_m.In.dvigunam(%struct.In* %r"), "{}", main);
-        assert!(main.contains(" = call i64 @agni_m.In.yogah(%struct.In* %r"), "{}", main);
+        assert!(
+            main.contains(" = call %struct.In @agni_m.In.dvigunam(%struct.In* %r"),
+            "{}",
+            main
+        );
+        assert!(
+            main.contains(" = call i64 @agni_m.In.yogah(%struct.In* %r"),
+            "{}",
+            main
+        );
     }
 
     // --- Point 5 : paramètres रूपम् copiés à l'entrée, idam excepté ---
@@ -2882,10 +3429,22 @@ mod tests {
     fn test_struct_params_copied_on_entry_except_idam() {
         let ir = ir_of(VALUES_SRC);
         let badal = function_body(&ir, "@agni_f.badal(");
-        assert!(badal.starts_with("define i64 @agni_f.badal(%struct.In* %arg.0)"), "{}", badal);
-        assert!(badal.contains("load %struct.In, %struct.In* %arg.0"), "copie du paramètre :\n{}", badal);
+        assert!(
+            badal.starts_with("define i64 @agni_f.badal(%struct.In* %arg.0)"),
+            "{}",
+            badal
+        );
+        assert!(
+            badal.contains("load %struct.In, %struct.In* %arg.0"),
+            "copie du paramètre :\n{}",
+            badal
+        );
         let vardhaya = function_body(&ir, "@agni_m.In.vardhaya(");
-        assert!(!vardhaya.contains("load %struct.In, %struct.In* %arg.idam"), "idam non copié :\n{}", vardhaya);
+        assert!(
+            !vardhaya.contains("load %struct.In, %struct.In* %arg.idam"),
+            "idam non copié :\n{}",
+            vardhaya
+        );
         assert!(
             vardhaya.contains("getelementptr inbounds %struct.In, %struct.In* %arg.idam"),
             "mutation en place via idam :\n{}",
@@ -2898,14 +3457,30 @@ mod tests {
     fn test_struct_in_slots_copied_to_data_stack() {
         let ir = ir_of(VALUES_SRC);
         let main = function_body(&ir, "@main(");
-        assert!(main.contains("getelementptr %struct.In, %struct.In* null, i32 1"), "taille :\n{}", main);
-        assert!(main.contains("call i8* @agni_stack_alloc(i64 %r"), "{}", main);
+        assert!(
+            main.contains("getelementptr %struct.In, %struct.In* null, i32 1"),
+            "taille :\n{}",
+            main
+        );
+        assert!(
+            main.contains("call i8* @agni_stack_alloc(i64 %r"),
+            "{}",
+            main
+        );
         assert!(main.contains("ptrtoint %struct.In* %r"), "{}", main);
         // Lecture d'un élément : pointeur typé vers la copie (modifiable en place)
-        assert!(main.contains("inttoptr i64 %r") && main.contains("to %struct.In*"), "{}", main);
+        assert!(
+            main.contains("inttoptr i64 %r") && main.contains("to %struct.In*"),
+            "{}",
+            main
+        );
         // Payloads : struct (copie), flottant, chaîne, tableau
         let mko = function_body(&ir, "@agni_f.mko(");
-        assert!(mko.contains("@agni_stack_alloc") && mko.contains("ptrtoint %struct.In* "), "{}", mko);
+        assert!(
+            mko.contains("@agni_stack_alloc") && mko.contains("ptrtoint %struct.In* "),
+            "{}",
+            mko
+        );
         assert!(main.contains("bitcast double 2.5 to i64"), "{}", main);
         assert!(main.contains("ptrtoint i8* %r"), "{}", main);
         assert!(main.contains("ptrtoint i64* %r"), "{}", main);
@@ -2915,10 +3490,26 @@ mod tests {
     #[test]
     fn test_default_return_is_well_typed() {
         let ir = ir_of(DEFAULT_RET_SRC);
-        assert!(function_body(&ir, "@agni_f.fe(").contains("ret %enum.opt zeroinitializer"), "{}", ir);
-        assert!(function_body(&ir, "@agni_f.fs(").contains("ret %struct.P zeroinitializer"), "{}", ir);
-        assert!(function_body(&ir, "@agni_f.fd(").contains("ret double 0.0"), "{}", ir);
-        assert!(!ir.contains("* null\n"), "aucun retour de pointeur nul pour un agrégat :\n{}", ir);
+        assert!(
+            function_body(&ir, "@agni_f.fe(").contains("ret %enum.opt zeroinitializer"),
+            "{}",
+            ir
+        );
+        assert!(
+            function_body(&ir, "@agni_f.fs(").contains("ret %struct.P zeroinitializer"),
+            "{}",
+            ir
+        );
+        assert!(
+            function_body(&ir, "@agni_f.fd(").contains("ret double 0.0"),
+            "{}",
+            ir
+        );
+        assert!(
+            !ir.contains("* null\n"),
+            "aucun retour de pointeur nul pour un agrégat :\n{}",
+            ir
+        );
     }
 
     // --- Point 8 : asamakalika ---
@@ -2927,19 +3518,55 @@ mod tests {
         let ir = ir_of_program(&async_program());
         let main = function_body(&ir, "@main(");
         let task = function_body(&ir, "@agni_task.2(");
-        assert!(task.starts_with("define internal i8* @agni_task.2(i8* %env)"), "{}", task);
+        assert!(
+            task.starts_with("define internal i8* @agni_task.2(i8* %env)"),
+            "{}",
+            task
+        );
         // Lecture symétrique des créneaux selon le type capturé
-        assert!(task.contains(" to double"), "dashamsha : bitcast :\n{}", task);
-        assert!(task.contains(" = trunc i64 %r"), "satyam : trunc :\n{}", task);
-        assert!(task.contains(" to i8*"), "vakyam / nadi : inttoptr :\n{}", task);
+        assert!(
+            task.contains(" to double"),
+            "dashamsha : bitcast :\n{}",
+            task
+        );
+        assert!(
+            task.contains(" = trunc i64 %r"),
+            "satyam : trunc :\n{}",
+            task
+        );
+        assert!(
+            task.contains(" to i8*"),
+            "vakyam / nadi : inttoptr :\n{}",
+            task
+        );
         assert!(task.contains(" to i64*"), "shreni : inttoptr :\n{}", task);
-        assert!(task.contains(" to %struct.P*") && task.contains(" to %enum.E*"), "{}", task);
-        assert!(!task.contains("%var."), "registres uniques, pas de noms dérivés :\n{}", task);
+        assert!(
+            task.contains(" to %struct.P*") && task.contains(" to %enum.E*"),
+            "{}",
+            task
+        );
+        assert!(
+            !task.contains("%var."),
+            "registres uniques, pas de noms dérivés :\n{}",
+            task
+        );
         // Parent : copie Data Stack des रूपम् / जाति capturées (instantané)
-        assert!(main.contains("getelementptr %struct.P, %struct.P* null, i32 1"), "{}", main);
-        assert!(main.contains("getelementptr %enum.E, %enum.E* null, i32 1"), "{}", main);
+        assert!(
+            main.contains("getelementptr %struct.P, %struct.P* null, i32 1"),
+            "{}",
+            main
+        );
+        assert!(
+            main.contains("getelementptr %enum.E, %enum.E* null, i32 1"),
+            "{}",
+            main
+        );
         // Corps de tâche : pratigaccha 3 → résultat i8* ; fin de corps → null
-        assert!(task.contains("inttoptr i64 3 to i8*") && task.contains("ret i8* %r"), "{}", task);
+        assert!(
+            task.contains("inttoptr i64 3 to i8*") && task.contains("ret i8* %r"),
+            "{}",
+            task
+        );
         assert_registers_local(&ir);
     }
 
@@ -2948,11 +3575,24 @@ mod tests {
         let ir = ir_of_program(&async_program());
         let m = function_body(&ir, "@agni_m.P.prakshepa(");
         // idam (deux noms) capturé une seule fois, par copie Data Stack
-        assert_eq!(m.matches("call i8* @agni_env_alloc(i64 16)").count(), 1, "{}", m);
-        assert!(m.contains("load %struct.P, %struct.P* %arg.idam"), "copie de *idam :\n{}", m);
+        assert_eq!(
+            m.matches("call i8* @agni_env_alloc(i64 16)").count(),
+            1,
+            "{}",
+            m
+        );
+        assert!(
+            m.contains("load %struct.P, %struct.P* %arg.idam"),
+            "copie de *idam :\n{}",
+            m
+        );
         let task = function_body(&ir, "@agni_task.0(");
         assert!(task.contains(" to %struct.P*"), "{}", task);
-        assert!(task.contains("call void @agni_nadi_send(i8* %r"), "{}", task);
+        assert!(
+            task.contains("call void @agni_nadi_send(i8* %r"),
+            "{}",
+            task
+        );
     }
 
     #[test]
@@ -2961,8 +3601,17 @@ mod tests {
         // pratigaccha dans un क्षेत्र du corps : restauration avec un registre
         // DE LA TÂCHE (jamais celui du क्षेत्र englobant du parent)
         let task = function_body(&ir, "@agni_task.1(");
-        assert_eq!(task.matches("call i64 @agni_stack_save()").count(), 1, "{}", task);
-        assert!(task.contains("call void @agni_stack_restore(i64 %r"), "{}", task);
+        assert_eq!(
+            task.matches("call i64 @agni_stack_save()").count(),
+            1,
+            "{}",
+            task
+        );
+        assert!(
+            task.contains("call void @agni_stack_restore(i64 %r"),
+            "{}",
+            task
+        );
         assert!(task.contains("ret i8* %r"), "{}", task);
         assert!(!task.contains("ret i64"), "{}", task);
         assert_registers_local(&ir);
@@ -2973,29 +3622,65 @@ mod tests {
     fn test_async_task_handle_and_await() {
         let ir = ir_of_program(&async_program());
         let main = function_body(&ir, "@main(");
-        assert!(main.contains(" = alloca i8*, align 8"), "slot de la प्रतिज्ञा :\n{}", main);
+        assert!(
+            main.contains(" = alloca i8*, align 8"),
+            "slot de la प्रतिज्ञा :\n{}",
+            main
+        );
         let spawn = main
             .lines()
             .find(|l| l.contains("@agni_task_spawn(") && l.contains("@agni_task.2"))
             .expect("spawn de la tâche 2");
         let handle = spawn.trim().split(' ').next().unwrap();
-        assert!(main.contains(&format!("store i8* {}, i8** %r", handle)), "{}", main);
-        assert!(main.contains(" = call i64 @agni_task_await(i8* %r"), "{}", main);
-        assert!(!main.contains("inttoptr"), "await / canaux sans inttoptr :\n{}", main);
+        assert!(
+            main.contains(&format!("store i8* {}, i8** %r", handle)),
+            "{}",
+            main
+        );
+        assert!(
+            main.contains(" = call i64 @agni_task_await(i8* %r"),
+            "{}",
+            main
+        );
+        assert!(
+            !main.contains("inttoptr"),
+            "await / canaux sans inttoptr :\n{}",
+            main
+        );
     }
 
     #[test]
     fn test_async_function_level_join() {
         let ir = ir_of_program(&async_program());
-        for name in ["@main(", "@agni_f.karya(", "@agni_m.P.prakshepa(", "@agni_task.2("] {
+        for name in [
+            "@main(",
+            "@agni_f.karya(",
+            "@agni_m.P.prakshepa(",
+            "@agni_task.2(",
+        ] {
             let f = function_body(&ir, name);
-            assert!(f.contains("call i64 @agni_task_mark()"), "marque à l'entrée de {} :\n{}", name, f);
+            assert!(
+                f.contains("call i64 @agni_task_mark()"),
+                "marque à l'entrée de {} :\n{}",
+                name,
+                f
+            );
             // Chaque ret est précédé de la jointure
             let lines: Vec<&str> = f.lines().collect();
             for (i, l) in lines.iter().enumerate() {
                 if l.trim_start().starts_with("ret ") {
-                    let before = lines[..i].iter().rev().take(4).any(|p| p.contains("@agni_task_join_from(i64 %r"));
-                    assert!(before, "jointure avant '{}' dans {} :\n{}", l.trim(), name, f);
+                    let before = lines[..i]
+                        .iter()
+                        .rev()
+                        .take(4)
+                        .any(|p| p.contains("@agni_task_join_from(i64 %r"));
+                    assert!(
+                        before,
+                        "jointure avant '{}' dans {} :\n{}",
+                        l.trim(),
+                        name,
+                        f
+                    );
                 }
             }
         }
@@ -3005,8 +3690,14 @@ mod tests {
         // Jointure AVANT la restauration du क्षेत्र…
         let karya = function_body(&ir, "@agni_f.karya(");
         let join = karya.find("@agni_task_join_from(").unwrap();
-        let restore = karya.rfind("@agni_stack_restore(").expect("rollback du क्षेत्र");
-        assert!(join < restore && restore < karya.find("ret i64").unwrap(), "{}", karya);
+        let restore = karya
+            .rfind("@agni_stack_restore(")
+            .expect("rollback du क्षेत्र");
+        assert!(
+            join < restore && restore < karya.find("ret i64").unwrap(),
+            "{}",
+            karya
+        );
         // … et avant la promotion au retour
         let suchi = function_body(&ir, "@agni_f.suchi(");
         let join = suchi.find("@agni_task_join_from(").expect("jointure");
@@ -3041,11 +3732,27 @@ mod tests {
     fn test_channels_are_i8_pointers() {
         let ir = ir_of(CHANNEL_SRC);
         let main = function_body(&ir, "@main(");
-        assert!(main.contains(" = call i8* @agni_nadi_new(i64 5)"), "{}", main);
+        assert!(
+            main.contains(" = call i8* @agni_nadi_new(i64 5)"),
+            "{}",
+            main
+        );
         assert!(main.contains("store i8* %r"), "{}", main);
-        assert!(main.contains("call void @agni_nadi_send(i8* %r") && main.contains(", i64 41)"), "{}", main);
-        assert!(main.contains(" = call i64 @agni_nadi_recv(i8* %r"), "{}", main);
-        assert!(!main.contains("ptrtoint") && !main.contains("inttoptr"), "{}", main);
+        assert!(
+            main.contains("call void @agni_nadi_send(i8* %r") && main.contains(", i64 41)"),
+            "{}",
+            main
+        );
+        assert!(
+            main.contains(" = call i64 @agni_nadi_recv(i8* %r"),
+            "{}",
+            main
+        );
+        assert!(
+            !main.contains("ptrtoint") && !main.contains("inttoptr"),
+            "{}",
+            main
+        );
     }
 
     // --- Point 11 : mangling injectif ---
@@ -3063,10 +3770,17 @@ mod tests {
         karyam mukhyam() -> purnanka { mana p = P { x: 1 }; pratigaccha p.m() + P_m() + गुणय(3); }
         "#;
         let ir = ir_of(code);
-        assert!(ir.contains("define i64 @agni_m.P.m(%struct.P* %arg.idam)"), "{}", ir);
+        assert!(
+            ir.contains("define i64 @agni_m.P.m(%struct.P* %arg.idam)"),
+            "{}",
+            ir
+        );
         assert!(ir.contains("define i64 @agni_f.P_5F_m()"), "{}", ir);
         assert!(ir.contains("define i64 @agni_f._917_")); // ग = U+0917
-        assert!(ir.contains("call i64 @agni_f.P_5F_m()") && ir.contains("call i64 @agni_m.P.m(%struct.P* %r"));
+        assert!(
+            ir.contains("call i64 @agni_f.P_5F_m()")
+                && ir.contains("call i64 @agni_m.P.m(%struct.P* %r")
+        );
     }
 
     // --- Point 12 : pas de triple codé en dur ---
@@ -3088,9 +3802,22 @@ mod tests {
         let ir = ir_of(code);
         assert!(ir.contains(" = zext i1 %r"), "{}", ir);
         assert!(ir.contains(" to i64\n"), "{}", ir);
-        let call = ir.lines().find(|l| l.contains("call i32 (i8*, ...) @printf(")).unwrap();
-        assert!(call.contains(", i64 %r") && call.contains(", double 1.5, i8* %r") && call.contains(", i64 7)"), "{}", call);
-        assert!(!call.contains("i32 %"), "satyam promu en i64, pas en i32 :\n{}", call);
+        let call = ir
+            .lines()
+            .find(|l| l.contains("call i32 (i8*, ...) @printf("))
+            .unwrap();
+        assert!(
+            call.contains(", i64 %r")
+                && call.contains(", double 1.5, i8* %r")
+                && call.contains(", i64 7)"),
+            "{}",
+            call
+        );
+        assert!(
+            !call.contains("i32 %"),
+            "satyam promu en i64, pas en i32 :\n{}",
+            call
+        );
     }
 
     // --- Point 14 : joker de pariksha généré une seule fois ---
@@ -3098,7 +3825,12 @@ mod tests {
     fn test_match_wildcard_last_generated_once() {
         let ir = ir_of_program(&match_program_with_wildcard("g"));
         let g = string_global(&ir, "G\\0A").expect("chaîne du joker");
-        assert_eq!(ir.matches(&format!("{}, i32 0", g)).count(), 1, "corps du joker une seule fois :\n{}", ir);
+        assert_eq!(
+            ir.matches(&format!("{}, i32 0", g)).count(),
+            1,
+            "corps du joker une seule fois :\n{}",
+            ir
+        );
         let switch = ir.lines().find(|l| l.contains("switch i64")).unwrap();
         assert_eq!(switch.matches("label %match.case").count(), 2, "{}", switch);
         assert!(switch.contains("label %match.default"), "{}", switch);
@@ -3109,7 +3841,11 @@ mod tests {
         let ir = ir_of_program(&match_program_with_wildcard("b"));
         let w = string_global(&ir, "W\\0A").expect("chaîne du joker");
         assert_eq!(ir.matches(&format!("{}, i32 0", w)).count(), 1, "{}", ir);
-        assert!(string_global(&ir, "G\\0A").is_none(), "bras après le joker inatteignable :\n{}", ir);
+        assert!(
+            string_global(&ir, "G\\0A").is_none(),
+            "bras après le joker inatteignable :\n{}",
+            ir
+        );
         let switch = ir.lines().find(|l| l.contains("switch i64")).unwrap();
         assert_eq!(switch.matches("label %match.case").count(), 1, "{}", switch);
     }
@@ -3119,7 +3855,8 @@ mod tests {
     fn find_opt() -> Option<std::path::PathBuf> {
         use std::process::Command;
         if let Ok(o) = Command::new("rustc").args(["--print", "sysroot"]).output() {
-            let rustlib = std::path::Path::new(String::from_utf8_lossy(&o.stdout).trim()).join("lib/rustlib");
+            let rustlib =
+                std::path::Path::new(String::from_utf8_lossy(&o.stdout).trim()).join("lib/rustlib");
             if let Ok(entries) = std::fs::read_dir(rustlib) {
                 for e in entries.flatten() {
                     let p = e.path().join("bin/opt");

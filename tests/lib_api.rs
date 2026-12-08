@@ -14,17 +14,32 @@ const HELLO: &str = r#"
 #[test]
 fn compile_to_ir_produces_a_complete_module_in_memory() {
     let ir = compile_to_ir(HELLO, None, false).expect("source valide");
-    assert!(ir.contains("; ModuleID = 'agni'"), "en-tête de module absent :\n{ir}");
+    assert!(
+        ir.contains("; ModuleID = 'agni'"),
+        "en-tête de module absent :\n{ir}"
+    );
     // `मुख्यम्` (mukhyam) est le point d'entrée : abaissé en `main` C (i32).
-    assert!(ir.contains("define i32 @main()"), "fonction main absente :\n{ir}");
-    assert!(ir.contains("@printf"), "déclarations du runtime absentes :\n{ir}");
-    assert!(!ir.contains("with.overflow"), "pas de contrôle en mode release :\n{ir}");
+    assert!(
+        ir.contains("define i32 @main()"),
+        "fonction main absente :\n{ir}"
+    );
+    assert!(
+        ir.contains("@printf"),
+        "déclarations du runtime absentes :\n{ir}"
+    );
+    assert!(
+        !ir.contains("with.overflow"),
+        "pas de contrôle en mode release :\n{ir}"
+    );
 }
 
 #[test]
 fn compile_to_ir_honours_debug_checks() {
     let ir = compile_to_ir(HELLO, None, true).expect("source valide");
-    assert!(ir.contains("with.overflow"), "contrôles de débordement attendus en mode debug :\n{ir}");
+    assert!(
+        ir.contains("with.overflow"),
+        "contrôles de débordement attendus en mode debug :\n{ir}"
+    );
 }
 
 #[test]
