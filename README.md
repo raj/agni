@@ -149,3 +149,18 @@ Les imports `"std/…"` (ex. `आयात "std/mula.ag" ;`) sont résolus dans 
 ```bash
 AGNI_STD_DIR=/chemin/vers/agni/std agnic run mon_programme.ag
 ```
+
+---
+
+## 🧑‍💻 Développement
+
+```bash
+cargo test                                                  # tests unitaires, CLI et de bout en bout
+cargo fmt --check && cargo clippy --all-targets -- -D warnings
+cargo build --release && benches/run.sh --compare benches/BASELINE.md   # performances, contre la base
+fuzz/seed.sh && fuzz/target/release/fuzz_parser -max_total_time=120 fuzz/corpus/fuzz_parser   # fuzzing (mode aveugle)
+```
+
+- **Tests** : les programmes de `tests/programs/` sont compilés et exécutés par le harnais de `tests/e2e.rs` — `run/` (sortie exacte, en `-O0` et `-O2`), `fail/` (erreur de compilation attendue), `panic/` (avort en `-O0` et `-O2`), `debug_panic/` (avort avec `--debug` seulement).
+- **CI** : [`.github/workflows/ci.yml`](.github/workflows/ci.yml) lance format, clippy, tests et essai du binaire à chaque push ; le fuzzing guidé par la couverture tourne la nuit (toolchain nightly).
+- **Feuille de route** : [`TODO.md`](TODO.md) (priorités P0 à P3) et [`PLAN_P0.md`](PLAN_P0.md).

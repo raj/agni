@@ -14,3 +14,10 @@ output
 /fuzz/artifacts/
 /fuzz/coverage/
 /fuzz/target/
+
+# Artéfacts que libFuzzer écrit dans le répertoire courant quand on lance
+# ses binaires directement (sans `cargo fuzz`).
+/oom-*
+/crash-*
+/timeout-*
+/leak-*

@@ -5,7 +5,7 @@ use std::process::exit;
 
 #[derive(ClapParser)]
 #[command(name = "agnic")]
-#[command(version = "0.1.0")]
+#[command(version)]
 #[command(
     about = "🔥 Compilateur natif Agni (अग्नि) basé sur le sanskrit et LLVM",
     long_about = "Agni (अग्नि) est un langage de programmation inspiré de la structure formelle du sanskrit, compilé directement en binaire natif via LLVM."
