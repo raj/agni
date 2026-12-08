@@ -387,6 +387,9 @@ struct VarInfo {
     prov: Prov,
     /// Variable capturée par une tâche असमकालिक : lecture seule.
     captured: bool,
+    /// La variable peut être réaffectée : déclarée avec परिवर्त्य / parivartya,
+    /// ou paramètre de fonction.
+    mutable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -933,6 +936,7 @@ impl TypeChecker {
                     decl: 0,
                     prov: Prov::EXTERN,
                     captured: false,
+                    mutable: false,
                 },
             );
         }
@@ -951,6 +955,7 @@ impl TypeChecker {
                     decl: 1,
                     prov,
                     captured: false,
+                    mutable: true,
                 },
             );
         }
@@ -1249,7 +1254,12 @@ impl TypeChecker {
         cx: &mut FnCtx,
     ) -> Result<(), String> {
         match stmt {
-            Statement::VarDecl { name, ty, init } => {
+            Statement::VarDecl {
+                name,
+                ty,
+                init,
+                mutable,
+            } => {
                 let (init_ty, init_prov) = self.check_expr(init, env, cx)?;
                 if init_ty == Type::Shunyam {
                     return Err(format!(
@@ -1281,6 +1291,7 @@ impl TypeChecker {
                         decl: env.level,
                         prov,
                         captured: false,
+                        mutable: *mutable,
                     },
                 );
                 Ok(())
@@ -1468,6 +1479,7 @@ impl TypeChecker {
                                 decl: 0,
                                 prov,
                                 captured: true,
+                                mutable: v.mutable,
                             },
                         )
                     })
@@ -1487,6 +1499,7 @@ impl TypeChecker {
                             decl: env.level,
                             prov: Prov::NONE,
                             captured: false,
+                            mutable: false,
                         },
                     );
                 }
@@ -1679,6 +1692,7 @@ impl TypeChecker {
                             decl,
                             prov,
                             captured: false,
+                            mutable: false,
                         },
                     );
                 }

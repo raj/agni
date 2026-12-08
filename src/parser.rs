@@ -635,7 +635,7 @@ impl Parser {
 
     fn parse_statement(&mut self) -> Result<Statement, String> {
         match self.peek_kind() {
-            TokenKind::Mana => self.parse_var_decl(),
+            TokenKind::Mana | TokenKind::Parivartya => self.parse_var_decl(),
             TokenKind::Yadi => self.parse_if(),
             TokenKind::Yavat => self.parse_while(),
             TokenKind::Pratigaccha => self.parse_return(),
@@ -874,7 +874,8 @@ impl Parser {
     }
 
     fn parse_var_decl(&mut self) -> Result<Statement, String> {
-        self.advance(); // consume 'mana'
+        // मान / mana : immuable ; परिवर्त्य / parivartya : réassignable.
+        let mutable = self.advance().kind == TokenKind::Parivartya;
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
@@ -924,7 +925,12 @@ impl Parser {
             "attendu ';' ou '॥' après la déclaration",
         )?;
 
-        Ok(Statement::VarDecl { name, ty, init })
+        Ok(Statement::VarDecl {
+            name,
+            ty,
+            init,
+            mutable,
+        })
     }
 
     fn parse_if(&mut self) -> Result<Statement, String> {
@@ -1478,7 +1484,8 @@ mod tests {
             Statement::VarDecl {
                 name: "क".to_string(),
                 ty: None,
-                init: Expr::Number(10)
+                init: Expr::Number(10),
+                mutable: false,
             }
         );
         assert!(
@@ -1512,7 +1519,8 @@ mod tests {
             Statement::VarDecl {
                 name: "_x".to_string(),
                 ty: None,
-                init: Expr::Number(1)
+                init: Expr::Number(1),
+                mutable: false,
             }
         );
     }

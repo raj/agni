@@ -158,10 +158,13 @@ pub struct MatchArm {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
+    /// `मान x = e;` (immuable) ou `परिवर्त्य x = e;` (réassignable).
     VarDecl {
         name: String,
         ty: Option<Type>,
         init: Expr,
+        /// Vrai pour `परिवर्त्य` / `parivartya` : la variable peut être réaffectée.
+        mutable: bool,
     },
     Assign {
         name: String,

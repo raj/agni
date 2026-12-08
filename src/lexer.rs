@@ -491,6 +491,7 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
 
         // Mots-clés de contrôle & instructions
         "मान" | "mana" => TokenKind::Mana,
+        "परिवर्त्य" | "parivartya" => TokenKind::Parivartya,
         "यदि" | "yadi" => TokenKind::Yadi,
         "तर्हि" | "tarhi" => TokenKind::Tarhi,
         "अन्यथा" | "anyatha" => TokenKind::Anyatha,

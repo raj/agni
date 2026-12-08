@@ -885,7 +885,12 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<bool, String> {
         match stmt {
-            Statement::VarDecl { name, ty, init } => {
+            Statement::VarDecl {
+                name,
+                ty,
+                init,
+                mutable: _,
+            } => {
                 let (val, init_ty) = self.generate_expr(init, locals, out)?;
                 let var_ty = ty.clone().unwrap_or(init_ty);
                 if var_ty == Type::Shunyam {
