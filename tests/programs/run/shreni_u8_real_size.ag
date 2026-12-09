@@ -1,5 +1,6 @@
-// Étape 7 : une श्रेणी[u8] occupe 1 octet par élément (+ 8 d'en-tête).
-// 1000 ajouts (योजय) en extension en place : delta mémoire = 1008 octets.
+// Étapes 7-8 : une श्रेणी[u8] occupe 1 octet par élément (+ 8 d'en-tête) sur
+// la pile propre de la variable. 1000 ajouts (योजय) en O(1) sans recopie :
+// la pile commune ne grandit pas (delta 0, mesuré par smriti_upayogah).
 karyam mukhyam() -> purnanka {
     mana avant = smriti_upayogah() ;
     mana a: shreni[u8] = [] ;

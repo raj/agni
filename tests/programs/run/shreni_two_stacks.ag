@@ -1,0 +1,15 @@
+// Étape 8 : deux श्रेणी croissent en alternance dans la même portée, chacune
+// sur sa pile propre — adresses stables, aucune recopie (avant : recopie
+// complète à chaque push de la seconde).
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [] ;
+    mana b: shreni[purnanka] = [] ;
+    parivartya i = 0 ;
+    yavat (i < 30) {
+        a.yojaya(i) ;
+        b.yojaya(i * 10) ;
+        i = i + 1 ;
+    }
+    mudraya("%ld %ld %ld %ld %ld %ld\n", a.dairghyam(), b.dairghyam(), a[29], b[29], a[0], b[0]) ;
+    pratigaccha 0 ;
+}

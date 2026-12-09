@@ -44,6 +44,9 @@ struct LoopLabels {
     /// Profondeur de la pile des क्षेत्र à l'entrée de la boucle : les marques
     /// des क्षेत्र ouverts dans le corps doivent être restaurées avant de sauter.
     entry_scope_depth: usize,
+    /// Nombre de variables croissantes (étape 8) à l'entrée de la boucle :
+    /// leurs piles propres sont restaurées avant de sauter.
+    growable_depth: usize,
 }
 
 /// Nature de la fonction LLVM en cours de génération (détermine la forme du
@@ -77,6 +80,15 @@ struct FnCtx {
     /// Jointure structurée : registre de `agni_task_mark()` à l'entrée, quand
     /// le corps lance au moins une tâche असमकालिक.
     task_mark: Option<String>,
+    /// Variables croissantes locales (étape 8) : (identifiant de pile propre,
+    /// alloca du sommet sauvegardé à la déclaration), dans l'ordre de
+    /// déclaration — restaurées en sens inverse aux sorties de portée/boucle.
+    growables: Vec<(i64, String)>,
+    /// Slot (alloca `i64*`) → (pile propre, alloca du sommet) pour les
+    /// variables croissantes, afin de router push/affectations.
+    growable_slots: HashMap<String, (i64, String)>,
+    /// Prochain identifiant de pile propre (1 = première variable).
+    next_stack_id: i64,
 }
 
 impl FnCtx {
@@ -90,6 +102,9 @@ impl FnCtx {
             pending_allocas: Vec::new(),
             fn_entry: None,
             task_mark: None,
+            growables: Vec::new(),
+            growable_slots: HashMap::new(),
+            next_stack_id: 1,
         }
     }
 }
@@ -713,6 +728,125 @@ impl CodeGen {
         Ok((val, target))
     }
 
+    /// Réserve un identifiant de pile propre pour une variable croissante et
+    /// sauvegarde le sommet courant (restauration en sortie de portée).
+    fn declare_growable_slot(&mut self, out: &mut String) -> (i64, String) {
+        let id = self.ctx.next_stack_id;
+        self.ctx.next_stack_id += 1;
+        let saved_slot = self.alloca(&Type::Int(IntKind::I64));
+        let top = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64 @agni_stack_top_id(i64 {})\n",
+            top, id
+        ));
+        out.push_str(&format!(
+            "  store i64 {}, i64* {}, align 8\n",
+            top, saved_slot
+        ));
+        (id, saved_slot)
+    }
+
+    /// Ramène les piles propres des variables déclarées depuis l'indice
+    /// `from` à leur sommet sauvegardé (ordre inverse de déclaration).
+    fn emit_growable_restores(&mut self, from: usize, out: &mut String) {
+        let entries: Vec<(i64, String)> = self.ctx.growables[from..].to_vec();
+        for (id, saved_slot) in entries.into_iter().rev() {
+            let saved = self.new_reg();
+            out.push_str(&format!(
+                "  {} = load i64, i64* {}, align 8\n",
+                saved, saved_slot
+            ));
+            out.push_str(&format!(
+                "  call void @agni_stack_set_top_id(i64 {}, i64 {})\n",
+                id, saved
+            ));
+        }
+    }
+
+    /// Lit le sommet sauvegardé d'une variable croissante.
+    fn load_growable_saved(&mut self, saved_slot: &str, out: &mut String) -> String {
+        let saved = self.new_reg();
+        out.push_str(&format!(
+            "  {} = load i64, i64* {}, align 8\n",
+            saved, saved_slot
+        ));
+        saved
+    }
+
+    /// Copie un tableau (représentation commune, `src`) sur la pile propre
+    /// d'une variable, après retour au sommet sauvegardé.
+    fn growable_copy_to_own(
+        &mut self,
+        src: &str,
+        elem_ty: &Type,
+        stack_id: i64,
+        saved_slot: &str,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
+        let saved = self.load_growable_saved(saved_slot, out);
+        let arr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64* @agni_array_reset_to_stack(i64 {}, i64 {}, i64* {}, i64 {})\n",
+            arr, stack_id, saved, src, elem_size
+        ));
+        Ok(arr)
+    }
+
+    /// Construit un littéral croissant directement sur la pile propre d'une
+    /// variable (après retour au sommet sauvegardé) : en-tête `i64` puis
+    /// éléments à leur taille réelle. Renvoie (en-tête, type श्रेणी).
+    fn generate_growable_literal(
+        &mut self,
+        elements: &[Expr],
+        known_elem_ty: Option<Type>,
+        stack_id: i64,
+        saved_slot: &str,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let (first_val, elem_ty) = if elements.is_empty() {
+            (None, known_elem_ty.unwrap_or(Type::Int(IntKind::I64)))
+        } else if let Some(et) = &known_elem_ty {
+            let (v, vt) = self.generate_expr(&elements[0], locals, out)?;
+            let v = self.coerce(v, &elements[0], &vt, et, out)?;
+            (Some(v), et.clone())
+        } else {
+            let (v, vt) = self.generate_expr(&elements[0], locals, out)?;
+            (Some(v), vt)
+        };
+        let (elem_size, _) = self.layout_size_and_align(&elem_ty)?;
+        let saved = self.load_growable_saved(saved_slot, out);
+        out.push_str(&format!(
+            "  call void @agni_stack_set_top_id(i64 {}, i64 {})\n",
+            stack_id, saved
+        ));
+        let bytes = 8 + elements.len() as u64 * elem_size;
+        let raw = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i8* @agni_stack_alloc_id(i64 {}, i64 {})\n",
+            raw, stack_id, bytes
+        ));
+        let arr = self.new_reg();
+        out.push_str(&format!("  {} = bitcast i8* {} to i64*\n", arr, raw));
+        out.push_str(&format!(
+            "  store i64 {}, i64* {}, align 8\n",
+            elements.len(),
+            arr
+        ));
+        for (i, elem) in elements.iter().enumerate() {
+            let val = if i == 0 {
+                first_val.clone().unwrap()
+            } else {
+                let (v, vt) = self.generate_expr(elem, locals, out)?;
+                self.coerce(v, elem, &vt, &elem_ty, out)?
+            };
+            let ptr = self.emit_array_element_ptr_unchecked(&arr, &i.to_string(), &elem_ty, out);
+            self.store_value(&elem_ty, &val, &ptr, out)?;
+        }
+        Ok((arr, Type::Shreni(Box::new(elem_ty))))
+    }
+
     /// Stocke une valeur Agni à l'adresse `dst`. Pour une रूपम् / जाति, `val`
     /// est un pointeur et la valeur est COPIÉE (sémantique par valeur).
     fn store_value(
@@ -1319,9 +1453,13 @@ impl CodeGen {
             Type::Vakya => Some(("i8*", "agni_vakya_promote", None)),
             _ => None,
         };
+        // Une श्रेणी rendue est TOUJOURS promue (étape 8) : elle peut vivre
+        // sur la pile propre de sa variable locale, ramenée plus bas ; la
+        // promotion la recopie sur la pile commune au niveau d'entrée.
+        let always_promote = matches!(ret_type, Type::Shreni(_));
         if self.ctx.kind == FnKind::Normal
             && has_val
-            && !self.ctx.scope_stack.is_empty()
+            && (always_promote || !self.ctx.scope_stack.is_empty())
             && let (Some((entry_top, marks0)), Some(v), Some((pty, func, elem_size))) =
                 (self.ctx.fn_entry.clone(), ret_val.as_ref(), promote)
         {
@@ -1334,12 +1472,14 @@ impl CodeGen {
                 "  {} = call {} @{}({} {}{}, i64 {}, i64 {})\n",
                 p, pty, func, pty, v, size_arg, entry_top, marks0
             ));
+            self.emit_growable_restores(0, out);
             out.push_str(&format!("  ret {} {}\n", pty, p));
             return Ok(());
         }
 
         // 4. Rollback des क्षेत्र actifs puis retour
         self.emit_stack_restores(0, out);
+        self.emit_growable_restores(0, out);
         match ret_val {
             Some(v) => out.push_str(&format!("  ret {} {}\n", ret_llvm, v)),
             None => out.push_str("  ret void\n"),
@@ -1366,6 +1506,36 @@ impl CodeGen {
                 init,
                 mutable: _,
             } => {
+                // Variable croissante annotée (étape 8) : pile propre dédiée.
+                if let Some(declared) = ty.as_ref().map(|t| self.resolve_type(t))
+                    && let Type::Shreni(elem_ty) = &declared
+                {
+                    let elem_ty = (**elem_ty).clone();
+                    let (stack_id, saved_slot) = self.declare_growable_slot(out);
+                    let arr = if let ExprKind::ArrayLit(elements) = init.kind() {
+                        self.generate_growable_literal(
+                            elements,
+                            Some(elem_ty.clone()),
+                            stack_id,
+                            &saved_slot,
+                            locals,
+                            out,
+                        )?
+                        .0
+                    } else {
+                        let (src, _) =
+                            self.generate_expr_for_target(init, &declared, locals, out)?;
+                        self.growable_copy_to_own(&src, &elem_ty, stack_id, &saved_slot, out)?
+                    };
+                    let slot = self.alloca(&declared);
+                    out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", arr, slot));
+                    self.ctx.growables.push((stack_id, saved_slot.clone()));
+                    self.ctx
+                        .growable_slots
+                        .insert(slot.clone(), (stack_id, saved_slot));
+                    locals.insert(name.clone(), (slot, declared));
+                    return Ok(false);
+                }
                 let (val, init_ty) = match ty {
                     Some(declared) => {
                         let declared = self.resolve_type(declared);
@@ -1381,6 +1551,21 @@ impl CodeGen {
                     ));
                 }
                 let val = self.coerce(val, init, &init_ty, &var_ty, out)?;
+                // Variable croissante inférée (étape 8) : copie sur pile propre.
+                if let Type::Shreni(elem_ty) = &var_ty {
+                    let elem_ty = (**elem_ty).clone();
+                    let (stack_id, saved_slot) = self.declare_growable_slot(out);
+                    let arr =
+                        self.growable_copy_to_own(&val, &elem_ty, stack_id, &saved_slot, out)?;
+                    let slot = self.alloca(&var_ty);
+                    out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", arr, slot));
+                    self.ctx.growables.push((stack_id, saved_slot.clone()));
+                    self.ctx
+                        .growable_slots
+                        .insert(slot.clone(), (stack_id, saved_slot));
+                    locals.insert(name.clone(), (slot, var_ty));
+                    return Ok(false);
+                }
                 let slot = self.alloca(&var_ty);
                 self.store_value(&var_ty, &val, &slot, out)?;
                 locals.insert(name.clone(), (slot, var_ty));
@@ -1441,6 +1626,29 @@ impl CodeGen {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                // Réaffectation d'une variable croissante : retour au sommet
+                // sauvegardé puis réécriture sur sa pile propre (vider si []).
+                if let Some((stack_id, saved_slot)) = self.ctx.growable_slots.get(&slot).cloned()
+                    && let Type::Shreni(elem_ty) = &var_ty
+                {
+                    let elem_ty = (**elem_ty).clone();
+                    let arr = if let ExprKind::ArrayLit(elements) = expr.kind() {
+                        self.generate_growable_literal(
+                            elements,
+                            Some(elem_ty.clone()),
+                            stack_id,
+                            &saved_slot,
+                            locals,
+                            out,
+                        )?
+                        .0
+                    } else {
+                        let (src, _) = self.generate_expr_for_target(expr, &var_ty, locals, out)?;
+                        self.growable_copy_to_own(&src, &elem_ty, stack_id, &saved_slot, out)?
+                    };
+                    out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", arr, slot));
+                    return Ok(false);
+                }
                 let (val, _) = self.generate_expr_for_target(expr, &var_ty, locals, out)?;
                 self.store_value(&var_ty, &val, &slot, out)?;
                 Ok(false)
@@ -1473,16 +1681,21 @@ impl CodeGen {
                 out.push_str(&format!("{}:\n", body_lbl));
                 // Labels de cette boucle pour 'त्यज' / 'पुनः' (entry_scope_depth
                 // capture les क्षेत्र déjà ouverts, à ne PAS restaurer au saut).
+                let growable0 = self.ctx.growables.len();
                 self.ctx.loop_stack.push(LoopLabels {
                     cond_label: cond_lbl.clone(),
                     end_label: end_lbl.clone(),
                     entry_scope_depth: self.ctx.scope_stack.len(),
+                    growable_depth: growable0,
                 });
                 let body_term = self.generate_block(body, locals, out);
                 self.ctx.loop_stack.pop();
-                if !body_term? {
+                let body_term = body_term?;
+                if !body_term {
+                    self.emit_growable_restores(growable0, out);
                     out.push_str(&format!("  br label %{}\n", cond_lbl));
                 }
+                self.ctx.growables.truncate(growable0);
 
                 out.push_str(&format!("{}:\n", end_lbl));
                 Ok(false)
@@ -1520,6 +1733,7 @@ impl CodeGen {
                 // Rollback des क्षेत्र ouverts dans le corps de la boucle
                 // (du plus profond au plus externe) avant de sauter.
                 self.emit_stack_restores(loop_info.entry_scope_depth, out);
+                self.emit_growable_restores(loop_info.growable_depth, out);
                 let target = if is_break {
                     loop_info.end_label
                 } else {
@@ -1600,6 +1814,7 @@ impl CodeGen {
                 out.push_str(&format!("  {} = call i64 @agni_stack_save()\n", mark_reg));
                 self.ctx.scope_stack.push(mark_reg.clone());
 
+                let growable0 = self.ctx.growables.len();
                 let mut scope_locals = locals.clone();
                 let terminated = self.generate_block(stmts, &mut scope_locals, out);
                 self.ctx.scope_stack.pop();
@@ -1609,7 +1824,11 @@ impl CodeGen {
                         "  call void @agni_stack_restore(i64 {})\n",
                         mark_reg
                     ));
+                    // Piles propres des variables déclarées dans le क्षेत्र,
+                    // après jointure des tâches (le rollback commun joint).
+                    self.emit_growable_restores(growable0, out);
                 }
+                self.ctx.growables.truncate(growable0);
                 Ok(terminated)
             }
             StatementKind::IndexAssign { array, index, expr } => {
@@ -2244,16 +2463,21 @@ impl CodeGen {
         }
         body_locals.insert(var.to_string(), (var_slot, var_ty));
 
+        let growable0 = self.ctx.growables.len();
         self.ctx.loop_stack.push(LoopLabels {
             cond_label: inc_lbl.clone(),
             end_label: end_lbl.clone(),
             entry_scope_depth: self.ctx.scope_stack.len(),
+            growable_depth: growable0,
         });
         let body_term = self.generate_block(body, &mut body_locals, out);
         self.ctx.loop_stack.pop();
-        if !body_term? {
+        let body_term = body_term?;
+        if !body_term {
+            self.emit_growable_restores(growable0, out);
             out.push_str(&format!("  br label %{}\n", inc_lbl));
         }
+        self.ctx.growables.truncate(growable0);
 
         out.push_str(&format!("{}:\n", inc_lbl));
         let current = self.new_reg();
@@ -2626,10 +2850,30 @@ impl CodeGen {
             old_len, obj_val
         ));
         let new_ptr = self.new_reg();
-        out.push_str(&format!(
-            "  {} = call i64* @agni_array_push(i64* {}, i64 {})\n",
-            new_ptr, obj_val, elem_size
-        ));
+        // Variable croissante locale : extension O(1) sur sa pile propre,
+        // jamais de recopie (adresses stables).
+        let own_stack = if let ExprKind::Variable(name) = object.kind() {
+            locals
+                .get(name)
+                .and_then(|(slot, _)| self.ctx.growable_slots.get(slot).cloned())
+                .map(|(id, _)| id)
+        } else {
+            None
+        };
+        match own_stack {
+            Some(stack_id) => {
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_push_id(i64 {}, i64* {}, i64 {})\n",
+                    new_ptr, stack_id, obj_val, elem_size
+                ));
+            }
+            None => {
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_push(i64* {}, i64 {})\n",
+                    new_ptr, obj_val, elem_size
+                ));
+            }
+        }
         // `old_len` (< nouvelle longueur) est valide par construction.
         let dst = self.emit_array_element_ptr_unchecked(&new_ptr, &old_len, elem_ty, out);
         let elem_ty_str = self.llvm_type(elem_ty);
@@ -4082,6 +4326,11 @@ declare i8* @agni_string_concat(i8*, i8*)
 declare i64* @agni_array_new(i64, i64)
 declare i64 @agni_array_len(i64*)
 declare i64* @agni_array_push(i64*, i64)
+declare i64 @agni_stack_top_id(i64)
+declare void @agni_stack_set_top_id(i64, i64)
+declare i8* @agni_stack_alloc_id(i64, i64)
+declare i64* @agni_array_push_id(i64, i64*, i64)
+declare i64* @agni_array_reset_to_stack(i64, i64, i64*, i64)
 declare void @agni_panic(i8*) noreturn
 declare i8* @agni_task_spawn(i8*, i8*)
 declare i64 @agni_task_await(i8*)
@@ -4913,12 +5162,19 @@ mod tests {
             .iter()
             .position(|l| l.trim() == format!("br label %{}", end_label))
             .unwrap_or_else(|| panic!("branchement tyaj vers {} absent :\n{}", end_label, ir));
-        // Le rollback de la marque du क्षेत्र doit précéder immédiatement le saut.
-        let prev = lines[br_idx - 1].trim();
+        // Les rollbacks (marque du क्षेत्र commune, puis pile propre de la
+        // variable croissante antarani) doivent précéder le saut, dans cet ordre.
+        let restore_idx = lines[..br_idx]
+            .iter()
+            .rposition(|l| l.contains("call void @agni_stack_restore("))
+            .unwrap_or_else(|| panic!("agni_stack_restore absent avant tyaj :\n{}", ir));
+        let own_idx = lines[..br_idx]
+            .iter()
+            .rposition(|l| l.contains("call void @agni_stack_set_top_id("))
+            .unwrap_or_else(|| panic!("restauration de pile propre absente avant tyaj :\n{}", ir));
         assert!(
-            prev.starts_with("call void @agni_stack_restore("),
-            "agni_stack_restore attendu juste avant le branchement, trouvé : {}\n{}",
-            prev,
+            restore_idx < own_idx,
+            "rollback commun avant restauration propre :\n{}",
             ir
         );
     }
@@ -6153,6 +6409,53 @@ mod tests {
         assert!(ir.contains("fcmp oge double"), "borne haute :\n{ir}");
         assert!(ir.contains("fptosi double"), "conversion :\n{ir}");
         assert!(ir.contains("select i1"), "saturation :\n{ir}");
+    }
+
+    #[test]
+    fn test_growable_local_uses_own_stack() {
+        // Variable locale croissante : pile propre (étape 8).
+        let ir = generate_ir(
+            r#"
+        karyam f() -> i64 {
+            mana a: shreni[purnanka] = [1] ;
+            a.yojaya(2) ;
+            a.yojaya(3) ;
+            pratigaccha a[2] ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#,
+            false,
+        );
+        assert!(
+            ir.contains("@agni_array_push_id(i64 1,"),
+            "push sur pile propre :\n{ir}"
+        );
+        assert!(
+            ir.contains("@agni_stack_alloc_id(i64 1,"),
+            "littéral sur pile propre :\n{ir}"
+        );
+        assert!(
+            ir.contains("@agni_stack_set_top_id(i64 1,"),
+            "restauration de pile propre :\n{ir}"
+        );
+        // Paramètre श्रेणी : représentation commune (repli par recopie).
+        let ir2 = generate_ir(
+            r#"
+        karyam g(a: shreni[purnanka]) -> i64 {
+            a.yojaya(9) ;
+            pratigaccha a[0] ;
+        }
+        karyam mukhyam() -> purnanka {
+            mana a: shreni[purnanka] = [5] ;
+            pratigaccha g(a) ;
+        }
+        "#,
+            false,
+        );
+        assert!(
+            function_body(&ir2, "@agni_f.g(").contains("@agni_array_push(i64*"),
+            "push paramètre sur pile commune :\n{ir2}"
+        );
     }
 
     #[test]

@@ -614,6 +614,58 @@ static void* agni_promote_bytes(const void* val, uint64_t bytes, uint64_t entry_
     return res;
 }
 
+// Pousse un élément (non initialisé) sur la pile propre d'une variable
+// `T[>..]` (étape 8) : avancement exact, jamais de recopie — l'adresse de
+// l'en-tête (et donc des éléments) est stable pour toute la durée de vie de
+// la variable. Le codegen écrit ensuite la valeur à l'ancien indice.
+int64_t* agni_array_push_id(int64_t id, int64_t* arr, uint64_t elem_size) {
+    if (!arr) {
+        agni_panic("Tentative d'ajout (योजय / push) dans un tableau nul (Null pointer)");
+    }
+    if (elem_size == 0) {
+        agni_panic("Taille d'élément nulle interdite");
+    }
+    AgniStack* st = agni_stack_get(id);
+    int64_t len = arr[0];
+    if (len < 0 || len == INT64_MAX
+        || (uint64_t)(len + 1) > (UINT64_MAX - 8) / elem_size) {
+        agni_panic("योजय (push) : taille de श्रेणी invalide");
+    }
+    uint64_t arr_off = (uint64_t)((char*)arr - st->base);
+    uint64_t arr_end = arr_off + 8 + (uint64_t)len * elem_size;
+    if (arr_end != st->top) {
+        agni_panic("योजय (push) : pile de la variable désynchronisée (invariant interne)");
+    }
+    if (elem_size > st->cap - st->top) {
+        agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
+    }
+    st->top += elem_size;
+    arr[0] = len + 1;
+    return arr;
+}
+
+// Recopie un tableau (src, représentation commune) sur la pile propre d'une
+// variable, en ramenant d'abord le sommet de cette pile à `saved_top`
+// (réaffectation : l'ancien contenu est écrasé). Renvoie le nouvel en-tête.
+int64_t* agni_array_reset_to_stack(int64_t id, uint64_t saved_top, int64_t* src, uint64_t elem_size) {
+    if (!src) {
+        agni_panic("Copie vers une pile de variable : source nulle");
+    }
+    if (elem_size == 0 || src[0] < 0
+        || (uint64_t)src[0] > (UINT64_MAX - 8) / elem_size) {
+        agni_panic("Copie vers une pile de variable : taille invalide");
+    }
+    AgniStack* st = agni_stack_get(id);
+    if (saved_top > st->cap) {
+        agni_panic("Copie vers une pile de variable : marque invalide");
+    }
+    uint64_t bytes = 8 + (uint64_t)src[0] * elem_size;
+    st->top = saved_top;
+    char* res = (char*)agni_stack_alloc_on(st, bytes);
+    memmove(res, src, bytes);
+    return (int64_t*)res;
+}
+
 int64_t* agni_array_promote(int64_t* arr, uint64_t elem_size, uint64_t entry_top, int64_t marks0) {
     if (!arr) {
         agni_panic("Promotion d'une श्रेणी nulle au retour (Null pointer)");
