@@ -274,14 +274,15 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <tr><td>Booléen</td><td><code>सत्यम्</code></td><td><code>satyam</code> (<code>bool</code>, <code>boolean</code>)</td><td><code>i1</code></td></tr>
 <tr><td>Chaîne UTF-8</td><td><code>वाक्यम्</code></td><td><code>vakyam</code> (<code>string</code>, <code>str</code>)</td><td><code>i8*</code></td></tr>
 <tr><td>Vide (retour uniquement)</td><td><code>शून्यम्</code></td><td><code>shunyam</code> (<code>void</code>)</td><td>—</td></tr>
-<tr><td>Tableau dynamique</td><td><code>श्रेणी[T]</code></td><td><code>shreni[T]</code> (ou <code>[T]</code>)</td><td><code>i64*</code> (Data Stack)</td></tr>
+<tr><td>Tableau dynamique</td><td><code>श्रेणी[T]</code></td><td><code>shreni[T]</code>, <code>T[&gt;..]</code> (ou <code>[T]</code>)</td><td><code>i64*</code> (pile propre de la variable locale)</td></tr>
+<tr><td>Tableau fixe</td><td>—</td><td><code>T[k]</code></td><td><code>[k x T]</code> en ligne</td></tr>
 <tr><td>Canal d'entiers</td><td><code>नाडी</code></td><td><code>nadi</code></td><td><code>i8*</code> (poignée runtime)</td></tr>
 <tr><td>Poignée de tâche</td><td><code>प्रतिज्ञा</code></td><td><code>pratijna</code> (<code>task</code>)</td><td><code>i8*</code> (variable locale uniquement)</td></tr>
 <tr><td>Type utilisateur</td><td><code>रूपम्</code> (struct), <code>जाति</code> (enum)</td><td>nom de la structure / enum</td><td><strong>valeur</strong> (<code>%struct.X</code>, <code>%enum.X</code>)</td></tr>
 </tbody>
 </table>
 
-<p>Le tableau <code>श्रेणी</code> est générique&nbsp;: <code>T</code> peut être n'importe quel type, y compris un autre tableau (<code>shreni[shreni[purnanka]]</code>). Un <code>shreni</code> nu sans <code>[T]</code> vaut <code>shreni[purnanka]</code>.</p>
+<p>Le tableau <code>श्रेणी</code> est générique&nbsp;: <code>T</code> peut être n'importe quel type, y compris un autre tableau (<code>shreni[shreni[purnanka]]</code>). Un <code>shreni</code> nu sans <code>[T]</code> vaut <code>shreni[purnanka]</code>. La syntaxe <code>T[&gt;..]</code> est un alias exact de <code>श्रेणी[T]</code>&nbsp;; <code>T[k]</code> désigne un tableau <strong>fixe</strong> de <code>k</code> éléments en ligne (section&nbsp;6).</p>
 
 <p>Les <code>रूपम्</code> et <code>जाति</code> ont une <strong>sémantique de valeur</strong> (copie)&nbsp;: affectation, passage en paramètre et retour copient la valeur (<a href="#s7">section 7</a>). Une <code>प्रतिज्ञा</code> n'existe que comme variable locale initialisée par <code>असमकालिक</code> (<a href="#s13">section 13</a>).</p>
 
@@ -481,11 +482,21 @@ ankani[0] = 100 ;                           <span class="cm">// écriture</span>
 
 <p>En position d'instruction, la cible peut être une variable, une case de tableau imbriqué (<code>बाह्य[०].योजय(३०)</code> réécrit la case) ou un champ de structure. En position d'expression, <code>t.yojaya(x)</code> retourne le tableau étendu.</p>
 
-<div class="note">Pousser dans un tableau déclaré <em>avant</em> un <code>क्षेत्र</code> actif est rejeté <strong>à la compilation</strong> par l'analyse d'échappement (voir ci-dessous), le runtime conservant un panic de secours si le cas s'avérait possible malgré tout.</div>
+<div class="note">Pousser dans une variable locale croissante depuis l'intérieur d'un <code>क्षेत्र</code> est sûr (sa pile propre n'est pas déroulée au rollback)&nbsp;; pousser dans un <strong>paramètre</strong>, un <strong>champ</strong> ou un <strong>élément</strong> de tableau déclaré hors du <code>क्षेत्र</code> reste rejeté à la compilation, le runtime conservant un panic de secours.</div>
+
+<h3 id="s6-fixe">Tableaux fixes <code>T[k]</code></h3>
+
+<pre><code><span class="kw">mana</span> t: i32[4] = [10, 20, 30, 40] ;   <span class="cm">// 4 éléments en ligne</span>
+t[1] = 25 ;                            <span class="cm">// écriture par indice</span>
+<span class="kw">mana</span> n = t.dairghyam() ;               <span class="cm">// 4 (constante)</span></code></pre>
+
+<p>Un <code>T[k]</code> occupe exactement <code>k</code> éléments en ligne, dans la variable ou dans un champ de structure&nbsp;; l'indice est vérifié contre <code>k</code> à l'exécution. Le littéral annoté doit comporter exactement <code>k</code> éléments. Pas de <code>योजय</code> sur un tableau fixe (taille constante). Les suffixes se composent&nbsp;: <code>i32[2][3]</code>, <code>shreni[i32][&gt;..]</code>…</p>
 
 <h3 id="s6-mem">Où vivent les tableaux</h3>
 
-<p>Une <code>श्रेणी</code> est un bloc contigu <code>[taille | élément 0 | élément 1 | …]</code> sur la <strong>pile de données</strong> (voir <a href="#s12">section 12</a>). Chaque élément occupe sa taille réelle selon son type (<code>u8</code> et <code>सत्यम्</code> : 1 octet&nbsp;; <code>रूपम्</code> : structures embarquées en ligne, sans pointeur caché). Le push étend le tableau en place quand il est au sommet de la pile (cas normal d'une construction en boucle), sinon il le recopie au sommet.</p>
+<p>Une <code>श्रेणी</code> est un bloc contigu <code>[taille | élément 0 | élément 1 | …]</code>. Chaque élément occupe sa taille réelle selon son type (<code>u8</code> et <code>सत्यम्</code> : 1 octet&nbsp;; <code>रूपम्</code> : structures embarquées en ligne, sans pointeur caché).</p>
+
+<p><strong>Chaque variable locale croissante possède sa propre pile de données</strong> (étape&nbsp;8)&nbsp;: <code>योजय</code> y est un simple avancement du sommet, en O(1) et <strong>sans recopie</strong> — même en alternance avec d'autres tableaux — et l'adresse des éléments est <strong>stable</strong> jusqu'à la sortie de portée de la variable. Déclarer ou affecter une variable croissante locale <strong>copie</strong> les éléments sur sa pile (sémantique par valeur entre variables locales)&nbsp;; en revanche un paramètre <code>श्रेणी</code> partage le tableau de l'appelant (écritures par indice visibles, <code>योजय</code> sur le paramètre recopie). Les tableaux rangés dans un champ ou un élément de tableau vivent sur la pile commune et gardent le repli par recopie au <code>push</code>. Rendre une <code>श्रेणी</code> la recopie sur la pile de l'appelant.</p>
 
 <hr>
 
@@ -1061,7 +1072,7 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <ul>
 <li>Pas de <code>char</code>.</li>
 <li>Les éléments de <code>श्रेणी</code> occupent leur taille réelle (un <code>shreni[u8]</code> = 1 octet par élément, un <code>सत्यम्</code> = 1 octet, les <code>रूपम्</code> sont embarquées en ligne), mais les payloads d'enum gardent un créneau de 8 octets.</li>
-<li>Un élément de <code>श्रेणी</code> n'a pas d'adresse stable&nbsp;: un <code>योजय</code> peut recopier le tableau (voir l'étape 8 du plan pour les adresses stables). Ne conservez pas de pointeur vers un élément au-delà d'un <code>push</code>.</li>
+<li>Les éléments d'une variable locale croissante ont une adresse stable (pile propre, jamais de recopie)&nbsp;; en revanche les éléments d'un tableau rangé dans un champ, un élément ou un paramètre peuvent être recopiés par un <code>योजय</code>. Affecter une <code>श्रेणी</code> entre variables locales copie les éléments (pas d'aliasing) — un paramètre, lui, partage le tableau de l'appelant.</li>
 <li>Les opérateurs logiques <code>&amp;&amp;</code> et <code>||</code> sur des entiers ne donnent un résultat entier que pour deux <code>i64</code>&nbsp;; pour les autres largeurs, comparer avec <code>!= 0</code>.</li>
 <li>Les canaux et le résultat des tâches restent des <code>i64</code> (ou s'y élargissent).</li>
 <li>Pas d'assignation composée (<code>+=</code>), pas d'incrémentation.</li>

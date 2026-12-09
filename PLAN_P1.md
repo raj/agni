@@ -276,7 +276,7 @@ Tests : `cargo test` vert (215 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy pr
 3. [x] Type : `T[>..]`, syntaxe et `श्रेणी[T]` comme alias.
 4. [x] `T[k]`.
 5. [x] Analyse d'échappement sur le nouveau modèle.
-6. [ ] Tests, fixtures, documentation. `array_push_two` au benchmark.
+6. [x] Tests, fixtures, documentation. `array_push_two` au benchmark.
 
 **Pièges**
 
@@ -285,6 +285,18 @@ Tests : `cargo test` vert (215 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy pr
 - Le tableau vide `[]` sans annotation vaut aujourd'hui `पूर्णाङ्कः` : garder cette inference.
 
 **Critères d'acceptation.** Deux tableaux croissent en alternance dans la même portée en O(1) chacun (`array_push_two` s'effondre) ; `mana t: i32[4] = …` s'indexe avec vérification ; l'ancien `tests/programs/fail/escape_*` est refusé pour les mêmes raisons.
+
+**Bilan étape 8.** Fait.
+- Runtime multi-piles : `AgniStack` (base, capacité, sommet, marques) en tableau par thread, création paresseuse par identifiant ; pile 0 = pile commune historique (API publique inchangée). Chaque pile `mmap` de 64 Mo est suivie d'une page de garde `PROT_NONE` : un dépassement par écriture directe avorte proprement (handler SIGSEGV, message puis exit 1). API par identifiant : `agni_stack_alloc_id/save_id/restore_id/top_id/base_id/set_top_id`, `agni_array_push_id`, `agni_array_reset_to_stack` ; la jointure des tâches reste réservée à la pile commune.
+- Types : `T[>..]` est un alias exact de `श्रेणी[T]` ; nouveau `Type::FixedArray(T, k)` pour `T[k]` (suffixes postfixes répétables au parseur, layout `[k x T]`, littéral annoté de longueur exacte vérifiée au typage).
+- Codegen `T[>..]` : chaque variable locale croissante reçoit un identifiant de pile propre (compteur par fonction) ; l'en-tête (longueur `i64`) et les éléments vivent sur sa pile, l'invariant « valeur = pointeur d'en-tête » est conservé partout. `योजय` sur une telle variable = `agni_array_push_id` (avancement exact, jamais de recopie, adresses stables) ; littéraux construits sur place ; déclaration/affectation entre locales = copie des éléments sur la pile cible (retour au sommet sauvegardé puis `memmove` via `agni_array_reset_to_stack`). Sommet sauvegardé à la déclaration, restauré aux sorties de portée, de boucle (`त्यज`/`पुनः` inclus) et de fonction (après jointure des tâches et promotion). Retour d'une `श्रेणी` toujours promu sur la pile commune au niveau d'entrée. Les paramètres `श्रेणी` partagent le tableau de l'appelant (pile commune, repli par recopie au push) ; champs et éléments imbriqués restent sur la pile commune.
+- Codegen `T[k]` : `[k x T]` LLVM en ligne (variables, champs, paramètres par pointeur avec copie à l'entrée, retours matérialisés), GEP `0, idx` borné contre la constante `k` (`agni_bounds_check`), `len`/`dairghyam` = constante, push refusé au typage.
+- Échappement : « frais » devient « au sommet de sa pile » via `VarInfo.growable` (variables locales `श्रेणी` uniquement). Push et affectation vers une croissante locale depuis un `क्षेत्र` plus profond sont admis (copie sur sa pile ; provenance effective = niveau de la variable + références internes masquées, vérifiées). Restent refusés : éléments frais poussés dans une croissante externe, toute écriture vers paramètre/champ/élément (pile commune), chaînes copiées dans des variables externes. La fixture `escape_via_alias` (devenue sûre par copie) est déplacée en `run/shreni_assign_in_scope` ; `escape_builtin_alloc` et `escape_field_assign` restent en échec — mêmes raisons (pointeurs vers la pile commune).
+- Sémantique nouvelle à connaître : déclarer/affecter entre variables locales croissantes **copie** les éléments (plus d'aliasing entre locales) ; un paramètre partage le tableau de l'appelant jusqu'à un éventuel push (recopie).
+
+Critères : `array_push_two` 85 ms → 4,1 ms (−95 %, benchmark) ; `mana t: i32[4]` indexé avec vérification (`fixed_array`, `panic/fixed_array_oob`) ; `escape_builtin_alloc`/`escape_field_assign` toujours refusés.
+
+Tests : `cargo test` vert (219 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy propres.
 
 ## Étape 9 — Références
 
