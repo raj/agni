@@ -49,6 +49,13 @@ pub enum TokenKind {
     // Modules & Imports (Phase 1 & 6)
     Ayaata, // आयात / आयातम् / aayaata (import)
 
+    // Constantes, alias de types, assertions, tailles (Étape 5 - gains rapides lot 2)
+    Nityam,     // नित्यम् / nityam (constante globale)
+    Prakara,    // प्रकार / prakara (alias de type)
+    Nishchayam, // निश्चयम् / nishchayam (assert)
+    Matra,      // मात्रा / matra (sizeof)
+    Visthapanam, // विस्थापनम् / visthapanam (offsetof)
+
     // Identifiants & Littéraux
     Ident(String),
     IntLit(i64),
@@ -93,6 +100,20 @@ pub enum TokenKind {
     Shr,          // >> (décalage à droite)
     As,           // as (conversion explicite, vérifiée en mode debug)
     AsBang,       // as! (conversion explicite, jamais vérifiée)
+
+    // Opérateurs composés et incrémentation (Étape 5)
+    PlusEqual,     // +=
+    MinusEqual,    // -=
+    StarEqual,     // *=
+    SlashEqual,    // /=
+    PercentEqual,  // %=
+    BitAndEqual,   // &=
+    BitOrEqual,    // |=
+    BitXorEqual,   // ^=
+    ShlEqual,      // <<=
+    ShrEqual,      // >>=
+    PlusPlus,      // ++
+    MinusMinus,    // --
 
     // Ponctuation
     LParen,      // (
@@ -169,6 +190,11 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Svikuru => write!(f, "'स्वीकुरु / svikuru'"),
             TokenKind::Samarpana => write!(f, "'समर्पण / samarpana'"),
             TokenKind::Ayaata => write!(f, "'आयात / aayaata'"),
+            TokenKind::Nityam => write!(f, "'नित्यम् / nityam'"),
+            TokenKind::Prakara => write!(f, "'प्रकार / prakara'"),
+            TokenKind::Nishchayam => write!(f, "'निश्चयम् / nishchayam'"),
+            TokenKind::Matra => write!(f, "'मात्रा / matra'"),
+            TokenKind::Visthapanam => write!(f, "'विस्थापनम् / visthapanam'"),
             TokenKind::Plus => write!(f, "'+'"),
             TokenKind::Minus => write!(f, "'-'"),
             TokenKind::Star => write!(f, "'*'"),
@@ -195,6 +221,18 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Shr => write!(f, "'>>'"),
             TokenKind::As => write!(f, "'as'"),
             TokenKind::AsBang => write!(f, "'as!'"),
+            TokenKind::PlusEqual => write!(f, "'+='"),
+            TokenKind::MinusEqual => write!(f, "'-='"),
+            TokenKind::StarEqual => write!(f, "'*='"),
+            TokenKind::SlashEqual => write!(f, "'/='"),
+            TokenKind::PercentEqual => write!(f, "'%='"),
+            TokenKind::BitAndEqual => write!(f, "'&='"),
+            TokenKind::BitOrEqual => write!(f, "'|='"),
+            TokenKind::BitXorEqual => write!(f, "'^='"),
+            TokenKind::ShlEqual => write!(f, "'<<='"),
+            TokenKind::ShrEqual => write!(f, "'>>='"),
+            TokenKind::PlusPlus => write!(f, "'++'"),
+            TokenKind::MinusMinus => write!(f, "'--'"),
             TokenKind::LParen => write!(f, "'('"),
             TokenKind::RParen => write!(f, "')'"),
             TokenKind::LBrace => write!(f, "'{{'"),

@@ -226,18 +226,55 @@ impl<'a> Lexer<'a> {
             // Symboles & Ponctuation
             self.advance();
             let kind = match c {
-                '+' => TokenKind::Plus,
+                '+' => {
+                    if self.peek_char() == Some('=') {
+                        self.advance();
+                        TokenKind::PlusEqual
+                    } else if self.peek_char() == Some('+') {
+                        self.advance();
+                        TokenKind::PlusPlus
+                    } else {
+                        TokenKind::Plus
+                    }
+                }
                 '-' => {
                     if self.peek_char() == Some('>') {
                         self.advance();
                         TokenKind::Arrow
+                    } else if self.peek_char() == Some('-') {
+                        self.advance();
+                        TokenKind::MinusMinus
+                    } else if self.peek_char() == Some('=') {
+                        self.advance();
+                        TokenKind::MinusEqual
                     } else {
                         TokenKind::Minus
                     }
                 }
-                '*' => TokenKind::Star,
-                '/' => TokenKind::Slash,
-                '%' => TokenKind::Percent,
+                '*' => {
+                    if self.peek_char() == Some('=') {
+                        self.advance();
+                        TokenKind::StarEqual
+                    } else {
+                        TokenKind::Star
+                    }
+                }
+                '/' => {
+                    if self.peek_char() == Some('=') {
+                        self.advance();
+                        TokenKind::SlashEqual
+                    } else {
+                        TokenKind::Slash
+                    }
+                }
+                '%' => {
+                    if self.peek_char() == Some('=') {
+                        self.advance();
+                        TokenKind::PercentEqual
+                    } else {
+                        TokenKind::Percent
+                    }
+                }
                 '=' => {
                     if self.peek_char() == Some('=') {
                         self.advance();
@@ -260,7 +297,12 @@ impl<'a> Lexer<'a> {
                 '<' => {
                     if self.peek_char() == Some('<') {
                         self.advance();
-                        TokenKind::Shl
+                        if self.peek_char() == Some('=') {
+                            self.advance();
+                            TokenKind::ShlEqual
+                        } else {
+                            TokenKind::Shl
+                        }
                     } else if self.peek_char() == Some('=') {
                         self.advance();
                         TokenKind::LessEqual
@@ -271,7 +313,12 @@ impl<'a> Lexer<'a> {
                 '>' => {
                     if self.peek_char() == Some('>') {
                         self.advance();
-                        TokenKind::Shr
+                        if self.peek_char() == Some('=') {
+                            self.advance();
+                            TokenKind::ShrEqual
+                        } else {
+                            TokenKind::Shr
+                        }
                     } else if self.peek_char() == Some('=') {
                         self.advance();
                         TokenKind::GreaterEqual
@@ -298,6 +345,9 @@ impl<'a> Lexer<'a> {
                     if self.peek_char() == Some('|') {
                         self.advance();
                         TokenKind::LogicalOr
+                    } else if self.peek_char() == Some('=') {
+                        self.advance();
+                        TokenKind::BitOrEqual
                     } else {
                         TokenKind::BitOr
                     }
@@ -306,11 +356,21 @@ impl<'a> Lexer<'a> {
                     if self.peek_char() == Some('&') {
                         self.advance();
                         TokenKind::LogicalAnd
+                    } else if self.peek_char() == Some('=') {
+                        self.advance();
+                        TokenKind::BitAndEqual
                     } else {
                         TokenKind::BitAnd
                     }
                 }
-                '^' => TokenKind::BitXor,
+                '^' => {
+                    if self.peek_char() == Some('=') {
+                        self.advance();
+                        TokenKind::BitXorEqual
+                    } else {
+                        TokenKind::BitXor
+                    }
+                }
                 '~' => TokenKind::BitNot,
                 '.' => {
                     if self.peek_char() == Some('.') {
@@ -744,6 +804,13 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "सत्यम्" | "satyam" => TokenKind::Satyam,
         "मिथ्या" | "mithya" => TokenKind::Mithya,
 
+        // Constantes, alias de types, assertions, tailles (Étape 5)
+        "नित्यम्" | "nityam" => TokenKind::Nityam,
+        "प्रकार" | "prakara" => TokenKind::Prakara,
+        "निश्चयम्" | "nishchayam" => TokenKind::Nishchayam,
+        "मात्रा" | "matra" => TokenKind::Matra,
+        "विस्थापनम्" | "visthapanam" => TokenKind::Visthapanam,
+
         _ => TokenKind::Ident(ident.to_string()),
     }
 }
@@ -1057,6 +1124,126 @@ mod tests {
         assert_eq!(
             kinds("!!b"),
             vec![TokenKind::Bang, TokenKind::Bang, ident("b"), TokenKind::Eof]
+        );
+    }
+
+    // --- 7. Opérateurs composés et incrémentation (Étape 5) ---
+
+    #[test]
+    fn test_compound_assignment_tokens() {
+        assert_eq!(
+            kinds("a += b;"),
+            vec![
+                ident("a"),
+                TokenKind::PlusEqual,
+                ident("b"),
+                TokenKind::Semicolon,
+                TokenKind::Eof
+            ]
+        );
+        assert_eq!(
+            kinds("x -= 1; y *= 2; z /= 3; w %= 4;"),
+            vec![
+                ident("x"),
+                TokenKind::MinusEqual,
+                TokenKind::IntLit(1),
+                TokenKind::Semicolon,
+                ident("y"),
+                TokenKind::StarEqual,
+                TokenKind::IntLit(2),
+                TokenKind::Semicolon,
+                ident("z"),
+                TokenKind::SlashEqual,
+                TokenKind::IntLit(3),
+                TokenKind::Semicolon,
+                ident("w"),
+                TokenKind::PercentEqual,
+                TokenKind::IntLit(4),
+                TokenKind::Semicolon,
+                TokenKind::Eof
+            ]
+        );
+        assert_eq!(
+            kinds("p &= q; r |= s; t ^= u; v <<= 1; w >>= 2;"),
+            vec![
+                ident("p"),
+                TokenKind::BitAndEqual,
+                ident("q"),
+                TokenKind::Semicolon,
+                ident("r"),
+                TokenKind::BitOrEqual,
+                ident("s"),
+                TokenKind::Semicolon,
+                ident("t"),
+                TokenKind::BitXorEqual,
+                ident("u"),
+                TokenKind::Semicolon,
+                ident("v"),
+                TokenKind::ShlEqual,
+                TokenKind::IntLit(1),
+                TokenKind::Semicolon,
+                ident("w"),
+                TokenKind::ShrEqual,
+                TokenKind::IntLit(2),
+                TokenKind::Semicolon,
+                TokenKind::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_increment_decrement_tokens() {
+        assert_eq!(
+            kinds("i++; j--;"),
+            vec![
+                ident("i"),
+                TokenKind::PlusPlus,
+                TokenKind::Semicolon,
+                ident("j"),
+                TokenKind::MinusMinus,
+                TokenKind::Semicolon,
+                TokenKind::Eof
+            ]
+        );
+        // '++' ne doit pas être confondu avec deux '+' isolés quand un '='
+        // suit : 'i += 1' reste PlusEqual, pas Plus + Equal.
+        assert_eq!(
+            kinds("i += 1;"),
+            vec![
+                ident("i"),
+                TokenKind::PlusEqual,
+                TokenKind::IntLit(1),
+                TokenKind::Semicolon,
+                TokenKind::Eof
+            ]
+        );
+    }
+
+    // --- 8. Mots-clés de l'étape 5 ---
+
+    #[test]
+    fn test_step5_keywords() {
+        assert_eq!(
+            kinds("नित्यम् prakara निश्चयम् मात्रा विस्थापनम्"),
+            vec![
+                TokenKind::Nityam,
+                TokenKind::Prakara,
+                TokenKind::Nishchayam,
+                TokenKind::Matra,
+                TokenKind::Visthapanam,
+                TokenKind::Eof
+            ]
+        );
+        assert_eq!(
+            kinds("nityam prakara nishchayam matra visthapanam"),
+            vec![
+                TokenKind::Nityam,
+                TokenKind::Prakara,
+                TokenKind::Nishchayam,
+                TokenKind::Matra,
+                TokenKind::Visthapanam,
+                TokenKind::Eof
+            ]
         );
     }
 }
