@@ -462,6 +462,8 @@ pub struct Program {
     /// Constantes globales `नित्यम्` / `const` : nom, type et valeur
     /// (expression constante, évaluée à la compilation).
     pub consts: Vec<ConstDef>,
+    /// Alias de types `प्रकार` / `type` : nom → type visé.
+    pub type_aliases: Vec<TypeAlias>,
 }
 
 /// Constante globale `नित्यम्` / `const`.
@@ -471,4 +473,11 @@ pub struct ConstDef {
     /// Type, déduit par le typeur quand non annoté à la déclaration.
     pub ty: Option<Type>,
     pub value: Expr,
+}
+
+/// Alias de type `प्रकार Nom = T;` / `type Nom = T;`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeAlias {
+    pub name: String,
+    pub ty: Type,
 }

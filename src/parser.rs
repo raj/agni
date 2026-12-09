@@ -161,6 +161,7 @@ impl Parser {
         let mut impls = Vec::new();
         let mut functions = Vec::new();
         let mut consts = Vec::new();
+        let mut type_aliases = Vec::new();
 
         while !self.check(&TokenKind::Eof) {
             match self.peek_kind() {
@@ -187,6 +188,9 @@ impl Parser {
                 }
                 TokenKind::Nityam => {
                     consts.push(self.parse_const()?);
+                }
+                TokenKind::Prakara => {
+                    type_aliases.push(self.parse_type_alias()?);
                 }
                 TokenKind::Sadhayati => {
                     impls.push(self.parse_impl()?);
@@ -226,7 +230,33 @@ impl Parser {
             impls,
             functions,
             consts,
+            type_aliases,
         })
+    }
+
+    /// `प्रकार Nom = T;` / `type Nom = T;` : alias de type.
+    fn parse_type_alias(&mut self) -> Result<TypeAlias, Diag> {
+        self.advance(); // consume 'प्रकार' / 'prakara' / 'type'
+        let name_tok = self.advance().clone();
+        let name = match name_tok.kind {
+            TokenKind::Ident(n) => n,
+            other => {
+                return Err(format!(
+                    "Nom d'alias de type attendu après 'प्रकार' (prakara / type), trouvé {} à {}:{}",
+                    other, name_tok.line, name_tok.col
+                ));
+            }
+        };
+        self.expect(
+            &TokenKind::Equal,
+            "attendu '=' après le nom de l'alias de type",
+        )?;
+        let ty = self.parse_type()?;
+        self.expect(
+            &TokenKind::Semicolon,
+            "attendu ';' ou '॥' après l'alias de type",
+        )?;
+        Ok(TypeAlias { name, ty })
     }
 
     /// `नित्यम्` / `const name = expr;` (optionnellement `name: type = expr;`).

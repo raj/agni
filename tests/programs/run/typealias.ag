@@ -1,0 +1,9 @@
+प्रकार Moneta = purnanka;
+प्रकार Solde = Moneta;
+
+karyam mukhyam() -> purnanka {
+    मान x: Moneta = 42;
+    मान y: Solde = x + 7;
+    mudraya("%ld %ld\n", x, y);
+    pratigaccha 0;
+}

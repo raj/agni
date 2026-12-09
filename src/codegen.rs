@@ -125,6 +125,8 @@ pub struct CodeGen {
     ctx: FnCtx,
     /// Constantes globales `नित्यम्` / `const` évaluées : nom → (constante LLVM, type).
     const_values: HashMap<String, (String, Type)>,
+    /// Alias de types `प्रकार` / `type` résolus : nom → type visé.
+    type_aliases: HashMap<String, Type>,
 }
 
 impl CodeGen {
@@ -143,6 +145,7 @@ impl CodeGen {
             aux_functions: String::new(),
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
             const_values: HashMap::new(),
+            type_aliases: HashMap::new(),
         }
     }
 
@@ -229,6 +232,11 @@ impl CodeGen {
                 value
             ));
             self.const_values.insert(c.name.clone(), (value, ty));
+        }
+
+        // Alias de types `प्रकार` / `type` : résolus pour la génération.
+        for a in &program.type_aliases {
+            self.type_aliases.insert(a.name.clone(), a.ty.clone());
         }
 
         // 4. Générer toutes les méthodes
@@ -329,7 +337,8 @@ impl CodeGen {
 
     /// Type LLVM d'une VALEUR Agni (variables, champs, retours).
     fn llvm_type(&self, ty: &Type) -> String {
-        match ty {
+        let ty = self.resolve_type(ty);
+        match &ty {
             Type::Int(k) => k.llvm().to_string(),
             Type::Float(f) => f.llvm().to_string(),
             Type::Satyam => "i1".to_string(),
@@ -359,8 +368,9 @@ impl CodeGen {
     }
 
     /// Valeur nulle bien typée (retour par défaut d'une fonction non-void).
-    fn default_value(ty: &Type) -> &'static str {
-        match ty {
+    fn default_value(&self, ty: &Type) -> &'static str {
+        let ty = self.resolve_type(ty);
+        match &ty {
             Type::Int(_) | Type::Satyam => "0",
             Type::Float(_) => "0.0",
             Type::Vakya | Type::Shreni(_) | Type::Nadi | Type::Pratijna => "null",
@@ -374,7 +384,8 @@ impl CodeGen {
     /// de LLVM (N9) : chaque champ est aligné sur son propre alignement, la
     /// taille de l'agrégat est arrondie à l'alignement maximal de ses champs.
     fn layout_size_and_align(&self, ty: &Type) -> Result<(u64, u64), Diag> {
-        match ty {
+        let ty = self.resolve_type(ty);
+        match &ty {
             Type::Int(k) => {
                 let n = k.bits() as u64 / 8;
                 Ok((n, n))
@@ -439,6 +450,19 @@ impl CodeGen {
             offset += fsize;
         }
         unreachable!("le champ a déjà été vérifié")
+    }
+
+    /// Résout un type en remplaçant récursivement les alias de types `प्रकार`
+    /// par le type qu'ils désignent (les cycles ont été rejetés par le typeur).
+    fn resolve_type(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Custom(name) => match self.type_aliases.get(name) {
+                Some(resolved) => self.resolve_type(resolved),
+                None => ty.clone(),
+            },
+            Type::Shreni(elem) => Type::Shreni(Box::new(self.resolve_type(elem))),
+            _ => ty.clone(),
+        }
     }
 
     /// Évalue une expression constante en une paire (constante LLVM, type).
@@ -555,9 +579,10 @@ impl CodeGen {
         dst: &str,
         out: &mut String,
     ) -> Result<(), Diag> {
-        match ty {
+        let ty = self.resolve_type(ty);
+        match &ty {
             Type::Custom(_) => {
-                let ty_str = self.llvm_type(ty);
+                let ty_str = self.llvm_type(&ty);
                 self.emit_copy(&ty_str, val, dst, out);
             }
             Type::Shunyam => {
@@ -570,14 +595,14 @@ impl CodeGen {
                 );
             }
             _ => {
-                let ty_str = self.llvm_type(ty);
+                let ty_str = self.llvm_type(&ty);
                 out.push_str(&format!(
                     "  store {} {}, {}* {}, align {}\n",
                     ty_str,
                     val,
                     ty_str,
                     dst,
-                    llvm_align(ty)
+                    llvm_align(&ty)
                 ));
             }
         }
@@ -587,7 +612,8 @@ impl CodeGen {
     /// Lit la valeur d'une variable. Pour une रूपम् / जाति, la « valeur » est
     /// le pointeur vers son stockage (aucune copie ici).
     fn load_value(&mut self, ty: &Type, addr: &str, out: &mut String) -> String {
-        match ty {
+        let ty = self.resolve_type(ty);
+        match &ty {
             Type::Custom(_) => addr.to_string(),
             Type::Tuple(_) => {
                 unreachable!(
@@ -595,7 +621,7 @@ impl CodeGen {
                 )
             }
             _ => {
-                let ty_str = self.llvm_type(ty);
+                let ty_str = self.llvm_type(&ty);
                 let r = self.new_reg();
                 out.push_str(&format!(
                     "  {} = load {}, {}* {}, align {}\n",
@@ -603,7 +629,7 @@ impl CodeGen {
                     ty_str,
                     ty_str,
                     addr,
-                    llvm_align(ty)
+                    llvm_align(&ty)
                 ));
                 r
             }
@@ -1084,7 +1110,7 @@ impl CodeGen {
                 other => {
                     let v = val
                         .map(|(v, _)| v)
-                        .unwrap_or_else(|| Self::default_value(other).to_string());
+                        .unwrap_or_else(|| self.default_value(other).to_string());
                     (self.llvm_type(other), Some(v))
                 }
             },
@@ -1149,7 +1175,9 @@ impl CodeGen {
                 mutable: _,
             } => {
                 let (val, init_ty) = self.generate_expr(init, locals, out)?;
-                let var_ty = ty.clone().unwrap_or_else(|| init_ty.clone());
+                let var_ty = self.resolve_type(
+                    &ty.clone().unwrap_or_else(|| init_ty.clone()),
+                );
                 if var_ty == Type::Shunyam {
                     return Err(format!(
                         "La variable '{}' ne peut pas recevoir une valeur 'शून्यम्' (shunyam / vide)",

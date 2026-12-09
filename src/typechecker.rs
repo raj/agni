@@ -481,6 +481,8 @@ pub struct TypeChecker {
     methods: HashMap<(String, String), MethodTypeInfo>,
     /// Constantes globales `नित्यम्` / `const` : nom → type (déduit ou annoté).
     consts: HashMap<String, Type>,
+    /// Alias de types `प्रकार` / `type` : nom → type visé (résolu, sans cycle).
+    type_aliases: HashMap<String, Type>,
     /// Résumés interprocéduraux (fraîcheur / fuite), indexés par fonction
     /// ou par (structure, méthode).
     summaries: HashMap<Callee, Summary>,
@@ -492,6 +494,13 @@ impl Default for TypeChecker {
     }
 }
 
+/// État d'une visite d'alias de type, pour la détection de cycles.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Visiting,
+    Visited,
+}
+
 impl TypeChecker {
     pub fn new() -> Self {
         Self {
@@ -501,6 +510,7 @@ impl TypeChecker {
             traits: HashMap::new(),
             methods: HashMap::new(),
             consts: HashMap::new(),
+            type_aliases: HashMap::new(),
             summaries: HashMap::new(),
         }
     }
@@ -513,6 +523,7 @@ impl TypeChecker {
         self.register_methods(program)?;
         self.register_functions(program)?;
         self.register_consts(program)?;
+        self.register_type_aliases(program)?;
         self.check_bodies_fixpoint(program)?;
         self.check_return_paths(program)?;
         Ok(())
@@ -571,12 +582,14 @@ impl TypeChecker {
     /// personnalisés connus, 'शून्यम्' uniquement en retour, 'प्रतिज्ञा'
     /// uniquement en variable locale.
     fn validate_type(&self, ty: &Type, pos: TypePos, ctx: &str) -> Result<(), Diag> {
+        // Résout les alias de types `प्रकार` / `type` avant validation.
+        let ty = self.resolve_type(ty);
         let where_ = if pos == TypePos::Element {
             format!("un élément de श्रेणी ({})", ctx)
         } else {
             ctx.to_string()
         };
-        match ty {
+        match &ty {
             Type::Shunyam => {
                 if pos == TypePos::Return {
                     Ok(())
@@ -984,6 +997,88 @@ impl TypeChecker {
                 "Erreur de typage : la valeur de la constante n'est pas une expression constante, trouvé {:?}",
                 other
             )),
+        }
+    }
+
+    /// Enregistre les alias de types `प्रकार` / `type` : détecte les cycles et
+    /// valide chaque type visé.
+    fn register_type_aliases(&mut self, program: &Program) -> Result<(), Diag> {
+        // Détection des cycles par DFS sur le graphe d'alias.
+        let mut state: HashMap<String, State> = HashMap::new();
+        for a in &program.type_aliases {
+            if self.type_aliases.contains_key(&a.name) {
+                return Err(format!(
+                    "Erreur de typage : l'alias de type '{}' est déclaré plusieurs fois",
+                    a.name
+                ));
+            }
+            self.visit_alias(program, &a.name, &mut state)?;
+        }
+        // Résolution effective : chaque alias pointe vers son type final.
+        for a in &program.type_aliases {
+            let resolved = self.resolve_type_raw(program, &a.ty)?;
+            self.type_aliases.insert(a.name.clone(), resolved);
+        }
+        Ok(())
+    }
+
+    /// Visite un alias pour détecter les cycles (`प्रकार A = B, प्रकार B = A`).
+    fn visit_alias(
+        &self,
+        program: &Program,
+        name: &str,
+        state: &mut HashMap<String, State>,
+    ) -> Result<(), Diag> {
+        match state.get(name) {
+            Some(State::Visiting) => {
+                return Err(format!(
+                    "Erreur de typage : cycle d'alias de types détecté en partant de '{}'",
+                    name
+                ));
+            }
+            Some(State::Visited) => return Ok(()),
+            None => {}
+        }
+        let alias = program
+            .type_aliases
+            .iter()
+            .find(|a| a.name.as_str() == name)
+            .ok_or_else(|| format!("type inconnu '{}'", name))?;
+        state.insert(name.to_string(), State::Visiting);
+        if let Type::Custom(inner) = &alias.ty {
+            self.visit_alias(program, inner, state)?;
+        }
+        state.insert(name.to_string(), State::Visited);
+        Ok(())
+    }
+
+    /// Résout un type en remplaçant récursivement les alias de types par le
+    /// type qu'ils désignent. Les cycles ont déjà été rejetés.
+    fn resolve_type(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Custom(name) => match self.type_aliases.get(name) {
+                Some(resolved) => self.resolve_type(resolved),
+                None => ty.clone(),
+            },
+            Type::Shreni(elem) => Type::Shreni(Box::new(self.resolve_type(elem))),
+            other => other.clone(),
+        }
+    }
+
+    /// Résolution à partir d'un `Type` du programme (avant insertion dans la
+    /// table des alias résolus).
+    fn resolve_type_raw(&self, program: &Program, ty: &Type) -> Result<Type, Diag> {
+        match ty {
+            Type::Custom(name) => {
+                let alias = program
+                    .type_aliases
+                    .iter()
+                    .find(|a| a.name.as_str() == name)
+                    .ok_or_else(|| format!("type inconnu '{}'", name))?;
+                self.resolve_type_raw(program, &alias.ty)
+            }
+            Type::Shreni(elem) => Ok(Type::Shreni(Box::new(self.resolve_type_raw(program, elem)?))),
+            _ => Ok(ty.clone()),
         }
     }
 
@@ -1425,22 +1520,23 @@ impl TypeChecker {
                     ));
                 }
                 let var_ty = if let Some(declared_ty) = ty {
+                    let resolved = self.resolve_type(declared_ty);
                     self.validate_type(
-                        declared_ty,
+                        &resolved,
                         TypePos::Var,
                         &format!("la variable '{}'", name),
                     )?;
-                    if !Self::compatible(declared_ty, init, &init_ty) {
+                    if !Self::compatible(&resolved, init, &init_ty) {
                         return Err(Self::mismatch(
-                            declared_ty,
+                            &resolved,
                             init,
                             format!(
                                 "Incohérence de type pour la variable '{}' : déclarée comme '{}', mais initialisée avec '{}'",
-                                name, declared_ty, init_ty
+                                name, resolved, init_ty
                             ),
                         ));
                     }
-                    declared_ty.clone()
+                    resolved
                 } else {
                     init_ty
                 };
@@ -2508,6 +2604,7 @@ impl TypeChecker {
             ExprKind::BigInt(_) => Ok((Type::Int(IntKind::U64), Prov::NONE)),
             ExprKind::FloatLit { .. } => Ok((Type::Float(FloatKind::F64), Prov::NONE)),
             ExprKind::Cast { expr, ty, .. } => {
+                let ty = self.resolve_type(ty);
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
                 if !inner_ty.is_numeric() {
                     return Err(format!(
@@ -6413,6 +6510,24 @@ mod tests {
         err(
             "नित्यम् X = inconnu ; karyam mukhyam() -> purnanka { pratigaccha 0 ; }",
             &["expression constante"],
+        );
+    }
+
+    #[test]
+    fn test_type_alias_typecheck() {
+        // Alias simple et alias chaîné.
+        ok(
+            "प्रकार Moneta = purnanka; प्रकार Solde = Moneta; karyam mukhyam() -> purnanka { मान x: Moneta = 42 ; मान y: Solde = x + 7 ; pratigaccha y ; }",
+        );
+        // Cycle d'alias : refusé.
+        err(
+            "प्रकार A = B; प्रकार B = A; karyam mukhyam() -> purnanka { pratigaccha 0 ; }",
+            &["cycle d'alias"],
+        );
+        // Alias vers un type inconnu : refusé.
+        err(
+            "प्रकार Inconnu = machin; karyam mukhyam() -> purnanka { pratigaccha 0 ; }",
+            &["type inconnu"],
         );
     }
 }
