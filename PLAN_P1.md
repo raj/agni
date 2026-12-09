@@ -1,0 +1,332 @@
+# 🧭 Plan d'implémentation — P1, socle du langage
+
+Plan d'exécution du niveau **P1** de [`TODO.md`](TODO.md) : les onze chantiers « dans cet ordre » et les gains rapides. Il prend la suite de [`PLAN_P0.md`](PLAN_P0.md), dont il réutilise les règles : chaque étape se termine par `cargo test` vert, avec tests, exemples et documentation dans le même commit.
+
+Règle commune : à chaque étape, on relit ce qui précède. Une étape ne démarre pas si la précédente n'est pas commitée et verte.
+
+## Vue d'ensemble
+
+L'ordre du TODO est respecté, avec deux regroupements. Les gains rapides sont livrés en deux lots, en tête et au milieu. Les quatre chantiers du modèle mémoire (7 à 11) sont **conçus ensemble** et livrés par étapes : les faire un par un sans vue d'ensemble imposerait de refaire deux fois la représentation des tableaux.
+
+| # | Étape | Taille | Dépend de | Livrables |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | Gains rapides, lot 1 | M | — | littéraux, `!`, `agnic run -- args`, `agnic toolchain` |
+| 2 | Langage à expressions | L | — | `यदि`, `परीक्ष`, blocs |
+| 3 | `for`, intervalles, motifs sur scalaires | M | 2 | boucle `प्रति` |
+| 4 | Retours multiples | M | 2 | `-> T1, T2`, déconstruction |
+| 5 | Gains rapides, lot 2 | M | 2 | `const`, `type`, `assert`, `sizeof`, assignations composées, suggestions |
+| 6 | Espaces de noms | L | — | `namespace`, `ns::` |
+| 7 | Éléments à leur taille réelle | L | 2 | fin des créneaux de 8 octets |
+| 8 | Piles multiples et famille de tableaux | XL | 7 | `T[k]`, `T[>..]`, `योजय` en O(1) |
+| 9 | Références | XL | 8 | `T&`, `const T&`, `.=`, `.==` |
+| 10 | Tranches | L | 9 | `T[:]`, `arr[a..b]` |
+| 11 | Chaînes sur `u8` | L | 8, 10 | `u8[>..]`, `u8[]`, `const u8[:]` |
+| 12 | Généricité | XL | 2, 5 | `<T>`, monomorphisation, `जाति<T>` |
+| 13 | Clôture | S | 1 à 12 | promotion des `रूपम्` à champs Data Stack, variables non initialisées |
+
+Tailles, seul et en ordre de grandre : S une demi-journée, M un à deux jours, L trois à cinq jours, XL une à deux semaines ou plus.
+
+## Décisions à prendre
+
+Les mots-clés nouveaux sont bilingues, comme les autres. Les noms sanskrits ci-dessous sont des **propositions** : ils tiennent en une ligne de `src/lexer.rs`, et se changent tant que la documentation n'est pas écrite. Aucun n'est déjà utilisé comme identifiant dans le dépôt.
+
+| Décision | Recommandation | Alternative et conséquence |
+| :--- | :--- | :--- |
+| N1. Mots-clés de la boucle | `प्रति` / `prati` pour `for`, `अनु` / `anu` pour `in` : `प्रति i अनु 0..n { }` | Tout autre couple. `prati` (pour, chaque) et `anu` (le long de) se lisent « pour i le long de 0..n ». |
+| N2. Valeur d'un bloc | La dernière expression d'un bloc en est la valeur **si elle n'a pas de terminateur** : `{ … ; a + 1 }`. Un `;` ou un danda en fait une instruction, et le bloc n'a pas de valeur. | Une syntaxe explicite (`प्रतिगच्छ` dans le bloc). Elle impose un mot-clé là où Goose n'en a pas. |
+| N3. `यदि` sans `अन्यथा` | Sans valeur. Comme instruction, c'est permis ; là où une valeur est attendue, erreur de typage. | Donner le type de la branche « alors ». Il faudrait alors une valeur par défaut par type. |
+| N4. Formes de la boucle | `for i in a..b`, `a..=b`, `for i in n` (soit `0..n`), et `for x in tableau` (par valeur). La variable de boucle est une `मान` : immuable, limitée au corps. | Refuser `for i in n`. Goose l'accepte. |
+| N5. Retours multiples | Deux types ou plus : `-> T1, T2`. Déconstruction `मान a, b = f() ;`, `_` pour ignorer, nombre exact. | Une seule valeur de retour, et des tuples. C'est la même chose à la syntaxe près. |
+| N6. Types d'un retour multiple | Scalaires, `रूपम्` et `जाति`. Une `श्रेणी` ou un `वाक्यम्` est refusé tant que l'étape 8 n'est pas faite. | Les admettre tout de suite. La promotion au retour d'une `श्रेणी` copie vers la pile de l'appelant : en généraliser la logique à plusieurs valeurs avant le nouveau modèle mémoire serait jeté. |
+| N7. Autres mots-clés | `नित्यम्` / `nityam` (`const`), `प्रकार` / `prakara` (`type`), `नामस्थानम्` / `namasthanam` (`namespace`), `निश्चयम्` / `nishchayam` (`assert`), `मात्रा` / `matra` (`sizeof`), `विस्थापनम्` / `visthapanam` (`offsetof`) | `assert`, `sizeof` et `offsetof` latins seuls, comme les noms d'entiers `i8`…`u64`. |
+| N8. Espaces de noms | **Sans rupture** : un fichier sans `namespace` déclare dans l'espace global, comme aujourd'hui. Un import ne met aucun nom à portée ; on qualifie (`io::path`, `::mukhyam`). | Rendre `namespace` obligatoire. Tous les exemples et la stdlib seraient à réécrire. |
+| N9. Alignement des `रूपम्` | **Alignement naturel de LLVM**, au moins jusqu'aux tranches et à la sérialisation. | Compresser sans bourrage comme Goose (sa spécification, §3.2). Il faudra alors des accès non alignés partout. C'est la décision D6 de `PLAN_P0.md`. |
+| N10. Paramètres génériques | `<T>` explicites, et paramètre non typé = générique, comme Goose. `जाति<T>` fournit `Option` et `Result`. | `<T>` seuls. |
+| D5. Sémantique de `%` | Toujours ouverte (voir `PLAN_P0.md`). À trancher avant les retours multiples, qui serviront à `div_euclid` et `rem`. | — |
+
+## État de départ
+
+Relevé sur le commit `705dcaf`, à la fin de P0.
+
+- `cargo test` : **203 tests verts** (182 unitaires, 8 CLI, 8 E2E, 5 API), plus 76 programmes dans `tests/programs/`.
+- L'AST porte des positions ; toutes les passes rendent un `Diag`.
+- Les règles de typage numérique sont dans `src/ty.rs`, partagées par le typechecker et le codegen.
+- **Tous les `यदि` et tous les bras de `परीक्ष` du dépôt utilisent des accolades.** Il n'y a pas de `अन्यथा` suivi d'autre chose qu'un bloc, pas de chaîne `अन्यथा यदि`.
+- **Pousser un `रूपम्` dans une `श्रेणी` est quadratique** : la copie du littéral passe au-dessus du tableau, qui est recopié à chaque `योजय`. L'étape 7 le corrige.
+- Aucune variable ne peut être non initialisée : toute déclaration impose une valeur.
+
+---
+
+## Mouvement A — le langage, sur le modèle mémoire actuel
+
+## Étape 1 — Gains rapides, lot 1
+
+**Objectif.** Ce qui tient en un lexer, une option de ligne de commande ou un opérateur, sans toucher à l'AST.
+
+- [ ] Littéraux entiers hexadécimaux `0xFF`, `0X…`.
+- [ ] Séparateurs `_` entre deux chiffres d'un même bloc : `1_000_000`, `0xFF_AA`. `1__0`, `1_`, `0x_1` sont des erreurs.
+- [ ] Échappements `\xNN` (deux chiffres hexadécimaux) et `\'` dans les chaînes.
+- [ ] Littéraux caractère `'a'`, `'\n'`, `'\x1B'` : une constante entière, la valeur de l'octet.
+- [ ] `!` logique, sur un booléen.
+- [ ] `agnic run prog.ag -- arg1 arg2` : les arguments vont au programme.
+- [ ] Primitive `args() -> श्रेणी[वाक्यम्]` : le chemin du programme puis ses arguments.
+- [ ] `agnic toolchain` : les outils trouvés (`llc`, `gcc`), le répertoire de la stdlib, les versions.
+
+**Pièges**
+
+- Le préfixe hex n'existe qu'en chiffres ASCII ; les chiffres sanskrits restent décimaux.
+- `as!` est déjà un jeton. Un `!` seul devient un opérateur : vérifier qu'aucun code ne l'utilise comme identifiant (aucune occurrence dans le dépôt).
+- Les chiffres sanskrits dans un littéral caractère n'ont pas de sens : `'a'` contient un seul caractère, ou une séquence d'échappement.
+
+**Critères d'acceptation.** `0xFF`, `0xff_aa`, `1_000_000` se lisent ; `mana c = 'A' ;` vaut 65 ; `"\x41\142"` vaut `"Ab"` ; `!satyam` vaut `मिथ्या` ; un programme affiche ses arguments ; `agnic toolchain` affiche un chemin pour `llc` et `gcc`.
+
+## Étape 2 — Langage à expressions
+
+**Objectif.** `यदि … अन्यथा`, `परीक्ष` et un bloc `{ … }` sont des expressions qui rendent une valeur typée : `मान x = यदि (a > b) { a } अन्यथा { b } ;`.
+
+**Conception**
+
+- Trois natures d'expression nouvelles : `If { cond, then, else }`, `Match { scrutinee, arms }`, `Block(stmts)`. Les instructions `If` et `Match` disparaissent : `यदि (c) { … }` en position d'instruction devient une expression de type `शून्यम्`.
+- Un bloc a pour valeur sa dernière expression si elle n'a pas de terminateur (N2). Sinon il n'a pas de valeur : `शून्यम्`.
+- **Bras divergent.** Un bloc qui se termine toujours par `प्रतिगच्छ`, `त्यज` ou `पुनः` ne rend rien. L'analyse existe déjà (`block_terminates`) : le type d'un `यदि` est celui de son unique bras qui rend une valeur ; si les deux divergent, le `यदि` diverge ; s'ils rendent tous deux une valeur, elle doit être du même type, ou convertible vers celui du premier.
+- Les instructions d'un bloc en expression vivent dans **leur propre portée de variables**, comme `क्षेत्र`, mais **sans** libération de la Data Stack : ce qui est alloué dedans survit au bloc, comme dans le corps de la fonction.
+- L'analyse d'échappement s'applique à la valeur du bloc comme à n'importe quelle expression : sa provenance est celle de sa dernière expression.
+
+**Étapes**
+
+1. [ ] AST et parser : `parse_block_expression`, `यदि` et `परीक्ष` en position d'expression, la dernière expression sans terminateur.
+2. [ ] Typechecker : type et divergence d'un bloc ; bras d'un `यदि` et d'un `परीक्ष` ; portée des variables du bloc.
+3. [ ] Codegen : valeur du résultat par `alloca` hoisté, stockée dans chaque branche et chargée à la jonction ; rien à stocker pour un bras divergent.
+4. [ ] `अन्यथा यदि` : la chaîne, sans imbrication visuelle.
+5. [ ] Tests : unitaires (parser, typage, IR), fixtures `run` et `fail`, exemple bilingue.
+6. [ ] Documentation : `docs/reference.html`, `README.md`, grammaire VS Code.
+
+**Pièges**
+
+- Un `यदि` dont les deux bras divergent n'a pas de bloc de jonction : la suite du code est inatteignable, et il faut quand même une valeur pour l'IR. On en fabrique une du type attendu.
+- `त्यज` et `पुनः` restent interdits dans un `परीक्ष` (règle actuelle, gardée).
+- Les tests unitaires construisent des `StatementKind::If` et `Match` : ils sont à réécrire sur les expressions.
+
+**Critères d'acceptation.** `मान m = यदि (a > b) { a } अन्यथा { b } ;` type et s'exécute ; `परीक्ष` rend la valeur du bras pris ; un bloc de plusieurs instructions rend sa dernière expression ; un `यदि` sans `अन्यथा` utilisé comme valeur est refusé, avec la position du `यदि` ; un bras qui `प्रतिगच्छ` n'empêche pas l'autre de donner le type ; tout le dépôt existant compile à l'identique.
+
+## Étape 3 — `for`, intervalles, motifs sur scalaires
+
+**Objectif.** `प्रति i अनु 0..n { }`, `अनु a..=b`, `अनु n`, `अनु tableau`. Et dans `परीक्ष`, des motifs sur des scalaires, des plages et des alternatives.
+
+**Conception**
+
+- Un intervalle `a..b` ou `a..=b` est une expression sans type propre, acceptée dans l'en-tête de la boucle, entre crochets d'un index (étape 10) et dans un motif.
+- La variable de boucle est immuable et limitée au corps (N4). `त्यज` et `पुनः` y fonctionnent.
+- `for x in tableau` recopie chaque élément dans `x`. Pour une `श्रेणी` de `रूपम्`, c'est une copie par tour : le dire dans la documentation ; les tranches (étape 10) apporteront le parcours par référence.
+- `परीक्ष` sur un entier : motifs `1`, `a..b`, `A | B`, `_`. `परीक्ष` sur un enum gagne `A | B`.
+
+**Étapes**
+
+1. [ ] Jetons et parser : `प्रति`, `अनु`, `..`, `..=`.
+2. [ ] Typechecker : types de l'intervalle, de la variable de boucle, exhaustivité d'un `परीक्ष` sur scalaires.
+3. [ ] Codegen.
+4. [ ] Tests, fixtures, exemple bilingue, documentation.
+
+**Critères d'acceptation.** `प्रति i अनु 0..5 { }` passe 5 fois ; `0..=5`, 6 fois ; la variable de boucle vaut le bon `u8` quand l'intervalle est sur des `u8` ; `परीक्ष n { 0 => …, 1..10 => …, 11 | 12 => …, _ => … }` type et s'exécute.
+
+## Étape 4 — Retours multiples
+
+**Objectif.** `-> T1, T2` et `मान q, ok = divise(a, b) ;`.
+
+**Conception.** Une fonction à plusieurs retours rend un agrégat LLVM `{ T1, T2 }`. La déconstruction extrait chaque champ. `_` ignore une valeur. Le nombre de noms doit être exact. La fraîcheur et l'échappement se calculent champ par champ.
+
+**Étapes**
+
+1. [ ] AST et parser : liste de types de retour, déconstruction.
+2. [ ] Typechecker.
+3. [ ] Codegen.
+4. [ ] Tests, fixtures, exemple, documentation.
+
+**Pièges**
+
+- `mukhyam` garde un seul type de retour.
+- Une poignée `प्रतिज्ञा` rend toujours un `i64`.
+- Les primitives gardent une seule valeur de retour jusqu'à la stdlib.
+
+**Critères d'acceptation.** `mana q, r = divmod(17, 5) ;` donne 3 et 2 ; un mauvais nombre de noms est refusé ; `_` ignore ; une `श्रेणी` dans un retour multiple est refusée avec un message qui renvoie à l'étape 8 (N6).
+
+## Étape 5 — Gains rapides, lot 2
+
+- [ ] `नित्यम्` / `const` : constante globale à valeur constante, évaluée à la compilation (littéraux, arithmétique, casts). Type déductible.
+- [ ] `प्रकार Nom = T` / `type` : alias de type.
+- [ ] `assert(cond)` : avorte avec la position si la condition est fausse ; les prédicats serviront à l'élimination des bornes (P3).
+- [ ] `sizeof(T)`, `offsetof(T, champ)` : constantes, sur la taille que donne LLVM (N9).
+- [ ] Assignations composées `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` ; `++` et `--` en instruction.
+- [ ] « Vouliez-vous dire… » sur un identifiant inconnu : distance d'édition contre les variables en portée, les fonctions et les mots-clés des deux écritures.
+
+**Pièges**
+
+- `++` sur un `u8` à 255 avorte en `--debug`, comme `+ 1`.
+- Une assignation composée réévalue-t-elle la destination ? Une seule fois : `a[i()] += 1` lit l'index une fois. La documenter.
+- Les mots-clés nouveaux (`prati`, `nityam`, …) ne sont utilisés nulle part dans le dépôt ; les ajouter à la grammaire VS Code.
+
+## Étape 6 — Espaces de noms
+
+**Objectif.** `namespace image;` / `नामस्थानम् image ;` en tête d'un fichier isole ses déclarations. `image::Pixel`, `::mukhyam`.
+
+**Conception** (N8)
+
+- Sans rupture : un fichier sans `namespace` déclare dans l'espace global. Les exemples et la stdlib actuels ne changent pas.
+- Un import charge le fichier ; il ne met aucun nom à portée. Un nom non qualifié se résout dans l'espace courant, puis dans l'espace global, puis parmi les primitives.
+- Chaque déclaration porte son espace ; un type se qualifie partout où un type s'écrit. Les symboles LLVM sont préfixés par l'espace.
+- Collision de deux déclarations de même nom dans un même espace : erreur.
+
+**Étapes**
+
+1. [ ] AST : espace sur les fonctions, structures, enums, traits et impls ; `::` dans les identifiants et les types.
+2. [ ] Parser.
+3. [ ] Typechecker : résolution.
+4. [ ] Codegen : symboles.
+5. [ ] Tests, exemple, documentation.
+
+**Critères d'acceptation.** Deux fichiers déclarent `donnee::lire` et `reseau::lire` ; un troisième appelle l'un et l'autre ; un nom global reste joignable par `::nom` ; deux homonymes dans un même espace sont refusés ; tout le dépôt existant compile sans changement.
+
+---
+
+## Mouvement B — le modèle mémoire
+
+Les étapes 7 à 11 sont conçues ensemble. La cible est celle de Goose : les données **en ligne, à leur taille réelle**, sans pointeur caché ; une valeur croissante par pile de données, toujours au sommet, dont la croissance avance un pointeur ; des références qui survivent à la croissance ; des tranches qui regardent sans copier.
+
+**Vue d'ensemble de la cible**
+
+| Type | Stockage | Croissance |
+| :--- | :--- | :--- |
+| `T[k]` | `k` éléments en ligne, sans en-tête | aucune |
+| `T[>..]` | en-tête `len` dans la variable, éléments au sommet d'une pile de données | avance du pointeur, en O(1) |
+| `T[:]` | `(adresse, longueur)` | aucune : une vue |
+
+- **Piles.** Chaque valeur `T[>..]` locale obtient sa propre pile de données (attribution simple, une par variable croissante). Tout le reste — chaînes, littéraux, valeurs promues — vit sur une pile commune, avec la discipline de portée actuelle. Le nombre de piles est connu à la compilation et passé au runtime.
+- **Adresses stables.** Rien ne bouge jamais au-dessus d'une valeur croissante : une référence sur un élément reste valide.
+- **`श्रेणी[T]`** devient un alias de `T[>..]` : le nom bilingue existant continue de fonctionner.
+
+## Étape 7 — Éléments à leur taille réelle
+
+**Objectif.** Fin des créneaux de 8 octets : un `श्रेणी[u8]` occupe un octet par élément, un `श्रेणी` de `रूपम्` embarque ses structures au lieu de pointer vers des copies.
+
+**Conception.** Le codegen connaît le type des éléments, donc leur taille et leur alignement (`layout` dans `src/ty.rs`). Il adresse les éléments lui-même et n'utilise plus le runtime que pour allouer, vérifier les bornes et promouvoir.
+
+**Étapes**
+
+1. [ ] `layout(Type) -> (taille, alignement)` dans `src/ty.rs` : scalaires, `रूपम्`, `जाति`, tableaux. Alignement naturel (N9).
+2. [ ] Runtime : `agni_array_new(len, taille_element)` ; suppression de `agni_array_get` et `agni_array_set`.
+3. [ ] Codegen : adressage typé des éléments ; `रूपम्` et `जाति` en ligne ; suppression de `emit_to_slot`, `emit_from_slot` et `copy_to_data_stack`.
+4. [ ] Promotion au retour avec la taille d'élément.
+5. [ ] Tests, fixtures, documentation. `struct_array` et `array_push` aux benchmarks.
+
+**Pièges**
+
+- Un booléen `i1` s'écrit sur un octet en mémoire ; une `श्रेणी` de booléens passe de 8 à 1 octet par élément.
+- Un `रूपम्` en ligne dans une `श्रेणी` n'a plus d'adresse stable si le tableau recopie. C'est vrai jusqu'à l'étape 8 : **ne pas annoncer d'adresses stables avant elle**.
+- `emit_to_slot` sert aussi aux payloads d'enum et aux tâches capturées : chacun a sa règle.
+
+**Critères d'acceptation.** `smriti_upayogah()` montre qu'une `श्रेणी` de 1000 `u8` occupe environ 1000 octets ; `struct_in_array` garde sa sortie ; les benchmarks ne régressent pas.
+
+## Étape 8 — Piles multiples et famille de tableaux
+
+**Objectif.** `T[k]`, `T[>..]`, et `योजय` en O(1) sans recopie, avec adresses stables.
+
+**Conception**
+
+- **Runtime.** Une pile de données devient une structure (base, capacité, sommet, marques de portée) et le runtime en gère N par thread. Les appels prennent l'identifiant de pile en constante.
+- **`T[>..]`.** La variable porte `len` sur la pile native ; ses éléments sont au sommet de sa pile. `योजय` : allouer, écrire, incrémenter `len`. Pas de capacité, pas de recopie : un dépassement atteint la page de garde et avorte proprement.
+- **Portée.** À la sortie de la portée de la variable, sa pile est ramenée à sa marque. Une réaffectation `a = []` revient à vider.
+- **`T[k]`.** Un tableau LLVM `[k x T]` en ligne, dans la variable ou dans un champ. L'index est vérifié contre `k`.
+- **Retour.** Rendre un `T[>..]` le recopie sur la pile de l'appelant, comme aujourd'hui pour une `श्रेणी`. La construction sur place de Goose (une fonction écrit directement dans la variable de l'appelant) vient plus tard.
+
+**Étapes**
+
+1. [ ] Runtime : structure de pile, N piles, page de garde, API par identifiant.
+2. [ ] Codegen : attribution des piles (une par variable `T[>..]` locale), sauvegarde et restauration par portée.
+3. [ ] Type : `T[>..]`, syntaxe et `श्रेणी[T]` comme alias.
+4. [ ] `T[k]`.
+5. [ ] Analyse d'échappement sur le nouveau modèle.
+6. [ ] Tests, fixtures, documentation. `array_push_two` au benchmark.
+
+**Pièges**
+
+- L'analyse d'échappement actuelle raisonne sur **une** pile et sur une fraîcheur linéaire. Avec N piles, « frais » devient « au sommet de **sa** pile ».
+- Une tâche `असमकालिक` capture des valeurs : elle doit obtenir ses propres piles.
+- Le tableau vide `[]` sans annotation vaut aujourd'hui `पूर्णाङ्कः` : garder cette inference.
+
+**Critères d'acceptation.** Deux tableaux croissent en alternance dans la même portée en O(1) chacun (`array_push_two` s'effondre) ; `mana t: i32[4] = …` s'indexe avec vérification ; l'ancien `tests/programs/fail/escape_*` est refusé pour les mêmes raisons.
+
+## Étape 9 — Références
+
+**Objectif.** `T&`, `const T&`, `&lvalue`, l'accès transparent, `r .= &x`, `r .== s`.
+
+**Conception.** Sans annotation de durée de vie. Chaque référence a une **racine** : la variable qui possède le stockage visé. Une référence ne peut pas survivre à sa racine, ni être rangée dans une destination dont la portée est plus courte. L'analyse existante a déjà les niveaux de portée (`decl`) et la provenance (`Prov`) : c'est le point de départ, pas un remplacement.
+
+**Étapes**
+
+1. [ ] Type `Ref { pointee, const }` ; syntaxe, `&`, accès transparent.
+2. [ ] Racines : racine d'une référence, transfert par affectation, argument et retour.
+3. [ ] Règle de survie : erreur « référence enracinée à `x`, rangée dans `y` qui ne lui survit pas », avec les deux positions.
+4. [ ] `.=`, `.==`, `.!=`.
+5. [ ] Référence au résultat de `योजय` ; référence à un élément d'un `T[>..]`, stable après croissance.
+6. [ ] Tests, fixtures, documentation.
+
+**Critères d'acceptation.** L'exemple « mémoire ne bouge jamais » de Goose fonctionne : une référence au premier élément reste valide après un million de `योजय` ; une référence à une variable locale rendue par une fonction est refusée.
+
+## Étape 10 — Tranches
+
+**Objectif.** `T[:]`, `arr[a..b]`, `arr[..b]`, `arr[a..]`, `arr[:]`.
+
+**Conception.** `(adresse, longueur)`, par valeur. Une fonction qui prend `T[:]` ne possède rien : c'est la fin du passage de `श्रेणी` par pointeur avec fraîcheur. Les règles de racine de l'étape 9 s'appliquent à la tranche entière.
+
+**Étapes**
+
+1. [ ] Type `Slice { elem }` et syntaxe.
+2. [ ] Construction depuis la famille de tableaux, vérification des bornes.
+3. [ ] `for x in tranche` par valeur, puis par référence.
+4. [ ] Réaffecter le passage des tableaux aux fonctions.
+5. [ ] Tests, documentation.
+
+## Étape 11 — Chaînes sur `u8`
+
+**Objectif.** Une chaîne est un tableau d'octets : `u8[>..]` en construction, `u8[]` figée, `const u8[:]` en lecture.
+
+**Étapes**
+
+1. [ ] Littéraux de chaîne en `const u8[:]` statiques.
+2. [ ] `+` construit un `u8[>..]` ; `==` compare des tranches.
+3. [ ] `वाक्यम्` / `vakyam` devient un alias de `u8[>..]`.
+4. [ ] `%s` de `मुद्रय` accepte la famille ; runtime de chaînes sur `(adresse, longueur)`.
+5. [ ] Migration de `std/vakya.ag`.
+6. [ ] Tests, documentation.
+
+**Pièges.** C'est la dernière grande rupture de P1 : plus aucun code ne devrait être écrit sur le `वाक्यम्` actuel en attendant.
+
+---
+
+## Mouvement C — généricité
+
+## Étape 12 — Généricité
+
+**Objectif.** `<T>`, paramètres non typés, monomorphisation, `जाति<T>`.
+
+**Conception.** Les types arguments se déduisent des arguments aux appels ; sinon on les écrit. Chaque spécialisation est une fonction à part, avec un symbole suffixé. Une passe de monomorphisation s'intercale entre le typage et le codegen. `Option<T>` et `Result<T, E>` sont des `जाति` génériques de la stdlib. Les fonctions valeurs et `const if` viennent ensuite (P2).
+
+**Étapes**
+
+1. [ ] Syntaxe des paramètres de type ; Vérificateur.
+2. [ ] Passe de monomorphisation ; détection des spécialisations infinies.
+3. [ ] `रूपम्<T>`, `जाति<T>`.
+4. [ ] `std` : `Option`, `Result`.
+5. [ ] Tests, documentation.
+
+## Étape 13 — Clôture
+
+1. [ ] Promotion à la sortie d'un `क्षेत्र` d'un `रूपम्` ou d'un `जाति` qui contient un champ alloué sur la Data Stack.
+2. [ ] Variables non initialisées : la règle est déjà garantie par l'initialisation obligatoire. Ajouter le test qui l'épingle.
+3. [ ] Relancer benchmarks et fuzzing ; mettre à jour `TODO.md`, `README.md`, cette page.
+
+---
+
+## État d'avancement
+
+À remplir au fil des étapes : ce qui est fait, ce qui ne l'est pas, ce qui a été appris.

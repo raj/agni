@@ -72,6 +72,8 @@ Plan d'implémentation détaillé (étapes, pièges, critères d'acceptation, é
 
 ### P1 — socle du langage
 
+Plan d'implémentation détaillé (étapes, conception, décisions, état d'avancement) : [`PLAN_P1.md`](PLAN_P1.md).
+
 **Gains rapides** (`[P1 ⚡]`, indépendants, à intercaler quand on veut) :
 
 - Littéraux hexadécimaux, séparateurs `_`, échappements `\xNN` et `\'` ; littéraux caractère (avec l'arrivée de `u8`).

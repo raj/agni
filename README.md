@@ -163,4 +163,4 @@ fuzz/seed.sh && fuzz/target/release/fuzz_parser -max_total_time=120 fuzz/corpus/
 
 - **Tests** : les programmes de `tests/programs/` sont compilés et exécutés par le harnais de `tests/e2e.rs` — `run/` (sortie exacte, en `-O0` et `-O2`), `fail/` (erreur de compilation attendue), `panic/` (avort en `-O0` et `-O2`), `debug_panic/` (avort avec `--debug` seulement).
 - **CI** : [`.github/workflows/ci.yml`](.github/workflows/ci.yml) lance format, clippy, tests et essai du binaire à chaque push ; le fuzzing guidé par la couverture tourne la nuit (toolchain nightly).
-- **Feuille de route** : [`TODO.md`](TODO.md) (priorités P0 à P3) et [`PLAN_P0.md`](PLAN_P0.md).
+- **Feuille de route** : [`TODO.md`](TODO.md) (priorités P0 à P3), [`PLAN_P0.md`](PLAN_P0.md) et [`PLAN_P1.md`](PLAN_P1.md).
