@@ -180,6 +180,25 @@ pub enum ExprKind {
     },
     Await(Box<Expr>),
     ChanRecv(Box<Expr>),
+    /// Bloc `{ … }` en expression. Sa valeur est la dernière expression du
+    /// bloc quand elle n'a pas de terminateur (`has_value`) ; sinon il n'en a
+    /// pas. Les variables déclarées dedans lui sont locales.
+    Block {
+        stmts: Vec<Statement>,
+        has_value: bool,
+    },
+    /// `यदि (cond) { … } अन्यथा { … }` en expression : la valeur de la branche
+    /// prise. `अन्यथा यदि …` imbrique un `If` dans `else_branch`.
+    If {
+        cond: Box<Expr>,
+        then_branch: Box<Expr>,
+        else_branch: Option<Box<Expr>>,
+    },
+    /// `परीक्ष` en expression : la valeur du bras pris.
+    Match {
+        expr: Box<Expr>,
+        arms: Vec<MatchArm>,
+    },
 }
 
 /// Une expression : sa nature et la portion de source qui la produit.
@@ -274,7 +293,8 @@ pub struct MatchArm {
     pub variant: String,
     pub bind_var: Option<String>,
     pub is_wildcard: bool,
-    pub body: Vec<Statement>,
+    /// Corps du bras, en expression : presque toujours un bloc.
+    pub body: Box<Expr>,
 }
 
 /// Nature d'une instruction. Voir [`Statement`], qui l'accompagne de sa position.
@@ -303,10 +323,6 @@ pub enum StatementKind {
         expr: Expr,
     },
     Scope(Vec<Statement>),
-    Match {
-        expr: Expr,
-        arms: Vec<MatchArm>,
-    },
     Async {
         task_var: Option<String>,
         body: Vec<Statement>,
@@ -314,11 +330,6 @@ pub enum StatementKind {
     ChanSend {
         channel: Expr,
         expr: Expr,
-    },
-    If {
-        cond: Expr,
-        then_branch: Vec<Statement>,
-        else_branch: Option<Vec<Statement>>,
     },
     While {
         cond: Expr,

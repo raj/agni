@@ -1,0 +1,13 @@
+// Blocs et 'yadi' en expression : la dernière expression est la valeur.
+karyam mukhyam() -> purnanka {
+    mana a = { mana m = 6; m * 7 };
+    mana b = yadi (a > 40) { a + 1 } anyatha { 0 };
+    mana c = yadi (b == 43) {
+        mana d = b * 2;
+        d
+    } anyatha {
+        -1
+    };
+    mudraya("%ld %ld %ld\n", a, b, c);
+    pratigaccha 0;
+}

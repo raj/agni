@@ -983,49 +983,6 @@ impl CodeGen {
                 self.store_value(&f_ty, &val, &f_ptr, out)?;
                 Ok(false)
             }
-            StatementKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
-                let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
-
-                let then_lbl = self.new_label("then");
-                let else_lbl = self.new_label("else");
-                let merge_lbl = self.new_label("merge");
-                let false_target = if else_branch.is_some() {
-                    &else_lbl
-                } else {
-                    &merge_lbl
-                };
-                out.push_str(&format!(
-                    "  br i1 {}, label %{}, label %{}\n",
-                    cond_bool, then_lbl, false_target
-                ));
-
-                out.push_str(&format!("{}:\n", then_lbl));
-                let then_term = self.generate_block(then_branch, locals, out)?;
-                if !then_term {
-                    out.push_str(&format!("  br label %{}\n", merge_lbl));
-                }
-
-                let mut else_term = false;
-                if let Some(else_stmts) = else_branch {
-                    out.push_str(&format!("{}:\n", else_lbl));
-                    else_term = self.generate_block(else_stmts, locals, out)?;
-                    if !else_term {
-                        out.push_str(&format!("  br label %{}\n", merge_lbl));
-                    }
-                }
-
-                if then_term && else_term {
-                    Ok(true)
-                } else {
-                    out.push_str(&format!("{}:\n", merge_lbl));
-                    Ok(false)
-                }
-            }
             StatementKind::While { cond, body } => {
                 let cond_lbl = self.new_label("while.cond");
                 let body_lbl = self.new_label("while.body");
@@ -1123,7 +1080,6 @@ impl CodeGen {
                 ));
                 Ok(false)
             }
-            StatementKind::Match { expr, arms } => self.generate_match(expr, arms, locals, out),
             StatementKind::Async { task_var, body } => {
                 self.generate_async(task_var.as_deref(), body, locals, out)?;
                 Ok(false)
@@ -1228,7 +1184,7 @@ impl CodeGen {
         arms: &[MatchArm],
         locals: &Locals,
         out: &mut String,
-    ) -> Result<bool, Diag> {
+    ) -> Result<(String, Type), Diag> {
         let (enum_ptr, enum_ty) = self.generate_expr(expr, locals, out)?;
         let enum_name = match enum_ty {
             Type::Custom(ref n) if self.is_enum(n) => n.clone(),
@@ -1292,7 +1248,10 @@ impl CodeGen {
             cases.join(" ")
         ));
 
-        let mut all_terminated = true;
+        // Valeur du résultat : un alloca hoisté, écrit par chaque bras qui
+        // rend une valeur, lu à la jonction. Le premier bras qui en rend une
+        // fixe le type ; les autres y sont convertis.
+        let mut result: Option<(String, Type)> = None;
         for (arm, v_idx, lbl) in &planned {
             out.push_str(&format!("{}:\n", lbl));
             let mut arm_locals = locals.clone();
@@ -1314,33 +1273,194 @@ impl CodeGen {
                 self.store_value(payload_ty, &val, &slot, out)?;
                 arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
             }
-            if !self.generate_block(&arm.body, &mut arm_locals, out)? {
-                all_terminated = false;
-                out.push_str(&format!("  br label %{}\n", merge_lbl));
-            }
+            self.generate_branch(&arm.body, &mut arm_locals, &mut result, &merge_lbl, out)?;
         }
 
         out.push_str(&format!("{}:\n", default_lbl));
         match wildcard {
             Some(w_arm) => {
                 let mut w_locals = locals.clone();
-                if !self.generate_block(&w_arm.body, &mut w_locals, out)? {
-                    all_terminated = false;
-                    out.push_str(&format!("  br label %{}\n", merge_lbl));
-                }
+                self.generate_branch(&w_arm.body, &mut w_locals, &mut result, &merge_lbl, out)?;
             }
             None => {
-                all_terminated = false;
                 out.push_str(&format!("  br label %{}\n", merge_lbl));
             }
         }
 
-        if all_terminated {
-            Ok(true)
+        // La jonction existe toujours : si tous les bras terminent, elle est
+        // inatteignable, mais la suite du code a besoin d'un bloc ouvert.
+        out.push_str(&format!("{}:\n", merge_lbl));
+        Ok(match result {
+            Some((slot, ty)) => {
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load {}, {}* {}, align {}\n",
+                    r,
+                    self.llvm_type(&ty),
+                    self.llvm_type(&ty),
+                    slot,
+                    llvm_align(&ty)
+                ));
+                (r, ty)
+            }
+            None => ("0".to_string(), Type::Shunyam),
+        })
+    }
+
+    /// La valeur d'une branche de `यदि` ou de `परीक्ष`, quand elle en rend
+    /// une. `None` quand la branche n'en rend pas, y compris quand son code
+    /// se termine par `प्रतिगच्छ`, `त्यज` ou `पुनः` : le bloc LLVM courant est
+    /// alors refermé, et un bloc vide est rouvert pour la suite.
+    fn generate_arm(
+        &mut self,
+        arm: &Expr,
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<Option<(String, Type)>, Diag> {
+        let value = match arm.kind() {
+            ExprKind::Block {
+                stmts,
+                has_value: true,
+            } if !stmts.is_empty() => {
+                let (last, head) = stmts.split_last().expect("non vide");
+                let StatementKind::Expr(last_expr) = last.kind() else {
+                    return Err(
+                        "Erreur interne : la valeur d'un bloc devrait être une expression"
+                            .to_string(),
+                    );
+                };
+                if self.generate_block(head, locals, out)? {
+                    self.reopen_block(out);
+                    return Ok(None);
+                }
+                self.generate_expr(last_expr, locals, out)?
+            }
+            _ => self.generate_expr(arm, locals, out)?,
+        };
+        if value.1 == Type::Shunyam {
+            Ok(None)
         } else {
-            out.push_str(&format!("{}:\n", merge_lbl));
-            Ok(false)
+            Ok(Some(value))
         }
+    }
+
+    /// Génère une branche : sa valeur est rangée dans le résultat (convertie
+    /// au type du résultat s'il existe déjà), puis saute à la jonction.
+    fn generate_branch(
+        &mut self,
+        arm: &Expr,
+        locals: &mut Locals,
+        result: &mut Option<(String, Type)>,
+        merge_lbl: &str,
+        out: &mut String,
+    ) -> Result<(), Diag> {
+        if let Some((val, ty)) = self.generate_arm(arm, locals, out)? {
+            let (slot, res_ty) = match result {
+                Some(existing) => existing.clone(),
+                None => {
+                    let slot = self.alloca(&ty);
+                    *result = Some((slot.clone(), ty.clone()));
+                    (slot, ty.clone())
+                }
+            };
+            let val = self.coerce(val, arm, &ty, &res_ty, out)?;
+            self.store_value(&res_ty, &val, &slot, out)?;
+        }
+        out.push_str(&format!("  br label %{}\n", merge_lbl));
+        Ok(())
+    }
+
+    /// Rouvre un bloc LLVM vide après un terminateur : la suite du code,
+    /// inatteignable, a besoin d'un bloc ouvert.
+    fn reopen_block(&mut self, out: &mut String) {
+        let lbl = self.new_label("dead");
+        out.push_str(&format!("{}:\n", lbl));
+    }
+
+    /// Un bloc en expression.
+    fn generate_block_expression(
+        &mut self,
+        stmts: &[Statement],
+        has_value: bool,
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let mut inner = locals.clone();
+        if has_value && let Some((last, head)) = stmts.split_last() {
+            let StatementKind::Expr(last_expr) = last.kind() else {
+                return Err(
+                    "Erreur interne : la valeur d'un bloc devrait être une expression".to_string(),
+                );
+            };
+            if self.generate_block(head, &mut inner, out)? {
+                self.reopen_block(out);
+                return Ok(("0".to_string(), Type::Shunyam));
+            }
+            return self.generate_expr(last_expr, &inner, out);
+        }
+        if self.generate_block(stmts, &mut inner, out)? {
+            self.reopen_block(out);
+        }
+        Ok(("0".to_string(), Type::Shunyam))
+    }
+
+    /// `यदि … अन्यथा …` en expression.
+    fn generate_if_expression(
+        &mut self,
+        cond: &Expr,
+        then_branch: &Expr,
+        else_branch: Option<&Expr>,
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
+        let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
+
+        let then_lbl = self.new_label("then");
+        let else_lbl = self.new_label("else");
+        let merge_lbl = self.new_label("merge");
+        let false_target = if else_branch.is_some() {
+            &else_lbl
+        } else {
+            &merge_lbl
+        };
+        out.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n",
+            cond_bool, then_lbl, false_target
+        ));
+
+        let mut result: Option<(String, Type)> = None;
+        out.push_str(&format!("{}:\n", then_lbl));
+        let mut then_locals = locals.clone();
+        self.generate_branch(then_branch, &mut then_locals, &mut result, &merge_lbl, out)?;
+
+        if let Some(else_branch) = else_branch {
+            out.push_str(&format!("{}:\n", else_lbl));
+            let mut else_locals = locals.clone();
+            self.generate_branch(else_branch, &mut else_locals, &mut result, &merge_lbl, out)?;
+        }
+
+        // La jonction existe toujours (voir `generate_match`).
+        out.push_str(&format!("{}:\n", merge_lbl));
+        // Sans 'अन्यथा', le यदि ne rend pas de valeur (même si la branche
+        // 'तर्हि' en produit une) : le typeur l'interdit là où une valeur est
+        // attendue.
+        let result = if else_branch.is_some() { result } else { None };
+        Ok(match result {
+            Some((slot, ty)) => {
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load {}, {}* {}, align {}\n",
+                    r,
+                    self.llvm_type(&ty),
+                    self.llvm_type(&ty),
+                    slot,
+                    llvm_align(&ty)
+                ));
+                (r, ty)
+            }
+            None => ("0".to_string(), Type::Shunyam),
+        })
     }
 
     /// असमकालिक (asamakalika) : le corps devient une fonction `i8* (i8*)`
@@ -1822,6 +1942,21 @@ impl CodeGen {
                     )),
                 }
             }
+            ExprKind::Block { stmts, has_value } => {
+                self.generate_block_expression(stmts, *has_value, &mut locals.clone(), out)
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => self.generate_if_expression(
+                cond,
+                then_branch,
+                else_branch.as_deref(),
+                &mut locals.clone(),
+                out,
+            ),
+            ExprKind::Match { expr, arms } => self.generate_match(expr, arms, locals, out),
             ExprKind::Binary {
                 op: op @ (BinOp::And | BinOp::Or),
                 left,
@@ -2819,14 +2954,25 @@ fn contains_async(stmts: &[Statement]) -> bool {
     stmts.iter().any(|s| match s.kind() {
         StatementKind::Async { .. } => true,
         StatementKind::Scope(b) | StatementKind::While { body: b, .. } => contains_async(b),
-        StatementKind::If {
+        StatementKind::Expr(e) => expr_contains_async(e),
+        _ => false,
+    })
+}
+
+fn expr_contains_async(e: &Expr) -> bool {
+    match e.kind() {
+        ExprKind::Block { stmts, .. } => contains_async(stmts),
+        ExprKind::If {
             then_branch,
             else_branch,
             ..
-        } => contains_async(then_branch) || else_branch.as_deref().is_some_and(contains_async),
-        StatementKind::Match { arms, .. } => arms.iter().any(|a| contains_async(&a.body)),
+        } => {
+            expr_contains_async(then_branch)
+                || else_branch.as_deref().is_some_and(expr_contains_async)
+        }
+        ExprKind::Match { arms, .. } => arms.iter().any(|a| expr_contains_async(&a.body)),
         _ => false,
-    })
+    }
 }
 
 /// Noms de variables référencés dans un bloc (sur-approximation : un nom
@@ -2851,26 +2997,9 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
             StatementKind::Scope(b) | StatementKind::Async { body: b, .. } => {
                 collect_names_in_block(b, names)
             }
-            StatementKind::Match { expr, arms } => {
-                collect_names_in_expr(expr, names);
-                for a in arms {
-                    collect_names_in_block(&a.body, names);
-                }
-            }
             StatementKind::ChanSend { channel, expr } => {
                 collect_names_in_expr(channel, names);
                 collect_names_in_expr(expr, names);
-            }
-            StatementKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                collect_names_in_expr(cond, names);
-                collect_names_in_block(then_branch, names);
-                if let Some(e) = else_branch {
-                    collect_names_in_block(e, names);
-                }
             }
             StatementKind::While { cond, body } => {
                 collect_names_in_expr(cond, names);
@@ -2925,6 +3054,24 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
             }
         }
         ExprKind::Await(x) | ExprKind::ChanRecv(x) => collect_names_in_expr(x, names),
+        ExprKind::Block { stmts, .. } => collect_names_in_block(stmts, names),
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_names_in_expr(cond, names);
+            collect_names_in_expr(then_branch, names);
+            if let Some(e) = else_branch {
+                collect_names_in_expr(e, names);
+            }
+        }
+        ExprKind::Match { expr, arms } => {
+            collect_names_in_expr(expr, names);
+            for a in arms {
+                collect_names_in_expr(&a.body, names);
+            }
+        }
     }
 }
 
@@ -3313,6 +3460,31 @@ mod tests {
             ir.matches(" = alloca i64,").count(),
             2,
             "exactement deux allocas (i et v), quel que soit le nombre d'itérations"
+        );
+    }
+
+    #[test]
+    fn test_if_expression_value_slot() {
+        // Un 'yadi' en expression range sa valeur dans un alloca hoisté,
+        // rempli par chaque bras et lu à la jonction 'merge'.
+        let code = r#"
+        karyam mukhyam() -> purnanka {
+            mana x = yadi (1 < 2) { 10 } anyatha { 20 };
+            mudraya("%ld\n", x);
+            pratigaccha 0;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(
+            ir.matches(" = alloca i64,").count() >= 2,
+            "un alloca pour 'x' et un pour le résultat du यदि :\n{}",
+            ir
+        );
+        assert!(ir.contains("merge"), "bloc de jonction attendu :\n{}", ir);
+        assert!(
+            ir.contains(" = load i64, i64*"),
+            "lecture du résultat à la jonction :\n{}",
+            ir
         );
     }
 
@@ -3799,7 +3971,10 @@ mod tests {
     fn match_program_with_wildcard(variant: &str) -> Program {
         let mut program = parse_only(MATCH_SRC);
         for s in main_body_mut(&mut program).iter_mut() {
-            if let StatementKind::Match { arms, .. } = &mut s.kind {
+            let StatementKind::Expr(e) = &mut s.kind else {
+                continue;
+            };
+            if let ExprKind::Match { arms, .. } = &mut e.kind {
                 let arm = arms.iter_mut().find(|a| a.variant == variant).unwrap();
                 arm.is_wildcard = true;
                 arm.enum_name = None;

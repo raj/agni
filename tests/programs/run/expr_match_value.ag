@@ -1,0 +1,17 @@
+// 'pariksha' en expression : bras à expression seule et bras qui retourne.
+jati phalam { a(purnanka), b, c(purnanka) }
+
+karyam mulya(v: phalam) -> purnanka {
+    pratigaccha pariksha v {
+        phalam::a(n) => n,
+        phalam::c(n) => n + 100,
+        phalam::b => { pratigaccha 7; },
+    };
+}
+
+karyam mukhyam() -> purnanka {
+    mudraya("%ld\n", mulya(phalam::a(1)));
+    mudraya("%ld\n", mulya(phalam::c(2)));
+    mudraya("%ld\n", mulya(phalam::b));
+    pratigaccha 0;
+}

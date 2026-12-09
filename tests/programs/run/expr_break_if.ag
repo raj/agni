@@ -1,0 +1,10 @@
+// Un bras de 'yadi' qui fait 'tyaj' ne rend pas de valeur ; l'autre si.
+karyam mukhyam() -> purnanka {
+    parivartya i = 0;
+    yavat (satyam) {
+        i = i + 1;
+        mana x = yadi (i > 3) { tyaj; } anyatha { i * 10 };
+        mudraya("%ld\n", x);
+    }
+    pratigaccha 0;
+}

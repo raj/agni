@@ -1,0 +1,6 @@
+// Un 'anyatha yadi' final sans 'anyatha' ne rend pas de valeur.
+karyam mukhyam() -> purnanka {
+    mana x = yadi (1 < 2) { 1 } anyatha yadi (2 < 3) { 2 };
+    mudraya("%ld\n", x);
+    pratigaccha 0;
+}

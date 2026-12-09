@@ -94,18 +94,18 @@ Relevé sur le commit `705dcaf`, à la fin de P0.
 
 **Étapes**
 
-1. [ ] AST et parser : `parse_block_expression`, `यदि` et `परीक्ष` en position d'expression, la dernière expression sans terminateur.
-2. [ ] Typechecker : type et divergence d'un bloc ; bras d'un `यदि` et d'un `परीक्ष` ; portée des variables du bloc.
-3. [ ] Codegen : valeur du résultat par `alloca` hoisté, stockée dans chaque branche et chargée à la jonction ; rien à stocker pour un bras divergent.
-4. [ ] `अन्यथा यदि` : la chaîne, sans imbrication visuelle.
-5. [ ] Tests : unitaires (parser, typage, IR), fixtures `run` et `fail`, exemple bilingue.
-6. [ ] Documentation : `docs/reference.html`, `README.md`, grammaire VS Code.
+1. [x] AST et parser : `parse_block_expression`, `यदि` et `परीक्ष` en position d'expression, la dernière expression sans terminateur.
+2. [x] Typechecker : type et divergence d'un bloc ; bras d'un `यदि` et d'un `परीक्ष` ; portée des variables du bloc.
+3. [x] Codegen : valeur du résultat par `alloca` hoisté, stockée dans chaque branche et chargée à la jonction ; rien à stocker pour un bras divergent.
+4. [x] `अन्यथा यदि` : la chaîne, sans imbrication visuelle.
+5. [x] Tests : unitaires (parser, typage, IR), fixtures `run` et `fail`, exemple bilingue.
+6. [x] Documentation : `docs/reference.html`, `README.md`, grammaire VS Code.
 
 **Pièges**
 
-- Un `यदि` dont les deux bras divergent n'a pas de bloc de jonction : la suite du code est inatteignable, et il faut quand même une valeur pour l'IR. On en fabrique une du type attendu.
+- Un `यदि` dont les deux bras divergent n'a pas de bloc de jonction réel : la suite du code est inatteignable. La jonction est quand même émise (vide) et une valeur factice `0` de type `शून्यम्` est rendue ; le typeur a déjà marqué le chemin comme divergent.
 - `त्यज` et `पुनः` restent interdits dans un `परीक्ष` (règle actuelle, gardée).
-- Les tests unitaires construisent des `StatementKind::If` et `Match` : ils sont à réécrire sur les expressions.
+- Les tests unitaires construisaient des `StatementKind::If` et `Match` : réécrits sur `ExprKind::{Block, If, Match}`.
 
 **Critères d'acceptation.** `मान m = यदि (a > b) { a } अन्यथा { b } ;` type et s'exécute ; `परीक्ष` rend la valeur du bras pris ; un bloc de plusieurs instructions rend sa dernière expression ; un `यदि` sans `अन्यथा` utilisé comme valeur est refusé, avec la position du `यदि` ; un bras qui `प्रतिगच्छ` n'empêche pas l'autre de donner le type ; tout le dépôt existant compile à l'identique.
 
@@ -332,3 +332,5 @@ Les étapes 7 à 11 sont conçues ensemble. La cible est celle de Goose : les do
 Ce qui est fait, ce qui ne l'est pas, et ce qui a été appris.
 
 **Étape 1.** Fait. Vérifiée de bout en bout : `0xFF_AA` vaut 65450, `'A'` vaut 65, `"\\x41\\x62"` vaut `Ab`, `!satyam` vaut `मिथ्या`, `agnic run prog.ag -- un deux` transmet ses arguments à `args()`, `agnic toolchain` rend compte de `llc`, `gcc` et de la stdlib (code 1 s'il en manque un). Un `_` mal placé (`1__0`, `1_`) est une erreur du lexer, comme dans Goose ; `_1` reste un identifiant. Le nom sanskrit retenu pour `args()` est `तर्काः` / `tarkah`.
+
+**Étape 2.** Fait. `StatementKind::If`/`Match` ont disparu au profit de `ExprKind::{Block, If, Match}` ; un bloc rend sa dernière expression sans terminateur, `अन्यथा यदि` s'enchaîne, un bras de `परीक्ष` peut être une expression seule. Le typeur suit la divergence (`प्रतिगच्छ`, `त्यज`, `पुनः`) : un bras divergent ne fixe pas le type, les autres doivent s'accorder, un `यदि` sans `अन्यथा` n'a pas de valeur ; la portée du bloc est isolée sans rollback de la Data Stack. Codegen : alloca hoisté pour le résultat, écriture par bras non divergent, chargement à la jonction, bloc mort rouvert après un terminateur. 6 tests unitaires, 3 fixtures `run`, 5 fixtures `fail`, exemple bilingue `prayogah`. Limite connue : un littéral seul ne prend pas le type contextuel attendu à l'extérieur d'un `यदि`/`परीक्ष` (ex. `mana x: u8 = yadi ... { 1 } ...`).

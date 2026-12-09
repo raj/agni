@@ -1,0 +1,6 @@
+// Les deux branches d'un 'yadi' en expression doivent s'accorder.
+karyam mukhyam() -> purnanka {
+    mana x = yadi (1 < 2) { 1 } anyatha { "deux" };
+    mudraya("%ld\n", x);
+    pratigaccha 0;
+}

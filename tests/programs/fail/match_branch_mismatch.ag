@@ -1,0 +1,8 @@
+// Les bras d'un 'pariksha' en expression doivent s'accorder.
+jati r { a, b }
+karyam mukhyam() -> purnanka {
+    mana v = r::a;
+    mana x = pariksha v { r::a => 1, r::b => "deux" };
+    mudraya("%ld\n", x);
+    pratigaccha 0;
+}

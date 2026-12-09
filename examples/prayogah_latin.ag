@@ -1,0 +1,39 @@
+// prayogah_latin.ag - Expressions : blocs, yadi et pariksha rendent une valeur.
+// (la dernière expression d'un bloc est sa valeur)
+
+jati phalam {
+    sankhya(purnanka),
+    shunyam
+}
+
+karyam chihnam(n: purnanka) -> purnanka {
+    // yadi en expression : le bras qui retourne ne rend pas de valeur.
+    mana v = yadi (n < 0) { pratigaccha -1; } anyatha { n * 2 };
+    pratigaccha v;
+}
+
+karyam mulyam(ph: phalam) -> purnanka {
+    // pariksha en expression ; un bras peut être une expression seule.
+    pratigaccha pariksha ph {
+        phalam::sankhya(n) => n,
+        phalam::shunyam => { pratigaccha 100; },
+    };
+}
+
+karyam mukhyam() -> purnanka {
+    mana ka = { mana aa = 6; aa * 7 };
+    mana kha = yadi (ka > 40) { ka + 1 } anyatha { 0 };
+    mudraya("ka = %ld, kha = %ld\n", ka, kha);
+    mudraya("chihnam(-5) = %ld\n", chihnam(-5));
+    mudraya("mulyam(sankhya 7) = %ld\n", mulyam(phalam::sankhya(7)));
+    mudraya("mulyam(shunyam) = %ld\n", mulyam(phalam::shunyam));
+
+    // Un bras qui fait 'tyaj' ne rend pas de valeur ; l'autre si.
+    parivartya i = 0;
+    yavat (satyam) {
+        i = i + 1;
+        mana ta = yadi (i > 3) { tyaj; } anyatha { i * 10 };
+        mudraya("ta = %ld\n", ta);
+    }
+    pratigaccha 0;
+}

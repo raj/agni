@@ -441,6 +441,10 @@ struct FnCtx {
     kind: CtxKind,
     ret_type: Type,
     summary: Summary,
+    /// L'expression vérifiée en dernier ne rend pas la main : ses branches
+    /// terminent toutes (प्रतिगच्छ, त्यज, पुनः). Remis à zéro par chaque
+    /// `check_expr`, lu juste après.
+    diverges: bool,
 }
 
 impl FnCtx {
@@ -973,6 +977,7 @@ impl TypeChecker {
             kind,
             ret_type: ret_type.clone(),
             summary: Summary::default(),
+            diverges: false,
         };
         for stmt in body {
             self.check_statement(stmt, &mut env, &mut cx)?;
@@ -1464,22 +1469,6 @@ impl TypeChecker {
                 Self::absorb_into_root(&root, v, env);
                 Ok(())
             }
-            StatementKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                self.check_condition(cond, env, cx, "'यदि' (si)")?;
-                let mut then_env = env.clone();
-                self.check_block(then_branch, &mut then_env, cx)?;
-                env.join_from(&then_env);
-                if let Some(else_stmts) = else_branch {
-                    let mut else_env = env.clone();
-                    self.check_block(else_stmts, &mut else_env, cx)?;
-                    env.join_from(&else_env);
-                }
-                Ok(())
-            }
             StatementKind::While { cond, body } => {
                 // Itération jusqu'au point fixe des provenances (l'itération
                 // suivante voit l'état de fin de corps). Treillis fini : la
@@ -1511,7 +1500,6 @@ impl TypeChecker {
                 env.join_from(&inner);
                 Ok(())
             }
-            StatementKind::Match { expr, arms } => self.check_match(expr, arms, env, cx),
             StatementKind::Async { task_var, body } => {
                 // Corps de tâche : fonction séparée ; toutes les variables
                 // visibles sont capturées par valeur, en lecture seule, et
@@ -1543,6 +1531,7 @@ impl TypeChecker {
                     kind: CtxKind::Task,
                     ret_type: Type::Int(IntKind::I64),
                     summary: Summary::default(),
+                    diverges: false,
                 };
                 self.check_block(body, &mut task_env, &mut task_cx)?;
                 if let Some(t) = task_var {
@@ -1674,13 +1663,17 @@ impl TypeChecker {
         }
     }
 
+    /// Type d'un `परीक्ष` en expression : celui du premier bras qui rend une
+    /// valeur ; les autres bras qui en rendent une doivent s'y convertir.
     fn check_match(
         &self,
         expr: &Expr,
         arms: &[MatchArm],
         env: &mut Env,
         cx: &mut FnCtx,
-    ) -> Result<(), Diag> {
+    ) -> Result<(Type, Prov), Diag> {
+        // (type, provenance, position) du bras de référence.
+        let mut result: Option<(Type, Prov, Span)> = None;
         let (expr_ty, scrut_prov) = self.check_expr(expr, env, cx)?;
         let enum_def = match &expr_ty {
             Type::Custom(name) => self.enums.get(name).ok_or_else(|| {
@@ -1761,8 +1754,24 @@ impl TypeChecker {
                     );
                 }
             }
-            self.check_block(&arm.body, &mut arm_env, cx)?;
+            let (arm_ty, arm_prov) = self.check_expr(&arm.body, &mut arm_env, cx)?;
+            let arm_diverges = std::mem::take(&mut cx.diverges);
             env.join_from(&arm_env);
+            if !arm_diverges {
+                match &result {
+                    None => result = Some((arm_ty, arm_prov, arm.body.span)),
+                    Some((ty, _, first_span)) => {
+                        if !Self::compatible(ty, &arm.body, &arm_ty) {
+                            return Err(Diag::error(format!(
+                                "Incohérence de type entre les bras d'un परीक्ष : ce bras rend '{}' et le premier bras qui rend une valeur rend '{}'",
+                                arm_ty, ty
+                            ))
+                            .with_label(*first_span, format!("rend '{}'", ty))
+                            .with_label(arm.body.span, format!("rend '{}'", arm_ty)));
+                        }
+                    }
+                }
+            }
         }
 
         if !has_wildcard {
@@ -1784,7 +1793,13 @@ impl TypeChecker {
                 ));
             }
         }
-        Ok(())
+        // Tous les bras terminent : le परीक्ष ne rend jamais la main.
+        cx.diverges = result.is_none();
+        Ok(match result {
+            Some((Type::Shunyam, _, _)) => (Type::Shunyam, Prov::NONE),
+            Some((ty, prov, _)) => (ty, prov),
+            None => (Type::Shunyam, Prov::NONE),
+        })
     }
 
     // ---------------------------------------------------------------------
@@ -1794,6 +1809,7 @@ impl TypeChecker {
     fn check_expr(&self, expr: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<(Type, Prov), Diag> {
         // Les erreurs levées ici désignent cette expression.
         let _span = crate::diag::enter(expr.span);
+        cx.diverges = false;
         let level = env.level;
         match expr.kind() {
             // Un littéral n'a pas de type à lui : il prend celui du contexte s'il
@@ -2002,6 +2018,124 @@ impl TypeChecker {
                     },
                 }
             }
+            ExprKind::Block { stmts, has_value } => {
+                // Portée des variables du bloc, sans libération de Data Stack :
+                // ce qui est alloué dedans survit au bloc, comme dans le corps
+                // de la fonction.
+                let mut inner = env.clone();
+                let (head, value_expr): (&[Statement], Option<&Expr>) = match stmts.split_last() {
+                    Some((last, head)) if *has_value => {
+                        let StatementKind::Expr(e) = last.kind() else {
+                            return Err(
+                                "Erreur interne : la valeur d'un bloc devrait être une expression"
+                                    .to_string(),
+                            );
+                        };
+                        (head, Some(e))
+                    }
+                    _ => (stmts.as_slice(), None),
+                };
+                self.check_block(head, &mut inner, cx)?;
+                let mut diverges = block_terminates(head);
+                let mut result = (Type::Shunyam, Prov::NONE);
+                if !diverges && let Some(e) = value_expr {
+                    let (ty, prov) = self.check_expr(e, &mut inner, cx)?;
+                    if std::mem::take(&mut cx.diverges) {
+                        diverges = true;
+                    } else if ty != Type::Shunyam {
+                        result = (ty, prov);
+                    }
+                }
+                env.join_from(&inner);
+                cx.diverges = diverges;
+                Ok(result)
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.check_condition(cond, env, cx, "'यदि' (si)")?;
+                let mut then_env = env.clone();
+                let (then_ty, then_prov) = self.check_expr(then_branch, &mut then_env, cx)?;
+                let then_diverges = std::mem::take(&mut cx.diverges);
+                env.join_from(&then_env);
+                // Sans 'अन्यथा', un यदि ne rend pas de valeur.
+                let mut both_diverge = false;
+                let result = match else_branch {
+                    None => (Type::Shunyam, Prov::NONE),
+                    Some(else_branch) => {
+                        let mut else_env = env.clone();
+                        let (else_ty, else_prov) =
+                            self.check_expr(else_branch, &mut else_env, cx)?;
+                        let else_diverges = std::mem::take(&mut cx.diverges);
+                        env.join_from(&else_env);
+                        match (then_diverges, else_diverges) {
+                            (true, true) => {
+                                both_diverge = true;
+                                (Type::Shunyam, Prov::NONE)
+                            }
+                            (true, false) => (else_ty, else_prov),
+                            (false, true) => (then_ty, then_prov),
+                            // Aucune branche ne diverge : ou bien les deux
+                            // rendent une valeur, ou bien aucune.
+                            (false, false) => {
+                                match (then_ty == Type::Shunyam, else_ty == Type::Shunyam) {
+                                    (true, true) => (Type::Shunyam, Prov::NONE),
+                                    (true, false) => {
+                                        let mut diag = Diag::error(
+                                            "Incohérence de type : la branche 'अन्यथा' de ce यदि rend une valeur, mais pas sa branche 'तर्हि'",
+                                        );
+                                        diag = diag.with_label(
+                                            then_branch.span,
+                                            "ce bloc ne rend pas de valeur",
+                                        );
+                                        diag = diag.with_label(
+                                            else_branch.span,
+                                            format!("celui-ci rend '{}'", else_ty),
+                                        );
+                                        return Err(diag);
+                                    }
+                                    (false, true) => {
+                                        let mut diag = Diag::error(
+                                            "Incohérence de type : la branche 'तर्हि' de ce यदि rend une valeur, mais pas sa branche 'अन्यथा'",
+                                        );
+                                        diag = diag.with_label(
+                                            then_branch.span,
+                                            format!("celle-ci rend '{}'", then_ty),
+                                        );
+                                        diag = diag.with_label(
+                                            else_branch.span,
+                                            "ce bloc ne rend pas de valeur",
+                                        );
+                                        return Err(diag);
+                                    }
+                                    (false, false) => {
+                                        if !Self::compatible(&then_ty, else_branch, &else_ty) {
+                                            return Err(Diag::error(format!(
+                                            "Incohérence de type entre les branches d'un यदि : la branche 'तर्हि' rend '{}' et la branche 'अन्यथा' rend '{}'",
+                                            then_ty, else_ty
+                                        ))
+                                        .with_label(
+                                            then_branch.span,
+                                            format!("branche 'तर्हि' : '{}'", then_ty),
+                                        )
+                                        .with_label(
+                                            else_branch.span,
+                                            format!("branche 'अन्यथा' : '{}'", else_ty),
+                                        ));
+                                        }
+                                        (then_ty, then_prov.join(else_prov))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                cx.diverges = both_diverge;
+                Ok(result)
+            }
+            ExprKind::Match { expr, arms } => self.check_match(expr, arms, env, cx),
             ExprKind::Binary { op, left, right } => {
                 let (left_ty, _) = self.check_expr(left, env, cx)?;
                 let (right_ty, _) = self.check_expr(right, env, cx)?;
@@ -2604,16 +2738,11 @@ fn block_terminates(stmts: &[Statement]) -> bool {
 fn stmt_terminates(stmt: &Statement) -> bool {
     match stmt.kind() {
         StatementKind::Return(_) => true,
-        StatementKind::If {
-            then_branch,
-            else_branch: Some(else_branch),
-            ..
-        } => block_terminates(then_branch) && block_terminates(else_branch),
+        // Un 'त्यज' ou un 'पुनः' ne poursuit pas l'exécution à cet endroit :
+        // la suite de la branche est morte, comme après un retour.
+        StatementKind::Break | StatementKind::Continue => true,
+        StatementKind::Expr(e) => expr_terminates(e),
         StatementKind::Scope(body) => block_terminates(body),
-        // Le typeur garantit l'exhaustivité du परीक्ष.
-        StatementKind::Match { arms, .. } => {
-            !arms.is_empty() && arms.iter().all(|a| block_terminates(&a.body))
-        }
         // Seule une boucle infinie littérale sans 'त्यज' qui la cible ne
         // rend jamais la main.
         StatementKind::While { cond, body } if matches!(cond.kind(), ExprKind::BoolLit(true)) => {
@@ -2623,26 +2752,68 @@ fn stmt_terminates(stmt: &Statement) -> bool {
     }
 }
 
+/// L'expression ne rend jamais la main : ses deux bras (ou tous ses bras)
+/// terminent.
+fn expr_terminates(e: &Expr) -> bool {
+    match e.kind() {
+        ExprKind::Block { stmts, has_value } => match stmts.split_last() {
+            Some((
+                Statement {
+                    kind: StatementKind::Expr(last),
+                    ..
+                },
+                head,
+            )) if *has_value => block_terminates(head) || expr_terminates(last),
+            _ => block_terminates(stmts),
+        },
+        ExprKind::If {
+            then_branch,
+            else_branch: Some(else_branch),
+            ..
+        } => expr_terminates(then_branch) && expr_terminates(else_branch),
+        // Le typeur garantit l'exhaustivité du परीक्ष.
+        ExprKind::Match { arms, .. } => {
+            !arms.is_empty() && arms.iter().all(|a| expr_terminates(&a.body))
+        }
+        _ => false,
+    }
+}
+
 /// Le bloc contient-il un 'त्यज' (break) ciblant la boucle englobante ?
 fn block_breaks(stmts: &[Statement]) -> bool {
-    stmts.iter().any(|s| match s.kind() {
+    stmts.iter().any(stmt_breaks)
+}
+
+fn stmt_breaks(s: &Statement) -> bool {
+    match s.kind() {
         StatementKind::Break => true,
-        StatementKind::If {
+        StatementKind::Expr(e) => expr_breaks(e),
+        StatementKind::Scope(body) => block_breaks(body),
+        // Les boucles imbriquées et les corps de tâches ont leurs propres cibles.
+        _ => false,
+    }
+}
+
+fn expr_breaks(e: &Expr) -> bool {
+    match e.kind() {
+        ExprKind::Block { stmts, has_value } => match stmts.split_last() {
+            Some((
+                Statement {
+                    kind: StatementKind::Expr(last),
+                    ..
+                },
+                head,
+            )) if *has_value => block_breaks(head) || expr_breaks(last),
+            _ => block_breaks(stmts),
+        },
+        ExprKind::If {
             then_branch,
             else_branch,
             ..
-        } => {
-            block_breaks(then_branch)
-                || else_branch
-                    .as_ref()
-                    .map(|e| block_breaks(e))
-                    .unwrap_or(false)
-        }
-        StatementKind::Scope(body) => block_breaks(body),
-        StatementKind::Match { arms, .. } => arms.iter().any(|a| block_breaks(&a.body)),
-        // Les boucles imbriquées et les corps de tâches ont leurs propres cibles.
+        } => expr_breaks(then_branch) || else_branch.as_deref().is_some_and(expr_breaks),
+        ExprKind::Match { arms, .. } => arms.iter().any(|a| expr_breaks(&a.body)),
         _ => false,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -2679,25 +2850,11 @@ mod tests {
     fn rewrite_stmts(stmts: &mut Vec<Statement>) {
         for s in stmts.iter_mut() {
             match &mut s.kind {
+                StatementKind::Expr(e) => rewrite_expr(e),
                 StatementKind::VarDecl { ty: Some(t), .. } => subst_ty(t),
-                StatementKind::If {
-                    then_branch,
-                    else_branch,
-                    ..
-                } => {
-                    rewrite_stmts(then_branch);
-                    if let Some(e) = else_branch {
-                        rewrite_stmts(e);
-                    }
-                }
                 StatementKind::While { body, .. }
                 | StatementKind::Scope(body)
                 | StatementKind::Async { body, .. } => rewrite_stmts(body),
-                StatementKind::Match { arms, .. } => {
-                    for a in arms.iter_mut() {
-                        rewrite_stmts(&mut a.body);
-                    }
-                }
                 _ => {}
             }
         }
@@ -2722,6 +2879,31 @@ mod tests {
             out.push(Statement::new(kind, span));
         }
         *stmts = out;
+    }
+
+    /// Mêmes réécritures dans les blocs, `यदि` et `परीक्ष` en expression.
+    fn rewrite_expr(e: &mut Expr) {
+        match &mut e.kind {
+            ExprKind::Block { stmts, .. } => rewrite_stmts(stmts),
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                rewrite_expr(cond);
+                rewrite_expr(then_branch);
+                if let Some(else_branch) = else_branch {
+                    rewrite_expr(else_branch);
+                }
+            }
+            ExprKind::Match { expr, arms } => {
+                rewrite_expr(expr);
+                for arm in arms {
+                    rewrite_expr(&mut arm.body);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn rewrite_fn(f: &mut Function) {
@@ -4558,6 +4740,139 @@ mod tests {
         let err = parse_and_check(code).unwrap_err();
         assert!(err.contains("en dehors d'une boucle"), "message: {}", err);
         assert!(err.contains("त्यज"), "message: {}", err);
+    }
+
+    // ===== Expressions : bloc, यदि, परीक्ष =====
+
+    #[test]
+    fn test_block_expression_value() {
+        ok(r#"
+        karyam mukhyam() -> purnanka {
+            mana a = { mana m = 6; m * 7 };
+            mudraya("%ld\n", a);
+            pratigaccha 0;
+        }
+        "#);
+        // Les déclarations du bloc ne fuient pas hors du bloc.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a = { mana m = 6; m * 7 };
+            pratigaccha m;
+        }
+        "#,
+            &["Variable non déclarée : 'm'"],
+        );
+    }
+
+    #[test]
+    fn test_if_expression_types() {
+        ok(r#"
+        karyam mukhyam() -> purnanka {
+            mana a = yadi (1 < 2) { 10 } anyatha { 20 };
+            mana b = yadi (a > 0) { 1 } anyatha yadi (a < 0) { -1 } anyatha { 0 };
+            pratigaccha a + b;
+        }
+        "#);
+        // Sans 'अन्यथा', un यदि n'a pas de valeur.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a = yadi (1 < 2) { 1 };
+            pratigaccha a;
+        }
+        "#,
+            &["शून्यम्"],
+        );
+        // Branches de types incompatibles.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a = yadi (1 < 2) { 1 } anyatha { "deux" };
+            pratigaccha 0;
+        }
+        "#,
+            &["Incohérence de type entre les branches"],
+        );
+        // Une branche sans valeur face à une branche qui en rend une.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a = yadi (1 < 2) { mudraya("x\n"); } anyatha { 1 };
+            pratigaccha 0;
+        }
+        "#,
+            &["rend une valeur, mais pas sa branche"],
+        );
+        // Une chaîne 'अन्यथा यदि' sans 'अन्यथा' final n'a pas de valeur.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a = yadi (1 < 2) { 1 } anyatha yadi (2 < 3) { 2 };
+            pratigaccha 0;
+        }
+        "#,
+            &["rend une valeur, mais pas sa branche 'अन्यथा'"],
+        );
+    }
+
+    #[test]
+    fn test_if_expression_divergent_branch() {
+        // La branche qui retourne ne rend pas de valeur : l'autre fixe le type.
+        ok(r#"
+        karyam f(n: purnanka) -> purnanka {
+            mana v = yadi (n < 0) { pratigaccha 0; } anyatha { n * 2 };
+            pratigaccha v;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(1); }
+        "#);
+        // Un यदि dont les deux branches retournent termine le chemin.
+        ok(r#"
+        karyam f(n: purnanka) -> purnanka {
+            yadi (n < 0) { pratigaccha 0; } anyatha { pratigaccha 1; }
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(1); }
+        "#);
+    }
+
+    #[test]
+    fn test_match_expression_types() {
+        let e = "jati r { a(purnanka), b, c(purnanka) }\n";
+        ok(&format!(
+            r#"
+        {} karyam f(v: r) -> purnanka {{
+            mana x = pariksha v {{ r::a(n) => n, r::c(n) => n + 1, r::b => -1 }};
+            pratigaccha x;
+        }}
+        karyam mukhyam() -> purnanka {{ pratigaccha f(r::b); }}
+        "#,
+            e
+        ));
+        // Un bras qui retourne ne rend pas de valeur.
+        ok(&format!(
+            r#"
+        {} karyam f(v: r) -> purnanka {{
+            mana x = pariksha v {{ r::a(n) => n, r::c(n) => {{ pratigaccha n; }}, r::b => -1 }};
+            pratigaccha x;
+        }}
+        karyam mukhyam() -> purnanka {{ pratigaccha f(r::b); }}
+        "#,
+            e
+        ));
+        // Types incompatibles entre bras.
+        err(
+            &format!(
+                r#"
+        {} karyam mukhyam() -> purnanka {{
+            mana v = r::b;
+            mana x = pariksha v {{ r::a(n) => n, r::c(n) => "x", r::b => 0 }};
+            pratigaccha 0;
+        }}
+        "#,
+                e
+            ),
+            &["Incohérence de type entre les bras"],
+        );
     }
 
     #[test]

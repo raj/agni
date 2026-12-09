@@ -1,0 +1,6 @@
+// Une branche sans valeur ne peut pas côtoyer une branche qui en rend une.
+karyam mukhyam() -> purnanka {
+    mana x = yadi (1 < 2) { mudraya("a\n"); } anyatha { 1 };
+    mudraya("%ld\n", x);
+    pratigaccha 0;
+}

@@ -593,6 +593,19 @@ p.darshaya() ;</code></pre>
 
 <p>Comme les <code>रूपम्</code>, les valeurs <code>जाति</code> ont une sémantique de valeur (copie à l'affectation, au passage en paramètre et au retour — voir <a href="#s7-valeur">section 7</a>).</p>
 
+<p><strong><code>परीक्ष</code> en expression.</strong> Un filtrage rend une valeur : celle du premier bras qui en produit une, comme un <code>यदि … अन्यथा …</code> (<a href="#s11">section 11</a>). Un bras peut donc s'écrire comme une <strong>expression seule</strong>, sans accolades&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> v = vikalpah::asti(42) ;
+    <span class="kw">mana</span> m = <span class="kw">pariksha</span> v {
+        vikalpah::asti(x) =&gt; x + 1,                  <span class="cm">// expression seule</span>
+        vikalpah::shunyam =&gt; { <span class="kw">pratigaccha</span> 0 ; },  <span class="cm">// ce bras ne rend pas de valeur</span>
+    } ;
+    <span class="kw">pratigaccha</span> m ;
+}</code></pre>
+
+<p>Les bras qui rendent une valeur doivent avoir le même type. Un bras terminé par <code>प्रतिगच्छ</code>, <code>त्यज</code> ou <code>पुनः</code> ne rend pas de valeur et ne participe pas au type du résultat&nbsp;; si un bras est vide (type <code>शून्यम्</code>) et qu'un autre rend une valeur, c'est une erreur.</p>
+
 <hr>
 
 <h2 id="s10"><span class="num">10.</span>Fonctions (कार्यम्)</h2>
@@ -635,6 +648,16 @@ p.darshaya() ;</code></pre>
     <span class="kw">mudraya</span>(<span class="st">"petit\n"</span>) ;
 }</code></pre>
 
+<p><strong>Blocs et <code>यदि</code> en expression.</strong> La dernière expression d'un bloc, quand elle n'est pas suivie de <code>;</code>, est la valeur du bloc&nbsp;: un bloc nu <code>{ … }</code> peut donc servir d'expression. <code>यदि … अन्यथा …</code> est une expression&nbsp;; ses deux branches doivent alors rendre le même type. Sans <code>अन्यथा</code>, un <code>यदि</code> n'a <strong>pas de valeur</strong> — l'utiliser là où une valeur est attendue (affectation, argument, retour) est une erreur de compilation. Un bras terminé par <code>प्रतिगच्छ</code>, <code>त्यज</code> ou <code>पुनः</code> ne rend pas de valeur et ne participe pas au type du résultat&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> a = { <span class="kw">mana</span> m = 6 ; m * 7 } ;                 <span class="cm">// bloc : 42</span>
+<span class="kw">mana</span> b = <span class="kw">yadi</span> (a &gt; 40) { a + 1 } <span class="kw">anyatha</span> { 0 } ;   <span class="cm">// 43</span>
+<span class="kw">mana</span> signe = <span class="kw">yadi</span> (n &lt; 0) { <span class="kw">pratigaccha</span> -1 ; }
+             <span class="kw">anyatha</span> { n * 2 } ;                     <span class="cm">// -1 ou n * 2</span>
+<span class="kw">mana</span> z = <span class="kw">yadi</span> (drapeau) { 1 } ;                     <span class="cm">// ERREUR : pas de valeur</span></code></pre>
+
+<p>Les accolades restent obligatoires autour d'une branche&nbsp;; une expression simple s'écrit donc <code>{ x }</code>, ou directement dans un bras de <code>परीक्ष</code> (<code>=&gt; x</code>).</p>
+
 <p><strong>Boucle.</strong> <code>यावत्</code> / <code>yavat</code> (tant que)&nbsp;:</p>
 
 <pre><code><span class="kw">mana</span> ganakah = 1 ;
@@ -653,7 +676,7 @@ p.darshaya() ;</code></pre>
     i = i + 1 ;
 }</code></pre>
 
-<p><strong>Filtrage.</strong> <code>परीक्ष</code> (voir <a href="#s9">section 9</a>). Le corps d'un <code>यदि</code>, <code>यावत्</code> ou <code>परीक्ष</code> est un bloc <code>{ … }</code> sans terminateur.</p>
+<p><strong>Filtrage.</strong> <code>परीक्ष</code> (voir <a href="#s9">section 9</a>). Le corps d'un <code>यावत्</code> est un bloc <code>{ … }</code> sans terminateur&nbsp;; <code>यदि</code> et <code>परीक्ष</code> sont des expressions, utilisables comme instruction ou comme valeur.</p>
 
 <hr>
 

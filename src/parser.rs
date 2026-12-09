@@ -64,6 +64,9 @@ pub struct Parser {
     /// qu'à l'intérieur d'une boucle. Remis à zéro dans les corps abaissés
     /// séparément (bras de परीक्ष, blocs असमकालिक).
     loop_depth: usize,
+    /// Vrai quand l'instruction qu'on vient de lire était une expression sans
+    /// terminateur en fin de bloc : la valeur du bloc.
+    last_stmt_was_value: bool,
 }
 
 impl Parser {
@@ -76,6 +79,7 @@ impl Parser {
             imported_files: Rc::new(RefCell::new(HashSet::new())),
             import_stack: Vec::new(),
             loop_depth: 0,
+            last_stmt_was_value: false,
         }
     }
 
@@ -87,6 +91,7 @@ impl Parser {
             imported_files: Rc::new(RefCell::new(HashSet::new())),
             import_stack: Vec::new(),
             loop_depth: 0,
+            last_stmt_was_value: false,
         }
     }
 
@@ -324,6 +329,7 @@ impl Parser {
             imported_files: Rc::clone(&self.imported_files),
             import_stack: sub_stack,
             loop_depth: 0,
+            last_stmt_was_value: false,
         };
         let imported_prog = sub_parser.parse_program()?;
 
@@ -655,20 +661,37 @@ impl Parser {
 
     /// Une instruction : sa nature, et la portion de source qui va de son
     /// premier jeton au dernier.
+    /// Une instruction, dans un contexte d'instructions : elle se termine par
+    /// `;`, un danda, ou une accolade fermante de bloc.
     fn parse_statement(&mut self) -> Result<Statement, Diag> {
+        self.parse_statement_in(false)
+    }
+
+    /// `allow_value` : dans un bloc en expression, la dernière instruction peut
+    /// être une expression sans terminateur, qui devient la valeur du bloc.
+    fn parse_statement_in(&mut self, allow_value: bool) -> Result<Statement, Diag> {
         let start = self.peek_span();
-        let kind = self.parse_statement_kind()?;
+        self.last_stmt_was_value = false;
+        let kind = self.parse_statement_kind(allow_value)?;
         let span = start.to(self.prev_span());
         Ok(Statement::new(kind, span))
     }
 
-    fn parse_statement_kind(&mut self) -> Result<StatementKind, Diag> {
+    fn parse_statement_kind(&mut self, allow_value: bool) -> Result<StatementKind, Diag> {
         match self.peek_kind() {
             TokenKind::Mana | TokenKind::Parivartya => self.parse_var_decl(),
-            TokenKind::Yadi => self.parse_if(),
+            TokenKind::Yadi | TokenKind::Pariksha => {
+                let expr = self.parse_expr(0)?;
+                // En position d'instruction, le `;` après le bloc est facultatif.
+                let had_semicolon = self.match_token(&TokenKind::Semicolon);
+                // Dernier élément d'un bloc en expression : il en est la valeur.
+                if allow_value && !had_semicolon && self.check(&TokenKind::RBrace) {
+                    self.last_stmt_was_value = true;
+                }
+                Ok(StatementKind::Expr(expr))
+            }
             TokenKind::Yavat => self.parse_while(),
             TokenKind::Pratigaccha => self.parse_return(),
-            TokenKind::Pariksha => self.parse_match(),
             TokenKind::Asamakalika => self.parse_async(),
             TokenKind::Preshaya => self.parse_chan_send(),
             TokenKind::Tyaj => {
@@ -705,14 +728,15 @@ impl Parser {
                 {
                     self.parse_scope()
                 } else {
-                    self.parse_expr_or_assign()
+                    self.parse_expr_or_assign(allow_value)
                 }
             }
-            _ => self.parse_expr_or_assign(),
+            _ => self.parse_expr_or_assign(allow_value),
         }
     }
 
-    fn parse_match(&mut self) -> Result<StatementKind, Diag> {
+    fn parse_match(&mut self) -> Result<Expr, Diag> {
+        let start = self.peek_span();
         self.advance(); // consume 'pariksha'
         let has_paren = self.match_token(&TokenKind::LParen);
         let expr = self.parse_expr(0)?;
@@ -736,14 +760,19 @@ impl Parser {
         }
         self.loop_depth = saved_loop_depth;
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc परीक्ष")?;
-        self.match_token(&TokenKind::Semicolon);
-        Ok(StatementKind::Match { expr, arms })
+        Ok(Expr::new(
+            ExprKind::Match {
+                expr: Box::new(expr),
+                arms,
+            },
+            start.to(self.prev_span()),
+        ))
     }
 
     fn parse_match_arm(&mut self) -> Result<MatchArm, Diag> {
         if self.match_token(&TokenKind::Underscore) || self.match_token(&TokenKind::Anyatha) {
             self.expect(&TokenKind::FatArrow, "attendu '=>' après '_'")?;
-            let body = self.parse_block_or_statement()?;
+            let body = self.parse_match_arm_body()?;
             return Ok(MatchArm {
                 enum_name: None,
                 variant: "_".to_string(),
@@ -797,7 +826,7 @@ impl Parser {
         }
 
         self.expect(&TokenKind::FatArrow, "attendu '=>' dans la branche परीक्ष")?;
-        let body = self.parse_block_or_statement()?;
+        let body = self.parse_match_arm_body()?;
 
         Ok(MatchArm {
             enum_name,
@@ -808,18 +837,22 @@ impl Parser {
         })
     }
 
-    fn parse_block_or_statement(&mut self) -> Result<Vec<Statement>, Diag> {
-        if self.match_token(&TokenKind::LBrace) {
-            let mut stmts = Vec::new();
-            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-                stmts.push(self.parse_statement()?);
-            }
-            self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc")?;
-            Ok(stmts)
-        } else {
-            let s = self.parse_statement()?;
-            Ok(vec![s])
+    /// Corps d'un bras de परीक्ष : un bloc, ou une expression seule (`=> a + 1`).
+    fn parse_match_arm_body(&mut self) -> Result<Box<Expr>, Diag> {
+        if self.check(&TokenKind::LBrace) {
+            return Ok(Box::new(
+                self.parse_block_expression("attendu '{' pour le corps du bras")?,
+            ));
         }
+        let expr = self.parse_expr(0)?;
+        let span = expr.span;
+        Ok(Box::new(Expr::new(
+            ExprKind::Block {
+                stmts: vec![Statement::new(StatementKind::Expr(expr), span)],
+                has_value: true,
+            },
+            span,
+        )))
     }
 
     /// `असमकालिक { ... }` sans poignée : tâche lancée puis jointe
@@ -859,7 +892,7 @@ impl Parser {
         Ok(StatementKind::ChanSend { channel, expr })
     }
 
-    fn parse_expr_or_assign(&mut self) -> Result<StatementKind, Diag> {
+    fn parse_expr_or_assign(&mut self, allow_value: bool) -> Result<StatementKind, Diag> {
         let expr = self.parse_expr(0)?;
         if self.match_token(&TokenKind::Equal) {
             let rhs = self.parse_expr(0)?;
@@ -881,6 +914,11 @@ impl Parser {
                 }),
                 other => Err(format!("Cible d'assignation invalide : {:?}", other)),
             }
+        } else if allow_value && self.check(&TokenKind::RBrace) {
+            // Dernière expression d'un bloc en expression, sans terminateur :
+            // c'est la valeur du bloc.
+            self.last_stmt_was_value = true;
+            Ok(StatementKind::Expr(expr))
         } else {
             self.expect(
                 &TokenKind::Semicolon,
@@ -962,7 +1000,10 @@ impl Parser {
         })
     }
 
-    fn parse_if(&mut self) -> Result<StatementKind, Diag> {
+    /// `यदि (cond) { … } अन्यथा { … }` en expression. Les bras sont des blocs ;
+    /// `अन्यथा यदि …` imbrique un `यदि` dans le bras sinon.
+    fn parse_if(&mut self) -> Result<Expr, Diag> {
+        let start = self.peek_span();
         self.advance(); // consume 'yadi'
 
         let has_paren = self.match_token(&TokenKind::LParen);
@@ -974,29 +1015,46 @@ impl Parser {
         // Le mot-clé 'tarhi' (तर्हि / then) est optionnel avant l'accolade
         self.match_token(&TokenKind::Tarhi);
 
-        self.expect(&TokenKind::LBrace, "attendu '{' pour le bloc alors")?;
-        let mut then_branch = Vec::new();
-        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-            then_branch.push(self.parse_statement()?);
-        }
-        self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc alors")?;
+        let then_branch = self.parse_block_expression("attendu '{' pour le bloc alors")?;
 
         let mut else_branch = None;
-        if self.match_token(&TokenKind::Anyatha) {
-            self.expect(&TokenKind::LBrace, "attendu '{' pour le bloc sinon")?;
-            let mut else_stmts = Vec::new();
-            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-                else_stmts.push(self.parse_statement()?);
+        if self.check(&TokenKind::Anyatha) {
+            self.advance(); // consume 'anyatha'
+            if self.check(&TokenKind::Yadi) {
+                else_branch = Some(Box::new(self.parse_if()?));
+            } else {
+                else_branch = Some(Box::new(
+                    self.parse_block_expression("attendu '{' pour le bloc sinon")?,
+                ));
             }
-            self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc sinon")?;
-            else_branch = Some(else_stmts);
         }
 
-        Ok(StatementKind::If {
-            cond,
-            then_branch,
-            else_branch,
-        })
+        Ok(Expr::new(
+            ExprKind::If {
+                cond: Box::new(cond),
+                then_branch: Box::new(then_branch),
+                else_branch,
+            },
+            start.to(self.prev_span()),
+        ))
+    }
+
+    /// Bloc `{ … }` en expression. La dernière instruction peut être une
+    /// expression sans terminateur : c'est la valeur du bloc.
+    fn parse_block_expression(&mut self, missing: &str) -> Result<Expr, Diag> {
+        let start = self.peek_span();
+        self.expect(&TokenKind::LBrace, missing)?;
+        let mut stmts = Vec::new();
+        let mut has_value = false;
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            stmts.push(self.parse_statement_in(true)?);
+            has_value = std::mem::take(&mut self.last_stmt_was_value);
+        }
+        self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc")?;
+        Ok(Expr::new(
+            ExprKind::Block { stmts, has_value },
+            start.to(self.prev_span()),
+        ))
     }
 
     fn parse_while(&mut self) -> Result<StatementKind, Diag> {
@@ -1267,6 +1325,14 @@ impl Parser {
     }
 
     fn parse_base_primary_kind(&mut self) -> Result<ExprKind, Diag> {
+        // यदि, परीक्ष et un bloc nu sont des expressions ; ils gèrent eux-mêmes
+        // leur position.
+        match self.peek_kind() {
+            TokenKind::Yadi => return Ok(self.parse_if()?.kind),
+            TokenKind::Pariksha => return Ok(self.parse_match()?.kind),
+            TokenKind::LBrace => return Ok(self.parse_block_expression("attendu '{'")?.kind),
+            _ => {}
+        }
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::IntLit(val) => Ok(ExprKind::Number(val)),
@@ -1622,19 +1688,19 @@ mod tests {
     fn test_wildcard_match_arm() {
         let body =
             main_body("pariksha v { E::a => { mudraya(\"a\"); }, _ => { mudraya(\"autre\"); } }");
-        match body[0].kind() {
-            StatementKind::Match { arms, .. } => {
-                assert_eq!(arms.len(), 2);
-                assert!(!arms[0].is_wildcard);
-                assert!(
-                    arms[1].is_wildcard,
-                    "'_' doit être un joker : {:?}",
-                    arms[1]
-                );
-                assert_eq!(arms[1].enum_name, None);
-            }
-            other => panic!("परीक्ष attendu, obtenu {:?}", other),
-        }
+        let StatementKind::Expr(pariksha) = body[0].kind() else {
+            panic!("परीक्ष attendu, obtenu {:?}", body[0].kind());
+        };
+        let ExprKind::Match { arms, .. } = pariksha.kind() else {
+            panic!("परीक्ष attendu, obtenu {:?}", pariksha.kind());
+        };
+        assert!(!arms[0].is_wildcard);
+        assert!(
+            arms[1].is_wildcard,
+            "'_' doit être un joker : {:?}",
+            arms[1]
+        );
+        assert_eq!(arms[1].enum_name, None);
         // '_x' reste un identifiant ordinaire (nom de variable valide).
         assert_eq!(
             main_body("mana _x = 1;")[0],
@@ -1645,6 +1711,64 @@ mod tests {
                 mutable: false,
             }
         );
+    }
+
+    // --- 2 bis. Blocs, यदि et परीक्ष en expression ---
+
+    #[test]
+    fn test_blocks_if_and_match_are_expressions() {
+        // Un bloc nu rend la valeur de sa dernière expression (sans ';').
+        let ExprKind::Block { stmts, has_value } = expr("{ mana m = 6; m * 7 }").kind else {
+            panic!("bloc attendu");
+        };
+        assert!(has_value, "le bloc doit rendre une valeur");
+        assert_eq!(stmts.len(), 2);
+        assert!(matches!(stmts[0].kind(), StatementKind::VarDecl { .. }));
+        assert!(matches!(stmts[1].kind(), StatementKind::Expr(_)));
+
+        // Un ';' après la dernière expression la neutralise.
+        let ExprKind::Block { has_value, .. } = expr("{ 1; }").kind else {
+            panic!("bloc attendu");
+        };
+        assert!(!has_value, "un ';' final doit annuler la valeur du bloc");
+
+        // 'yadi' est une expression ; 'anyatha yadi' s'enchaîne.
+        let ExprKind::If {
+            then_branch,
+            else_branch: Some(else_branch),
+            ..
+        } = expr("yadi (1 < 2) { 10 } anyatha yadi (2 < 3) { 20 } anyatha { 30 }").kind
+        else {
+            panic!("yadi attendu");
+        };
+        assert!(matches!(
+            then_branch.kind(),
+            ExprKind::Block {
+                has_value: true,
+                ..
+            }
+        ));
+        assert!(matches!(else_branch.kind(), ExprKind::If { .. }));
+
+        // Les bras de 'pariksha' acceptent une expression seule.
+        let ExprKind::Match { arms, .. } =
+            expr("pariksha v { R::a(n) => n + 1, R::b => { 0 } }").kind
+        else {
+            panic!("pariksha attendu");
+        };
+        assert_eq!(arms.len(), 2);
+        assert!(matches!(
+            arms[0].body.kind(),
+            ExprKind::Block {
+                has_value: true,
+                ..
+            }
+        ));
+
+        // En position d'instruction, le ';' après un 'yadi' reste facultatif.
+        let body = main_body("yadi (1 < 2) { mudraya(\"a\"); } mudraya(\"b\");");
+        assert_eq!(body.len(), 2);
+        assert!(matches!(body[0].kind(), StatementKind::Expr(_)));
     }
 
     // --- 3. Exposants ---
