@@ -480,6 +480,10 @@ struct VarInfo {
     /// La variable peut être réaffectée : déclarée avec परिवर्त्य / parivartya,
     /// ou paramètre de fonction.
     mutable: bool,
+    /// Variable locale `श्रेणी[T]` (étape 8) : ses éléments vivent sur sa
+    /// pile propre — push/affectation depuis un क्षेत्र plus profond sont
+    /// sûrs (copie sur sa pile), contrairement aux paramètres/champs.
+    growable: bool,
     /// Portée de la déclaration, pour « déclarée ici ».
     decl_span: Span,
 }
@@ -1333,6 +1337,7 @@ impl TypeChecker {
                     prov: Prov::EXTERN,
                     captured: false,
                     mutable: false,
+                    growable: false,
                     decl_span: Span::NONE,
                 },
             );
@@ -1353,6 +1358,7 @@ impl TypeChecker {
                     prov,
                     captured: false,
                     mutable: true,
+                    growable: false,
                     decl_span: Span::NONE,
                 },
             );
@@ -1732,6 +1738,7 @@ impl TypeChecker {
                     init_ty
                 };
                 let prov = self.mask(&var_ty, init_prov);
+                let growable = matches!(var_ty, Type::Shreni(_));
                 env.vars.insert(
                     name.clone(),
                     VarInfo {
@@ -1740,6 +1747,7 @@ impl TypeChecker {
                         prov,
                         captured: false,
                         mutable: *mutable,
+                        growable,
                         decl_span: stmt.span,
                     },
                 );
@@ -1782,6 +1790,7 @@ impl TypeChecker {
                                 prov,
                                 captured: false,
                                 mutable: *mutable,
+                                growable: false,
                                 decl_span: stmt.span,
                             },
                         );
@@ -1823,7 +1832,23 @@ impl TypeChecker {
                         ),
                     ));
                 }
-                let v = self.mask(&info.ty, expr_prov);
+                // Étape 8 : affecter une variable croissante copie la valeur
+                // sur sa pile propre — seul le contenu (références internes)
+                // doit survivre au niveau de la variable ; le conteneur est
+                // désormais à son niveau, quelle que soit la provenance de
+                // l'allocation source.
+                let v = if info.growable
+                    && let Type::Shreni(elem_ty) = &info.ty
+                {
+                    let inner = self.mask(elem_ty, expr_prov).inner();
+                    Prov {
+                        hi: info.decl.max(inner.hi),
+                        top: info.decl,
+                        all: info.decl.min(inner.all),
+                    }
+                } else {
+                    self.mask(&info.ty, expr_prov)
+                };
                 self.store_check(v, info.decl, cx, &format!("la variable '{}'", name), None)?;
                 if let Some(i) = env.vars.get_mut(name) {
                     i.prov = v;
@@ -2210,6 +2235,7 @@ impl TypeChecker {
                             prov: loop_prov,
                             captured: false,
                             mutable: false,
+                            growable: false,
                             decl_span: iter.span,
                         },
                     );
@@ -2252,6 +2278,7 @@ impl TypeChecker {
                                 prov,
                                 captured: true,
                                 mutable: v.mutable,
+                                growable: false,
                                 decl_span: Span::NONE,
                             },
                         )
@@ -2274,6 +2301,7 @@ impl TypeChecker {
                             prov: Prov::NONE,
                             captured: false,
                             mutable: false,
+                            growable: false,
                             decl_span: Span::NONE,
                         },
                     );
@@ -2640,6 +2668,7 @@ impl TypeChecker {
                                     prov,
                                     captured: false,
                                     mutable: false,
+                                    growable: false,
                                     decl_span: Span::NONE,
                                 },
                             );
@@ -3516,12 +3545,23 @@ impl TypeChecker {
                     if Self::is_custom(elem_ty) {
                         xp = xp.join(Prov::fresh(level));
                     }
-                    // Extension (en place au sommet de la Data Stack) ou
-                    // recopie : le résultat vit au niveau courant.
+                    // Étape 8 : le push sur une variable croissante locale
+                    // écrit sur SA pile, qui vit au niveau de la variable —
+                    // sinon, extension au sommet de la pile commune : le
+                    // résultat vit au niveau courant.
+                    let container_level = if let ExprKind::Variable(n) = object.kind() {
+                        env.vars
+                            .get(n)
+                            .filter(|i| i.growable)
+                            .map(|i| i.decl)
+                            .unwrap_or(level)
+                    } else {
+                        level
+                    };
                     let new_prov = Prov {
-                        hi: level.max(obj_prov.hi).max(xp.hi),
-                        top: level,
-                        all: level.min(obj_prov.all).min(xp.all),
+                        hi: container_level.max(obj_prov.hi).max(xp.hi),
+                        top: container_level,
+                        all: container_level.min(obj_prov.all).min(xp.all),
                     };
                     // Le pointeur étendu est réécrit dans son conteneur
                     // d'origine : c'est un stockage dans `object`.
@@ -3531,12 +3571,28 @@ impl TypeChecker {
                     }
                     match object.kind() {
                         ExprKind::Variable(obj_name) => {
-                            let decl = env.vars.get(obj_name).map(|i| i.decl).unwrap_or(level);
-                            if decl < level {
+                            let (decl, growable) = env
+                                .vars
+                                .get(obj_name)
+                                .map(|i| (i.decl, i.growable))
+                                .unwrap_or((level, false));
+                            if decl < level && !growable {
                                 return Err(format!(
                                     "Incohérence d'échappement : la méthode '{}' (योजय / push) étend la श्रेणी '{}' déclarée hors du क्षेत्र courant, et l'extension serait libérée au rollback de la sortie du bloc ; déclarez la श्रेणी dans le क्षेत्र, ou effectuez le push hors du क्षेत्र",
                                     method, obj_name
                                 ));
+                            }
+                            if growable {
+                                // L'élément poussé doit survivre au niveau de
+                                // la variable (sa pile propre ne le protège pas
+                                // des références internes à la Data Stack).
+                                self.store_check(
+                                    xp,
+                                    decl,
+                                    cx,
+                                    &format!("l'élément poussé dans '{}'", obj_name),
+                                    None,
+                                )?;
                             }
                             if let Some(info) = env.vars.get_mut(obj_name) {
                                 info.prov = new_prov;
@@ -4102,16 +4158,14 @@ mod tests {
     // ===== A. Analyse d'échappement =====
 
     #[test]
-    fn test_a1_alias_of_local_rejected() {
-        // t_alias.ag
-        err(
-            r#"karyam mukhyam() -> purnanka {
+    fn test_a1_alias_of_local_copied_step8() {
+        // Étape 8 : `outer = t` dans un क्षेत्र copie les éléments sur la
+        // pile propre de `outer` — plus d'échappement (valeur, pas alias).
+        ok(r#"karyam mukhyam() -> purnanka {
               parivartya outer = [0, 0, 0];
               kshetram { mana t = [7, 8, 9]; outer = t; }
               pratigaccha outer[0];
-            }"#,
-            &[ESC, "'outer'"],
-        );
+            }"#);
     }
 
     #[test]
@@ -4124,11 +4178,11 @@ mod tests {
     }
 
     #[test]
-    fn test_a1_alias_through_nested_kshetram_rejected() {
-        // La provenance d'une variable modifiée dans un क्षेत्र imbriqué
-        // remonte au bloc englobant.
-        err(
-            r#"karyam mukhyam() -> purnanka {
+    fn test_a1_alias_through_nested_kshetram_copied_step8() {
+        // Étape 8 : chaque affectation entre variables croissantes copie les
+        // éléments sur la pile de la cible — les chaînes d'alias scalaires
+        // restent sûres à travers les क्षेत्र imbriqués.
+        ok(r#"karyam mukhyam() -> purnanka {
               parivartya o = [0];
               kshetram {
                 mana t = [7];
@@ -4137,16 +4191,13 @@ mod tests {
                 o = y;
               }
               pratigaccha 0;
-            }"#,
-            &[ESC, "'o'"],
-        );
+            }"#);
     }
 
     #[test]
-    fn test_a1_alias_through_branch_and_loop_rejected() {
-        // Branche : la variable devient locale dans le 'yadi'.
-        err(
-            r#"karyam mukhyam() -> purnanka {
+    fn test_a1_alias_through_branch_and_loop_copied_step8() {
+        // Étape 8 : copies sur piles propres — branche et boucle incluses.
+        ok(r#"karyam mukhyam() -> purnanka {
               parivartya o = [0];
               mana c = 1;
               kshetram {
@@ -4156,12 +4207,8 @@ mod tests {
                 o = y;
               }
               pratigaccha 0;
-            }"#,
-            &[ESC, "'o'"],
-        );
-        // Boucle : l'itération suivante voit l'état de fin de corps.
-        err(
-            r#"karyam mukhyam() -> purnanka {
+            }"#);
+        ok(r#"karyam mukhyam() -> purnanka {
               parivartya o = [0];
               parivartya i = 0;
               kshetram {
@@ -4170,9 +4217,7 @@ mod tests {
                 yavat (i < 2) { o = y; y = t; i = i + 1; }
               }
               pratigaccha 0;
-            }"#,
-            &[ESC, "'o'"],
-        );
+            }"#);
     }
 
     #[test]
@@ -4269,7 +4314,7 @@ mod tests {
               kshetram { outer.yojaya("a" + "b"); }
               pratigaccha 0;
             }"#,
-            &[ESC, "योजय", "'outer'"],
+            &[ESC, "poussé", "'outer'"],
         );
     }
 
@@ -4297,15 +4342,28 @@ mod tests {
     }
 
     #[test]
-    fn test_a4_call_returning_argument_rejected() {
-        err(
+    fn test_a4_call_returning_argument_copied_step8() {
+        // Étape 8 : affecter le retour d'un appel (même renvoyant son
+        // argument) à une variable croissante copie les éléments — sûr.
+        ok(
             r#"karyam ident(a: shreni[purnanka]) -> shreni[purnanka] { pratigaccha a; }
             karyam mukhyam() -> purnanka {
               parivartya outer = [0];
               kshetram { mana t = [7]; outer = ident(t); }
               pratigaccha 0;
             }"#,
-            &[ESC, "'outer'"],
+        );
+        // Mais stocker ce retour dans un CHAMP (pile commune) depuis un
+        // क्षेत्र reste refusé.
+        err(
+            r#"rupam B { arr: shreni[purnanka] }
+            karyam ident(a: shreni[purnanka]) -> shreni[purnanka] { pratigaccha a; }
+            karyam mukhyam() -> purnanka {
+              mana b = B { arr: [0] };
+              kshetram { mana t = [7]; b.arr = ident(t); }
+              pratigaccha 0;
+            }"#,
+            &[ESC],
         );
     }
 
@@ -4338,16 +4396,15 @@ mod tests {
 
     #[test]
     fn test_a4_fresh_through_variable_at_function_level() {
-        // Le retour d'une variable allouée par la fonction (hors क्षेत्र)
-        // rend la fonction « fraîche ».
-        err(
+        // Étape 8 : le retour frais affecté à une variable croissante dans un
+        // क्षेत्र est copié sur sa pile propre — sûr.
+        ok(
             r#"karyam f() -> shreni[purnanka] { mana a = [1, 2]; pratigaccha a; }
             karyam mukhyam() -> purnanka {
               parivartya outer = [0];
               kshetram { outer = f(); }
               pratigaccha 0;
             }"#,
-            &[ESC],
         );
     }
 
@@ -4395,11 +4452,13 @@ mod tests {
                 i + 1
             ));
         }
-        let rejected = format!(
+        // Étape 8 : la chaîne fraîche affectée à une variable croissante
+        // dans un क्षेत्र est copiée sur sa pile propre — sûr.
+        let copied = format!(
             "{}karyam mukhyam() -> purnanka {{ parivartya o = [0]; kshetram {{ o = f1(); }} pratigaccha 0; }}",
             src
         );
-        err(&rejected, &[ESC]);
+        ok(&copied);
         let accepted = format!(
             "{}karyam mukhyam() -> purnanka {{ parivartya o = [0]; kshetram {{ mana l = f1(); }} o = f1(); pratigaccha 0; }}",
             src
@@ -5672,9 +5731,8 @@ mod tests {
 
     #[test]
     fn test_escape_fresh_call_assigned_to_outer_var() {
-        // Appel à une fonction FRAÎCHE (retour allouant) depuis un क्षेत्र,
-        // assigné à une variable externe : l'allocation vit au-dessus de la
-        // marque du bloc → rejeté statiquement (fraîcheur interprocédurale).
+        // Étape 8 : appel à une fonction FRAÎCHE depuis un क्षेत्र, assigné
+        // à une variable croissante externe : copie sur sa pile propre.
         let code = r#"
         कार्यम् निर्माणम्() -> श्रेणी[पूर्णाङ्कः] {
             प्रतिगच्छ [१०, २०] ;
@@ -5687,12 +5745,8 @@ mod tests {
             प्रतिगच्छ ० ;
         }
         "#;
-        let err = parse_and_check(code).unwrap_err();
-        assert!(
-            err.contains("Incohérence d'échappement"),
-            "message: {}",
-            err
-        );
+        let ok = parse_and_check(code);
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
     }
 
     #[test]
@@ -5744,48 +5798,72 @@ mod tests {
 
     #[test]
     fn test_escape_assign_literal_to_outer_var() {
-        // (iii) assignation d'un littéral de tableau à une variable externe
-        // depuis un क्षेत्र : l'allocation serait libérée au rollback.
+        // (iii) étape 8 : assigner un littéral à une variable croissante
+        // externe depuis un क्षेत्र est sûr (copie sur sa pile propre).
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
             परिवर्त्य बाह्य: श्रेणी[पूर्णाङ्कः] = [१] ;
             क्षेत्र {
                 बाह्य = [२, ३] ;
             }
+            प्रतिगच्छ बाह्य[१] ;
+        }
+        "#;
+        let ok = parse_and_check(code);
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+
+        // Mais sur un paramètre (représentation commune, pas de pile propre),
+        // l'assignation d'un littéral frais dans un क्षेत्र reste refusée.
+        let code_param = r#"
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            परिवर्त्य बाह्य: वाक्यम् = "init" ;
+            क्षेत्र {
+                बाह्य = "a" + "b" ;
+            }
             प्रतिगच्छ ० ;
         }
         "#;
-        let err = parse_and_check(code).unwrap_err();
+        let err = parse_and_check(code_param).unwrap_err();
         assert!(
             err.contains("Incohérence d'échappement"),
             "message: {}",
             err
         );
-        assert!(err.contains("'बाह्य'"), "message: {}", err);
-        assert!(err.contains("क्षेत्र"), "message: {}", err);
     }
 
     #[test]
     fn test_escape_push_to_outer_shreni() {
-        // (iv) push (योजय) sur un tableau déclaré hors du क्षेत्र courant :
-        // l'extension grandirait au-dessus de la marque du bloc.
+        // (iv) étape 8 : push (योजय) sur une variable croissante déclarée
+        // hors du क्षेत्र courant est sûr (extension de sa pile propre).
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
             मान बाह्य: श्रेणी[पूर्णाङ्कः] = [१, २] ;
             क्षेत्र {
                 बाह्य.योजय(३) ;
             }
-            प्रतिगच्छ ० ;
+            प्रतिगच्छ बाह्य[२] ;
         }
         "#;
-        let err = parse_and_check(code).unwrap_err();
+        let ok = parse_and_check(code);
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+
+        // Mais le push sur un paramètre श्रेणी (pile commune) depuis un
+        // क्षेत्र reste refusé.
+        let code_param = r#"
+        कार्यम् f(बाह्य: श्रेणी[पूर्णाङ्कः]) -> पूर्णाङ्कः {
+            क्षेत्र {
+                बाह्य.योजय(३) ;
+            }
+            प्रतिगच्छ ० ;
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः { प्रतिगच्छ f([१]) ; }
+        "#;
+        let err = parse_and_check(code_param).unwrap_err();
         assert!(
-            err.contains("Incohérence d'échappement"),
+            err.contains("योजय") && err.contains("Incohérence d'échappement"),
             "message: {}",
             err
         );
-        assert!(err.contains("योजय"), "message: {}", err);
-        assert!(err.contains("'बाह्य'"), "message: {}", err);
     }
 
     #[test]

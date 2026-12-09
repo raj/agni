@@ -275,7 +275,7 @@ Tests : `cargo test` vert (215 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy pr
 2. [x] Codegen : attribution des piles (une par variable `T[>..]` locale), sauvegarde et restauration par portée.
 3. [x] Type : `T[>..]`, syntaxe et `श्रेणी[T]` comme alias.
 4. [x] `T[k]`.
-5. [ ] Analyse d'échappement sur le nouveau modèle.
+5. [x] Analyse d'échappement sur le nouveau modèle.
 6. [ ] Tests, fixtures, documentation. `array_push_two` au benchmark.
 
 **Pièges**

@@ -1,0 +1,13 @@
+// Étape 8 : affecter une श्रेणी fraîche à une variable croissante externe
+// depuis un क्षेत्र copie les éléments sur sa pile propre — la valeur
+// survit au rollback (anciennement escape_via_alias, refusé à tort).
+karyam mukhyam() -> purnanka {
+  parivartya outer = [0, 0, 0];
+  kshetram {
+    mana t = [7, 8, 9];
+    outer = t;
+  }
+  mana junk = [111, 222, 333, 444];
+  mudraya("outer[0]=%ld (attendu 7)\n", outer[0]);
+  pratigaccha 0;
+}
