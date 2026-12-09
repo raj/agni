@@ -1,7 +1,9 @@
 // Étape 9 : rendre une référence vers une variable locale est refusé
-// (la racine meurt au retour de la fonction).
+// (la racine meurt au retour de la fonction). La variable est `parivartya` :
+// sur une `मान`, `&x` donnerait une `const T&`, refusée avant pour une
+// toute autre raison (type du retour).
 karyam mauvais() -> purnanka& {
-  mana x: purnanka = 5;
+  parivartya x: purnanka = 5;
   pratigaccha &x;
 }
 karyam mukhyam() -> purnanka { pratigaccha 0; }

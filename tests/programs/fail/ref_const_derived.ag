@@ -1,0 +1,8 @@
+// Étape 9 (revue) : `&x` sur une variable immuable donne une `const T&` —
+// une référence ne doit pas permettre de contourner `मान`.
+karyam mukhyam() -> purnanka {
+  mana x: purnanka = 5;
+  mana r = &x;
+  r = 6;
+  pratigaccha x;
+}

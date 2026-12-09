@@ -1,0 +1,11 @@
+// Étape 9 (revue) : une référence vers une variable LOCALE ne peut pas être
+// rangée dans un objet de l'appelant (champ de idam, argument) — le stockage
+// visé ne survit pas au retour de la méthode (use-after-return).
+rupam B { r: purnanka& }
+B sadhayati {
+  karyam set() -> shunyam {
+    parivartya x: purnanka = 42;
+    idam.r = &x;
+  }
+}
+karyam mukhyam() -> purnanka { pratigaccha 0; }

@@ -1,0 +1,10 @@
+// Étape 9 (revue) : écrire AU TRAVERS d'une référence ne réassigne pas la
+// variable référence — une `मान` référence suffit (comme pour un champ de
+// `मान` composite). Seul `r .= &y` exige `parivartya`.
+karyam mukhyam() -> purnanka {
+  parivartya x: purnanka = 5;
+  mana r = &x;
+  r = 7;
+  mudraya("%ld\n", x);
+  pratigaccha 0;
+}

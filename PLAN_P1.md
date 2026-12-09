@@ -377,6 +377,14 @@ Tests : `cargo test` vert (225 unit + 10 CLI + 8 e2e + 5 lib_api, exemples et st
 
 ## Mouvement C — généricité
 
+**Revue P1 (correctifs après les étapes 7–11).**
+- Bloquant corrigé : une référence ou une tranche vers un stockage local (alloca ou pile propre d'une variable croissante) pouvait être rangée dans un objet de l'appelant (`idam.r = &x`, `a[0] = &x`, tranche dans un champ) — la valeur survivait au retour et pointait vers une frame morte (prouvé : elle prenait la valeur d'un appel ultérieur). La provenance porte désormais un marqueur `dies` (« atteint un stockage qui ne survit pas au retour »), propagé par `join`/`inner`/`absorb`, produit par `&lieu` et les tranches de conteneurs locaux ainsi que par les variables croissantes locales ; `store_check` refuse tout rangement niveau 0 (`dies`), les appels « fuyants » rejettent les arguments mourants vers des objets de l'appelant, et un retour n'emporte une valeur `dies` que si le codegen la recopie (une `श्रेणी` rendue seule, sans vue dans ses éléments).
+- Régression de l'étape 11 corrigée : les jonctions `परीक्ष`/`यदि` mettaient les références dans le sac des types à valeur-pointeur (leur valeur est le pointeur lui-même, pas un slot) — une référence rendue par branche valait son adresse.
+- Provenance du `परीक्ष` : fusion des provenances de TOUS les bras (comme `यदि`), au lieu du premier seul — une branche `&locale` ne fuyait plus.
+- Accès transparent complété : `b.r = v` et `b.r op= e` (champ référence), `a[i] = v` / `a[i] op= e` (élément référence) écrivent au travers ; `&b.r` (auto-déréférencement), `dairghyam(r)`, `प्रति … अनु r`, `mudraya("%ld", r)` acceptés. `&x` sur une variable `मान` scalaire donne une `const T&` (anti-contournement de l'immuabilité) ; écrire au travers d'une référence `मान` est permis (mutation du référé, pas de la référence — `r .= …` reste soumis à `parivartya`).
+- Message N6 (retour multiple) mis à jour (l'étape 8 est livrée ; le refus demeure, sans promotion généralisée). Limites documentées dans la référence : vues figées (une tranche/référence d'élément ne suit ni recopie ni réaffectation du conteneur), course parent/tâche sur une valeur capturée.
+- Revues parallèles runtime/codegen/front-end interrompues par le quota du fournisseur (2026-12-10) : couvertes par relecture ciblée et tests adverses manuels (fuites ci-dessus, `gcc -Wall -Wextra -Wpedantic` propre, parseur robuste aux entrées tronquées) ; à relancer si souhaité.
+
 ## Étape 12 — Généricité
 
 **Objectif.** `<T>`, paramètres non typés, monomorphisation, `जाति<T>`.

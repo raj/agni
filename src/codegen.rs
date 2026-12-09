@@ -1382,6 +1382,22 @@ impl CodeGen {
         locals: &Locals,
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
+        let (ptr, ty) = self.generate_place_ptr_raw(expr, locals, out)?;
+        // `&b.r` avec `r : T&` : auto-déréférencement — la référence du lieu
+        // elle-même (sa valeur est le pointeur), pas une référence de référence.
+        if matches!(ty, Type::Ref { .. }) {
+            let val = self.load_value(&ty, &ptr, out);
+            return Ok((val, ty));
+        }
+        Ok((ptr, ty))
+    }
+
+    fn generate_place_ptr_raw(
+        &mut self,
+        expr: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
         match expr.kind() {
             ExprKind::Variable(name) => match locals.get(name) {
                 Some((slot, ty)) => Ok((slot.clone(), ty.clone())),
@@ -2086,8 +2102,17 @@ impl CodeGen {
             } => {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
-                let (val, _) = self.generate_expr_for_target(expr, &f_ty, locals, out)?;
-                self.store_value(&f_ty, &val, &f_ptr, out)?;
+                // Champ de type référence : `b.r = v` écrit AU TRAVERS (dans
+                // le stockage désigné par la référence).
+                let (dst, dst_ty) = match &f_ty {
+                    Type::Ref { pointee, .. } => {
+                        let r = self.load_value(&f_ty, &f_ptr, out);
+                        (r, self.resolve_type(pointee))
+                    }
+                    _ => (f_ptr.clone(), f_ty.clone()),
+                };
+                let (val, _) = self.generate_expr_for_target(expr, &dst_ty, locals, out)?;
+                self.store_value(&dst_ty, &val, &dst, out)?;
                 Ok(false)
             }
             StatementKind::While { cond, body } => {
@@ -2274,7 +2299,13 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
-                let (val, _) = self.generate_expr_for_target(expr, &elem_ty, locals, out)?;
+                // Élément de type référence : `a[i] = v` écrit AU TRAVERS.
+                let through_ref = matches!(elem_ty, Type::Ref { .. });
+                let store_ty = match &elem_ty {
+                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    t => t.clone(),
+                };
+                let (val, _) = self.generate_expr_for_target(expr, &store_ty, locals, out)?;
                 let ptr = match &fixed_container {
                     Some(ct) => match ct {
                         Type::Slice(elem_ty) => {
@@ -2289,7 +2320,12 @@ impl CodeGen {
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
-                self.store_value(&elem_ty, &val, &ptr, out)?;
+                let dst = if through_ref {
+                    self.load_value(&elem_ty, &ptr, out)
+                } else {
+                    ptr
+                };
+                self.store_value(&store_ty, &val, &dst, out)?;
                 Ok(false)
             }
             StatementKind::AssignOp { name, op, expr } => {
@@ -2323,8 +2359,16 @@ impl CodeGen {
             } => {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
-                let cur = self.load_value(&f_ty, &f_ptr, out);
-                self.assign_op_store(&f_ptr, &f_ty, *op, &cur, expr, locals, out)?;
+                // Champ de type référence : l'opération porte sur le référé.
+                let (slot, ty) = match &f_ty {
+                    Type::Ref { pointee, .. } => {
+                        let r = self.load_value(&f_ty, &f_ptr, out);
+                        (r, self.resolve_type(pointee))
+                    }
+                    _ => (f_ptr.clone(), f_ty.clone()),
+                };
+                let cur = self.load_value(&ty, &slot, out);
+                self.assign_op_store(&slot, &ty, *op, &cur, expr, locals, out)?;
                 Ok(false)
             }
             StatementKind::IndexAssignOp {
@@ -2349,8 +2393,17 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
-                let elem_ty_str = self.llvm_type(&elem_ty);
-                let elem_align = llvm_align(&elem_ty);
+                // Élément de type référence : l'opération porte sur le référé.
+                let ref_ptr_ty = match &elem_ty {
+                    Type::Ref { .. } => Some(self.llvm_type(&elem_ty)),
+                    _ => None,
+                };
+                let op_ty = match &elem_ty {
+                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    t => t.clone(),
+                };
+                let elem_ty_str = self.llvm_type(&op_ty);
+                let elem_align = llvm_align(&op_ty);
                 let ptr = match &fixed_container {
                     Some(ct) => match ct {
                         Type::Slice(elem_ty) => {
@@ -2365,31 +2418,47 @@ impl CodeGen {
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
+                // Référence : charger le pointeur désigné, sinon l'élément lui-même.
+                let slot = match &ref_ptr_ty {
+                    Some(pt) => {
+                        let r = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = load {}, {}* {}, align {}\n",
+                            r,
+                            pt,
+                            pt,
+                            ptr,
+                            llvm_align(&elem_ty)
+                        ));
+                        r
+                    }
+                    None => ptr.clone(),
+                };
                 let cur = self.new_reg();
                 out.push_str(&format!(
                     "  {} = load {}, {}* {}, align {}\n",
-                    cur, elem_ty_str, elem_ty_str, ptr, elem_align
+                    cur, elem_ty_str, elem_ty_str, slot, elem_align
                 ));
                 let (rhs_val, rhs_ty) = self.generate_expr(expr, locals, out)?;
-                let rhs_val = self.coerce(rhs_val, expr, &rhs_ty, &elem_ty, out)?;
+                let rhs_val = self.coerce(rhs_val, expr, &rhs_ty, &op_ty, out)?;
                 let gauche = ExprKind::Variable("__gauche_op__".to_string()).into();
                 let (result, _result_ty) = self.generate_binary(
                     op,
                     Operand {
                         expr: &gauche,
                         val: cur.clone(),
-                        ty: elem_ty.clone(),
+                        ty: op_ty.clone(),
                     },
                     Operand {
                         expr,
                         val: rhs_val,
-                        ty: elem_ty.clone(),
+                        ty: op_ty.clone(),
                     },
                     out,
                 )?;
                 out.push_str(&format!(
                     "  store {} {}, {}* {}, align {}\n",
-                    elem_ty_str, result, elem_ty_str, ptr, elem_align
+                    elem_ty_str, result, elem_ty_str, slot, elem_align
                 ));
                 Ok(false)
             }
@@ -2694,27 +2763,7 @@ impl CodeGen {
         // inatteignable, mais la suite du code a besoin d'un bloc ouvert.
         out.push_str(&format!("{}:\n", merge_lbl));
         Ok(match result {
-            Some((slot, ty)) => {
-                // Types à valeur-pointeur (Custom/fixe/tranche/référence) :
-                // le slot EST la valeur. Sinon, charger l'agrégat/scalaire.
-                if matches!(
-                    ty,
-                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) | Type::Ref { .. }
-                ) {
-                    (slot, ty)
-                } else {
-                    let r = self.new_reg();
-                    out.push_str(&format!(
-                        "  {} = load {}, {}* {}, align {}\n",
-                        r,
-                        self.llvm_type(&ty),
-                        self.llvm_type(&ty),
-                        slot,
-                        llvm_align(&ty)
-                    ));
-                    (r, ty)
-                }
-            }
+            Some((slot, ty)) => self.load_merge_result(slot, ty, out),
             None => ("0".to_string(), Type::Shunyam),
         })
     }
@@ -3120,6 +3169,33 @@ impl CodeGen {
         Ok(())
     }
 
+    /// Valeur d'une jonction de branches (`यदि` / `परीक्ष`) : le slot de
+    /// résultat a été rempli par chaque bras.
+    ///
+    /// Types dont la « valeur » est un pointeur vers un stockage — रूपम् / जाति,
+    /// tableau fixe, tranche : le slot EST la valeur. Tout le reste (scalaires,
+    /// agrégats de retours multiples, et RÉFÉRENCES : leur valeur est le
+    /// pointeur lui-même) est chargé depuis le slot.
+    fn load_merge_result(&mut self, slot: String, ty: Type, out: &mut String) -> (String, Type) {
+        if matches!(
+            ty,
+            Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_)
+        ) {
+            (slot, ty)
+        } else {
+            let r = self.new_reg();
+            out.push_str(&format!(
+                "  {} = load {}, {}* {}, align {}\n",
+                r,
+                self.llvm_type(&ty),
+                self.llvm_type(&ty),
+                slot,
+                llvm_align(&ty)
+            ));
+            (r, ty)
+        }
+    }
+
     /// Rouvre un bloc LLVM vide après un terminateur : la suite du code,
     /// inatteignable, a besoin d'un bloc ouvert.
     fn reopen_block(&mut self, out: &mut String) {
@@ -3197,25 +3273,7 @@ impl CodeGen {
         // attendue.
         let result = if else_branch.is_some() { result } else { None };
         Ok(match result {
-            Some((slot, ty)) => {
-                if matches!(
-                    ty,
-                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) | Type::Ref { .. }
-                ) {
-                    (slot, ty)
-                } else {
-                    let r = self.new_reg();
-                    out.push_str(&format!(
-                        "  {} = load {}, {}* {}, align {}\n",
-                        r,
-                        self.llvm_type(&ty),
-                        self.llvm_type(&ty),
-                        slot,
-                        llvm_align(&ty)
-                    ));
-                    (r, ty)
-                }
-            }
+            Some((slot, ty)) => self.load_merge_result(slot, ty, out),
             None => ("0".to_string(), Type::Shunyam),
         })
     }
@@ -3860,11 +3918,16 @@ impl CodeGen {
                 }
             }
             ExprKind::RefOf(inner) => {
-                let (ptr, pointee_ty) = self.generate_place_ptr(inner, locals, out)?;
+                let (ptr, place_ty) = self.generate_place_ptr(inner, locals, out)?;
+                // Lieu déjà de type référence (`&b.r`) : auto-déréférencement,
+                // la référence du lieu elle-même.
+                if matches!(place_ty, Type::Ref { .. }) {
+                    return Ok((ptr, place_ty));
+                }
                 Ok((
                     ptr,
                     Type::Ref {
-                        pointee: Box::new(pointee_ty),
+                        pointee: Box::new(place_ty),
                         is_const: false,
                     },
                 ))
