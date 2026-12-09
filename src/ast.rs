@@ -225,6 +225,13 @@ pub enum ExprKind {
     /// agrégat. Ce n'est pas une valeur de première classe : seuls
     /// `प्रतिगच्छ` et la déconstruction d'une déclaration l'acceptent.
     TupleLit(Vec<Expr>),
+    /// `मात्रा(T)` / `sizeof(T)` : taille en octets du type `T`, constante de
+    /// compilation. Résultat `पूर्णाङ्कः`.
+    SizeOf { ty: Type },
+    /// `विस्थापनम्(T, champ)` / `offsetof(T, champ)` : décalage en octets du
+    /// champ `champ` dans la structure `T`, constante de compilation.
+    /// Résultat `पूर्णाङ्कः`.
+    OffsetOf { struct_name: String, field: String },
 }
 
 /// Une expression : sa nature et la portion de source qui la produit.

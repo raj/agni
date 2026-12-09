@@ -1,0 +1,18 @@
+rupam bindu { x: purnanka, y: purnanka }
+rupam mixte { a: u8, b: purnanka }
+jati e { a(purnanka), b }
+
+karyam mukhyam() -> purnanka {
+    mudraya("sizeof purnanka = %ld\n", मात्रा(purnanka));
+    mudraya("sizeof u8 = %ld\n", मात्रा(u8));
+    mudraya("sizeof satyam = %ld\n", मात्रा(satyam));
+    mudraya("sizeof dashamsha = %ld\n", मात्रा(dashamsha));
+    mudraya("sizeof bindu = %ld\n", मात्रा(bindu));
+    mudraya("sizeof mixte = %ld\n", मात्रा(mixte));
+    mudraya("sizeof e = %ld\n", मात्रा(e));
+    mudraya("offsetof bindu.x = %ld\n", विस्थापनम्(bindu, x));
+    mudraya("offsetof bindu.y = %ld\n", विस्थापनम्(bindu, y));
+    mudraya("offsetof mixte.a = %ld\n", विस्थापनम्(mixte, a));
+    mudraya("offsetof mixte.b = %ld\n", विस्थापनम्(mixte, b));
+    pratigaccha 0;
+}

@@ -351,6 +351,78 @@ impl CodeGen {
         }
     }
 
+    /// Taille (en octets) et alignement naturel (en octets) d'un type, pour
+    /// `मात्रा` (sizeof) et `विस्थापनम्` (offsetof). Suit l'agencement naturel
+    /// de LLVM (N9) : chaque champ est aligné sur son propre alignement, la
+    /// taille de l'agrégat est arrondie à l'alignement maximal de ses champs.
+    fn layout_size_and_align(&self, ty: &Type) -> Result<(u64, u64), Diag> {
+        match ty {
+            Type::Int(k) => {
+                let n = k.bits() as u64 / 8;
+                Ok((n, n))
+            }
+            Type::Float(f) => match f {
+                FloatKind::F32 => Ok((4, 4)),
+                FloatKind::F64 => Ok((8, 8)),
+            },
+            Type::Satyam => Ok((1, 1)),
+            Type::Vakya | Type::Nadi | Type::Shreni(_) | Type::Pratijna => Ok((8, 8)),
+            Type::Custom(name) => {
+                if let Some(info) = self.struct_map.get(name) {
+                    self.layout_struct(info)
+                } else if self.enum_map.contains_key(name) {
+                    // Une जाति est `{ i64 tag, i64 payload }`.
+                    Ok((16, 8))
+                } else {
+                    Err(format!(
+                        "type inconnu '{}' pour 'मात्रा' / 'विस्थापनम्'",
+                        name
+                    ))
+                }
+            }
+            Type::Shunyam => Err("'शून्यम्' n'a pas de taille".to_string()),
+            Type::Tuple(_) => Err("un retour multiple n'a pas de taille".to_string()),
+        }
+    }
+
+    /// Agencement d'une structure (रूपम्) : taille totale et alignement.
+    fn layout_struct(&self, info: &StructInfo) -> Result<(u64, u64), Diag> {
+        let mut offset = 0u64;
+        let mut max_align = 1u64;
+        for (_, fty) in &info.fields {
+            let (fsize, falign) = self.layout_size_and_align(fty)?;
+            offset = (offset + falign - 1) / falign * falign;
+            max_align = max_align.max(falign);
+            offset += fsize;
+        }
+        let size = (offset + max_align - 1) / max_align * max_align;
+        Ok((size, max_align))
+    }
+
+    /// Décalage en octets d'un champ dans une structure.
+    fn layout_field_offset(&self, struct_name: &str, field: &str) -> Result<u64, Diag> {
+        let info = self
+            .struct_map
+            .get(struct_name)
+            .ok_or_else(|| format!("structure inconnue '{}'", struct_name))?;
+        if !info.fields.iter().any(|(n, _)| n == field) {
+            return Err(format!(
+                "champ inconnu '{}' sur '{}'",
+                field, struct_name
+            ));
+        }
+        let mut offset = 0u64;
+        for (fname, ft) in &info.fields {
+            let (fsize, ftalign) = self.layout_size_and_align(ft)?;
+            if fname == field {
+                return Ok((offset + ftalign - 1) / ftalign * ftalign);
+            }
+            offset = (offset + ftalign - 1) / ftalign * ftalign;
+            offset += fsize;
+        }
+        unreachable!("le champ a déjà été vérifié")
+    }
+
     // =====================================================================
     // Briques de génération partagées
     // =====================================================================
@@ -2279,6 +2351,17 @@ impl CodeGen {
         let _span = crate::diag::enter(expr.span);
         match expr.kind() {
             ExprKind::Number(val) => Ok((val.to_string(), Type::Int(IntKind::I64))),
+            // `मात्रा(T)` / `sizeof(T)` : taille en octets, constante entière.
+            ExprKind::SizeOf { ty } => {
+                let (size, _align) = self.layout_size_and_align(ty)?;
+                Ok((size.to_string(), Type::Int(IntKind::I64)))
+            }
+            // `विस्थापनम्(T, champ)` / `offsetof(T, champ)` : décalage du champ,
+            // constante entière.
+            ExprKind::OffsetOf { struct_name, field } => {
+                let offset = self.layout_field_offset(struct_name, field)?;
+                Ok((offset.to_string(), Type::Int(IntKind::I64)))
+            }
             ExprKind::BigInt(val) => Ok((val.to_string(), Type::Int(IntKind::U64))),
             ExprKind::FloatLit { value, .. } => {
                 Ok((format_llvm_float(*value), Type::Float(FloatKind::F64)))
@@ -3542,7 +3625,9 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
         | ExprKind::BigInt(_)
         | ExprKind::FloatLit { .. }
         | ExprKind::StringLit(_)
-        | ExprKind::BoolLit(_) => {}
+        | ExprKind::BoolLit(_)
+        | ExprKind::SizeOf { .. }
+        | ExprKind::OffsetOf { .. } => {}
         ExprKind::Cast { expr, .. } => collect_names_in_expr(expr, names),
         ExprKind::Unary { expr, .. } => collect_names_in_expr(expr, names),
         ExprKind::StructInit { fields, .. } => fields

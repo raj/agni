@@ -1,0 +1,6 @@
+// offsetof avec un champ inconnu : refusé.
+rupam bindu { x: purnanka }
+karyam mukhyam() -> purnanka {
+    mana o = विस्थापनम्(bindu, y);
+    pratigaccha 0;
+}

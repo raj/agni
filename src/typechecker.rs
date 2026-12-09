@@ -2235,6 +2235,45 @@ impl TypeChecker {
             ),
             // Les littéraux de chaîne sont des constantes globales.
             ExprKind::StringLit(_) => Ok((Type::Vakya, Prov::NONE)),
+            // `मात्रा(T)` / `sizeof(T)` et `विस्थापनम्(T, champ)` / `offsetof(T, champ)`
+            // sont des constantes de compilation de type `पूर्णाङ्कः`.
+            ExprKind::SizeOf { ty } => {
+                match ty {
+                    Type::Shunyam => {
+                        return Err("मात्रा (sizeof) : 'शून्यम्' n'a pas de taille".to_string());
+                    }
+                    Type::Tuple(_) => {
+                        return Err(
+                            "मात्रा (sizeof) : un retour multiple n'a pas de taille".to_string(),
+                        );
+                    }
+                    Type::Custom(name) => {
+                        if !self.structs.contains_key(name) && !self.enums.contains_key(name) {
+                            return Err(format!(
+                                "मात्रा (sizeof) : type inconnu '{}'",
+                                name
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+                Ok((Type::Int(IntKind::I64), Prov::NONE))
+            }
+            ExprKind::OffsetOf { struct_name, field } => {
+                let info = self.structs.get(struct_name).ok_or_else(|| {
+                    format!(
+                        "विस्थापनम् (offsetof) : structure inconnue '{}'",
+                        struct_name
+                    )
+                })?;
+                if !info.fields.contains_key(field) {
+                    return Err(format!(
+                        "विस्थापनम् (offsetof) : champ inconnu '{}' sur la structure '{}'",
+                        field, struct_name
+                    ));
+                }
+                Ok((Type::Int(IntKind::I64), Prov::NONE))
+            }
             ExprKind::Variable(name) => {
                 let info = env
                     .vars
@@ -6006,6 +6045,32 @@ mod tests {
         err(
             "karyam mukhyam() -> purnanka { nishchayam([1, 2]) ; pratigaccha 0 ; }",
             &["doit être évaluable en vérité"],
+        );
+    }
+
+    #[test]
+    fn test_sizeof_offsetof_typecheck() {
+        // मात्रा sur les scalaires, les pointeurs, une structure et une जाति.
+        ok(
+            "karyam mukhyam() -> purnanka { mana s = मात्रा(purnanka) ; mana u = मात्रा(u8) ; mana b = मात्रा(bindu) ; mana e = मात्रा(e) ; mana o = विस्थापनम्(bindu, x) ; pratigaccha s + u + b + e + o ; } rupam bindu { x: purnanka, y: purnanka } jati e { a(purnanka), b }",
+        );
+        // मात्रा refuse शून्यम् et un type inconnu.
+        err(
+            "karyam mukhyam() -> purnanka { mana s = मात्रा(shunyam) ; pratigaccha 0 ; }",
+            &["n'a pas de taille"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana s = मात्रा(inconnu) ; pratigaccha 0 ; }",
+            &["type inconnu"],
+        );
+        // विस्थापनम् refuse une structure inconnue et un champ inconnu.
+        err(
+            "karyam mukhyam() -> purnanka { mana o = विस्थापनम्(aucun, x) ; pratigaccha 0 ; }",
+            &["structure inconnue"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { mana o = विस्थापनम्(bindu, z) ; pratigaccha 0 ; } rupam bindu { x: purnanka }",
+            &["champ inconnu"],
         );
     }
 }

@@ -1632,6 +1632,53 @@ impl Parser {
                     args: Vec::new(),
                 })
             }
+            TokenKind::Matra => {
+                self.expect(
+                    &TokenKind::LParen,
+                    "attendu '(' après 'मात्रा' (matra / sizeof)",
+                )?;
+                let ty = self.parse_type()?;
+                self.expect(
+                    &TokenKind::RParen,
+                    "attendu ')' après le type dans 'मात्रा' (matra / sizeof)",
+                )?;
+                Ok(ExprKind::SizeOf { ty })
+            }
+            TokenKind::Visthapanam => {
+                self.expect(
+                    &TokenKind::LParen,
+                    "attendu '(' après 'विस्थापनम्' (visthapanam / offsetof)",
+                )?;
+                let ty = self.parse_type()?;
+                let struct_name = match ty {
+                    Type::Custom(name) => name,
+                    other => {
+                        return Err(format!(
+                            "Erreur de syntaxe : 'विस्थापनम्' (visthapanam / offsetof) attend une structure en premier argument, trouvé '{}'",
+                            other
+                        ));
+                    }
+                };
+                self.expect(
+                    &TokenKind::Comma,
+                    "attendu ',' après le type dans 'विस्थापनम्' (visthapanam / offsetof)",
+                )?;
+                let field_tok = self.advance().clone();
+                let field = match field_tok.kind {
+                    TokenKind::Ident(n) => n,
+                    other => {
+                        return Err(format!(
+                            "Nom de champ attendu dans 'विस्थापनम्' (visthapanam / offsetof), trouvé {} à {}:{}",
+                            other, field_tok.line, field_tok.col
+                        ));
+                    }
+                };
+                self.expect(
+                    &TokenKind::RParen,
+                    "attendu ')' après le champ dans 'विस्थापनम्' (visthapanam / offsetof)",
+                )?;
+                Ok(ExprKind::OffsetOf { struct_name, field })
+            }
             TokenKind::Ident(name) => {
                 if self.match_token(&TokenKind::DoubleColon) {
                     let v_tok = self.advance().clone();
