@@ -1,0 +1,15 @@
+// Étape 8 : tableau fixe `T[k]` en ligne — littéral annoté, écriture et
+// lecture par indice, copie par affectation, longueur constante, passage
+// en paramètre et parcours `प्रति ... अनु`.
+karyam somme(t: i32[4]) -> purnanka {
+    parivartya s: purnanka = 0 ;
+    prati v anu t { s = s + v ; }
+    pratigaccha s ;
+}
+karyam mukhyam() -> purnanka {
+    mana t: i32[4] = [10, 20, 30, 40] ;
+    t[1] = 25 ;
+    mana u = t ;
+    mudraya("%ld %ld %ld %ld %ld\n", t.dairghyam(), t[0], t[1], u[3], somme(t)) ;
+    pratigaccha 0 ;
+}

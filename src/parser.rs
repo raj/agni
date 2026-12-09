@@ -732,7 +732,45 @@ impl Parser {
         Ok(Type::Tuple(types))
     }
 
+    /// Type avec suffixes de tableau (étape 8) : `T[>..]` (croissant, alias de
+    /// `श्रेणी[T]`) et `T[k]` (fixe). Répétables : `i32[2][3]`, `i32[>..][4]`…
     fn parse_type(&mut self) -> Result<Type, Diag> {
+        let mut ty = self.parse_primary_type()?;
+        loop {
+            let saved = self.pos;
+            if !self.match_token(&TokenKind::LBracket) {
+                break;
+            }
+            if self.match_token(&TokenKind::Greater) {
+                self.expect(&TokenKind::DotDot, "attendu '..' dans la syntaxe '[>..]'")?;
+                self.expect(&TokenKind::RBracket, "attendu ']' après '[>..'")?;
+                ty = Type::Shreni(Box::new(ty));
+                continue;
+            }
+            let n = match self.peek_kind().clone() {
+                TokenKind::IntLit(v) if v >= 0 => Some(v as u64),
+                TokenKind::IntLitU64(v) => Some(v),
+                _ => None,
+            };
+            match n {
+                Some(n) => {
+                    self.advance();
+                    self.expect(
+                        &TokenKind::RBracket,
+                        "attendu ']' après la taille du tableau fixe",
+                    )?;
+                    ty = Type::FixedArray(Box::new(ty), n);
+                }
+                None => {
+                    self.pos = saved;
+                    break;
+                }
+            }
+        }
+        Ok(ty)
+    }
+
+    fn parse_primary_type(&mut self) -> Result<Type, Diag> {
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::Nadi => Ok(Type::Nadi),
@@ -2749,6 +2787,34 @@ mod tests {
         assert_eq!(
             parse_ok("karyam f(a: shreni[u8]) -> shunyam { }").functions[0].params[0].ty,
             Type::Shreni(Box::new(Type::Int(IntKind::U8)))
+        );
+    }
+
+    #[test]
+    fn test_fixed_and_growable_type_syntax() {
+        use crate::ty::IntKind;
+        let param_ty = |decl: &str| parse_ok(decl).functions[0].params[0].ty.clone();
+        // `T[>..]` est l'alias de `श्रेणी[T]` (étape 8).
+        assert_eq!(
+            param_ty("karyam f(a: i32[>..]) -> shunyam { }"),
+            Type::Shreni(Box::new(Type::Int(IntKind::I32)))
+        );
+        assert_eq!(
+            param_ty("karyam f(a: shreni[u8][>..]) -> shunyam { }"),
+            Type::Shreni(Box::new(Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
+        );
+        // `T[k]` : tableau fixe.
+        assert_eq!(
+            param_ty("karyam f(a: i32[4]) -> shunyam { }"),
+            Type::FixedArray(Box::new(Type::Int(IntKind::I32)), 4)
+        );
+        // Suffixes répétables.
+        assert_eq!(
+            param_ty("karyam f(a: i32[2][3]) -> shunyam { }"),
+            Type::FixedArray(
+                Box::new(Type::FixedArray(Box::new(Type::Int(IntKind::I32)), 2)),
+                3
+            )
         );
     }
 

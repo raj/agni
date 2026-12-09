@@ -726,6 +726,7 @@ impl TypeChecker {
                 }
             }
             Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
+            Type::FixedArray(elem, _) => self.validate_type(elem, TypePos::Element, ctx),
             Type::Tuple(types) => {
                 if pos != TypePos::Return {
                     return Err(format!(
@@ -1204,6 +1205,7 @@ impl TypeChecker {
                 None => ty.clone(),
             },
             Type::Shreni(elem) => Type::Shreni(Box::new(self.resolve_type(elem))),
+            Type::FixedArray(elem, k) => Type::FixedArray(Box::new(self.resolve_type(elem)), *k),
             other => other.clone(),
         }
     }
@@ -1223,6 +1225,10 @@ impl TypeChecker {
             Type::Shreni(elem) => Ok(Type::Shreni(Box::new(
                 self.resolve_type_raw(program, elem)?,
             ))),
+            Type::FixedArray(elem, k) => Ok(Type::FixedArray(
+                Box::new(self.resolve_type_raw(program, elem)?),
+                *k,
+            )),
             _ => Ok(ty.clone()),
         }
     }
@@ -1407,6 +1413,7 @@ impl TypeChecker {
     fn holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Shreni(_) | Type::Vakya => true,
+            Type::FixedArray(elem, k) => *k > 0 && self.holds_ds_rec(elem, visiting),
             Type::Tuple(types) => types.iter().any(|t| self.holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
                 if let Some(e) = self.enums.get(name) {
@@ -1446,6 +1453,26 @@ impl TypeChecker {
             && matches!(expr.kind(), ExprKind::ArrayLit(elements) if elements.is_empty())
         {
             return true;
+        }
+        // Littéral pour un tableau fixe `T[k]` : longueur exacte et éléments
+        // compatibles avec T (le littéral serait typé `श्रेणी[T]` sinon).
+        if let Type::FixedArray(elem, k) = expected {
+            if let ExprKind::ArrayLit(elements) = expr.kind() {
+                if elements.len() as u64 != *k {
+                    return false;
+                }
+                if let Type::Shreni(actual_elem) = actual {
+                    if **actual_elem == **elem || crate::ty::is_implicit(actual_elem, elem) {
+                        return true;
+                    }
+                    if let Type::Int(ik) = **elem {
+                        return elements
+                            .iter()
+                            .all(|e| crate::ty::int_const(e).is_some_and(|c| ik.fits(c)));
+                    }
+                }
+            }
+            return false;
         }
         if let (Some(c), Type::Int(k)) = (crate::ty::int_const(expr), expected) {
             return k.fits(c);
@@ -1862,6 +1889,7 @@ impl TypeChecker {
                 }
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty) => *elem_ty,
+                    Type::FixedArray(elem_ty, _) => *elem_ty,
                     other => {
                         return Err(format!(
                             "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
@@ -2045,6 +2073,7 @@ impl TypeChecker {
                 }
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty) => *elem_ty,
+                    Type::FixedArray(elem_ty, _) => *elem_ty,
                     other => {
                         return Err(format!(
                             "Impossible d'indexer un type qui n'est pas une श्रेणी : '{}'",
@@ -2147,6 +2176,10 @@ impl TypeChecker {
                         let (ty, prov) = self.check_expr(iter, env, cx)?;
                         match ty {
                             Type::Shreni(elem) => {
+                                let p = self.mask(&elem, prov.inner());
+                                (*elem, p)
+                            }
+                            Type::FixedArray(elem, _) => {
                                 let p = self.mask(&elem, prov.inner());
                                 (*elem, p)
                             }
@@ -2993,6 +3026,10 @@ impl TypeChecker {
                         let p = self.mask(&elem_ty, arr_prov.inner());
                         Ok((*elem_ty, p))
                     }
+                    Type::FixedArray(elem_ty, _) => {
+                        let p = self.mask(&elem_ty, arr_prov.inner());
+                        Ok((*elem_ty, p))
+                    }
                     other => Err(format!(
                         "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
                         other
@@ -3539,6 +3576,24 @@ impl TypeChecker {
                 }
                 Err(format!("Méthode inconnue '{}' sur le type श्रेणी", method))
             }
+            Type::FixedArray(_, _) => {
+                if is_len_method(method) {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "La méthode '{}' sur un tableau fixe n'attend aucun argument",
+                            method
+                        ));
+                    }
+                    return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_push_method(method) {
+                    return Err(format!(
+                        "La méthode '{}' (योजय / push) est impossible sur un tableau fixe (taille constante)",
+                        method
+                    ));
+                }
+                Err(format!("Méthode inconnue '{}' sur un tableau fixe", method))
+            }
             Type::Custom(s_name) if self.structs.contains_key(s_name) => {
                 let m_info = self
                     .methods
@@ -3662,7 +3717,7 @@ impl TypeChecker {
                 // Conversion implicite acceptée, comme pour un appel de fonction.
                 ParamSpec::Ty(expected) => Self::compatible(expected, arg, &t),
                 ParamSpec::Numeric => t.is_numeric(),
-                ParamSpec::AnyShreni => matches!(t, Type::Shreni(_)),
+                ParamSpec::AnyShreni => matches!(t, Type::Shreni(_) | Type::FixedArray(_, _)),
             };
             if !ok {
                 let detail = if b == Builtin::Parivartaya {
@@ -5129,6 +5184,51 @@ mod tests {
         if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
+    }
+
+    #[test]
+    fn test_fixed_array_indexing() {
+        let ok = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana t: i32[4] = [10, 20, 30, 40] ;
+            t[1] = 25 ;
+            mana x: purnanka = t[0] ;
+            mana l: purnanka = t.dairghyam() ;
+            mana g: purnanka[>..] = [1, 2] ;
+            g.yojaya(3) ;
+            pratigaccha x + l ;
+        }
+        "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+
+        // Mauvaise longueur de littéral pour un tableau fixe.
+        let bad_len = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana t: i32[4] = [10, 20] ;
+            pratigaccha t[0] ;
+        }
+        "#,
+        );
+        assert!(bad_len.is_err(), "suite de littéral trop courte acceptée");
+
+        // Pas de push sur un tableau fixe.
+        let push = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana t: i32[2] = [1, 2] ;
+            t.yojaya(3) ;
+            pratigaccha 0 ;
+        }
+        "#,
+        );
+        assert!(push.is_err(), "push sur tableau fixe accepté");
+        assert!(
+            push.unwrap_err().to_string().contains("fixe"),
+            "message push/fixe"
+        );
     }
 
     #[test]

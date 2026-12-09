@@ -12,9 +12,11 @@ pub enum Type {
     Vakya,             // वाक्यम् / String (i8*)
     Shunyam,           // शून्यम् / Void
     Custom(String),    // Nom de structure (ex: "बिन्दु" / "bindu")
-    Shreni(Box<Type>), // श्रेणी / Tableau sur Data Stack
-    Nadi,              // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
-    Pratijna,          // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
+    Shreni(Box<Type>), // श्रेणी[T] ≡ T[>..] : tableau croissant (pile propre, étape 8)
+    /// Tableau fixe `T[k]` : `k` éléments en ligne (étape 8).
+    FixedArray(Box<Type>, u64),
+    Nadi,     // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
+    Pratijna, // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
     /// Agrégat de plusieurs valeurs de retour (`-> T1, T2`). Interne : il
     /// n'apparaît que comme type de retour d'une fonction, jamais comme type
     /// de variable, de paramètre ou de champ.
@@ -92,6 +94,7 @@ impl std::fmt::Display for Type {
             Type::Shunyam => write!(f, "शून्यम् (shunyam / vide)"),
             Type::Custom(name) => write!(f, "{}", name),
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
+            Type::FixedArray(elem, k) => write!(f, "{}[{}]", elem, k),
             Type::Nadi => write!(f, "नाडी (nadi / canal)"),
             Type::Pratijna => write!(f, "प्रतिज्ञा (pratijna / tâche)"),
             Type::Tuple(types) => {

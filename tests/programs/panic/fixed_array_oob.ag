@@ -1,0 +1,6 @@
+// Étape 8 : index hors limites sur un tableau fixe `T[k]` — panic du runtime.
+karyam mukhyam() -> purnanka {
+  mana t: i32[2] = [1, 2];
+  mudraya("%ld\n", t[2]);
+  pratigaccha 0;
+}

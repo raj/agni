@@ -292,6 +292,12 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
             Some(fields) => layout_struct(fields, custom),
             None => Ok((16, 8)), // enum : { i64 tag, i64 payload }
         },
+        Type::FixedArray(elem, k) => {
+            let (es, ea) = layout_size_and_align(elem, custom)?;
+            es.checked_mul(*k)
+                .map(|n| (n, ea))
+                .ok_or_else(|| "taille de tableau fixe débordante".to_string())
+        }
         Type::Shunyam => Err("'शून्यम्' n'a pas de taille".to_string()),
         Type::Tuple(_) => Err("un retour multiple n'a pas de taille".to_string()),
     }

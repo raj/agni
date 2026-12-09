@@ -271,10 +271,10 @@ Tests : `cargo test` vert (215 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy pr
 
 **Étapes**
 
-1. [ ] Runtime : structure de pile, N piles, page de garde, API par identifiant.
+1. [x] Runtime : structure de pile, N piles, page de garde, API par identifiant.
 2. [ ] Codegen : attribution des piles (une par variable `T[>..]` locale), sauvegarde et restauration par portée.
-3. [ ] Type : `T[>..]`, syntaxe et `श्रेणी[T]` comme alias.
-4. [ ] `T[k]`.
+3. [x] Type : `T[>..]`, syntaxe et `श्रेणी[T]` comme alias.
+4. [x] `T[k]`.
 5. [ ] Analyse d'échappement sur le nouveau modèle.
 6. [ ] Tests, fixtures, documentation. `array_push_two` au benchmark.
 
