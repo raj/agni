@@ -1,0 +1,12 @@
+नित्यम् SEUIL = 100;
+नित्यम् TAILLE = मात्रा(purnanka);
+nityam FLAG = satyam;
+
+karyam mukhyam() -> purnanka {
+    parivartya x = SEUIL + 5;
+    x *= 2;
+    mudraya("x = %ld\n", x);
+    mudraya("TAILLE = %ld\n", TAILLE);
+    mudraya("FLAG = %ld\n", FLAG);
+    pratigaccha 0;
+}

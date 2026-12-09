@@ -479,6 +479,8 @@ pub struct TypeChecker {
     enums: HashMap<String, EnumDef>,
     traits: HashMap<String, TraitDef>,
     methods: HashMap<(String, String), MethodTypeInfo>,
+    /// Constantes globales `नित्यम्` / `const` : nom → type (déduit ou annoté).
+    consts: HashMap<String, Type>,
     /// Résumés interprocéduraux (fraîcheur / fuite), indexés par fonction
     /// ou par (structure, méthode).
     summaries: HashMap<Callee, Summary>,
@@ -498,6 +500,7 @@ impl TypeChecker {
             enums: HashMap::new(),
             traits: HashMap::new(),
             methods: HashMap::new(),
+            consts: HashMap::new(),
             summaries: HashMap::new(),
         }
     }
@@ -509,6 +512,7 @@ impl TypeChecker {
         self.register_traits(program)?;
         self.register_methods(program)?;
         self.register_functions(program)?;
+        self.register_consts(program)?;
         self.check_bodies_fixpoint(program)?;
         self.check_return_paths(program)?;
         Ok(())
@@ -901,6 +905,87 @@ impl TypeChecker {
     // ---------------------------------------------------------------------
     // Corps : point fixe des résumés interprocéduraux
     // ---------------------------------------------------------------------
+
+    /// Enregistre les constantes globales `नित्यम्` / `const` : déduit (ou
+    /// valide) leur type, s'assure que la valeur est une expression constante
+    /// et interdit les homonymes.
+    fn register_consts(&mut self, program: &Program) -> Result<(), Diag> {
+        for c in &program.consts {
+            if self.consts.contains_key(&c.name) {
+                return Err(format!(
+                    "Erreur de typage : la constante '{}' est déclarée plusieurs fois",
+                    c.name
+                ));
+            }
+            let ty = match &c.ty {
+                Some(t) => {
+                    self.validate_type(t, TypePos::Var, &format!("la constante '{}'", c.name))?;
+                    t.clone()
+                }
+                None => self.infer_const_type(&c.name, &c.value)?,
+            };
+            self.validate_const_expr(&c.value)?;
+            self.consts.insert(c.name.clone(), ty);
+        }
+        Ok(())
+    }
+
+    /// Infère le type d'une expression constante sans annotation.
+    fn infer_const_type(&self, const_name: &str, e: &Expr) -> Result<Type, Diag> {
+        match e.kind() {
+            ExprKind::Number(_) => Ok(Type::Int(IntKind::I64)),
+            ExprKind::BigInt(_) => Ok(Type::Int(IntKind::U64)),
+            ExprKind::FloatLit { .. } => Ok(Type::Float(FloatKind::F64)),
+            ExprKind::BoolLit(_) => Ok(Type::Satyam),
+            ExprKind::Unary { op: UnOp::Neg, expr } => self.infer_const_type(const_name, expr),
+            ExprKind::Binary { op, left, right } => {
+                let lt = self.infer_const_type(const_name, left)?;
+                let rt = self.infer_const_type(const_name, right)?;
+                crate::ty::common_type(
+                    *op,
+                    &(lt.clone(), left),
+                    &(rt.clone(), right),
+                )
+                .map_err(|m| Diag::error(format!("Erreur de typage de la constante '{}' : {m}", const_name)))
+            }
+            ExprKind::Cast { ty, .. } => Ok(ty.clone()),
+            ExprKind::SizeOf { .. } | ExprKind::OffsetOf { .. } => {
+                Ok(Type::Int(IntKind::I64))
+            }
+            other => Err(format!(
+                "Erreur de typage : la valeur de la constante '{}' n'est pas une expression constante (littéral, arithmétique, cast, मात्रा / sizeof ou विस्थापनम् / offsetof), trouvé {:?}",
+                const_name, other
+            )),
+        }
+    }
+
+    /// Vérifie qu'une expression ne contient que des sous-expressions
+    /// constantes (aucun appel de fonction, aucune variable, aucun intervalle
+    /// typé par lui-même).
+    fn validate_const_expr(&self, e: &Expr) -> Result<(), Diag> {
+        match e.kind() {
+            ExprKind::Number(_)
+            | ExprKind::BigInt(_)
+            | ExprKind::FloatLit { .. }
+            | ExprKind::BoolLit(_)
+            | ExprKind::SizeOf { .. }
+            | ExprKind::OffsetOf { .. } => Ok(()),
+            ExprKind::Unary { expr, .. } => self.validate_const_expr(expr),
+            ExprKind::Binary { left, right, .. } => {
+                self.validate_const_expr(left)?;
+                self.validate_const_expr(right)
+            }
+            ExprKind::Cast { expr, .. } => self.validate_const_expr(expr),
+            ExprKind::Variable(name) => Err(format!(
+                "Erreur de typage : la constante ne peut pas référencer la variable '{}'",
+                name
+            )),
+            other => Err(format!(
+                "Erreur de typage : la valeur de la constante n'est pas une expression constante, trouvé {:?}",
+                other
+            )),
+        }
+    }
 
     /// Vérifie tous les corps en calculant les résumés (fraîcheur, fuite)
     /// par point fixe. Les résumés ne font que croître (monotones) : au plus
@@ -2485,6 +2570,10 @@ impl TypeChecker {
                 Ok((Type::Int(IntKind::I64), Prov::NONE))
             }
             ExprKind::Variable(name) => {
+                // Constante globale `नित्यम्` / `const`.
+                if let Some(cty) = self.consts.get(name) {
+                    return Ok((cty.clone(), Prov::NONE));
+                }
                 let info = env
                     .vars
                     .get(name)
@@ -6308,6 +6397,22 @@ mod tests {
         err(
             "karyam mukhyam() -> purnanka { parivartya x = 5 ; x += \"texte\" ; pratigaccha 0 ; }",
             &["Incohérence de type"],
+        );
+    }
+
+    #[test]
+    fn test_const_typecheck() {
+        // Constante annotée et déduite, utilisée dans le corps de fonction.
+        ok(
+            "नित्यम् SEUIL = 100 ; karyam mukhyam() -> purnanka { parivartya x = SEUIL + 5 ; pratigaccha x ; }",
+        );
+        ok(
+            "nityam TAILLE = मात्रा(purnanka) ; karyam mukhyam() -> purnanka { pratigaccha TAILLE ; }",
+        );
+        // Valeur non constante (variable) : refusée.
+        err(
+            "नित्यम् X = inconnu ; karyam mukhyam() -> purnanka { pratigaccha 0 ; }",
+            &["expression constante"],
         );
     }
 }

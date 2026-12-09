@@ -160,6 +160,7 @@ impl Parser {
         let mut traits = Vec::new();
         let mut impls = Vec::new();
         let mut functions = Vec::new();
+        let mut consts = Vec::new();
 
         while !self.check(&TokenKind::Eof) {
             match self.peek_kind() {
@@ -183,6 +184,9 @@ impl Parser {
                 }
                 TokenKind::Karyam => {
                     functions.push(self.parse_function()?);
+                }
+                TokenKind::Nityam => {
+                    consts.push(self.parse_const()?);
                 }
                 TokenKind::Sadhayati => {
                     impls.push(self.parse_impl()?);
@@ -221,7 +225,38 @@ impl Parser {
             traits,
             impls,
             functions,
+            consts,
         })
+    }
+
+    /// `नित्यम्` / `const name = expr;` (optionnellement `name: type = expr;`).
+    /// Le type est déduit par le typeur quand il n'est pas annoté.
+    fn parse_const(&mut self) -> Result<ConstDef, Diag> {
+        self.advance(); // consume 'नित्यम्' / 'const'
+        let name_tok = self.advance().clone();
+        let name = match name_tok.kind {
+            TokenKind::Ident(n) => n,
+            other => {
+                return Err(format!(
+                    "Nom de constante attendu après 'नित्यम्' (nityam / const), trouvé {} à {}:{}",
+                    other, name_tok.line, name_tok.col
+                ));
+            }
+        };
+        let mut ty = None;
+        if self.match_token(&TokenKind::Colon) {
+            ty = Some(self.parse_type()?);
+        }
+        self.expect(
+            &TokenKind::Equal,
+            "attendu '=' après le nom de la constante",
+        )?;
+        let value = self.parse_expr(0)?;
+        self.expect(
+            &TokenKind::Semicolon,
+            "attendu ';' ou '॥' après la constante",
+        )?;
+        Ok(ConstDef { name, ty, value })
     }
 
     fn parse_enum(&mut self) -> Result<EnumDef, Diag> {

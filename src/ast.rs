@@ -459,4 +459,16 @@ pub struct Program {
     pub traits: Vec<TraitDef>,
     pub impls: Vec<ImplBlock>,
     pub functions: Vec<Function>,
+    /// Constantes globales `नित्यम्` / `const` : nom, type et valeur
+    /// (expression constante, évaluée à la compilation).
+    pub consts: Vec<ConstDef>,
+}
+
+/// Constante globale `नित्यम्` / `const`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstDef {
+    pub name: String,
+    /// Type, déduit par le typeur quand non annoté à la déclaration.
+    pub ty: Option<Type>,
+    pub value: Expr,
 }

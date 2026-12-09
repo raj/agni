@@ -123,6 +123,8 @@ pub struct CodeGen {
     /// Fonctions de tâches (corps असमकालिक), émises après les autres.
     aux_functions: String,
     ctx: FnCtx,
+    /// Constantes globales `नित्यम्` / `const` évaluées : nom → (constante LLVM, type).
+    const_values: HashMap<String, (String, Type)>,
 }
 
 impl CodeGen {
@@ -140,6 +142,7 @@ impl CodeGen {
             fn_sigs: HashMap::new(),
             aux_functions: String::new(),
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
+            const_values: HashMap::new(),
         }
     }
 
@@ -212,6 +215,21 @@ impl CodeGen {
         }
 
         let mut fn_output = String::new();
+
+        // Constantes globales `नित्यम्` / `const` : évaluées à la compilation
+        // et disponibles pour la génération des corps de fonctions.
+        let mut globals = String::new();
+        for c in &program.consts {
+            let (value, ty) = self.eval_const(&c.value)?;
+            let ty_str = self.llvm_type(&ty);
+            globals.push_str(&format!(
+                "@agni_c.{} = constant {} {}\n",
+                mangle(&c.name),
+                ty_str,
+                value
+            ));
+            self.const_values.insert(c.name.clone(), (value, ty));
+        }
 
         // 4. Générer toutes les méthodes
         for impl_block in &program.impls {
@@ -421,6 +439,85 @@ impl CodeGen {
             offset += fsize;
         }
         unreachable!("le champ a déjà été vérifié")
+    }
+
+    /// Évalue une expression constante en une paire (constante LLVM, type).
+    /// Seuls les littéraux, l'arithmétique entre constantes, le signe unaire,
+    /// le cast, मात्रा / sizeof et विस्थापनम् / offsetof sont acceptés.
+    fn eval_const(&self, e: &Expr) -> Result<(String, Type), Diag> {
+        match e.kind() {
+            ExprKind::Number(v) => Ok((v.to_string(), Type::Int(IntKind::I64))),
+            ExprKind::BigInt(v) => Ok((v.to_string(), Type::Int(IntKind::U64))),
+            ExprKind::FloatLit { value, .. } => {
+                Ok((format_llvm_float(*value), Type::Float(FloatKind::F64)))
+            }
+            ExprKind::BoolLit(b) => Ok((if *b { "1" } else { "0" }.to_string(), Type::Satyam)),
+            ExprKind::Unary { op: UnOp::Neg, expr } => {
+                let (v, t) = self.eval_const(expr)?;
+                match t {
+                    Type::Int(k) => Ok((format!("-{}", v), Type::Int(k))),
+                    Type::Float(f) => Ok((format!("-{}", v), Type::Float(f))),
+                    other => Err(format!("opérande unaire de constante non numérique : {other}")),
+                }
+            }
+            ExprKind::Binary { op, left, right } => {
+                let (lv, lt) = self.eval_const(left)?;
+                let (rv, rt) = self.eval_const(right)?;
+                if lt != rt {
+                    return Err(Diag::error(format!(
+                        "Erreur de typage de la constante : les opérandes de '{:?}' ont des types différents ('{}' et '{}')",
+                        op, lt, rt
+                    )));
+                }
+                let common = crate::ty::common_type(
+                    *op,
+                    &(lt.clone(), left),
+                    &(rt.clone(), right),
+                )
+                .map_err(|m| Diag::error(format!("constante : {m}")))?;
+                if common != lt {
+                    return Err(Diag::error(format!(
+                        "Erreur de typage de la constante : le type commun '{common}' diffère des opérandes '{lt}'",
+                    )));
+                }
+                let ty_str = self.llvm_type(&lt);
+                let instr = match op {
+                    BinOp::Add => "add",
+                    BinOp::Sub => "sub",
+                    BinOp::Mul => "mul",
+                    BinOp::Div => "div",
+                    BinOp::Mod => "rem",
+                    BinOp::Eq => "icmp eq",
+                    BinOp::Ne => "icmp ne",
+                    BinOp::Lt => "icmp slt",
+                    BinOp::Le => "icmp sle",
+                    BinOp::Gt => "icmp sgt",
+                    BinOp::Ge => "icmp sge",
+                    BinOp::Or | BinOp::BitOr => "or",
+                    BinOp::And | BinOp::BitAnd => "and",
+                    BinOp::BitXor => "xor",
+                    BinOp::Shl => "shl",
+                    BinOp::Shr => "lshr",
+                };
+                Ok((format!("{} {} {}, {}", instr, ty_str, lv, rv), lt))
+            }
+            ExprKind::Cast { expr, ty, .. } => {
+                let (v, _) = self.eval_const(expr)?;
+                Ok((v, ty.clone()))
+            }
+            ExprKind::SizeOf { ty } => {
+                let (size, _) = self.layout_size_and_align(ty)?;
+                Ok((size.to_string(), Type::Int(IntKind::I64)))
+            }
+            ExprKind::OffsetOf { struct_name, field } => {
+                let offset = self.layout_field_offset(struct_name, field)?;
+                Ok((offset.to_string(), Type::Int(IntKind::I64)))
+            }
+            other => Err(Diag::error(format!(
+                "expression non constante : {:?}",
+                other
+            ))),
+        }
     }
 
     // =====================================================================
@@ -2439,6 +2536,10 @@ impl CodeGen {
                 Ok((ptr_reg, Type::Vakya))
             }
             ExprKind::Variable(name) => {
+                // Constante globale `नित्यम्` / `const` : sa valeur est substituée.
+                if let Some((value, ty)) = self.const_values.get(name) {
+                    return Ok((value.clone(), ty.clone()));
+                }
                 let (addr, var_ty) = locals
                     .get(name)
                     .cloned()
