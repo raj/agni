@@ -276,6 +276,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <tr><td>Vide (retour uniquement)</td><td><code>शून्यम्</code></td><td><code>shunyam</code> (<code>void</code>)</td><td>—</td></tr>
 <tr><td>Tableau dynamique</td><td><code>श्रेणी[T]</code></td><td><code>shreni[T]</code>, <code>T[&gt;..]</code> (ou <code>[T]</code>)</td><td><code>i64*</code> (pile propre de la variable locale)</td></tr>
 <tr><td>Tableau fixe</td><td>—</td><td><code>T[k]</code></td><td><code>[k x T]</code> en ligne</td></tr>
+<tr><td>Référence</td><td>—</td><td><code>T&amp;</code>, <code>const T&amp;</code></td><td>pointeur vers le stockage du désigné</td></tr>
 <tr><td>Canal d'entiers</td><td><code>नाडी</code></td><td><code>nadi</code></td><td><code>i8*</code> (poignée runtime)</td></tr>
 <tr><td>Poignée de tâche</td><td><code>प्रतिज्ञा</code></td><td><code>pratijna</code> (<code>task</code>)</td><td><code>i8*</code> (variable locale uniquement)</td></tr>
 <tr><td>Type utilisateur</td><td><code>रूपम्</code> (struct), <code>जाति</code> (enum)</td><td>nom de la structure / enum</td><td><strong>valeur</strong> (<code>%struct.X</code>, <code>%enum.X</code>)</td></tr>
@@ -491,6 +492,19 @@ t[1] = 25 ;                            <span class="cm">// écriture par indice<
 <span class="kw">mana</span> n = t.dairghyam() ;               <span class="cm">// 4 (constante)</span></code></pre>
 
 <p>Un <code>T[k]</code> occupe exactement <code>k</code> éléments en ligne, dans la variable ou dans un champ de structure&nbsp;; l'indice est vérifié contre <code>k</code> à l'exécution. Le littéral annoté doit comporter exactement <code>k</code> éléments. Pas de <code>योजय</code> sur un tableau fixe (taille constante). Les suffixes se composent&nbsp;: <code>i32[2][3]</code>, <code>shreni[i32][&gt;..]</code>…</p>
+
+<h3 id="s6-ref">Références <code>T&amp;</code></h3>
+
+<pre><code><span class="kw">parivartya</span> x: purnanka = 10 ;
+<span class="kw">parivartya</span> r = &amp;x ;          <span class="cm">// r : purnanka&amp;</span>
+r = 32 ;                        <span class="cm">// écrit au travers (x vaut 32)</span>
+<span class="kw">mana</span> v = r + 8 ;                <span class="cm">// accès transparent : 40</span>
+r .= &amp;z ;                       <span class="cm">// réaffecte la référence elle-même</span>
+<span class="kw">mana</span> pareil = r .== &amp;z ;        <span class="cm">// identité : même stockage ?</span></code></pre>
+
+<p><code>&amp;emplacement</code> (variable, champ ou élément — jamais une valeur temporaire) produit une référence vers ce stockage&nbsp;; son type <code>T&amp;</code> (ou <code>const T&amp;</code> en lecture seule) réserve l'accès transparent&nbsp;: champs, indices, méthodes et opérandes voient le désigné. <code>r = v</code> écrit <strong>au travers</strong> de la référence&nbsp;; <code>r .= &amp;x</code> <strong>réaffecte la référence</strong>. <code>.==</code> / <code>.!=</code> comparent l'identité (même emplacement), pas les valeurs.</p>
+
+<p>Chaque référence a une <strong>racine</strong>&nbsp;: la variable qui possède le stockage visé. Une référence ne peut pas survivre à sa racine&nbsp;: la ranger (variable, retour) dans un emplacement de portée plus courte que sa racine est une erreur de compilation nommant les deux positions, et rendre une référence vers une variable locale d'une fonction est refusé. Une référence vers un <em>élément</em> d'une variable locale croissante reste valide après tout nombre de <code>योजय</code> (pile propre, jamais de recopie). Les références peuvent être paramètres, champs et éléments&nbsp;; les méthodes ne s'appellent pas au travers d'une <code>const T&amp;</code> (pas de méthodes <code>const</code>), et les références de références (<code>&amp;&amp;x</code>) sont refusées.</p>
 
 <h3 id="s6-mem">Où vivent les tableaux</h3>
 

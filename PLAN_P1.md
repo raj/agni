@@ -306,14 +306,25 @@ Tests : `cargo test` vert (219 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy pr
 
 **Étapes**
 
-1. [ ] Type `Ref { pointee, const }` ; syntaxe, `&`, accès transparent.
-2. [ ] Racines : racine d'une référence, transfert par affectation, argument et retour.
-3. [ ] Règle de survie : erreur « référence enracinée à `x`, rangée dans `y` qui ne lui survit pas », avec les deux positions.
-4. [ ] `.=`, `.==`, `.!=`.
-5. [ ] Référence au résultat de `योजय` ; référence à un élément d'un `T[>..]`, stable après croissance.
-6. [ ] Tests, fixtures, documentation.
+1. [x] Type `Ref { pointee, const }` ; syntaxe, `&`, accès transparent.
+2. [x] Racines : racine d'une référence, transfert par affectation, argument et retour.
+3. [x] Règle de survie : erreur « référence enracinée à `x`, rangée dans `y` qui ne lui survit pas », avec les deux positions.
+4. [x] `.=`, `.==`, `.!=`.
+5. [x] Référence au résultat de `योजय` ; référence à un élément d'un `T[>..]`, stable après croissance.
+6. [x] Tests, fixtures, documentation.
 
 **Critères d'acceptation.** L'exemple « mémoire ne bouge jamais » de Goose fonctionne : une référence au premier élément reste valide après un million de `योजय` ; une référence à une variable locale rendue par une fonction est refusée.
+
+**Bilan étape 9.** Fait.
+- Jetons `.=` / `.==` / `.!=` ; `Type::Ref { pointee, is_const }`, suffixe `T&`, préfixe `const T&` au parseur ; expression `&emplacement` (`ExprKind::RefOf`) ; instruction `r .= &x` (`RefAssign`).
+- Racines et survie sur l'analyse existante (`decl`/`Prov`) : la provenance d'une référence est le niveau de stockage de sa racine (`place_storage`, lecture de `prov.top` pour une variable référence) ; `holds_ds(Ref)` = vrai (masquage conservateur). `r .= &x` vérifie `hi ≤ decl(r)` avec erreur à deux positions (« référence enracinée à `x` », « rangée dans `y` qui ne lui survit pas ») ; un retour de référence de racine locale (niveau ≥ 1) est refusé ; argument/retour/champ/élément passent par les `store_check` et résumés existants. `&` exige un emplacement (variable, `idam`, champ, élément) ; référence de référence refusée.
+- Accès transparent : champ, indice, méthode, opérandes unaires/binaires et conditions déréférencent un niveau au typage (`deref_if_ref` au codegen : chargement sauf `रूपम्`/tableau fixe dont la valeur est déjà le pointeur). `r = v` écrit au travers (refusé si `const`), `r op= e` aussi ; `.==`/`.!=` comparent les pointeurs (`icmp` sur le type pointeur de référence).
+- Codegen : `generate_place_ptr` (variable/champ/élément, conteneur déréférencé), `&` = adresse du stockage ; push au travers d'une référence (chargement de l'en-tête, réécriture dans le stockage désigné en position d'instruction) ; références d'éléments de `T[>..]` stables (pile propre).
+- Limites assumées : pas de méthodes au travers d'une `const T&` (Agni n'a pas de méthodes `const` ; `len` reste admis) ; push au travers d'une référence vers une croissante externe toujours refusé par le `decl` de la variable référence (conservateur) ; pas de référence de référence.
+
+Critères : `run/ref_element_stable` (référence à `a[0]` valide après 1 000 000 de `योजय`, `.==` vrai), `run/references` (scalaire, champ/méthode/const, `.=`/`.==`) ; `fail/ref_return_local` refusé (« enracinée à `x` »).
+
+Tests : `cargo test` vert (222 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy propres.
 
 ## Étape 10 — Tranches
 
