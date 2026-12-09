@@ -731,6 +731,15 @@ impl TypeChecker {
             }
             Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::FixedArray(elem, _) => self.validate_type(elem, TypePos::Element, ctx),
+            Type::Ref { pointee, .. } => {
+                if matches!(self.resolve_type(pointee), Type::Ref { .. }) {
+                    return Err(format!(
+                        "Erreur de typage : référence de référence non supportée pour {} (les `T&&` n'existent pas)",
+                        where_
+                    ));
+                }
+                self.validate_type(pointee, TypePos::Element, ctx)
+            }
             Type::Tuple(types) => {
                 if pos != TypePos::Return {
                     return Err(format!(
@@ -1210,6 +1219,10 @@ impl TypeChecker {
             },
             Type::Shreni(elem) => Type::Shreni(Box::new(self.resolve_type(elem))),
             Type::FixedArray(elem, k) => Type::FixedArray(Box::new(self.resolve_type(elem)), *k),
+            Type::Ref { pointee, is_const } => Type::Ref {
+                pointee: Box::new(self.resolve_type(pointee)),
+                is_const: *is_const,
+            },
             other => other.clone(),
         }
     }
@@ -1233,6 +1246,10 @@ impl TypeChecker {
                 Box::new(self.resolve_type_raw(program, elem)?),
                 *k,
             )),
+            Type::Ref { pointee, is_const } => Ok(Type::Ref {
+                pointee: Box::new(self.resolve_type_raw(program, pointee)?),
+                is_const: *is_const,
+            }),
             _ => Ok(ty.clone()),
         }
     }
@@ -1419,6 +1436,10 @@ impl TypeChecker {
     fn holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Shreni(_) | Type::Vakya => true,
+            // Une référence pointe vers un stockage qui meurt avec sa racine :
+            // pour le masquage de provenance, elle « tient » toujours de la
+            // pile (native ou données) de son hôte.
+            Type::Ref { .. } => true,
             Type::FixedArray(elem, k) => *k > 0 && self.holds_ds_rec(elem, visiting),
             Type::Tuple(types) => types.iter().any(|t| self.holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
@@ -1454,6 +1475,26 @@ impl TypeChecker {
     fn compatible(expected: &Type, expr: &Expr, actual: &Type) -> bool {
         if expected == actual {
             return true;
+        }
+        // Références (étape 9) : une `const T&` accepte `T&` ou `const T&` ;
+        // une `T&`mutable exige une `T&`mutable. Aucune création implicite :
+        // attendu référence, trouvé non-référence (ou l'inverse transparent :
+        // une référence peut servir là où sontype désigné est attendu).
+        if let Type::Ref {
+            pointee: ep,
+            is_const: ec,
+        } = expected
+        {
+            return match actual {
+                Type::Ref {
+                    pointee: ap,
+                    is_const: ac,
+                } => ep == ap && (*ec || !*ac),
+                _ => false,
+            };
+        }
+        if let Type::Ref { pointee: ap, .. } = actual {
+            return Self::compatible(expected, expr, ap);
         }
         if matches!(expected, Type::Shreni(_))
             && matches!(expr.kind(), ExprKind::ArrayLit(elements) if elements.is_empty())
@@ -1522,7 +1563,13 @@ impl TypeChecker {
     /// (là où l'on écrit pour `place.champ = v`).
     fn place_storage(&self, place: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<usize, Diag> {
         match place.kind() {
-            ExprKind::Variable(v) => Ok(env.vars.get(v).map(|i| i.decl).unwrap_or(env.level)),
+            // Une variable référence : le stockage visé est celui de sa
+            // racine, dont le niveau est la provenance mémorisée (`top`).
+            ExprKind::Variable(v) => Ok(match env.vars.get(v) {
+                Some(info) if matches!(info.ty, Type::Ref { .. }) => info.prov.top,
+                Some(info) => info.decl,
+                None => env.level,
+            }),
             ExprKind::Idam => Ok(0),
             // Champ रूपम् embarqué par valeur : même stockage que l'objet.
             ExprKind::FieldAccess { object, .. } => self.place_storage(object, env, cx),
@@ -1684,6 +1731,11 @@ impl TypeChecker {
         what: &str,
     ) -> Result<(), Diag> {
         let (cond_ty, _) = self.check_expr(cond, env, cx)?;
+        // Accès transparent : une référence vers le désigné.
+        let cond_ty = match &cond_ty {
+            Type::Ref { pointee, .. } => self.resolve_type(pointee),
+            t => t.clone(),
+        };
         if cond_ty != Type::Satyam && !cond_ty.is_numeric() {
             return Err(format!(
                 "La condition d'un {} doit être évaluable en vérité ('सत्यम्' ou nombre), trouvé '{}'",
@@ -1821,6 +1873,37 @@ impl TypeChecker {
                         name
                     ));
                 }
+                // Étape 9 : `r = v` sur une référence DÉRÉFÉRENCE (écriture au
+                // travers) ; la réaffectation de la référence est `.=`.
+                if let Type::Ref { pointee, is_const } = &info.ty {
+                    if *is_const {
+                        return Err(format!(
+                            "Erreur de typage : écriture au travers de la référence constante '{}' (const T&) interdite",
+                            name
+                        ));
+                    }
+                    let pointee = self.resolve_type(pointee);
+                    let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                    if !Self::compatible(&pointee, expr, &expr_ty) {
+                        return Err(Self::mismatch(
+                            &pointee,
+                            expr,
+                            format!(
+                                "Incohérence de type lors de l'assignation au travers de la référence '{}' : attendu '{}', trouvé '{}'",
+                                name, pointee, expr_ty
+                            ),
+                        ));
+                    }
+                    let v = self.mask(&pointee, expr_prov);
+                    self.store_check(
+                        v,
+                        info.prov.top,
+                        cx,
+                        &format!("le référé de '{}'", name),
+                        None,
+                    )?;
+                    return Ok(());
+                }
                 let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
                 if !Self::compatible(&info.ty, expr, &expr_ty) {
                     return Err(Self::mismatch(
@@ -1855,12 +1938,86 @@ impl TypeChecker {
                 }
                 Ok(())
             }
+            StatementKind::RefAssign { name, expr } => {
+                // `r .= &x` (étape 9) : réaffectation de la référence elle-même.
+                // Règle de survie : la racine de la nouvelle valeur doit vivre
+                // au moins aussi longtemps que la variable `r`.
+                let info = env
+                    .vars
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| self.unknown_variable_error(name, env))?;
+                self.check_not_captured(&Some(name.clone()), env, "réaffectation de référence")?;
+                if !info.mutable {
+                    let mut diag = Diag::error(format!(
+                        "Erreur de typage : la variable '{}' est immuable (déclarée avec मान / mana) et sa référence ne peut pas être réaffectée (`.=`)",
+                        name
+                    ));
+                    if info.decl_span != Span::NONE {
+                        diag = diag.with_label(info.decl_span, "déclarée avec मान / mana");
+                    }
+                    return Err(diag);
+                }
+                if !matches!(info.ty, Type::Ref { .. }) {
+                    return Err(format!(
+                        "Erreur de typage : `.=` (réaffectation de référence) exige une variable de type référence, '{}' est de type '{}'",
+                        name, info.ty
+                    ));
+                }
+                let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                if !Self::compatible(&info.ty, expr, &expr_ty) {
+                    return Err(Self::mismatch(
+                        &info.ty,
+                        expr,
+                        format!(
+                            "Incohérence de type lors de la réaffectation de référence '{}' : attendu '{}', trouvé '{}'",
+                            name, info.ty, expr_ty
+                        ),
+                    ));
+                }
+                if expr_prov.hi > info.decl {
+                    let root_name = match expr.kind() {
+                        ExprKind::RefOf(inner) => Self::place_root(inner),
+                        _ => Self::place_root(expr),
+                    };
+                    let root_shown = root_name
+                        .as_deref()
+                        .map(|r| format!("`{}`", r))
+                        .unwrap_or_else(|| "une variable locale".to_string());
+                    return Err(Diag::error(format!(
+                        "Incohérence d'échappement : référence enracinée à {root_shown}, rangée dans '{name}' qui ne lui survit pas (la racine meurt à la sortie de son bloc, la référence resterait pendante)"
+                    ))
+                    .with_label(
+                        expr.span,
+                        format!("référence enracinée à {root_shown}"),
+                    )
+                    .with_label(
+                        stmt.span,
+                        format!("rangée dans '{name}' qui ne lui survit pas"),
+                    ));
+                }
+                if let Some(i) = env.vars.get_mut(name) {
+                    i.prov = expr_prov;
+                }
+                Ok(())
+            }
             StatementKind::FieldAssign {
                 object,
                 field,
                 expr,
             } => {
                 let (obj_ty, _) = self.check_expr(object, env, cx)?;
+                // Accès transparent au travers d'une référence (étape 9).
+                let (obj_ty, const_ref) = match &obj_ty {
+                    Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+                    t => (t.clone(), false),
+                };
+                if const_ref {
+                    return Err(format!(
+                        "Erreur de typage : écriture du champ '{}' au travers d'une référence constante interdite",
+                        field
+                    ));
+                }
                 let s_name = match &obj_ty {
                     Type::Custom(n) if self.structs.contains_key(n) => n.clone(),
                     other => {
@@ -1911,6 +2068,18 @@ impl TypeChecker {
                         "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
                         idx_ty
                     ));
+                }
+                // Accès transparent au travers d'une référence (étape 9) ;
+                // écriture interdite au travers d'une référence constante.
+                let (arr_ty, const_ref) = match &arr_ty {
+                    Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+                    t => (t.clone(), false),
+                };
+                if const_ref {
+                    return Err(
+                        "Erreur de typage : écriture d'élément au travers d'une référence constante interdite"
+                            .to_string(),
+                    );
                 }
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty) => *elem_ty,
@@ -1971,7 +2140,20 @@ impl TypeChecker {
                         name
                     ));
                 }
-                let var_ty = &info.ty;
+                // Étape 9 : `r op= e` sur une référence opère sur le désigné.
+                let var_ty_owned = match &info.ty {
+                    Type::Ref { pointee, is_const } => {
+                        if *is_const {
+                            return Err(format!(
+                                "Erreur de typage : assignation composée au travers de la référence constante '{}' interdite",
+                                name
+                            ));
+                        }
+                        self.resolve_type(pointee)
+                    }
+                    t => t.clone(),
+                };
+                let var_ty = &var_ty_owned;
                 if !var_ty.is_numeric() {
                     return Err(format!(
                         "Erreur de typage : l'assignation composée op= requiert une variable numérique, '{}' est de type '{}'",
@@ -1997,7 +2179,12 @@ impl TypeChecker {
                 );
                 if common.as_ref().map(|ct| ct == var_ty).unwrap_or(false) {
                     let v = self.mask(var_ty, rhs_prov);
-                    self.store_check(v, info.decl, cx, &format!("la variable '{}'", name), None)?;
+                    let storage = if matches!(info.ty, Type::Ref { .. }) {
+                        info.prov.top
+                    } else {
+                        info.decl
+                    };
+                    self.store_check(v, storage, cx, &format!("la variable '{}'", name), None)?;
                     if let Some(i) = env.vars.get_mut(name) {
                         i.prov = v;
                     }
@@ -2095,6 +2282,16 @@ impl TypeChecker {
                         "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
                         idx_ty
                     ));
+                }
+                let (arr_ty, const_ref) = match &arr_ty {
+                    Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+                    t => (t.clone(), false),
+                };
+                if const_ref {
+                    return Err(
+                        "Erreur de typage : assignation composée d'élément au travers d'une référence constante interdite"
+                            .to_string(),
+                    );
                 }
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty) => *elem_ty,
@@ -2404,6 +2601,12 @@ impl TypeChecker {
                     ));
                 }
                 let v = self.mask(expected, prov);
+                if matches!(self.resolve_type(expected), Type::Ref { .. }) && v.hi >= 1 {
+                    return Err(
+                        "Incohérence d'échappement : référence vers un stockage local rendue dans un retour multiple — elle ne survivrait pas au retour"
+                            .to_string(),
+                    );
+                }
                 if v.hi >= 1 {
                     cx.summary.fresh = true;
                 }
@@ -2466,6 +2669,28 @@ impl TypeChecker {
                     });
                 }
                 let v = self.mask(&ret_type, prov);
+                // Étape 9 : une référence rendue vers un stockage LOCAL à la
+                // fonction serait pendante chez l'appelant — refusée (racine
+                // niveau >= 1). Les références vers l'appelant (paramètres
+                // externes via idam, niveau 0) restent admises.
+                if matches!(self.resolve_type(&ret_type), Type::Ref { .. }) && v.hi >= 1 {
+                    let root_name = expr_opt.and_then(|e| match e.kind() {
+                        ExprKind::RefOf(inner) => Self::place_root(inner),
+                        _ => None,
+                    });
+                    let root_shown = root_name
+                        .as_deref()
+                        .map(|r| format!("`{}`", r))
+                        .unwrap_or_else(|| "une variable locale".to_string());
+                    let mut diag = Diag::error(format!(
+                        "Incohérence d'échappement : référence enracinée à {root_shown}, rendue par la fonction — le stockage visé est local à la fonction et ne survivrait pas au retour"
+                    ));
+                    if let Some(e) = expr_opt {
+                        diag =
+                            diag.with_label(e.span, format!("référence enracinée à {root_shown}"));
+                    }
+                    return Err(diag);
+                }
                 // Fraîcheur interprocédurale : un retour qui référence une
                 // allocation de la fonction (niveau >= 1).
                 if v.hi >= 1 {
@@ -2970,6 +3195,11 @@ impl TypeChecker {
             }
             ExprKind::FieldAccess { object, field } => {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
+                // Accès transparent au travers d'une référence (étape 9).
+                let obj_ty = match &obj_ty {
+                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    t => t.clone(),
+                };
                 match &obj_ty {
                     Type::Custom(s_name) => {
                         let qualified = qname(&self.current_namespace, s_name);
@@ -3043,6 +3273,11 @@ impl TypeChecker {
             }
             ExprKind::IndexAccess { array, index } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
+                // Accès transparent au travers d'une référence (étape 9).
+                let arr_ty = match &arr_ty {
+                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    t => t.clone(),
+                };
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if !idx_ty.is_integer() {
                     return Err(format!(
@@ -3067,6 +3302,11 @@ impl TypeChecker {
             }
             ExprKind::Unary { op, expr } => {
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
+                // Accès transparent au travers d'une référence (étape 9).
+                let inner_ty = match &inner_ty {
+                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    t => t.clone(),
+                };
                 match op {
                     UnOp::Neg => match inner_ty {
                         Type::Int(k) if k.is_signed() => Ok((inner_ty, Prov::NONE)),
@@ -3218,6 +3458,49 @@ impl TypeChecker {
                 "Un intervalle (.. / ..=) n'a pas de type propre : il s'écrit dans l'en-tête d'une boucle 'प्रति' ou dans un motif"
                     .to_string(),
             ),
+            ExprKind::RefOf(inner) => {
+                // `&emplacement` (étape 9) : référence vers le stockage visé,
+                // enracinée à la variable hôte de cet emplacement.
+                match inner.kind() {
+                    ExprKind::Variable(_)
+                    | ExprKind::Idam
+                    | ExprKind::FieldAccess { .. }
+                    | ExprKind::IndexAccess { .. } => {}
+                    other => {
+                        return Err(format!(
+                            "Erreur de typage : `&` (référence) exige un emplacement (variable, champ ou élément), pas une valeur temporaire ({:?})",
+                            other
+                        ));
+                    }
+                }
+                let (pointee_ty, _) = self.check_expr(inner, env, cx)?;
+                let pointee_ty = self.resolve_type(&pointee_ty);
+                if matches!(pointee_ty, Type::Ref { .. }) {
+                    return Err(
+                        "Erreur de typage : référence de référence non supportée (`&&x` interdit)"
+                            .to_string(),
+                    );
+                }
+                if pointee_ty == Type::Shunyam || matches!(pointee_ty, Type::Tuple(_)) {
+                    return Err(format!(
+                        "Erreur de typage : impossible de référencer une valeur de type '{}'",
+                        pointee_ty
+                    ));
+                }
+                let storage = self.place_storage(inner, env, cx)?;
+                let prov = Prov {
+                    hi: storage,
+                    top: storage,
+                    all: storage,
+                };
+                Ok((
+                    Type::Ref {
+                        pointee: Box::new(pointee_ty),
+                        is_const: false,
+                    },
+                    prov,
+                ))
+            }
             ExprKind::Binary { op, left, right } => {
                 let (left_ty, _) = self.check_expr(left, env, cx)?;
                 let (right_ty, _) = self.check_expr(right, env, cx)?;
@@ -3227,6 +3510,40 @@ impl TypeChecker {
                             .to_string(),
                     );
                 }
+                // Étape 9 : `.==` / `.!=` comparent l'IDENTITÉ (même stockage),
+                // pas les valeurs.
+                if matches!(op, BinOp::RefEq | BinOp::RefNe) {
+                    let same_pointee = match (&left_ty, &right_ty) {
+                        (
+                            Type::Ref {
+                                pointee: a, ..
+                            },
+                            Type::Ref {
+                                pointee: b, ..
+                            },
+                        ) => self.resolve_type(a) == self.resolve_type(b),
+                        _ => false,
+                    };
+                    if !same_pointee {
+                        return Err(format!(
+                            "Incohérence de type : `.{}` exige deux références vers le même type, trouvé '{}' et '{}'",
+                            if *op == BinOp::RefEq { "==" } else { "!=" },
+                            left_ty,
+                            right_ty
+                        ));
+                    }
+                    return Ok((Type::Satyam, Prov::NONE));
+                }
+                // Accès transparent au travers de références (étape 9) : les
+                // opérandes sont déréférencés un niveau pour le typage.
+                let left_ty = match &left_ty {
+                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    t => t.clone(),
+                };
+                let right_ty = match &right_ty {
+                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    t => t.clone(),
+                };
                 // En cas d'incohérence, chaque opérande est annoté de son type.
                 let ty = self
                     .check_binary(op, left, &left_ty, right, &right_ty)
@@ -3512,6 +3829,19 @@ impl TypeChecker {
     ) -> Result<(Type, Prov), Diag> {
         let level = env.level;
         let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
+        // Accès transparent au travers d'une référence (étape 9) : le receveur
+        // est le désigné ; une référence constante n'admet que les lectures
+        // (len) — pas de méthode (toutes mutent `idam` en Agni), pas de push.
+        let (obj_ty, const_ref) = match &obj_ty {
+            Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+            t => (t.clone(), false),
+        };
+        if const_ref && !is_len_method(method) {
+            return Err(format!(
+                "Erreur de typage : la méthode '{}' ne peut pas être appelée au travers d'une référence constante (const T&)",
+                method
+            ));
+        }
         match &obj_ty {
             Type::Shreni(elem_ty) => {
                 if is_len_method(method) {
@@ -5243,6 +5573,83 @@ mod tests {
         if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
+    }
+
+    #[test]
+    fn test_ref_survival_rules() {
+        // Référence valide : écriture au travers, réaffectation `.=`, identité.
+        let ok = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            parivartya x: purnanka = 1 ;
+            parivartya r = &x ;
+            r = 2 ;
+            parivartya z: purnanka = 3 ;
+            r .= &z ;
+            mana same = r .== &z ;
+            pratigaccha x + z ;
+        }
+        "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+
+        // Rendre une référence vers une variable locale : refusé (étape 9).
+        let ret = parse_and_check(
+            r#"
+        karyam mauvais() -> purnanka& { mana x: purnanka = 5 ; pratigaccha &x ; }
+        karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+        "#,
+        );
+        let err = ret.unwrap_err();
+        assert!(
+            err.to_string().contains("enracinée à `x`"),
+            "message retour local : {}",
+            err
+        );
+
+        // Réaffecter une référence externe vers une racine de portée plus
+        // courte : refusé, avec les deux positions.
+        let scope = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            parivartya x: purnanka = 0 ;
+            parivartya r = &x ;
+            kshetram { mana y: purnanka = 5 ; r .= &y ; }
+            pratigaccha 0 ;
+        }
+        "#,
+        );
+        let err = scope.unwrap_err().to_string();
+        assert!(err.contains("enracinée à `y`"), "message survie : {}", err);
+        assert!(
+            err.contains("ne lui survit pas"),
+            "message survie : {}",
+            err
+        );
+
+        // Écriture au travers d'une référence constante : refusée.
+        let konst = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            parivartya x: purnanka = 1 ;
+            parivartya cr: const purnanka& = &x ;
+            cr = 2 ;
+            pratigaccha 0 ;
+        }
+        "#,
+        );
+        assert!(konst.is_err(), "écriture au travers de const acceptée");
+
+        // `&` sur une valeur temporaire : refusé.
+        let tmp = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana r = &(1 + 2) ;
+            pratigaccha 0 ;
+        }
+        "#,
+        );
+        assert!(tmp.is_err(), "`&` sur temporaire accepté");
     }
 
     #[test]

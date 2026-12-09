@@ -1,0 +1,12 @@
+// Étape 9 — exemple « la mémoire ne bouge jamais » de Goose : une référence
+// au premier élément d'une श्रेणी reste valide après un million de `योजय`
+// (pile propre de la variable : les éléments ne sont jamais recopiés).
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [111] ;
+    parivartya e = &a[0] ;
+    parivartya i = 0 ;
+    yavat (i < 1000000) { a.yojaya(i) ; i = i + 1 ; }
+    e = 222 ;
+    mudraya("a0=%ld len=%ld stable=%ld\n", a[0] + e, a.dairghyam(), e .== &a[0]) ;
+    pratigaccha 0 ;
+}

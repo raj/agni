@@ -370,6 +370,8 @@ impl CodeGen {
             Type::Custom(name) => self.custom_ty(name),
             Type::Shreni(_) => "i64*".to_string(),
             Type::FixedArray(elem, k) => format!("[{} x {}]", k, self.llvm_type(elem)),
+            // Référence : pointeur vers le stockage du type désigné.
+            Type::Ref { pointee, .. } => format!("{}*", self.llvm_type(pointee)),
             Type::Nadi | Type::Pratijna => "i8*".to_string(),
             Type::Tuple(types) => format!(
                 "{{ {} }}",
@@ -388,6 +390,8 @@ impl CodeGen {
         match ty {
             // रूपम् / जाति et tableaux fixes : par pointeur (copie à l'entrée)
             Type::Custom(_) | Type::FixedArray(_, _) => format!("{}*", self.llvm_type(ty)),
+            // Références : déjà des pointeurs (pointee |x| elle-même).
+            Type::Ref { .. } => self.llvm_type(ty),
             _ => self.llvm_type(ty),
         }
     }
@@ -398,7 +402,9 @@ impl CodeGen {
         match &ty {
             Type::Int(_) | Type::Satyam => "0",
             Type::Float(_) => "0.0",
-            Type::Vakya | Type::Shreni(_) | Type::Nadi | Type::Pratijna => "null",
+            Type::Vakya | Type::Shreni(_) | Type::Nadi | Type::Pratijna | Type::Ref { .. } => {
+                "null"
+            }
             Type::Custom(_) | Type::Tuple(_) | Type::FixedArray(_, _) => "zeroinitializer",
             Type::Shunyam => "",
         }
@@ -420,7 +426,9 @@ impl CodeGen {
                 FloatKind::F64 => Ok((8, 8)),
             },
             Type::Satyam => Ok((1, 1)),
-            Type::Vakya | Type::Nadi | Type::Shreni(_) | Type::Pratijna => Ok((8, 8)),
+            Type::Vakya | Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => {
+                Ok((8, 8))
+            }
             Type::Custom(name) => {
                 if let Some(info) = self.struct_map.get(name) {
                     self.layout_struct(info)
@@ -549,6 +557,9 @@ impl CodeGen {
                     BinOp::BitXor => "xor",
                     BinOp::Shl => "shl",
                     BinOp::Shr => "lshr",
+                    // Jamais en constante (pointeurs) : bras mort.
+                    BinOp::RefEq => "icmp eq",
+                    BinOp::RefNe => "icmp ne",
                 };
                 Ok((format!("{} {} {}, {}", instr, ty_str, lv, rv), lt))
             }
@@ -724,6 +735,12 @@ impl CodeGen {
             return Ok((ptr, target));
         }
         let (val, val_ty) = self.generate_expr(expr, locals, out)?;
+        // Accès transparent (étape 9) : sauf cible référence, déréférencer.
+        let (val, val_ty) = if matches!(target, Type::Ref { .. }) {
+            (val, val_ty)
+        } else {
+            self.deref_if_ref(val, &val_ty, out)
+        };
         let val = self.coerce(val, expr, &val_ty, &target, out)?;
         Ok((val, target))
     }
@@ -965,7 +982,7 @@ impl CodeGen {
                 out.push_str(&format!("  {} = zext i32 {} to i64\n", r, bits));
             }
             Type::Satyam => out.push_str(&format!("  {} = zext i1 {} to i64\n", r, val)),
-            Type::Vakya | Type::Nadi | Type::Pratijna | Type::Shreni(_) => {
+            Type::Vakya | Type::Nadi | Type::Pratijna | Type::Shreni(_) | Type::Ref { .. } => {
                 let ty_str = self.llvm_type(ty);
                 out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", r, ty_str, val));
             }
@@ -1028,6 +1045,7 @@ impl CodeGen {
             | Type::Pratijna
             | Type::Shreni(_)
             | Type::Custom(_)
+            | Type::Ref { .. }
             | Type::FixedArray(_, _) => {
                 let ty_str = self.llvm_param_type(ty);
                 out.push_str(&format!("  {} = inttoptr i64 {} to {}\n", r, raw, ty_str));
@@ -1047,7 +1065,90 @@ impl CodeGen {
 
     /// Conversion d'une condition (यदि / यावत्) en i1 : tout nombre non nul
     /// est vrai (NaN est faux pour un flottant).
+    /// Accès transparent (étape 9) : si `ty` est une référence, charge le
+    /// désigné depuis le pointeur `val` (sauf रूपम् / tableau fixe, dont la
+    /// « valeur » est déjà le pointeur vers le stockage). Sinon, inchangé.
+    fn deref_if_ref(&mut self, val: String, ty: &Type, out: &mut String) -> (String, Type) {
+        let ty = self.resolve_type(ty);
+        match &ty {
+            Type::Ref { pointee, .. } => {
+                let pointee = (**pointee).clone();
+                match &pointee {
+                    Type::Custom(_) | Type::FixedArray(_, _) => (val, pointee),
+                    _ => {
+                        let ty_str = self.llvm_type(&pointee);
+                        let r = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = load {}, {}* {}, align {}\n",
+                            r,
+                            ty_str,
+                            ty_str,
+                            val,
+                            llvm_align(&pointee)
+                        ));
+                        (r, pointee)
+                    }
+                }
+            }
+            _ => (val, ty),
+        }
+    }
+
+    /// Adresse de stockage d'un emplacement (`&x`, `&x.f`, `&a[i]`) et son
+    /// type désigné. Base de `generate_expr` pour `ExprKind::RefOf`.
+    fn generate_place_ptr(
+        &mut self,
+        expr: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        match expr.kind() {
+            ExprKind::Variable(name) => match locals.get(name) {
+                Some((slot, ty)) => Ok((slot.clone(), ty.clone())),
+                None => Err(Diag::error(format!("Variable non déclarée : '{}'", name))),
+            },
+            ExprKind::Idam => match locals.get(IDAM_NAMES[0]) {
+                Some((slot, ty)) => Ok((slot.clone(), ty.clone())),
+                None => Err(Diag::error(
+                    "Erreur interne : `idam` sans instance courante",
+                )),
+            },
+            ExprKind::FieldAccess { object, field } => {
+                let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
+                self.field_ptr(&obj_ptr, &struct_name, field, out)
+            }
+            ExprKind::IndexAccess { array, index } => {
+                let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
+                let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
+                let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
+                let idx_val =
+                    self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
+                match &arr_ty {
+                    Type::Shreni(elem_ty) => {
+                        let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, elem_ty, out);
+                        Ok((ptr, (**elem_ty).clone()))
+                    }
+                    Type::FixedArray(elem_ty, _) => {
+                        let ptr = self.emit_fixed_gep(&arr_val, &arr_ty, &idx_val, true, out);
+                        Ok((ptr, (**elem_ty).clone()))
+                    }
+                    other => Err(format!(
+                        "Référence (`&`) sur un élément : conteneur non-tableau, trouvé {}",
+                        other
+                    )),
+                }
+            }
+            other => Err(format!(
+                "`&` (référence) exige un emplacement (variable, champ ou élément), pas {:?}",
+                other
+            )),
+        }
+    }
+
     fn emit_condition(&mut self, val: String, ty: &Type, out: &mut String) -> String {
+        // Accès transparent (étape 9) : une référence est déréférencée.
+        let (val, ty_owned) = self.deref_if_ref(val, ty, out);
+        let ty = &ty_owned;
         let r = self.new_reg();
         match ty {
             Type::Satyam => val,
@@ -1102,6 +1203,15 @@ impl CodeGen {
         let (p, ty) = self.generate_expr(expr, locals, out)?;
         match ty {
             Type::Custom(name) if self.struct_map.contains_key(&name) => Ok((p, name)),
+            // Référence vers une रूपम् : le pointeur de référence EST le
+            // pointeur de structure (accès transparent, étape 9).
+            Type::Ref { pointee, .. } => match *pointee {
+                Type::Custom(name) if self.struct_map.contains_key(&name) => Ok((p, name)),
+                other => Err(format!(
+                    "L'expression n'est pas une रूपम् (structure) : {}",
+                    other
+                )),
+            },
             other => Err(format!(
                 "L'expression n'est pas une रूपम् (structure) : {}",
                 other
@@ -1649,6 +1759,36 @@ impl CodeGen {
                     out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", arr, slot));
                     return Ok(false);
                 }
+                // Étape 9 : `r = v` sur une référence écrit AU TRAVERS.
+                if let Type::Ref { pointee, is_const } = &var_ty {
+                    if *is_const {
+                        return Err(format!(
+                            "Écriture au travers de la référence constante '{}' interdite",
+                            name
+                        ));
+                    }
+                    let pointee_ty = self.resolve_type(pointee);
+                    let (val, _) = self.generate_expr_for_target(expr, &pointee_ty, locals, out)?;
+                    let ref_ptr = self.load_value(&var_ty, &slot, out);
+                    self.store_value(&pointee_ty, &val, &ref_ptr, out)?;
+                    return Ok(false);
+                }
+                let (val, _) = self.generate_expr_for_target(expr, &var_ty, locals, out)?;
+                self.store_value(&var_ty, &val, &slot, out)?;
+                Ok(false)
+            }
+            StatementKind::RefAssign { name, expr } => {
+                // `r .= &x` (étape 9) : réaffectation de la référence elle-même.
+                let (slot, var_ty) = locals
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                if !matches!(var_ty, Type::Ref { .. }) {
+                    return Err(format!(
+                        "`.=` (réaffectation de référence) exige une variable référence, '{}' est de type '{}'",
+                        name, var_ty
+                    ));
+                }
                 let (val, _) = self.generate_expr_for_target(expr, &var_ty, locals, out)?;
                 self.store_value(&var_ty, &val, &slot, out)?;
                 Ok(false)
@@ -1833,6 +1973,7 @@ impl CodeGen {
             }
             StatementKind::IndexAssign { array, index, expr } => {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
+                let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
                 let (elem_ty, fixed_container) = match &arr_ty {
                     Type::Shreni(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
@@ -1859,6 +2000,20 @@ impl CodeGen {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                // Étape 9 : `r op= e` sur une référence opère sur le désigné.
+                if let Type::Ref { pointee, is_const } = &var_ty {
+                    if *is_const {
+                        return Err(format!(
+                            "Assignation composée au travers de la référence constante '{}' interdite",
+                            name
+                        ));
+                    }
+                    let pointee_ty = self.resolve_type(pointee);
+                    let ref_ptr = self.load_value(&var_ty, &slot, out);
+                    let (cur, _) = self.deref_if_ref(ref_ptr.clone(), &var_ty, out);
+                    self.assign_op_store(&ref_ptr, &pointee_ty, *op, &cur, expr, locals, out)?;
+                    return Ok(false);
+                }
                 let cur = self.load_value(&var_ty, &slot, out);
                 self.assign_op_store(&slot, &var_ty, *op, &cur, expr, locals, out)?;
                 Ok(false)
@@ -1882,6 +2037,7 @@ impl CodeGen {
                 expr,
             } => {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
+                let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
                 let (elem_ty, fixed_container) = match &arr_ty {
                     Type::Shreni(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
@@ -1936,6 +2092,7 @@ impl CodeGen {
             StatementKind::ChanSend { channel, expr } => {
                 let ch = self.generate_channel(channel, locals, out)?;
                 let (val, val_ty) = self.generate_expr(expr, locals, out)?;
+                let (val, val_ty) = self.deref_if_ref(val, &val_ty, out);
                 let val = self.emit_convert(&val, &val_ty, &Type::Int(IntKind::I64), out)?;
                 out.push_str(&format!(
                     "  call void @agni_nadi_send(i8* {}, i64 {})\n",
@@ -1977,6 +2134,17 @@ impl CodeGen {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                // Étape 9 : push au travers d'une référence — réécrire le
+                // pointeur étendu dans le stockage désigné, pas dans le slot
+                // de la référence.
+                if matches!(var_ty, Type::Ref { .. }) {
+                    let ref_ptr = self.load_value(&var_ty, &slot, out);
+                    out.push_str(&format!(
+                        "  store i64* {}, i64** {}, align 8\n",
+                        new_ptr, ref_ptr
+                    ));
+                    return Ok(());
+                }
                 if !matches!(var_ty, Type::Shreni(_)) {
                     return Err(format!(
                         "La méthode 'योजय' (push) cible une variable non-tableau : '{}'",
@@ -2342,6 +2510,7 @@ impl CodeGen {
             }
             _ => {
                 let (iv, it) = self.generate_expr(iter, locals, out)?;
+                let (iv, it) = self.deref_if_ref(iv, &it, out);
                 match it {
                     Type::Shreni(elem) => {
                         let len = self.new_reg();
@@ -2827,6 +2996,8 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
         let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
+        // Push au travers d'une référence (étape 9) : désigné = tableau.
+        let (obj_val, obj_ty) = self.deref_if_ref(obj_val, &obj_ty, out);
         if !matches!(obj_ty, Type::Shreni(_)) {
             return Err(format!(
                 "La méthode 'योजय' (yojaya / push) s'applique à une श्रेणी (tableau), trouvé '{}'",
@@ -3146,6 +3317,7 @@ impl CodeGen {
             } => {
                 if is_len_method(method) {
                     let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
+                    let (obj_val, obj_ty) = self.deref_if_ref(obj_val, &obj_ty, out);
                     if let Type::FixedArray(_, k) = obj_ty {
                         return Ok((k.to_string(), Type::Int(IntKind::I64)));
                     }
@@ -3168,6 +3340,7 @@ impl CodeGen {
             }
             ExprKind::Unary { op, expr } => {
                 let (val, ty) = self.generate_expr(expr, locals, out)?;
+                let (val, ty) = self.deref_if_ref(val, &ty, out);
                 match (op, &ty) {
                     (UnOp::Neg, Type::Int(k)) if k.is_signed() => {
                         let llvm = k.llvm();
@@ -3291,9 +3464,29 @@ impl CodeGen {
                     Ok((res, Type::Satyam))
                 }
             }
+            ExprKind::RefOf(inner) => {
+                let (ptr, pointee_ty) = self.generate_place_ptr(inner, locals, out)?;
+                Ok((
+                    ptr,
+                    Type::Ref {
+                        pointee: Box::new(pointee_ty),
+                        is_const: false,
+                    },
+                ))
+            }
             ExprKind::Binary { op, left, right } => {
                 let (l_val, l_ty) = self.generate_expr(left, locals, out)?;
                 let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
+                // Accès transparent (étape 9) — sauf `.==` / `.!=`, qui
+                // comparent les pointeurs de référence eux-mêmes.
+                let (l_val, l_ty, r_val, r_ty) =
+                    if matches!(op, BinOp::RefEq | BinOp::RefNe) {
+                        (l_val, l_ty, r_val, r_ty)
+                    } else {
+                        let (l_val, l_ty) = self.deref_if_ref(l_val, &l_ty, out);
+                        let (r_val, r_ty) = self.deref_if_ref(r_val, &r_ty, out);
+                        (l_val, l_ty, r_val, r_ty)
+                    };
                 self.generate_binary(
                     op,
                     Operand {
@@ -3379,6 +3572,7 @@ impl CodeGen {
             }
             ExprKind::IndexAccess { array, index } => {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
+                let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
                 let (elem_ty, fixed_container) = match &arr_ty {
                     Type::Shreni(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
@@ -3498,6 +3692,17 @@ impl CodeGen {
     ) -> Result<(String, Type), Diag> {
         let type_name = match &obj_ty {
             Type::Custom(n) => n.clone(),
+            // Récepteur référence (étape 9) : `obj` est déjà le pointeur
+            // de structure désigné.
+            Type::Ref { pointee: inner, .. } => match &**inner {
+                Type::Custom(n) => n.clone(),
+                other => {
+                    return Err(format!(
+                        "Méthode '{}' appelée sur une valeur non-structure ({})",
+                        method, other
+                    ));
+                }
+            },
             other => {
                 return Err(format!(
                     "Méthode '{}' appelée sur une valeur non-structure ({})",
@@ -3543,6 +3748,21 @@ impl CodeGen {
         } = right;
         let (l_val, r_val, l_ty, r_ty) = (l_val.as_str(), r_val.as_str(), &l_ty, &r_ty);
         let res = self.new_reg();
+
+        // Étape 9 : `.==` / `.!=` — identité des références (pointeurs).
+        if matches!(op, BinOp::RefEq | BinOp::RefNe) {
+            let ptr_ty = self.llvm_type(l_ty);
+            let pred = if matches!(op, BinOp::RefEq) {
+                "eq"
+            } else {
+                "ne"
+            };
+            out.push_str(&format!(
+                "  {} = icmp {} {} {}, {}\n",
+                res, pred, ptr_ty, l_val, r_val
+            ));
+            return Ok((res, Type::Satyam));
+        }
 
         if *l_ty == Type::Vakya && *r_ty == Type::Vakya {
             return match op {
@@ -3629,6 +3849,9 @@ impl CodeGen {
                         .to_string(),
                 );
             }
+            BinOp::RefEq | BinOp::RefNe => {
+                return Err("Identité de références non supportée sur les flottants".to_string());
+            }
         };
         let is_cmp = matches!(
             op,
@@ -3711,6 +3934,9 @@ impl CodeGen {
                     BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr => {
                         unreachable!("traités ci-dessus")
                     }
+                    BinOp::RefEq | BinOp::RefNe => {
+                        unreachable!("traités en tête de generate_binary")
+                    }
                 };
                 out.push_str(&format!("  {} = {} {}, {}\n", res, instr, l_val, r_val));
             }
@@ -3772,7 +3998,14 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<String, Diag> {
         let both_arrays = matches!(ty, Type::Shreni(_)) && matches!(target, Type::Shreni(_));
-        if ty == target || both_arrays {
+        // Références vers le même désigné : seul le `const` diffère, même LLVM.
+        let same_ref_pointee = match (ty, target) {
+            (Type::Ref { pointee: a, .. }, Type::Ref { pointee: b, .. }) => {
+                self.resolve_type(a) == self.resolve_type(b)
+            }
+            _ => false,
+        };
+        if ty == target || both_arrays || same_ref_pointee {
             return Ok(val);
         }
         if let (ExprKind::FloatLit { value, text }, Type::Float(FloatKind::F32)) =
@@ -4223,6 +4456,7 @@ impl CodeGen {
         let mut parts = vec![format!("i8* {}", fmt_val)];
         for arg in &args[1..] {
             let (val, ty) = self.generate_expr(arg, locals, out)?;
+            let (val, ty) = self.deref_if_ref(val, &ty, out);
             match ty {
                 Type::Int(k) => {
                     let wide = if k.bits() == 64 {
@@ -4403,7 +4637,7 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
             StatementKind::VarDecl { init, .. } | StatementKind::TupleDecl { init, .. } => {
                 collect_names_in_expr(init, names)
             }
-            StatementKind::Assign { name, expr } => {
+            StatementKind::Assign { name, expr } | StatementKind::RefAssign { name, expr } => {
                 names.insert(name.clone());
                 collect_names_in_expr(expr, names);
             }
@@ -4478,6 +4712,7 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
             .iter()
             .for_each(|(_, f)| collect_names_in_expr(f, names)),
         ExprKind::FieldAccess { object, .. } => collect_names_in_expr(object, names),
+        ExprKind::RefOf(inner) => collect_names_in_expr(inner, names),
         ExprKind::MethodCall { object, args, .. } => {
             collect_names_in_expr(object, names);
             args.iter().for_each(|a| collect_names_in_expr(a, names));
@@ -6456,6 +6691,30 @@ mod tests {
             function_body(&ir2, "@agni_f.g(").contains("@agni_array_push(i64*"),
             "push paramètre sur pile commune :\n{ir2}"
         );
+    }
+
+    #[test]
+    fn test_ref_element_and_identity_ir() {
+        let ir = generate_ir(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a: shreni[purnanka] = [111] ;
+            parivartya e = &a[0] ;
+            a.yojaya(222) ;
+            e = 5 ;
+            yadi (e .== &a[0]) { pratigaccha a[0] ; }
+            pratigaccha 0 ;
+        }
+        "#,
+            false,
+        );
+        // Référence d'élément : GEP typé dans le tableau (adresse stable).
+        assert!(
+            ir.contains("getelementptr inbounds i64, i64*"),
+            "GEP élément :\n{ir}"
+        );
+        // `.==` compare les pointeurs (icmp sur le type pointeur de référence).
+        assert!(ir.contains("icmp eq i64*"), "identité :\n{ir}");
     }
 
     #[test]

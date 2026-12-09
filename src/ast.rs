@@ -15,6 +15,12 @@ pub enum Type {
     Shreni(Box<Type>), // श्रेणी[T] ≡ T[>..] : tableau croissant (pile propre, étape 8)
     /// Tableau fixe `T[k]` : `k` éléments en ligne (étape 8).
     FixedArray(Box<Type>, u64),
+    /// Référence `T&` / `const T&` (étape 9) : pointeur vers le stockage du
+    /// type désigné (`pointee`), accès transparent, racine = variable hôte.
+    Ref {
+        pointee: Box<Type>,
+        is_const: bool,
+    },
     Nadi,     // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
     Pratijna, // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
     /// Agrégat de plusieurs valeurs de retour (`-> T1, T2`). Interne : il
@@ -95,6 +101,13 @@ impl std::fmt::Display for Type {
             Type::Custom(name) => write!(f, "{}", name),
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
             Type::FixedArray(elem, k) => write!(f, "{}[{}]", elem, k),
+            Type::Ref { pointee, is_const } => {
+                if *is_const {
+                    write!(f, "const {}&", pointee)
+                } else {
+                    write!(f, "{}&", pointee)
+                }
+            }
             Type::Nadi => write!(f, "नाडी (nadi / canal)"),
             Type::Pratijna => write!(f, "प्रतिज्ञा (pratijna / tâche)"),
             Type::Tuple(types) => {
@@ -139,6 +152,8 @@ pub enum BinOp {
     BitXor, // ^
     Shl,    // <<
     Shr,    // >>
+    RefEq,  // .== (identité de références)
+    RefNe,  // .!=
 }
 
 /// Nature d'une expression. Voir [`Expr`], qui l'accompagne de sa position.
@@ -168,6 +183,9 @@ pub enum ExprKind {
         op: UnOp,
         expr: Box<Expr>,
     },
+    /// `&emplacement` (étape 9) : référence vers le stockage de l'expression
+    /// (variable, champ ou élément — jamais une valeur temporaire).
+    RefOf(Box<Expr>),
     Idam,
     StructInit {
         name: String,
@@ -385,6 +403,12 @@ pub enum StatementKind {
         mutable: bool,
     },
     Assign {
+        name: String,
+        expr: Expr,
+    },
+    /// `r .= &x` (étape 9) : réaffectation de la référence `r` elle-même
+    /// (par opposition à `r = v` qui écrit au travers : déréférencement).
+    RefAssign {
         name: String,
         expr: Expr,
     },

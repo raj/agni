@@ -381,6 +381,28 @@ impl<'a> Lexer<'a> {
                         } else {
                             TokenKind::DotDot
                         }
+                    } else if self.peek_char() == Some('=') {
+                        self.advance();
+                        if self.peek_char() == Some('=') {
+                            self.advance();
+                            TokenKind::DotEqEq
+                        } else {
+                            TokenKind::DotEqual
+                        }
+                    } else if self.peek_char() == Some('!') {
+                        self.advance();
+                        if self.peek_char() == Some('=') {
+                            self.advance();
+                            TokenKind::DotBangEq
+                        } else {
+                            return Err(self.at(
+                                token_start,
+                                format!(
+                                    "'.!' invalide à {}:{} (pensiez-vous à '.!=' ?)",
+                                    token_line, token_col
+                                ),
+                            ));
+                        }
                     } else {
                         TokenKind::Dot
                     }

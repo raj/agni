@@ -1,0 +1,22 @@
+// Étape 9 : références `T&` / `const T&` — accès transparent (champ,
+// méthode, indice), écriture au travers, réaffectation `.=`, identité `.==`.
+rupam Pt { x: purnanka, y: purnanka }
+Pt sadhayati {
+    karyam somme() -> purnanka { pratigaccha idam.x + idam.y ; }
+    karyam double() -> shunyam { idam.x = idam.x * 2 ; idam.y = idam.y * 2 ; }
+}
+karyam lit(cr: const Pt&) -> purnanka { pratigaccha cr.x + cr.y ; }
+karyam mukhyam() -> purnanka {
+    parivartya x: purnanka = 10 ;
+    parivartya r = &x ;
+    r = 32 ;
+    mana p = Pt { x: 3, y: 4 } ;
+    mana rp = &p ;
+    rp.double() ;
+    mana cr: const Pt& = &p ;
+    parivartya z: purnanka = 100 ;
+    r .= &z ;
+    r = 7 ;
+    mudraya("%ld %ld %ld %ld %ld\n", x, rp.somme(), lit(cr), z, r .== &z) ;
+    pratigaccha 0 ;
+}

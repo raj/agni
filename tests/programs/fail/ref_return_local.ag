@@ -1,0 +1,7 @@
+// Étape 9 : rendre une référence vers une variable locale est refusé
+// (la racine meurt au retour de la fonction).
+karyam mauvais() -> purnanka& {
+  mana x: purnanka = 5;
+  pratigaccha &x;
+}
+karyam mukhyam() -> purnanka { pratigaccha 0; }

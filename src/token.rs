@@ -130,6 +130,9 @@ pub enum TokenKind {
     Dot,         // . (accès champs et méthodes)
     DotDot,      // .. (intervalle exclusif)
     DotDotEqual, // ..= (intervalle inclusif)
+    DotEqual,    // .= (réaffectation de référence, étape 9)
+    DotEqEq,     // .== (égalité d'identité de références)
+    DotBangEq,   // .!= (inégalité d'identité)
     Semicolon,   // ; ou ॥ (danda sanskrit)
     Arrow,       // ->
 
@@ -248,6 +251,9 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Dot => write!(f, "'.'"),
             TokenKind::DotDot => write!(f, "'..'"),
             TokenKind::DotDotEqual => write!(f, "'..='"),
+            TokenKind::DotEqual => write!(f, "'.='"),
+            TokenKind::DotEqEq => write!(f, "'.=='"),
+            TokenKind::DotBangEq => write!(f, "'.!='"),
             TokenKind::Semicolon => write!(f, "; / । / ॥"),
             TokenKind::Arrow => write!(f, "'->'"),
         }

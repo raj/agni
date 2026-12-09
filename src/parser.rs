@@ -732,11 +732,24 @@ impl Parser {
         Ok(Type::Tuple(types))
     }
 
-    /// Type avec suffixes de tableau (étape 8) : `T[>..]` (croissant, alias de
-    /// `श्रेणी[T]`) et `T[k]` (fixe). Répétables : `i32[2][3]`, `i32[>..][4]`…
+    /// Type avec suffixes (étapes 8-9) : `T[>..]` (croissant, alias de
+    /// `श्रेणी[T]`), `T[k]` (fixe) et `T&` / `const T&` (référence).
+    /// Répétables : `i32[2][3]`, `i32[>..][4]`…
     fn parse_type(&mut self) -> Result<Type, Diag> {
+        let mut pending_const = matches!(self.peek_kind(), TokenKind::Ident(s) if s == "const");
+        if pending_const {
+            self.advance();
+        }
         let mut ty = self.parse_primary_type()?;
         loop {
+            if self.match_token(&TokenKind::BitAnd) {
+                ty = Type::Ref {
+                    pointee: Box::new(ty),
+                    is_const: pending_const,
+                };
+                pending_const = false;
+                continue;
+            }
             let saved = self.pos;
             if !self.match_token(&TokenKind::LBracket) {
                 break;
@@ -766,6 +779,13 @@ impl Parser {
                     break;
                 }
             }
+        }
+        if pending_const {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur de syntaxe à {}:{} : 'const' doit précéder un type référence ('const T&')",
+                tok.line, tok.col
+            ));
         }
         Ok(ty)
     }
@@ -1187,6 +1207,21 @@ impl Parser {
 
     fn parse_expr_or_assign(&mut self, allow_value: bool) -> Result<StatementKind, Diag> {
         let expr = self.parse_expr(0)?;
+        if self.match_token(&TokenKind::DotEqual) {
+            // `r .= &x` (étape 9) : réaffectation de la référence elle-même.
+            let rhs = self.parse_expr(0)?;
+            self.expect(
+                &TokenKind::Semicolon,
+                "attendu ';' ou '॥' après la réaffectation de référence",
+            )?;
+            return match expr.kind {
+                ExprKind::Variable(name) => Ok(StatementKind::RefAssign { name, expr: rhs }),
+                other => Err(format!(
+                    "Cible de réaffectation de référence invalide (variable attendue) : {:?}",
+                    other
+                )),
+            };
+        }
         if self.match_token(&TokenKind::Equal) {
             let rhs = self.parse_expr(0)?;
             self.expect(
@@ -1568,6 +1603,8 @@ impl Parser {
                 TokenKind::LogicalAnd => (BinOp::And, 3, 4),
                 TokenKind::EqualEqual => (BinOp::Eq, 5, 6),
                 TokenKind::BangEqual => (BinOp::Ne, 5, 6),
+                TokenKind::DotEqEq => (BinOp::RefEq, 5, 6),
+                TokenKind::DotBangEq => (BinOp::RefNe, 5, 6),
                 TokenKind::Less => (BinOp::Lt, 5, 6),
                 TokenKind::LessEqual => (BinOp::Le, 5, 6),
                 TokenKind::Greater => (BinOp::Gt, 5, 6),
@@ -1591,7 +1628,14 @@ impl Parser {
 
             let is_comparison = matches!(
                 op,
-                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+                BinOp::Eq
+                    | BinOp::Ne
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge
+                    | BinOp::RefEq
+                    | BinOp::RefNe
             );
             if is_comparison && lhs_is_comparison {
                 return Err(format!(
@@ -1686,6 +1730,14 @@ impl Parser {
                     },
                     span,
                 ))
+            }
+            TokenKind::BitAnd => {
+                // `&emplacement` (étape 9) : référence vers un stockage.
+                let amp = self.peek_span();
+                self.advance();
+                let inner = self.parse_unary_operand()?;
+                let span = amp.to(inner.span);
+                Ok(Expr::new(ExprKind::RefOf(Box::new(inner)), span))
             }
             TokenKind::BitNot => {
                 let tilde = self.peek_span();
@@ -2816,6 +2868,35 @@ mod tests {
                 3
             )
         );
+    }
+
+    #[test]
+    fn test_ref_type_and_expr_syntax() {
+        use crate::ty::IntKind;
+        let param_ty = |decl: &str| parse_ok(decl).functions[0].params[0].ty.clone();
+        assert_eq!(
+            param_ty("karyam f(a: i32&) -> shunyam { }"),
+            Type::Ref {
+                pointee: Box::new(Type::Int(IntKind::I32)),
+                is_const: false,
+            }
+        );
+        assert_eq!(
+            param_ty("karyam f(a: const i32&) -> shunyam { }"),
+            Type::Ref {
+                pointee: Box::new(Type::Int(IntKind::I32)),
+                is_const: true,
+            }
+        );
+        // `const` sans `&` est rejeté.
+        assert!(parse("karyam f(a: const i32) -> shunyam { }").is_err());
+        // Expression `&x`, réaffectation `.=`, identité `.==`.
+        let prog = parse_ok(
+            "karyam mukhyam() -> purnanka { parivartya x = 1 ; parivartya r = &x ; r .= &x ; pratigaccha r .== &x ; }",
+        );
+        let body = &prog.functions[0].body;
+        assert!(matches!(body[1].kind(), StatementKind::VarDecl { .. }));
+        assert!(matches!(body[2].kind(), StatementKind::RefAssign { .. }));
     }
 
     #[test]

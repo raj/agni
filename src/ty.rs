@@ -287,7 +287,9 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
             FloatKind::F64 => Ok((8, 8)),
         },
         Type::Satyam => Ok((1, 1)),
-        Type::Vakya | Type::Nadi | Type::Shreni(_) | Type::Pratijna => Ok((8, 8)),
+        Type::Vakya | Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => {
+            Ok((8, 8))
+        }
         Type::Custom(name) => match custom(name) {
             Some(fields) => layout_struct(fields, custom),
             None => Ok((16, 8)), // enum : { i64 tag, i64 payload }
