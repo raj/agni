@@ -164,18 +164,19 @@ void* agni_stack_alloc(uint64_t bytes) {
     if (agni_data_stack == NULL) {
         agni_init();
     }
+    // Le pointeur retourné est aligné sur 8 octets (en-têtes i64, agrégats) :
+    // on comble par du padding si le sommet est désaligné (ex. après une
+    // श्रेणी d'éléments étroits). L'avancement est ensuite EXACTEMENT de
+    // `bytes` octets : une श्रेणी de 1000 u8 occupe 1008 octets, pas 1016,
+    // et l'extension en place de agni_array_push reste possible.
+    uint64_t padding = (8 - (agni_data_stack_top & 7)) & 7;
+    uint64_t start = agni_data_stack_top + padding;
     // Test sans débordement : on compare à l'espace restant (top <= cap)
-    uint64_t remaining = agni_data_stack_cap - agni_data_stack_top;
-    if (bytes > remaining) {
+    if (start > agni_data_stack_cap || bytes > agni_data_stack_cap - start) {
         agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
     }
-    // Alignement strict sur 8 octets (bytes <= cap : pas de débordement ici)
-    uint64_t aligned_bytes = (bytes + 7) & ~((uint64_t)7);
-    if (aligned_bytes > remaining) {
-        agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
-    }
-    void* ptr = (void*)(agni_data_stack + agni_data_stack_top);
-    agni_data_stack_top += aligned_bytes;
+    void* ptr = (void*)(agni_data_stack + start);
+    agni_data_stack_top = start + bytes;
     return ptr;
 }
 
@@ -347,21 +348,23 @@ double agni_dashamsha_patha(const char* s) {
     return v;
 }
 
-// Alloue un tableau d'entiers i64 sur la pile de données
+// Alloue un tableau d'éléments de taille elem_size sur la pile de données.
 // Structure mémoire plate : [taille (8 octets)] [élément 0] [élément 1] ...
-int64_t* agni_array_new(int64_t len) {
+int64_t* agni_array_new(int64_t len, uint64_t elem_size) {
     if (len < 0) {
         agni_panic("Taille de tableau négative interdite");
     }
-    // (len + 1) * 8 ne doit pas déborder (sinon petite allocation puis
-    // écriture hors limites)
-    if ((uint64_t)len > UINT64_MAX / sizeof(int64_t) - 1) {
+    if (elem_size == 0) {
+        agni_panic("Taille d'élément nulle interdite");
+    }
+    // (len * elem_size + 8) ne doit pas déborder
+    if ((uint64_t)len > (UINT64_MAX - 8) / elem_size) {
         agni_panic("Taille de tableau trop grande (débordement de la taille en octets)");
     }
-    uint64_t bytes = ((uint64_t)len + 1) * sizeof(int64_t);
+    uint64_t bytes = 8 + (uint64_t)len * elem_size;
     int64_t* arr = (int64_t*)agni_stack_alloc(bytes);
     arr[0] = len;
-    memset(arr + 1, 0, (size_t)len * sizeof(int64_t));
+    memset(arr + 1, 0, (size_t)len * elem_size);
     return arr;
 }
 
@@ -369,7 +372,7 @@ int64_t* agni_array_new(int64_t len) {
 int64_t* agni_args(void) {
     agni_init();
     int64_t n = (agni_argc > 0) ? (int64_t)agni_argc : 0;
-    int64_t* arr = agni_array_new(n);
+    int64_t* arr = agni_array_new(n, sizeof(int64_t));
     for (int64_t i = 0; i < n; i++) {
         arr[1 + i] = (int64_t)(intptr_t)agni_argv[i];
     }
@@ -381,38 +384,27 @@ int64_t agni_array_len(int64_t* arr) {
     return arr[0];
 }
 
-int64_t agni_array_get(int64_t* arr, int64_t idx) {
-    if (!arr) {
-        agni_panic("Tentative d'accès à un tableau nul (Null pointer)");
-    }
-    agni_bounds_check(idx, arr[0]);
-    return arr[1 + idx];
-}
-
-void agni_array_set(int64_t* arr, int64_t idx, int64_t val) {
-    if (!arr) {
-        agni_panic("Tentative d'écriture dans un tableau nul (Null pointer)");
-    }
-    agni_bounds_check(idx, arr[0]);
-    arr[1 + idx] = val;
-}
-
-// Ajoute dynamiquement un élément à la fin d'une श्रेणी (योजय / yojaya / push).
+// Ajoute dynamiquement un élément non initialisé à la fin d'une श्रेणी.
+// Le codegen écrit ensuite la valeur avec son type et son alignement réels.
 // Stratégie d'arène :
 //   - si le tableau est au sommet de la pile de données et qu'aucun scope (क्षेत्र)
 //     actif ne tronquerait sa croissance : extension en place par pointer bump (O(1)) ;
 //   - sinon : recopie dans un tableau plus grand (l'ancien sera recyclé au rollback) ;
 //   - si le tableau précède une marque de scope active : panique explicite, car
 //     l'extension serait libérée par le rollback du क्षेत्र tandis que la variable survit.
-int64_t* agni_array_push(int64_t* arr, int64_t val) {
+int64_t* agni_array_push(int64_t* arr, uint64_t elem_size) {
     if (!arr) {
         agni_panic("Tentative d'ajout (योजय / push) dans un tableau nul (Null pointer)");
     }
+    if (elem_size == 0) {
+        agni_panic("Taille d'élément nulle interdite");
+    }
     int64_t len = arr[0];
-    if (len < 0 || len >= INT64_MAX / (int64_t)sizeof(int64_t) - 1) {
+    if (len < 0 || len == INT64_MAX
+        || (uint64_t)(len + 1) > (UINT64_MAX - 8) / elem_size) {
         agni_panic("योजय (push) : taille de श्रेणी invalide");
     }
-    uint64_t arr_bytes = ((uint64_t)len + 1) * sizeof(int64_t);
+    uint64_t arr_bytes = 8 + (uint64_t)len * elem_size;
     char* arr_start = (char*)arr;
 
     if (agni_data_stack != NULL
@@ -428,18 +420,21 @@ int64_t* agni_array_push(int64_t* arr, int64_t val) {
                        "déclarez le tableau à l'intérieur du क्षेत्र pour pouvoir l'étendre");
         }
         if (arr_end_off == agni_data_stack_top) {
-            // Extension en place : simple pointer bump d'un cran
-            agni_stack_alloc(sizeof(int64_t));
+            // Extension en place : avancement exact de elem_size octets,
+            // sans padding d'alignement (le prochain agni_stack_alloc
+            // comblera si nécessaire).
+            if (elem_size > agni_data_stack_cap - agni_data_stack_top) {
+                agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
+            }
+            agni_data_stack_top += elem_size;
             arr[0] = len + 1;
-            arr[1 + len] = val;
             return arr;
         }
     }
 
     // Repli : recopie complète sur la pile de données (sémantique d'arène, zéro free)
-    int64_t* res = agni_array_new(len + 1);
-    memcpy(res + 1, arr + 1, (size_t)len * sizeof(int64_t));
-    res[1 + len] = val;
+    int64_t* res = agni_array_new(len + 1, elem_size);
+    memcpy(res + 1, arr + 1, (size_t)len * elem_size);
     return res;
 }
 
@@ -485,14 +480,15 @@ static void* agni_promote_bytes(const void* val, uint64_t bytes, uint64_t entry_
     return res;
 }
 
-int64_t* agni_array_promote(int64_t* arr, uint64_t entry_top, int64_t marks0) {
+int64_t* agni_array_promote(int64_t* arr, uint64_t elem_size, uint64_t entry_top, int64_t marks0) {
     if (!arr) {
         agni_panic("Promotion d'une श्रेणी nulle au retour (Null pointer)");
     }
-    if (arr[0] < 0 || (uint64_t)arr[0] > UINT64_MAX / sizeof(int64_t) - 1) {
+    if (elem_size == 0 || arr[0] < 0
+        || (uint64_t)arr[0] > (UINT64_MAX - 8) / elem_size) {
         agni_panic("Promotion d'une श्रेणी de taille invalide");
     }
-    uint64_t bytes = ((uint64_t)arr[0] + 1) * sizeof(int64_t);
+    uint64_t bytes = 8 + (uint64_t)arr[0] * elem_size;
     return (int64_t*)agni_promote_bytes(arr, bytes, entry_top, marks0);
 }
 

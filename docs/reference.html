@@ -485,7 +485,7 @@ ankani[0] = 100 ;                           <span class="cm">// écriture</span>
 
 <h3 id="s6-mem">Où vivent les tableaux</h3>
 
-<p>Une <code>श्रेणी</code> est un bloc contigu <code>[taille | élément 0 | élément 1 | …]</code> sur la <strong>pile de données</strong> (voir <a href="#s12">section 12</a>). Le push étend le tableau en place quand il est au sommet de la pile (cas normal d'une construction en boucle), sinon il le recopie au sommet.</p>
+<p>Une <code>श्रेणी</code> est un bloc contigu <code>[taille | élément 0 | élément 1 | …]</code> sur la <strong>pile de données</strong> (voir <a href="#s12">section 12</a>). Chaque élément occupe sa taille réelle selon son type (<code>u8</code> et <code>सत्यम्</code> : 1 octet&nbsp;; <code>रूपम्</code> : structures embarquées en ligne, sans pointeur caché). Le push étend le tableau en place quand il est au sommet de la pile (cas normal d'une construction en boucle), sinon il le recopie au sommet.</p>
 
 <hr>
 
@@ -1060,7 +1060,8 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 
 <ul>
 <li>Pas de <code>char</code>.</li>
-<li>Les tableaux (<code>श्रेणी</code>) et les payloads d'enum stockent encore chaque élément sur 8 octets&nbsp;: un <code>shreni[u8]</code> n'économise pas de mémoire.</li>
+<li>Les éléments de <code>श्रेणी</code> occupent leur taille réelle (un <code>shreni[u8]</code> = 1 octet par élément, un <code>सत्यम्</code> = 1 octet, les <code>रूपम्</code> sont embarquées en ligne), mais les payloads d'enum gardent un créneau de 8 octets.</li>
+<li>Un élément de <code>श्रेणी</code> n'a pas d'adresse stable&nbsp;: un <code>योजय</code> peut recopier le tableau (voir l'étape 8 du plan pour les adresses stables). Ne conservez pas de pointeur vers un élément au-delà d'un <code>push</code>.</li>
 <li>Les opérateurs logiques <code>&amp;&amp;</code> et <code>||</code> sur des entiers ne donnent un résultat entier que pour deux <code>i64</code>&nbsp;; pour les autres largeurs, comparer avec <code>!= 0</code>.</li>
 <li>Les canaux et le résultat des tâches restent des <code>i64</code> (ou s'y élargissent).</li>
 <li>Pas d'assignation composée (<code>+=</code>), pas d'incrémentation.</li>

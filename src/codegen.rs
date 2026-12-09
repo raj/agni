@@ -425,11 +425,11 @@ impl CodeGen {
         let mut max_align = 1u64;
         for (_, fty) in &info.fields {
             let (fsize, falign) = self.layout_size_and_align(fty)?;
-            offset = (offset + falign - 1) / falign * falign;
+            offset = offset.div_ceil(falign) * falign;
             max_align = max_align.max(falign);
             offset += fsize;
         }
-        let size = (offset + max_align - 1) / max_align * max_align;
+        let size = offset.div_ceil(max_align) * max_align;
         Ok((size, max_align))
     }
 
@@ -446,9 +446,9 @@ impl CodeGen {
         for (fname, ft) in &info.fields {
             let (fsize, ftalign) = self.layout_size_and_align(ft)?;
             if fname == field {
-                return Ok((offset + ftalign - 1) / ftalign * ftalign);
+                return Ok(offset.div_ceil(ftalign) * ftalign);
             }
-            offset = (offset + ftalign - 1) / ftalign * ftalign;
+            offset = offset.div_ceil(ftalign) * ftalign;
             offset += fsize;
         }
         unreachable!("le champ a déjà été vérifié")
@@ -571,6 +571,59 @@ impl CodeGen {
         let v = self.new_reg();
         out.push_str(&format!("  {} = load {}, {}* {}\n", v, ty_str, ty_str, src));
         out.push_str(&format!("  store {} {}, {}* {}\n", ty_str, v, ty_str, dst));
+    }
+
+    /// Vérifie l'indice via le runtime puis calcule l'adresse typée d'un élément.
+    /// L'en-tête `i64` du tableau précède immédiatement son premier élément.
+    fn emit_array_element_ptr(
+        &mut self,
+        arr: &str,
+        idx: &str,
+        elem_ty: &Type,
+        out: &mut String,
+    ) -> String {
+        let len = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64 @agni_array_len(i64* {})\n",
+            len, arr
+        ));
+        out.push_str(&format!(
+            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+            idx, len
+        ));
+        self.emit_array_element_ptr_unchecked(arr, idx, elem_ty, out)
+    }
+
+    /// Adresse typée d'un élément sans vérification de bornes préalable
+    /// (indice garanti valide par construction, ex. juste après un push).
+    fn emit_array_element_ptr_unchecked(
+        &mut self,
+        arr: &str,
+        idx: &str,
+        elem_ty: &Type,
+        out: &mut String,
+    ) -> String {
+        let elem_ty_str = self.llvm_type(elem_ty);
+        // Sauter l'en-tête i64 (longueur) : les éléments commencent 8 octets
+        // après le pointeur du tableau.
+        let bytes = self.new_reg();
+        out.push_str(&format!("  {} = bitcast i64* {} to i8*\n", bytes, arr));
+        let first = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds i8, i8* {}, i64 8\n",
+            first, bytes
+        ));
+        let typed = self.new_reg();
+        out.push_str(&format!(
+            "  {} = bitcast i8* {} to {}*\n",
+            typed, first, elem_ty_str
+        ));
+        let ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
+            ptr, elem_ty_str, elem_ty_str, typed, idx
+        ));
+        ptr
     }
 
     /// Stocke une valeur Agni à l'adresse `dst`. Pour une रूपम् / जाति, `val`
@@ -1130,21 +1183,28 @@ impl CodeGen {
         //    valeur vit sur la Data Stack, la copier au niveau de la pile
         //    appelante. agni_*_promote restaure lui-même le pointeur au niveau
         //    d'entrée : pas de restauration par marque dans ce cas.
-        let promote = match ret_type {
-            Type::Shreni(_) => Some(("i64*", "agni_array_promote")),
-            Type::Vakya => Some(("i8*", "agni_vakya_promote")),
+        let promote = match &ret_type {
+            Type::Shreni(elem_ty) => {
+                let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
+                Some(("i64*", "agni_array_promote", Some(elem_size)))
+            }
+            Type::Vakya => Some(("i8*", "agni_vakya_promote", None)),
             _ => None,
         };
         if self.ctx.kind == FnKind::Normal
             && has_val
             && !self.ctx.scope_stack.is_empty()
-            && let (Some((entry_top, marks0)), Some(v), Some((pty, func))) =
+            && let (Some((entry_top, marks0)), Some(v), Some((pty, func, elem_size))) =
                 (self.ctx.fn_entry.clone(), ret_val.as_ref(), promote)
         {
             let p = self.new_reg();
+            let size_arg = match elem_size {
+                Some(n) => format!(", i64 {}", n),
+                None => String::new(),
+            };
             out.push_str(&format!(
-                "  {} = call {} @{}({} {}, i64 {}, i64 {})\n",
-                p, pty, func, pty, v, entry_top, marks0
+                "  {} = call {} @{}({} {}{}, i64 {}, i64 {})\n",
+                p, pty, func, pty, v, size_arg, entry_top, marks0
             ));
             out.push_str(&format!("  ret {} {}\n", pty, p));
             return Ok(());
@@ -1422,16 +1482,32 @@ impl CodeGen {
                 Ok(terminated)
             }
             StatementKind::IndexAssign { array, index, expr } => {
-                let (arr_val, _) = self.generate_expr(array, locals, out)?;
+                let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
+                let elem_ty = match arr_ty {
+                    Type::Shreni(e) => *e,
+                    other => {
+                        return Err(format!(
+                            "L'indexation attend une श्रेणी (tableau), trouvé {}",
+                            other
+                        ));
+                    }
+                };
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                 let (val, val_ty) = self.generate_expr(expr, locals, out)?;
-                let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
-                out.push_str(&format!(
-                    "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
-                    arr_val, idx_val, val_i64
-                ));
+                let val = self.coerce(val, expr, &val_ty, &elem_ty, out)?;
+                let elem_ty_str = self.llvm_type(&elem_ty);
+                let elem_align = llvm_align(&elem_ty);
+                let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out);
+                if matches!(&elem_ty, Type::Custom(_)) {
+                    self.emit_copy(&elem_ty_str, &val, &ptr, out);
+                } else {
+                    out.push_str(&format!(
+                        "  store {} {}, {}* {}, align {}\n",
+                        elem_ty_str, val, elem_ty_str, ptr, elem_align
+                    ));
+                }
                 Ok(false)
             }
             StatementKind::AssignOp { name, op, expr } => {
@@ -1461,35 +1537,47 @@ impl CodeGen {
                 op,
                 expr,
             } => {
-                let (arr_val, _) = self.generate_expr(array, locals, out)?;
+                let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
+                let elem_ty = match arr_ty {
+                    Type::Shreni(e) => *e,
+                    other => {
+                        return Err(format!(
+                            "L'indexation attend une श्रेणी (tableau), trouvé {}",
+                            other
+                        ));
+                    }
+                };
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
+                let elem_ty_str = self.llvm_type(&elem_ty);
+                let elem_align = llvm_align(&elem_ty);
+                let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out);
                 let cur = self.new_reg();
                 out.push_str(&format!(
-                    "  {} = call i64 @agni_array_get(i64* {}, i64 {})\n",
-                    cur, arr_val, idx_val
+                    "  {} = load {}, {}* {}, align {}\n",
+                    cur, elem_ty_str, elem_ty_str, ptr, elem_align
                 ));
                 let (rhs_val, rhs_ty) = self.generate_expr(expr, locals, out)?;
-                let rhs_val = self.coerce(rhs_val, expr, &rhs_ty, &Type::Int(IntKind::I64), out)?;
+                let rhs_val = self.coerce(rhs_val, expr, &rhs_ty, &elem_ty, out)?;
                 let gauche = ExprKind::Variable("__gauche_op__".to_string()).into();
                 let (result, _result_ty) = self.generate_binary(
                     op,
                     Operand {
                         expr: &gauche,
                         val: cur.clone(),
-                        ty: Type::Int(IntKind::I64),
+                        ty: elem_ty.clone(),
                     },
                     Operand {
-                        expr: expr,
+                        expr,
                         val: rhs_val,
-                        ty: Type::Int(IntKind::I64),
+                        ty: elem_ty.clone(),
                     },
                     out,
                 )?;
                 out.push_str(&format!(
-                    "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
-                    arr_val, idx_val, result
+                    "  store {} {}, {}* {}, align {}\n",
+                    elem_ty_str, result, elem_ty_str, ptr, elem_align
                 ));
                 Ok(false)
             }
@@ -1552,15 +1640,19 @@ impl CodeGen {
                     new_ptr, slot
                 ));
             }
-            // Case de tableau imbriqué : réécriture via agni_array_set
+            // Case de tableau imbriqué : réécriture via GEP typé + store
             ExprKind::IndexAccess { array, index } => {
-                let (outer_val, _) = self.generate_expr(array, locals, out)?;
-                let (idx_val, _) = self.generate_expr(index, locals, out)?;
-                let p2i = self.new_reg();
-                out.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", p2i, new_ptr));
+                let (outer_val, outer_ty) = self.generate_expr(array, locals, out)?;
+                let Type::Shreni(elem_ty) = outer_ty else {
+                    return Err("Le push imbriqué attend un tableau de tableaux".to_string());
+                };
+                let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
+                let idx_val =
+                    self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
+                let ptr = self.emit_array_element_ptr(&outer_val, &idx_val, &elem_ty, out);
                 out.push_str(&format!(
-                    "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
-                    outer_val, idx_val, p2i
+                    "  store i64* {}, i64** {}, align 8\n",
+                    new_ptr, ptr
                 ));
             }
             // Champ de structure : stockage dans le créneau du champ
@@ -1986,13 +2078,24 @@ impl CodeGen {
                 "  {} = load i64, i64* {}, align 8\n",
                 idx, counter_slot
             ));
-            let raw = self.new_reg();
-            out.push_str(&format!(
-                "  {} = call i64 @agni_array_get(i64* {}, i64 {})\n",
-                raw, arr, idx
-            ));
-            let val = self.emit_from_slot(&raw, elem_ty, out)?;
-            self.store_value(elem_ty, &val, &var_slot, out)?;
+            let ptr = self.emit_array_element_ptr(arr, &idx, elem_ty, out);
+            if matches!(elem_ty, Type::Custom(_)) {
+                // Les agrégats sont copiés depuis leur adresse en ligne.
+                let elem_ty_str = self.llvm_type(elem_ty);
+                self.emit_copy(&elem_ty_str, &ptr, &var_slot, out);
+            } else {
+                let elem_ty_str = self.llvm_type(elem_ty);
+                let val = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load {}, {}* {}, align {}\n",
+                    val,
+                    elem_ty_str,
+                    elem_ty_str,
+                    ptr,
+                    llvm_align(elem_ty)
+                ));
+                self.store_value(elem_ty, &val, &var_slot, out)?;
+            }
         }
         body_locals.insert(var.to_string(), (var_slot, var_ty));
 
@@ -2366,14 +2469,38 @@ impl CodeGen {
                 "La méthode 'योजय' (yojaya / push) attend exactement un argument".to_string(),
             );
         }
+        let Type::Shreni(elem_ty) = &obj_ty else {
+            unreachable!("le type tableau vient d'être vérifié")
+        };
         let (val, val_ty) = self.generate_expr(&args[0], locals, out)?;
-        let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
-        let new_reg = self.new_reg();
+        let val = self.coerce(val, &args[0], &val_ty, elem_ty, out)?;
+        let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
+        let old_len = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64 @agni_array_len(i64* {})\n",
+            old_len, obj_val
+        ));
+        let new_ptr = self.new_reg();
         out.push_str(&format!(
             "  {} = call i64* @agni_array_push(i64* {}, i64 {})\n",
-            new_reg, obj_val, val_i64
+            new_ptr, obj_val, elem_size
         ));
-        Ok((new_reg, obj_ty))
+        // `old_len` (< nouvelle longueur) est valide par construction.
+        let dst = self.emit_array_element_ptr_unchecked(&new_ptr, &old_len, elem_ty, out);
+        let elem_ty_str = self.llvm_type(elem_ty);
+        if matches!(elem_ty.as_ref(), Type::Custom(_)) {
+            self.emit_copy(&elem_ty_str, &val, &dst, out);
+        } else {
+            out.push_str(&format!(
+                "  store {} {}, {}* {}, align {}\n",
+                elem_ty_str,
+                val,
+                elem_ty_str,
+                dst,
+                llvm_align(elem_ty)
+            ));
+        }
+        Ok((new_ptr, obj_ty))
     }
 
     // =====================================================================
@@ -2793,22 +2920,68 @@ impl CodeGen {
             }
             ExprKind::Call { func, args } => self.generate_call(func, args, locals, out),
             ExprKind::ArrayLit(elements) => {
+                if elements.is_empty() {
+                    // Tableau vide : type par défaut i64, taille 0.
+                    let arr_reg = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = call i64* @agni_array_new(i64 0, i64 8)\n",
+                        arr_reg
+                    ));
+                    return Ok((
+                        arr_reg,
+                        Type::Shreni(Box::new(Type::Int(IntKind::I64))),
+                    ));
+                }
+                // Le type et la taille des éléments sont déduits du premier élément,
+                // évalué une seule fois (son expression peut avoir des effets de bord).
+                let (first_val, elem_ty) = self.generate_expr(&elements[0], locals, out)?;
+                let (elem_size, _elem_align) = self.layout_size_and_align(&elem_ty)?;
+                let elem_ty_str = self.llvm_type(&elem_ty);
+                let elem_align = llvm_align(&elem_ty);
+
                 let arr_reg = self.new_reg();
                 out.push_str(&format!(
-                    "  {} = call i64* @agni_array_new(i64 {})\n",
+                    "  {} = call i64* @agni_array_new(i64 {}, i64 {})\n",
                     arr_reg,
-                    elements.len()
+                    elements.len(),
+                    elem_size
                 ));
-                let mut elem_ty = Type::Int(IntKind::I64);
+                // Premier élément : après l'en-tête i64 de longueur (8 octets).
+                let arr_bytes = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = bitcast i64* {} to i8*\n",
+                    arr_bytes, arr_reg
+                ));
+                let first = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds i8, i8* {}, i64 8\n",
+                    first, arr_bytes
+                ));
+                let arr_typed = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = bitcast i8* {} to {}*\n",
+                    arr_typed, first, elem_ty_str
+                ));
                 for (i, elem) in elements.iter().enumerate() {
-                    let (val, val_ty) = self.generate_expr(elem, locals, out)?;
-                    let val_i64 = self.emit_to_slot(&val, &val_ty, out)?;
+                    let (val, val_ty) = if i == 0 {
+                        (first_val.clone(), elem_ty.clone())
+                    } else {
+                        self.generate_expr(elem, locals, out)?
+                    };
+                    let val = self.coerce(val, elem, &val_ty, &elem_ty, out)?;
+                    let ptr = self.new_reg();
                     out.push_str(&format!(
-                        "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
-                        arr_reg, i, val_i64
+                        "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
+                        ptr, elem_ty_str, elem_ty_str, arr_typed, i
                     ));
-                    if i == 0 {
-                        elem_ty = val_ty;
+                    if matches!(&elem_ty, Type::Custom(_)) {
+                        // Copie de la valeur रूपम् / जाति vers l'emplacement du tableau.
+                        self.emit_copy(&elem_ty_str, &val, &ptr, out);
+                    } else {
+                        out.push_str(&format!(
+                            "  store {} {}, {}* {}, align {}\n",
+                            elem_ty_str, val, elem_ty_str, ptr, elem_align
+                        ));
                     }
                 }
                 Ok((arr_reg, Type::Shreni(Box::new(elem_ty))))
@@ -2827,14 +3000,21 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
-                let raw = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = call i64 @agni_array_get(i64* {}, i64 {})\n",
-                    raw, arr_val, idx_val
-                ));
-                // Élément रूपम् / जाति : pointeur vers la copie Data Stack (en place)
-                let v = self.emit_from_slot(&raw, &elem_ty, out)?;
-                Ok((v, elem_ty))
+                let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out);
+                // Pour une रूपम् / जाति, on retourne l'adresse de l'élément
+                // dans le tableau (pointeur), pas la valeur chargée.
+                if matches!(&elem_ty, Type::Custom(_)) {
+                    Ok((ptr, elem_ty))
+                } else {
+                    let elem_ty_str = self.llvm_type(&elem_ty);
+                    let elem_align = llvm_align(&elem_ty);
+                    let r = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = load {}, {}* {}, align {}\n",
+                        r, elem_ty_str, elem_ty_str, ptr, elem_align
+                    ));
+                    Ok((r, elem_ty))
+                }
             }
             ExprKind::EnumVariant {
                 enum_name,
@@ -3151,6 +3331,7 @@ impl CodeGen {
     /// `current_val` est la valeur chargée de l'emplacement `slot` (type `ty`);
     /// on calcule `current_val op rhs`, on coercit le résultat à `ty` et on le
     /// stocke.
+    #[allow(clippy::too_many_arguments)]
     fn assign_op_store(
         &mut self,
         slot: &str,
@@ -3729,14 +3910,12 @@ declare void @agni_stack_restore(i64)
 declare i8* @agni_stack_alloc(i64)
 declare i64 @agni_stack_used()
 declare i64 @agni_mark_depth()
-declare i64* @agni_array_promote(i64*, i64, i64)
+declare i64* @agni_array_promote(i64*, i64, i64, i64)
 declare i8* @agni_vakya_promote(i8*, i64, i64)
 declare void @agni_bounds_check(i64, i64)
 declare i8* @agni_string_concat(i8*, i8*)
-declare i64* @agni_array_new(i64)
+declare i64* @agni_array_new(i64, i64)
 declare i64 @agni_array_len(i64*)
-declare i64 @agni_array_get(i64*, i64)
-declare void @agni_array_set(i64*, i64, i64)
 declare i64* @agni_array_push(i64*, i64)
 declare void @agni_panic(i8*) noreturn
 declare i8* @agni_task_spawn(i8*, i8*)
@@ -5009,29 +5188,30 @@ mod tests {
         );
     }
 
-    // --- Point 6 : créneaux i64 contenant une रूपम् / जाति → copie Data Stack ---
+    // --- Étape 7 : les रूपम् d'une श्रेणी sont en ligne (taille réelle) ;
+    // les payloads de जाति gardent leur créneau i64 (copie Data Stack). ---
     #[test]
-    fn test_struct_in_slots_copied_to_data_stack() {
+    fn test_struct_in_array_inline_enum_payload_in_slot() {
         let ir = ir_of(VALUES_SRC);
         let main = function_body(&ir, "@main(");
+        // Tableau de structures : 16 octets par élément, GEP typé, pas de créneau.
         assert!(
-            main.contains("getelementptr %struct.In, %struct.In* null, i32 1"),
-            "taille :\n{}",
+            main.contains("call i64* @agni_array_new(i64 3, i64 16)"),
+            "struct_array en ligne :\n{}",
             main
         );
         assert!(
-            main.contains("call i8* @agni_stack_alloc(i64 %r"),
-            "{}",
+            !main.contains("ptrtoint %struct.In*"),
+            "pas de créneau pour les éléments de tableau :\n{}",
             main
         );
-        assert!(main.contains("ptrtoint %struct.In* %r"), "{}", main);
-        // Lecture d'un élément : pointeur typé vers la copie (modifiable en place)
+        // Lecture du payload struct d'une जाति : toujours via le créneau i64.
         assert!(
             main.contains("inttoptr i64 %r") && main.contains("to %struct.In*"),
             "{}",
             main
         );
-        // Payloads : struct (copie), flottant, chaîne, tableau
+        // Construction d'un payload struct (mko) : copie Data Stack + ptrtoint.
         let mko = function_body(&ir, "@agni_f.mko(");
         assert!(
             mko.contains("@agni_stack_alloc") && mko.contains("ptrtoint %struct.In* "),
@@ -5424,7 +5604,11 @@ mod tests {
         "#,
         );
         assert!(ir.contains("agni_array_len"), "{}", ir);
-        assert!(ir.contains("agni_array_get"), "{}", ir);
+        assert!(
+            ir.contains("getelementptr inbounds i64"),
+            "lecture de élément de श्रेणी via GEP :\n{}",
+            ir
+        );
     }
 
     #[test]
@@ -5817,16 +6001,21 @@ mod tests {
         karyam mukhyam() -> purnanka { pratigaccha f() ; }
         "#;
         let ir = generate_ir(code, false);
-        // Les éléments d'une श्रेणी occupent un créneau i64 : un u8 y est élargi
-        // (zext) puis rétréci à la lecture (trunc).
-        assert!(ir.contains("zext i8"), "élargissement à l'écriture :\n{ir}");
+        // La श्रेणी est allouée avec une taille d'élément de 1 octet (u8).
         assert!(
-            ir.contains("trunc i64 %"),
-            "rétrécissement à la lecture :\n{ir}"
+            ir.contains("call i64* @agni_array_new(i64 2, i64 1)"),
+            "allocation avec taille d'élément 1 octet :\n{ir}"
+        );
+        // Les éléments sont stockés directement en i8 (pas d'élargissement pour le stockage).
+        assert!(ir.contains("store i8"), "stockage i8 direct :\n{ir}");
+        // Lecture via GEP + load, pas via agni_array_get.
+        assert!(
+            ir.contains("getelementptr inbounds i8"),
+            "lecture via GEP :\n{ir}"
         );
         assert!(
-            ir.contains("call i64 @agni_array_get"),
-            "lecture via le runtime :\n{ir}"
+            !ir.contains("call i64 @agni_array_get"),
+            "pas d'appel à agni_array_get :\n{ir}"
         );
     }
 

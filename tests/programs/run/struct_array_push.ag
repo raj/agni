@@ -1,0 +1,14 @@
+// Étape 7 : `योजय` d'une रूपम् dans une श्रेणी de रूपम् en ligne — ici avec
+// recopie (une allocation sépare le tableau du sommet de pile), puis
+// mutation par indice et parcours `प्रति ... अनु`.
+rupam P { x: purnanka, y: purnanka }
+karyam mukhyam() -> purnanka {
+    mana arr: shreni[P] = [P { x: 1, y: 2 }] ;
+    mana s = "allocation entre creation et push" ;
+    arr.yojaya(P { x: 3, y: 4 }) ;
+    arr[1].x = 30 ;
+    parivartya total = 0 ;
+    prati p anu arr { total = total + p.x + p.y ; }
+    mudraya("%ld %ld %ld %s\n", arr[0].x, arr[1].x, total, s) ;
+    pratigaccha 0 ;
+}

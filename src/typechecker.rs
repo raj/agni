@@ -10,11 +10,11 @@ fn levenshtein(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let (m, n) = (a.len(), b.len());
     let mut dp = vec![vec![0usize; n + 1]; m + 1];
-    for i in 0..=m {
-        dp[i][0] = i;
+    for (i, row) in dp.iter_mut().enumerate() {
+        row[0] = i;
     }
-    for j in 0..=n {
-        dp[0][j] = j;
+    for (j, cell) in dp[0].iter_mut().enumerate() {
+        *cell = j;
     }
     for i in 1..=m {
         for j in 1..=n {
@@ -80,7 +80,7 @@ fn suggest_name<'a>(name: &str, candidates: &'a [&str]) -> Option<&'a str> {
     let mut best: Option<(usize, &'a str)> = None;
     for &c in candidates {
         let d = levenshtein(name, c);
-        if d <= 2 && best.map_or(true, |(bd, _)| d < bd) {
+        if d <= 2 && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, c));
         }
     }
@@ -938,7 +938,7 @@ impl TypeChecker {
                     let sig = trait_def.methods.iter().find(|m| m.name == method.name).ok_or_else(|| {
                         format!(
                             "Erreur de typage : la méthode '{}' de '{}' ne fait pas partie du धर्म '{}' (déplacez-la dans un bloc 'साधयति {}' sans trait)",
-                            method.name, &impl_block.struct_name, t_name, &impl_block.struct_name
+                            method.name, impl_block.struct_name, t_name, impl_block.struct_name
                         )
                     })?;
                     let impl_params: Vec<&Type> = method.params.iter().map(|p| &p.ty).collect();
@@ -957,7 +957,7 @@ impl TypeChecker {
                         return Err(format!(
                             "Erreur de typage : la signature de la méthode '{}' de '{}' ne correspond pas au धर्म '{}' : attendu {}, trouvé {}",
                             method.name,
-                            &impl_block.struct_name,
+                            impl_block.struct_name,
                             t_name,
                             fmt_sig(&trait_params, &sig.return_type),
                             fmt_sig(&impl_params, &method.return_type)
@@ -968,7 +968,7 @@ impl TypeChecker {
                     if !impl_block.methods.iter().any(|m| m.name == sig.name) {
                         return Err(format!(
                             "Erreur de typage : '{}' साधयति '{}' : la méthode '{}' du धर्म n'est pas implémentée",
-                            &impl_block.struct_name, t_name, sig.name
+                            impl_block.struct_name, t_name, sig.name
                         ));
                     }
                 }
@@ -1233,7 +1233,7 @@ impl TypeChecker {
     fn unknown_variable_error(&self, name: &str, env: &Env) -> Diag {
         let mut candidates: Vec<&str> = env.vars.keys().map(|s| s.as_str()).collect();
         candidates.extend(self.functions.keys().map(|s| s.as_str()));
-        candidates.extend(KEYWORDS.iter().map(|s| *s));
+        candidates.extend(KEYWORDS.iter().copied());
         if let Some(suggestion) = suggest_name(name, &candidates) {
             Diag::error(format!(
                 "Variable non déclarée : '{}'. Voulez-vous dire '{}' ?",
@@ -1767,7 +1767,7 @@ impl TypeChecker {
                     .vars
                     .get(name)
                     .cloned()
-                    .ok_or_else(|| self.unknown_variable_error(&name, env))?;
+                    .ok_or_else(|| self.unknown_variable_error(name, env))?;
                 self.check_not_captured(&Some(name.clone()), env, "réassignation")?;
                 if !info.mutable {
                     let mut diag = Diag::error(format!(
@@ -1904,7 +1904,7 @@ impl TypeChecker {
                     .vars
                     .get(name)
                     .cloned()
-                    .ok_or_else(|| self.unknown_variable_error(&name, env))?;
+                    .ok_or_else(|| self.unknown_variable_error(name, env))?;
                 self.check_not_captured(&Some(name.clone()), env, "assignation composée")?;
                 if !info.mutable {
                     return Err(format!(
@@ -2798,14 +2798,13 @@ impl TypeChecker {
                             "मात्रा (sizeof) : un retour multiple n'a pas de taille".to_string(),
                         );
                     }
-                    Type::Custom(name) => {
-                        if !self.structs.contains_key(name) && !self.enums.contains_key(name) {
+                    Type::Custom(name)
+                        if !self.structs.contains_key(name) && !self.enums.contains_key(name) => {
                             return Err(format!(
                                 "मात्रा (sizeof) : type inconnu '{}'",
                                 name
                             ));
                         }
-                    }
                     _ => {}
                 }
                 Ok((Type::Int(IntKind::I64), Prov::NONE))

@@ -266,20 +266,17 @@ impl Type {
     }
 }
 
-/// Résolution optionnelle d'un type personnalisé (रूपम् / जाति) par son nom.
-/// Retourne les champs (nom, type) pour une estructura, ou None pour une
-/// जाति (traitée comme `{ i64 tag, i64 payload }`).
+/// Résolution d'un type personnalisé (रूपम् / जाति) par son nom vers ses
+/// champs (nom, type), ou None pour une `जाति`.
+pub type CustomResolver<'a> = dyn Fn(&str) -> Option<&'a [(String, Type)]> + 'a;
+
 /// Taille (en octets) et alignement naturel (en octets) d'un type, pour
 /// `मात्रा` (sizeof) et `विस्थापनम्` (offsetof). Suit l'agencement naturel
 /// de LLVM (N9) : chaque champ est aligné sur son propre alignement, la
 /// taille de l'agrégat est arrondie à l'alignement maximal de ses champs.
-///
-/// `custom` permet de résoudre les types personnalisés (`रूपम्` / `जाति`).
-/// Retourne `None` pour une `जाति` (traitée comme 16 octets).
-pub fn layout_size_and_align(
-    ty: &Type,
-    custom: &(dyn Fn(&str) -> Option<&[(String, Type)]> + '_),
-) -> Result<(u64, u64), String> {
+/// `custom` permet de résoudre les types personnalisés (`रूपम्` / `जाति`) ;
+/// `None` pour une `जाति` (traitée comme 16 octets).
+pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(u64, u64), String> {
     match ty {
         Type::Int(k) => {
             let n = k.bits() as u64 / 8;
@@ -304,17 +301,17 @@ pub fn layout_size_and_align(
 /// `fields` est la liste ordonnée des champs (nom, type).
 pub fn layout_struct(
     fields: &[(String, Type)],
-    custom: &(dyn Fn(&str) -> Option<&[(String, Type)]> + '_),
+    custom: &CustomResolver<'_>,
 ) -> Result<(u64, u64), String> {
     let mut offset = 0u64;
     let mut max_align = 1u64;
     for (_, fty) in fields {
         let (fsize, falign) = layout_size_and_align(fty, custom)?;
-        offset = (offset + falign - 1) / falign * falign;
+        offset = offset.div_ceil(falign) * falign;
         max_align = max_align.max(falign);
         offset += fsize;
     }
-    let size = (offset + max_align - 1) / max_align * max_align;
+    let size = offset.div_ceil(max_align) * max_align;
     Ok((size, max_align))
 }
 
@@ -323,15 +320,15 @@ pub fn layout_struct(
 pub fn layout_field_offset(
     fields: &[(String, Type)],
     field: &str,
-    custom: &(dyn Fn(&str) -> Option<&[(String, Type)]> + '_),
+    custom: &CustomResolver<'_>,
 ) -> Result<u64, String> {
     let mut offset = 0u64;
     for (fname, fty) in fields {
         let (fsize, ftalign) = layout_size_and_align(fty, custom)?;
         if fname == field {
-            return Ok((offset + ftalign - 1) / ftalign * ftalign);
+            return Ok(offset.div_ceil(ftalign) * ftalign);
         }
-        offset = (offset + ftalign - 1) / ftalign * ftalign;
+        offset = offset.div_ceil(ftalign) * ftalign;
         offset += fsize;
     }
     Err(format!("champ inconnu '{field}'"))
@@ -485,7 +482,7 @@ mod tests {
 
     #[test]
     fn test_layout_size_and_align() {
-        let empty: &dyn Fn(&str) -> Option<&[(String, Type)]> = &|_| None;
+        let empty: &CustomResolver<'_> = &|_| None;
 
         // Scalaires.
         assert_eq!(
@@ -534,7 +531,7 @@ mod tests {
         assert!(layout_size_and_align(&Type::Tuple(vec![]), empty).is_err());
 
         // `जाति` (enum) n'a pas de champs connus : 16 octets, alignement 8.
-        let enum_resolver: &dyn Fn(&str) -> Option<&[(String, Type)]> = &|_| None;
+        let enum_resolver: &CustomResolver<'_> = &|_| None;
         assert_eq!(
             layout_size_and_align(&Type::Custom("किसी".to_string()), enum_resolver),
             Ok((16, 8))

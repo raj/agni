@@ -1,0 +1,11 @@
+// Étape 7 : une श्रेणी de सत्यम् occupe 1 octet par élément ; lecture
+// (`प्रति ... अनु`), écriture par indice et valeur dans mudraya.
+karyam mukhyam() -> purnanka {
+    mana a = [satyam, mithya, satyam, mithya] ;
+    parivartya s: purnanka = 0 ;
+    prati v anu a { yadi (v) { s = s + 1 ; } }
+    mudraya("vrais=%ld a0=%ld a1=%ld\n", s, a[0], a[1]) ;
+    a[1] = satyam ;
+    mudraya("a1_apres=%ld\n", a[1]) ;
+    pratigaccha 0 ;
+}

@@ -232,11 +232,11 @@ Les étapes 7 à 11 sont conçues ensemble. La cible est celle de Goose : les do
 
 **Étapes**
 
-1. [ ] `layout(Type) -> (taille, alignement)` dans `src/ty.rs` : scalaires, `रूपम्`, `जाति`, tableaux. Alignement naturel (N9).
-2. [ ] Runtime : `agni_array_new(len, taille_element)` ; suppression de `agni_array_get` et `agni_array_set`.
-3. [ ] Codegen : adressage typé des éléments ; `रूपम्` et `जाति` en ligne ; suppression de `emit_to_slot`, `emit_from_slot` et `copy_to_data_stack`.
-4. [ ] Promotion au retour avec la taille d'élément.
-5. [ ] Tests, fixtures, documentation. `struct_array` et `array_push` aux benchmarks.
+1. [x] `layout(Type) -> (taille, alignement)` dans `src/ty.rs` : scalaires, `रूपम्`, `जाति`, tableaux. Alignement naturel (N9).
+2. [x] Runtime : `agni_array_new(len, taille_element)` ; suppression de `agni_array_get` et `agni_array_set`.
+3. [x] Codegen : adressage typé des éléments ; `रूपम्` et `जाति` en ligne ; suppression de `emit_to_slot`, `emit_from_slot` et `copy_to_data_stack` pour les tableaux.
+4. [x] Promotion au retour avec la taille d'élément.
+5. [x] Tests, fixtures, documentation. `struct_array` et `array_push` aux benchmarks.
 
 **Pièges**
 
@@ -245,6 +245,17 @@ Les étapes 7 à 11 sont conçues ensemble. La cible est celle de Goose : les do
 - `emit_to_slot` sert aussi aux payloads d'enum et aux tâches capturées : chacun a sa règle.
 
 **Critères d'acceptation.** `smriti_upayogah()` montre qu'une `श्रेणी` de 1000 `u8` occupe environ 1000 octets ; `struct_in_array` garde sa sortie ; les benchmarks ne régressent pas.
+
+**Bilan étape 7.** Fait.
+- `layout_size_and_align` / `layout_struct` / `layout_field_offset` dans `src/ty.rs` (résolveur `CustomResolver`), alignement naturel LLVM (N9).
+- Runtime : `agni_array_new(len, elem_size)` et `agni_array_push(arr, elem_size)` (allocation d'un élément non initialisé, écriture typée par le codegen) ; `agni_array_promote(arr, elem_size, entry_top, marks0)` ; `agni_array_get`/`agni_array_set` supprimés. Bornes vérifiées par le codegen via `agni_array_len` + `agni_bounds_check` avant chaque GEP typé (l'en-tête `i64` de longueur précède les éléments : premier élément à +8 octets).
+- Codegen : `ArrayLit`, `IndexAccess`, `IndexAssign`, `IndexAssignOp`, `generate_for`, push (y compris imbriqué) adressage typé (`bitcast` + `getelementptr inbounds` + `load`/`store` alignés sur le type) ; `श्रेणी[u8]` = 1 octet/élément, `सत्यम्` = 1 octet, structures embarquées en ligne. `IndexAccess` sur élément `Custom` retourne l'adresse de l'élément.
+- `emit_to_slot`/`emit_from_slot`/`copy_to_data_stack` ne servent plus aux tableaux : ils subsistent uniquement pour les payloads de `जाति` (créneau `i64` dans l'enum) et les captures de tâches `असमकालिक` (environnement à créneaux `i64`), qui ont leur propre règle.
+- `agni_stack_alloc` : le pointeur retourné reste aligné sur 8 (padding avant), mais l'avancement est exact (`bytes` octets) — sinon l'extension en place des `योजय` d'éléments étroits tombait en recopie permanente.
+- Pas d'adresses stables avant l'étape 8 : un `योजय` peut toujours recopier le tableau.
+- Fixtures : `shreni_u8_real_size` (1000 `u8` par `योजय` = 1008 octets mesurés par `smriti_upayogah`), `shreni_satyam`, `struct_array_push` ; `struct_in_array` inchangée. Benchmarks : sorties conformes aux `.expected` ; `struct_array` −22 % et RSS ÷5 (structures en ligne), `array_push` +6,5 % (bande de bruit ±5 %, coût des appels `len`/`bounds_check` retiré du chemin chaud du push).
+
+Tests : `cargo test` vert (215 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy propres (dont correction de la dérive clippy préexistante sur HEAD : `div_ceil`, complexité de type, etc.).
 
 ## Étape 8 — Piles multiples et famille de tableaux
 

@@ -1,0 +1,11 @@
+// Étape 7 : une श्रेणी[u8] occupe 1 octet par élément (+ 8 d'en-tête).
+// 1000 ajouts (योजय) en extension en place : delta mémoire = 1008 octets.
+karyam mukhyam() -> purnanka {
+    mana avant = smriti_upayogah() ;
+    mana a: shreni[u8] = [] ;
+    parivartya i = 0 ;
+    yavat (i < 1000) { a.yojaya((i % 256) as u8) ; i = i + 1 ; }
+    mana apres = smriti_upayogah() ;
+    mudraya("delta=%ld len=%ld a0=%ld a999=%ld\n", apres - avant, a.dairghyam(), a[0] as i64, a[999] as i64) ;
+    pratigaccha 0 ;
+}
