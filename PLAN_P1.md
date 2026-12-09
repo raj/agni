@@ -334,11 +334,21 @@ Tests : `cargo test` vert (222 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy pr
 
 **Étapes**
 
-1. [ ] Type `Slice { elem }` et syntaxe.
-2. [ ] Construction depuis la famille de tableaux, vérification des bornes.
-3. [ ] `for x in tranche` par valeur, puis par référence.
-4. [ ] Réaffecter le passage des tableaux aux fonctions.
-5. [ ] Tests, documentation.
+1. [x] Type `Slice { elem }` et syntaxe.
+2. [x] Construction depuis la famille de tableaux, vérification des bornes.
+3. [x] `for x in tranche` par valeur (par référence : voir étape 9, `&s[i]`).
+4. [x] Réaffecter le passage des tableaux aux fonctions.
+5. [x] Tests, documentation.
+
+**Bilan étape 10.** Fait.
+- `Type::Slice(elem)` (`T[:]`, suffixe au parseur) ; `Range.start/end` passent en `Option` (bornes omises) — formes `arr[a..b]`, `arr[..b]`, `arr[a..]`, `arr[:]`, plus `..=` inclusif. Le parseur d'indice traite `[:]` et `[..`/`[..=` en tête ; les autres contextes d'intervalle (boucle `प्रति`, motifs) exigent les deux bornes.
+- Vue `(adresse, longueur)` par valeur : agrégat LLVM `{T*, i64}` circulant par pointeur vers son alloca (même invariant que `Custom`/fixe : paramètres par pointeur copiés à l'entrée, retours matérialisés). Création bornée sur les trois familles (en-tête+données `श्रेणी` via le GEP à +8, `[k x T]` en ligne, tranche de tranche) : `agni_bounds_check` sur les deux bornes contre `len+1` et panic dédiée si `début > fin`. Indexation, écriture, boucle `प्रति`, `&s[i]`, push imbriqué dans un élément de tranche passent par les champs de la vue.
+- Racines (étape 9) appliquées à la tranche entière : provenance = niveau de stockage du conteneur (`prov.top`) ; en découlent le refus du retour d'une tranche de variable locale, le refus du rangement dans un emplacement plus court que le conteneur, et l'acceptation des tranches de paramètres (racine externe, niveau 0). Le passage de tableaux aux fonctions par `T[:]` ne possède rien : l'appelé voit les données de l'appelant sans copie.
+- Limites : pas de `योजय` sur tranche (vue non propriétaire, refusé au typage) ; pas d'assignation à une tranche (`a[1..2] = …` refusé au typage ; écrire par élément) ; pas d'égalité de tranches (`==` refusé — comparer les éléments).
+
+Critères : `run/slices` (les trois familles, écriture au travers, paramètre `T[:]`, boucle, inclusif, tranche rendue depuis un paramètre) ; panics `slice_oob` et `slice_inverted`.
+
+Tests : `cargo test` vert (225 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy propres.
 
 ## Étape 11 — Chaînes sur `u8`
 

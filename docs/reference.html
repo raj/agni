@@ -277,6 +277,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <tr><td>Tableau dynamique</td><td><code>श्रेणी[T]</code></td><td><code>shreni[T]</code>, <code>T[&gt;..]</code> (ou <code>[T]</code>)</td><td><code>i64*</code> (pile propre de la variable locale)</td></tr>
 <tr><td>Tableau fixe</td><td>—</td><td><code>T[k]</code></td><td><code>[k x T]</code> en ligne</td></tr>
 <tr><td>Référence</td><td>—</td><td><code>T&amp;</code>, <code>const T&amp;</code></td><td>pointeur vers le stockage du désigné</td></tr>
+<tr><td>Tranche</td><td>—</td><td><code>T[:]</code></td><td><code>{ T*, i64 }</code> (adresse, longueur)</td></tr>
 <tr><td>Canal d'entiers</td><td><code>नाडी</code></td><td><code>nadi</code></td><td><code>i8*</code> (poignée runtime)</td></tr>
 <tr><td>Poignée de tâche</td><td><code>प्रतिज्ञा</code></td><td><code>pratijna</code> (<code>task</code>)</td><td><code>i8*</code> (variable locale uniquement)</td></tr>
 <tr><td>Type utilisateur</td><td><code>रूपम्</code> (struct), <code>जाति</code> (enum)</td><td>nom de la structure / enum</td><td><strong>valeur</strong> (<code>%struct.X</code>, <code>%enum.X</code>)</td></tr>
@@ -505,6 +506,17 @@ r .= &amp;z ;                       <span class="cm">// réaffecte la référenc
 <p><code>&amp;emplacement</code> (variable, champ ou élément — jamais une valeur temporaire) produit une référence vers ce stockage&nbsp;; son type <code>T&amp;</code> (ou <code>const T&amp;</code> en lecture seule) réserve l'accès transparent&nbsp;: champs, indices, méthodes et opérandes voient le désigné. <code>r = v</code> écrit <strong>au travers</strong> de la référence&nbsp;; <code>r .= &amp;x</code> <strong>réaffecte la référence</strong>. <code>.==</code> / <code>.!=</code> comparent l'identité (même emplacement), pas les valeurs.</p>
 
 <p>Chaque référence a une <strong>racine</strong>&nbsp;: la variable qui possède le stockage visé. Une référence ne peut pas survivre à sa racine&nbsp;: la ranger (variable, retour) dans un emplacement de portée plus courte que sa racine est une erreur de compilation nommant les deux positions, et rendre une référence vers une variable locale d'une fonction est refusé. Une référence vers un <em>élément</em> d'une variable locale croissante reste valide après tout nombre de <code>योजय</code> (pile propre, jamais de recopie). Les références peuvent être paramètres, champs et éléments&nbsp;; les méthodes ne s'appellent pas au travers d'une <code>const T&amp;</code> (pas de méthodes <code>const</code>), et les références de références (<code>&amp;&amp;x</code>) sont refusées.</p>
+
+<h3 id="s6-tranche">Tranches <code>T[:]</code></h3>
+
+<pre><code><span class="kw">mana</span> s = a[1..4] ;      <span class="cm">// éléments 1, 2, 3 de a</span>
+<span class="kw">mana</span> t = a[..2] ;       <span class="cm">// début omis : depuis 0</span>
+<span class="kw">mana</span> u = a[2..] ;       <span class="cm">// fin omise : jusqu'à la fin</span>
+<span class="kw">mana</span> w = a[:] ;         <span class="cm">// vue complète</span>
+s[0] = 99 ;              <span class="cm">// écrit au travers (a[1] change)</span>
+<span class="kw">prati</span> v <span class="kw">anu</span> s { … }       <span class="cm">// parcours par valeur</span></code></pre>
+
+<p>Une tranche est une <strong>vue</strong> <code>(adresse, longueur)</code> sur une <code>श्रेणी</code>, un tableau fixe ou une autre tranche — elle ne possède pas les éléments&nbsp;: indexation et écritures passent au travers, <code>len</code>/<code>dairghyam</code> donne sa longueur, mais pas de <code>योजय</code>. Les bornes sont vérifiées à la création (<code>0 ≤ début ≤ fin ≤ longueur</code>, panic sinon)&nbsp;; la forme inclusive <code>a[1..=2]</code> existe aussi. Comme les références, une tranche est <strong>enracinée</strong> à son conteneur&nbsp;: elle ne peut pas être rangée ni rendue si son conteneur meurt avant sa destination (rendre une tranche d'une variable locale d'une fonction est refusé)&nbsp;; en revanche passer une tranche en paramètre est l'usage normal — la fonction ne possède rien, elle voit les données de l'appelant.</p>
 
 <h3 id="s6-mem">Où vivent les tableaux</h3>
 
