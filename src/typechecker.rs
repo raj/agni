@@ -557,7 +557,19 @@ enum TypePos {
     Element,
 }
 
+/// Construit le nom qualifié d'une déclaration : `ns::nom` si un espace de
+/// noms est défini, `nom` seul pour l'espace global.
+fn qname(ns: &Option<String>, name: &str) -> String {
+    match ns {
+        Some(ns) => format!("{}::{}", ns, name),
+        None => name.to_string(),
+    }
+}
+
 pub struct TypeChecker {
+    /// Espace de noms du fichier en cours de vérification (corps de
+    /// fonction), utilisé pour la résolution des noms non qualifiés.
+    current_namespace: Option<String>,
     functions: HashMap<String, FunctionSignature>,
     structs: HashMap<String, StructTypeInfo>,
     enums: HashMap<String, EnumDef>,
@@ -588,6 +600,7 @@ enum State {
 impl TypeChecker {
     pub fn new() -> Self {
         Self {
+            current_namespace: None,
             functions: HashMap::new(),
             structs: HashMap::new(),
             enums: HashMap::new(),
@@ -619,9 +632,10 @@ impl TypeChecker {
 
     fn register_types(&mut self, program: &Program) -> Result<(), Diag> {
         for s in &program.structs {
-            if self.structs.contains_key(&s.name) {
+            let key = qname(&s.namespace, &s.name);
+            if self.structs.contains_key(&key) {
                 return Err(format!(
-                    "Erreur de typage : la structure '{}' est déclarée plusieurs fois",
+                    "Erreur de typage : la structure '{}' est déclarée plusieurs fois dans le même espace de noms",
                     s.name
                 ));
             }
@@ -637,12 +651,12 @@ impl TypeChecker {
                 fields.insert(f.name.clone(), f.ty.clone());
                 order.push(f.name.clone());
             }
-            self.structs
-                .insert(s.name.clone(), StructTypeInfo { fields, order });
+            self.structs.insert(key, StructTypeInfo { fields, order });
         }
 
         for e in &program.enums {
-            if self.enums.contains_key(&e.name) || self.structs.contains_key(&e.name) {
+            let key = qname(&e.namespace, &e.name);
+            if self.enums.contains_key(&key) || self.structs.contains_key(&key) {
                 return Err(format!(
                     "Erreur de typage : le type '{}' est déclaré plusieurs fois",
                     e.name
@@ -657,7 +671,7 @@ impl TypeChecker {
                     ));
                 }
             }
-            self.enums.insert(e.name.clone(), e.clone());
+            self.enums.insert(key, e.clone());
         }
         Ok(())
     }
@@ -695,7 +709,14 @@ impl TypeChecker {
                 }
             }
             Type::Custom(name) => {
-                if self.structs.contains_key(name) || self.enums.contains_key(name) {
+                // Résolution : espace courant, puis espace global.
+                let qualified = qname(&self.current_namespace, name);
+                let global = qname(&None, name);
+                if self.structs.contains_key(&qualified)
+                    || self.enums.contains_key(&qualified)
+                    || self.structs.contains_key(&global)
+                    || self.enums.contains_key(&global)
+                {
                     Ok(())
                 } else {
                     Err(format!(
@@ -834,9 +855,10 @@ impl TypeChecker {
 
     fn register_traits(&mut self, program: &Program) -> Result<(), Diag> {
         for t in &program.traits {
-            if self.traits.contains_key(&t.name) {
+            let key = qname(&t.namespace, &t.name);
+            if self.traits.contains_key(&key) {
                 return Err(format!(
-                    "Erreur de typage : le धर्म (trait) '{}' est déclaré plusieurs fois",
+                    "Erreur de typage : le धर्म (trait) '{}' est déclaré plusieurs fois dans le même espace de noms",
                     t.name
                 ));
             }
@@ -856,29 +878,29 @@ impl TypeChecker {
                     &format!("le type de retour de {}", owner),
                 )?;
             }
-            self.traits.insert(t.name.clone(), t.clone());
+            self.traits.insert(key, t.clone());
         }
         Ok(())
     }
 
     fn register_methods(&mut self, program: &Program) -> Result<(), Diag> {
         for impl_block in &program.impls {
-            let s_name = &impl_block.struct_name;
-            if !self.structs.contains_key(s_name) {
+            let s_key = qname(&impl_block.namespace, &impl_block.struct_name);
+            if !self.structs.contains_key(&s_key) {
                 return Err(format!(
                     "Erreur de typage : implémentation pour une structure inexistante '{}'",
-                    s_name
+                    impl_block.struct_name
                 ));
             }
             for method in &impl_block.methods {
-                let key = (s_name.clone(), method.name.clone());
+                let key = (s_key.clone(), method.name.clone());
                 if self.methods.contains_key(&key) {
                     return Err(format!(
                         "Erreur de typage : la méthode '{}' est déjà définie pour la structure '{}'",
-                        method.name, s_name
+                        method.name, impl_block.struct_name
                     ));
                 }
-                let owner = format!("la méthode '{}' de '{}'", method.name, s_name);
+                let owner = format!("la méthode '{}' de '{}'", method.name, impl_block.struct_name);
                 self.validate_params(&method.params, &owner)?;
                 self.validate_type(
                     &method.return_type,
@@ -897,17 +919,23 @@ impl TypeChecker {
             // Conformité au धर्म (trait) : exactement ses méthodes, avec les
             // mêmes signatures.
             if let Some(t_name) = &impl_block.trait_name {
-                let trait_def = self.traits.get(t_name).ok_or_else(|| {
-                    format!(
-                        "Erreur de typage : '{}' साधयति '{}' : le धर्म (trait) '{}' n'est pas déclaré",
-                        s_name, t_name, t_name
-                    )
-                })?;
+                let t_key = qname(&impl_block.namespace, t_name);
+                let t_global = qname(&None, t_name);
+                let trait_def = self
+                    .traits
+                    .get(&t_key)
+                    .or_else(|| self.traits.get(&t_global))
+                    .ok_or_else(|| {
+                        format!(
+                            "Erreur de typage : '{}' साधयति '{}' : le धर्म (trait) '{}' n'est pas déclaré",
+                            impl_block.struct_name, t_name, t_name
+                        )
+                    })?;
                 for method in &impl_block.methods {
                     let sig = trait_def.methods.iter().find(|m| m.name == method.name).ok_or_else(|| {
                         format!(
                             "Erreur de typage : la méthode '{}' de '{}' ne fait pas partie du धर्म '{}' (déplacez-la dans un bloc 'साधयति {}' sans trait)",
-                            method.name, s_name, t_name, s_name
+                            method.name, &impl_block.struct_name, t_name, &impl_block.struct_name
                         )
                     })?;
                     let impl_params: Vec<&Type> = method.params.iter().map(|p| &p.ty).collect();
@@ -926,7 +954,7 @@ impl TypeChecker {
                         return Err(format!(
                             "Erreur de typage : la signature de la méthode '{}' de '{}' ne correspond pas au धर्म '{}' : attendu {}, trouvé {}",
                             method.name,
-                            s_name,
+                            &impl_block.struct_name,
                             t_name,
                             fmt_sig(&trait_params, &sig.return_type),
                             fmt_sig(&impl_params, &method.return_type)
@@ -937,7 +965,7 @@ impl TypeChecker {
                     if !impl_block.methods.iter().any(|m| m.name == sig.name) {
                         return Err(format!(
                             "Erreur de typage : '{}' साधयति '{}' : la méthode '{}' du धर्म n'est pas implémentée",
-                            s_name, t_name, sig.name
+                            &impl_block.struct_name, t_name, sig.name
                         ));
                     }
                 }
@@ -948,9 +976,15 @@ impl TypeChecker {
 
     fn register_functions(&mut self, program: &Program) -> Result<(), Diag> {
         for func in &program.functions {
-            if self.functions.contains_key(&func.name) {
+            // `मुख्यम्` / `main` est toujours dans l'espace global.
+            let key = if func.name == "main" {
+                qname(&None, &func.name)
+            } else {
+                qname(&func.namespace, &func.name)
+            };
+            if self.functions.contains_key(&key) {
                 return Err(format!(
-                    "Erreur de typage : la fonction '{}' est déclarée plusieurs fois",
+                    "Erreur de typage : la fonction '{}' est déclarée plusieurs fois dans le même espace de noms",
                     func.name
                 ));
             }
@@ -968,7 +1002,7 @@ impl TypeChecker {
                 &format!("le type de retour de {}", owner),
             )?;
             self.functions.insert(
-                func.name.clone(),
+                key,
                 FunctionSignature {
                     param_types: func.params.iter().map(|p| p.ty.clone()).collect(),
                     return_type: func.return_type.clone(),
@@ -976,10 +1010,18 @@ impl TypeChecker {
             );
         }
 
+        let main_key = qname(&None, "main");
         let main = program
             .functions
             .iter()
-            .find(|f| f.name == "main")
+            .find(|f| {
+                let k = if f.name == "main" {
+                    qname(&None, &f.name)
+                } else {
+                    qname(&f.namespace, &f.name)
+                };
+                k == main_key
+            })
             .ok_or_else(|| {
                 "Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme"
                     .to_string()
@@ -1008,9 +1050,10 @@ impl TypeChecker {
     /// et interdit les homonymes.
     fn register_consts(&mut self, program: &Program) -> Result<(), Diag> {
         for c in &program.consts {
-            if self.consts.contains_key(&c.name) {
+            let key = qname(&c.namespace, &c.name);
+            if self.consts.contains_key(&key) {
                 return Err(format!(
-                    "Erreur de typage : la constante '{}' est déclarée plusieurs fois",
+                    "Erreur de typage : la constante '{}' est déclarée plusieurs fois dans le même espace de noms",
                     c.name
                 ));
             }
@@ -1022,7 +1065,7 @@ impl TypeChecker {
                 None => self.infer_const_type(&c.name, &c.value)?,
             };
             self.validate_const_expr(&c.value)?;
-            self.consts.insert(c.name.clone(), ty);
+            self.consts.insert(key, ty);
         }
         Ok(())
     }
@@ -1093,49 +1136,59 @@ impl TypeChecker {
         // Détection des cycles par DFS sur le graphe d'alias.
         let mut state: HashMap<String, State> = HashMap::new();
         for a in &program.type_aliases {
-            if self.type_aliases.contains_key(&a.name) {
+            let key = qname(&a.namespace, &a.name);
+            if self.type_aliases.contains_key(&key) {
                 return Err(format!(
-                    "Erreur de typage : l'alias de type '{}' est déclaré plusieurs fois",
+                    "Erreur de typage : l'alias de type '{}' est déclaré plusieurs fois dans le même espace de noms",
                     a.name
                 ));
             }
-            self.visit_alias(program, &a.name, &mut state)?;
+            self.visit_alias(program, &key, &mut state)?;
         }
         // Résolution effective : chaque alias pointe vers son type final.
         for a in &program.type_aliases {
+            let key = qname(&a.namespace, &a.name);
             let resolved = self.resolve_type_raw(program, &a.ty)?;
-            self.type_aliases.insert(a.name.clone(), resolved);
+            self.type_aliases.insert(key, resolved);
         }
         Ok(())
     }
 
     /// Visite un alias pour détecter les cycles (`प्रकार A = B, प्रकार B = A`).
+    /// `key` est le nom qualifié de l'alias courant.
     fn visit_alias(
         &self,
         program: &Program,
-        name: &str,
+        key: &str,
         state: &mut HashMap<String, State>,
     ) -> Result<(), Diag> {
-        match state.get(name) {
+        match state.get(key) {
             Some(State::Visiting) => {
                 return Err(format!(
                     "Erreur de typage : cycle d'alias de types détecté en partant de '{}'",
-                    name
+                    key
                 ));
             }
             Some(State::Visited) => return Ok(()),
             None => {}
         }
+        // Trouve l'alias par sa clé qualifiée.
+        let (ns, name) = match key.rsplit_once("::") {
+            Some((ns, name)) => (Some(ns), name),
+            None => (None, key),
+        };
         let alias = program
             .type_aliases
             .iter()
-            .find(|a| a.name.as_str() == name)
-            .ok_or_else(|| format!("type inconnu '{}'", name))?;
-        state.insert(name.to_string(), State::Visiting);
+            .find(|a| a.namespace.as_deref() == ns && a.name == name)
+            .ok_or_else(|| format!("type inconnu '{}'", key))?;
+        state.insert(key.to_string(), State::Visiting);
         if let Type::Custom(inner) = &alias.ty {
-            self.visit_alias(program, inner, state)?;
+            // L'alias visé est résolu dans l'espace de l'alias courant.
+            let target_key = qname(&alias.namespace, inner);
+            self.visit_alias(program, &target_key, state)?;
         }
-        state.insert(name.to_string(), State::Visited);
+        state.insert(key.to_string(), State::Visited);
         Ok(())
     }
 
