@@ -15,6 +15,8 @@ pub enum TokenKind {
     Tarhi,       // तर्हि / tarhi (then)
     Anyatha,     // अन्यथा / anyatha (else)
     Yavat,       // यावत् / yavat (while)
+    Prati,       // प्रति / prati (for)
+    Anu,         // अनु / anu (in)
     Pratigaccha, // प्रतिगच्छ / pratigaccha (return)
     Mudraya,     // मुद्रय / mudraya (print / printf)
     Tyaj,        // त्यज / tyaj / break (quitter la boucle यावत्)
@@ -93,17 +95,19 @@ pub enum TokenKind {
     AsBang,       // as! (conversion explicite, jamais vérifiée)
 
     // Ponctuation
-    LParen,    // (
-    RParen,    // )
-    LBrace,    // {
-    RBrace,    // }
-    LBracket,  // [
-    RBracket,  // ]
-    Comma,     // ,
-    Colon,     // : (pour le typage explicite)
-    Dot,       // . (accès champs et méthodes)
-    Semicolon, // ; ou ॥ (danda sanskrit)
-    Arrow,     // ->
+    LParen,      // (
+    RParen,      // )
+    LBrace,      // {
+    RBrace,      // }
+    LBracket,    // [
+    RBracket,    // ]
+    Comma,       // ,
+    Colon,       // : (pour le typage explicite)
+    Dot,         // . (accès champs et méthodes)
+    DotDot,      // .. (intervalle exclusif)
+    DotDotEqual, // ..= (intervalle inclusif)
+    Semicolon,   // ; ou ॥ (danda sanskrit)
+    Arrow,       // ->
 
     Eof,
 }
@@ -142,6 +146,8 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Tarhi => write!(f, "'तर्हि / tarhi'"),
             TokenKind::Anyatha => write!(f, "'अन्यथा / anyatha'"),
             TokenKind::Yavat => write!(f, "'यावत् / yavat'"),
+            TokenKind::Prati => write!(f, "'प्रति / prati'"),
+            TokenKind::Anu => write!(f, "'अनु / anu'"),
             TokenKind::Pratigaccha => write!(f, "'प्रतिगच्छ / pratigaccha'"),
             TokenKind::Mudraya => write!(f, "'मुद्रय / mudraya'"),
             TokenKind::Tyaj => write!(f, "'त्यज / tyaj'"),
@@ -198,6 +204,8 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Comma => write!(f, "','"),
             TokenKind::Colon => write!(f, "':'"),
             TokenKind::Dot => write!(f, "'.'"),
+            TokenKind::DotDot => write!(f, "'..'"),
+            TokenKind::DotDotEqual => write!(f, "'..='"),
             TokenKind::Semicolon => write!(f, "; / । / ॥"),
             TokenKind::Arrow => write!(f, "'->'"),
         }

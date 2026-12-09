@@ -122,10 +122,10 @@ Relevé sur le commit `705dcaf`, à la fin de P0.
 
 **Étapes**
 
-1. [ ] Jetons et parser : `प्रति`, `अनु`, `..`, `..=`.
-2. [ ] Typechecker : types de l'intervalle, de la variable de boucle, exhaustivité d'un `परीक्ष` sur scalaires.
-3. [ ] Codegen.
-4. [ ] Tests, fixtures, exemple bilingue, documentation.
+1. [x] Jetons et parser : `प्रति`, `अनु`, `..`, `..=`.
+2. [x] Typechecker : types de l'intervalle, de la variable de boucle, exhaustivité d'un `परीक्ष` sur scalaires.
+3. [x] Codegen.
+4. [x] Tests, fixtures, exemple bilingue, documentation.
 
 **Critères d'acceptation.** `प्रति i अनु 0..5 { }` passe 5 fois ; `0..=5`, 6 fois ; la variable de boucle vaut le bon `u8` quand l'intervalle est sur des `u8` ; `परीक्ष n { 0 => …, 1..10 => …, 11 | 12 => …, _ => … }` type et s'exécute.
 
@@ -334,3 +334,5 @@ Ce qui est fait, ce qui ne l'est pas, et ce qui a été appris.
 **Étape 1.** Fait. Vérifiée de bout en bout : `0xFF_AA` vaut 65450, `'A'` vaut 65, `"\\x41\\x62"` vaut `Ab`, `!satyam` vaut `मिथ्या`, `agnic run prog.ag -- un deux` transmet ses arguments à `args()`, `agnic toolchain` rend compte de `llc`, `gcc` et de la stdlib (code 1 s'il en manque un). Un `_` mal placé (`1__0`, `1_`) est une erreur du lexer, comme dans Goose ; `_1` reste un identifiant. Le nom sanskrit retenu pour `args()` est `तर्काः` / `tarkah`.
 
 **Étape 2.** Fait. `StatementKind::If`/`Match` ont disparu au profit de `ExprKind::{Block, If, Match}` ; un bloc rend sa dernière expression sans terminateur, `अन्यथा यदि` s'enchaîne, un bras de `परीक्ष` peut être une expression seule. Le typeur suit la divergence (`प्रतिगच्छ`, `त्यज`, `पुनः`) : un bras divergent ne fixe pas le type, les autres doivent s'accorder, un `यदि` sans `अन्यथा` n'a pas de valeur ; la portée du bloc est isolée sans rollback de la Data Stack. Codegen : alloca hoisté pour le résultat, écriture par bras non divergent, chargement à la jonction, bloc mort rouvert après un terminateur. 6 tests unitaires, 3 fixtures `run`, 5 fixtures `fail`, exemple bilingue `prayogah`. Limite connue : un littéral seul ne prend pas le type contextuel attendu à l'extérieur d'un `यदि`/`परीक्ष` (ex. `mana x: u8 = yadi ... { 1 } ...`).
+
+**Étape 3.** Fait. `प्रति i अनु …` parcourt un intervalle exclusif/inclusif, un entier nu ou une `श्रेणी` ; les bornes sont évaluées une fois, la variable de boucle est immuable et limitée au corps, et un intervalle sur `u8` donne une variable `u8`. `त्यज` / `पुनः` fonctionnent, y compris dans des boucles imbriquées ; le parcours d'une `श्रेणी` recopie chaque élément. Un intervalle reste sans type propre : hors en-tête de boucle et hors motif, le typeur le refuse. `परीक्ष` accepte les motifs `1`, `-1`, `a..b`, `a..=b`, `A | B` et `_` sur les entiers (joker obligatoire pour l'exhaustivité, constantes bornées au type filtré) ; sur une `जाति`, les variantes peuvent partager un bras, sans liaison de payload dans une alternative. Codegen : compteur et borne en alloca, `switch` pour les enums, chaîne de comparaisons pour les entiers, boucle avec test de dernière valeur pour `..=` (pas de débordement à `u8::MAX`). 8 tests unitaires, 3 fixtures `run`, 4 fixtures `fail`, exemple bilingue `chakra`, docs et grammaire VS Code à jour.

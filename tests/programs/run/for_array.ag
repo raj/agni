@@ -1,0 +1,15 @@
+// Parcours d'une श्रेणी par valeur : chaque élément est recopié dans la
+// variable de boucle, y compris les रूपम्.
+rupam bindu { x: purnanka }
+karyam mukhyam() -> purnanka {
+    mana xs = [10, 20, 30];
+    prati x anu xs { mudraya("%ld ", x); }
+    mudraya("\n");
+    mana ps = [bindu { x: 1 }, bindu { x: 2 }];
+    prati p anu ps {
+        p.x = p.x + 10;
+        mudraya("%ld ", p.x);
+    }
+    mudraya("\n%ld %ld\n", ps[0].x, ps[1].x);
+    pratigaccha 0;
+}

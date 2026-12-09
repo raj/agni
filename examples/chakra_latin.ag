@@ -1,0 +1,27 @@
+// chakra_latin.ag — prati, intervals and scalar pariksha.
+
+jati paksha { shukla, krishna }
+
+karyam mukhyam() -> purnanka {
+    prati i anu 1..=5 {
+        mana vargah = pariksha i {
+            1 | 3 | 5 => "vishamah",
+            _ => "samah"
+        };
+        mudraya("%ld %s\n", i, vargah);
+    }
+
+    mana suchi = [3, 8, 13];
+    parivartya yogah = 0;
+    prati x anu suchi {
+        yogah = yogah + x;
+    }
+    mudraya("yogah = %ld\n", yogah);
+
+    mana namah = pariksha paksha::shukla {
+        paksha::shukla => "shuklah",
+        paksha::krishna => "krishnah"
+    };
+    mudraya("pakshah = %s\n", namah);
+    pratigaccha 0;
+}

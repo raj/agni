@@ -312,7 +312,19 @@ impl<'a> Lexer<'a> {
                 }
                 '^' => TokenKind::BitXor,
                 '~' => TokenKind::BitNot,
-                '.' => TokenKind::Dot,
+                '.' => {
+                    if self.peek_char() == Some('.') {
+                        self.advance();
+                        if self.peek_char() == Some('=') {
+                            self.advance();
+                            TokenKind::DotDotEqual
+                        } else {
+                            TokenKind::DotDot
+                        }
+                    } else {
+                        TokenKind::Dot
+                    }
+                }
                 // Le danda '।' (U+0964) et le double danda '॥' (U+0965)
                 // terminent une instruction comme ';' (exclus des identifiants).
                 ';' | '।' | '॥' => TokenKind::Semicolon,
@@ -721,6 +733,8 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "तर्हि" | "tarhi" => TokenKind::Tarhi,
         "अन्यथा" | "anyatha" => TokenKind::Anyatha,
         "यावत्" | "yavat" => TokenKind::Yavat,
+        "प्रति" | "prati" => TokenKind::Prati,
+        "अनु" | "anu" => TokenKind::Anu,
         "प्रतिगच्छ" | "pratigaccha" => TokenKind::Pratigaccha,
         "मुद्रय" | "mudraya" => TokenKind::Mudraya,
         "त्यज" | "tyaj" | "break" => TokenKind::Tyaj,

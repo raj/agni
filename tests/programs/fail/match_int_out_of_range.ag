@@ -1,0 +1,6 @@
+// Un motif doit tenir dans le type filtré.
+karyam mukhyam() -> purnanka {
+    mana x: u8 = 3;
+    mudraya("%ld\n", pariksha x { 300 => 1, _ => 0 });
+    pratigaccha 0;
+}

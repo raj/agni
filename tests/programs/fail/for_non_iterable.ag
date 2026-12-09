@@ -1,0 +1,5 @@
+// Une boucle प्रति ne parcourt pas une chaîne.
+karyam mukhyam() -> purnanka {
+    prati i anu "abc" { mudraya("%s\n", "x"); }
+    pratigaccha 0;
+}

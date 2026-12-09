@@ -1,0 +1,6 @@
+// La variable de boucle ne vit que dans le corps.
+karyam mukhyam() -> purnanka {
+    prati i anu 0..3 { }
+    mudraya("%ld\n", i);
+    pratigaccha 0;
+}

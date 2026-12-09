@@ -1490,6 +1490,69 @@ impl TypeChecker {
                 }
                 Ok(())
             }
+            StatementKind::For { var, iter, body } => {
+                // Type de la variable de boucle, et provenance des valeurs
+                // qu'elle reçoit (un élément de श्रेणी hérite de la श्रेणी).
+                let (loop_ty, loop_prov) = match iter.kind() {
+                    ExprKind::Range { start, end, .. } => {
+                        let (start_ty, _) = self.check_expr(start, env, cx)?;
+                        let (end_ty, _) = self.check_expr(end, env, cx)?;
+                        if !start_ty.is_integer() || !end_ty.is_integer() {
+                            return Err(format!(
+                                "Les bornes d'un intervalle de boucle 'प्रति' doivent être entières, trouvé '{}' et '{}'",
+                                start_ty, end_ty
+                            ));
+                        }
+                        (
+                            Self::iterate_int_type(start, &start_ty, end, &end_ty)?,
+                            Prov::NONE,
+                        )
+                    }
+                    _ => {
+                        let (ty, prov) = self.check_expr(iter, env, cx)?;
+                        match ty {
+                            Type::Shreni(elem) => {
+                                let p = self.mask(&elem, prov.inner());
+                                (*elem, p)
+                            }
+                            t if t.is_integer() => (t, Prov::NONE),
+                            other => {
+                                return Err(format!(
+                                    "Une boucle 'प्रति' parcourt un intervalle, un entier ou une श्रेणी, trouvé '{}'",
+                                    other
+                                ));
+                            }
+                        }
+                    }
+                };
+                // Comme यावत् : point fixe des provenances.
+                let mut rounds = 0;
+                loop {
+                    rounds += 1;
+                    if rounds > 1000 {
+                        return Err("Erreur interne du typeur : l'analyse d'échappement d'une boucle 'प्रति' n'a pas convergé".to_string());
+                    }
+                    let before = env.provs();
+                    let mut body_env = env.clone();
+                    body_env.vars.insert(
+                        var.clone(),
+                        VarInfo {
+                            ty: loop_ty.clone(),
+                            decl: env.level,
+                            prov: loop_prov,
+                            captured: false,
+                            mutable: false,
+                            decl_span: iter.span,
+                        },
+                    );
+                    self.check_block(body, &mut body_env, cx)?;
+                    env.join_from(&body_env);
+                    if env.provs() == before {
+                        break;
+                    }
+                }
+                Ok(())
+            }
             StatementKind::Return(expr_opt) => self.check_return(expr_opt.as_ref(), env, cx),
             StatementKind::Scope(stmts) => {
                 // Entrée dans un क्षेत्र : niveau + 1 ; les déclarations du bloc
@@ -1663,8 +1726,61 @@ impl TypeChecker {
         }
     }
 
+    /// Type de la variable d'une boucle sur intervalle : le type de la borne
+    /// qui n'est pas un littéral ; deux littéraux donnent `i64`, deux valeurs
+    /// doivent s'élargir l'une vers l'autre.
+    fn iterate_int_type(
+        start: &Expr,
+        start_ty: &Type,
+        end: &Expr,
+        end_ty: &Type,
+    ) -> Result<Type, Diag> {
+        let ty = match (crate::ty::int_const(start), crate::ty::int_const(end)) {
+            (None, Some(_)) => start_ty.clone(),
+            (Some(_), None) => end_ty.clone(),
+            (Some(_), Some(_)) => start_ty.clone(),
+            (None, None) => {
+                if start_ty == end_ty {
+                    start_ty.clone()
+                } else if crate::ty::is_implicit(start_ty, end_ty) {
+                    end_ty.clone()
+                } else if crate::ty::is_implicit(end_ty, start_ty) {
+                    start_ty.clone()
+                } else {
+                    return Err(format!(
+                        "Les bornes de l'intervalle sont incompatibles : '{}' et '{}' (ajoutez un cast)",
+                        start_ty, end_ty
+                    ));
+                }
+            }
+        };
+        if !Self::compatible(&ty, start, start_ty) {
+            return Err(Self::mismatch(
+                &ty,
+                start,
+                format!(
+                    "Incohérence de type : la borne de début rend '{}', attendu '{}'",
+                    start_ty, ty
+                ),
+            ));
+        }
+        if !Self::compatible(&ty, end, end_ty) {
+            return Err(Self::mismatch(
+                &ty,
+                end,
+                format!(
+                    "Incohérence de type : la borne de fin rend '{}', attendu '{}'",
+                    end_ty, ty
+                ),
+            ));
+        }
+        Ok(ty)
+    }
+
     /// Type d'un `परीक्ष` en expression : celui du premier bras qui rend une
     /// valeur ; les autres bras qui en rendent une doivent s'y convertir.
+    /// Sur une जाति, les motifs sont des variantes ; sur un entier, des
+    /// littéraux, des intervalles ou des alternatives.
     fn check_match(
         &self,
         expr: &Expr,
@@ -1672,127 +1788,206 @@ impl TypeChecker {
         env: &mut Env,
         cx: &mut FnCtx,
     ) -> Result<(Type, Prov), Diag> {
+        let (scrut_ty, scrut_prov) = self.check_expr(expr, env, cx)?;
         // (type, provenance, position) du bras de référence.
         let mut result: Option<(Type, Prov, Span)> = None;
-        let (expr_ty, scrut_prov) = self.check_expr(expr, env, cx)?;
-        let enum_def = match &expr_ty {
-            Type::Custom(name) => self.enums.get(name).ok_or_else(|| {
-                format!(
-                    "Filtrage par motif (परीक्ष) impossible sur le type non-enum '{}'",
-                    name
-                )
-            })?,
-            other => {
-                return Err(format!(
-                    "Filtrage par motif (परीक्ष) impossible sur le type '{}' (attendu une 'जाति')",
-                    other
-                ));
-            }
-        };
-
-        let mut seen: HashSet<&str> = HashSet::new();
         let mut has_wildcard = false;
-        for (i, arm) in arms.iter().enumerate() {
-            let mut arm_env = env.clone();
-            if arm.is_wildcard {
-                if i + 1 != arms.len() {
-                    return Err(
-                        "Erreur de typage : le joker '_' / 'अन्यथा' doit être le dernier bras d'un परीक्ष".to_string(),
-                    );
-                }
-                has_wildcard = true;
-            } else {
-                if let Some(en) = &arm.enum_name
-                    && en != &enum_def.name
-                {
-                    return Err(format!(
-                        "Erreur de typage : le motif '{}::{}' ne correspond pas au type '{}' de la valeur filtrée",
-                        en, arm.variant, enum_def.name
-                    ));
-                }
-                let variant = enum_def
-                    .variants
-                    .iter()
-                    .find(|v| v.name == arm.variant)
-                    .ok_or_else(|| {
-                        format!(
-                            "Variante inconnue '{}' pour la जाति '{}'",
-                            arm.variant, enum_def.name
-                        )
-                    })?;
-                if !seen.insert(variant.name.as_str()) {
-                    return Err(format!(
-                        "Erreur de typage : la variante '{}::{}' apparaît dans plusieurs bras du परीक्ष",
-                        enum_def.name, arm.variant
-                    ));
-                }
-                if let Some(var_name) = &arm.bind_var {
-                    let payload_ty = variant.payload_ty.as_ref().ok_or_else(|| {
-                        format!(
-                            "La variante '{}' ne transporte aucune valeur à lier à '{}'",
-                            arm.variant, var_name
-                        )
-                    })?;
-                    let prov = self.mask(payload_ty, scrut_prov.inner());
-                    // Un payload रूपम्/जाति est une copie Data Stack : la
-                    // liaison peut la désigner directement.
-                    let decl = if Self::is_custom(payload_ty) {
-                        env.level.min(scrut_prov.all)
-                    } else {
-                        env.level
-                    };
-                    arm_env.vars.insert(
-                        var_name.clone(),
-                        VarInfo {
-                            ty: payload_ty.clone(),
-                            decl,
-                            prov,
-                            captured: false,
-                            mutable: false,
-                            decl_span: Span::NONE,
-                        },
-                    );
-                }
-            }
-            let (arm_ty, arm_prov) = self.check_expr(&arm.body, &mut arm_env, cx)?;
-            let arm_diverges = std::mem::take(&mut cx.diverges);
-            env.join_from(&arm_env);
-            if !arm_diverges {
-                match &result {
-                    None => result = Some((arm_ty, arm_prov, arm.body.span)),
-                    Some((ty, _, first_span)) => {
-                        if !Self::compatible(ty, &arm.body, &arm_ty) {
-                            return Err(Diag::error(format!(
-                                "Incohérence de type entre les bras d'un परीक्ष : ce bras rend '{}' et le premier bras qui rend une valeur rend '{}'",
-                                arm_ty, ty
-                            ))
-                            .with_label(*first_span, format!("rend '{}'", ty))
-                            .with_label(arm.body.span, format!("rend '{}'", arm_ty)));
+
+        match &scrut_ty {
+            Type::Custom(name) => {
+                let enum_def = self.enums.get(name).ok_or_else(|| {
+                    format!(
+                        "Filtrage par motif (परीक्ष) impossible sur le type non-enum '{}'",
+                        name
+                    )
+                })?;
+                let mut seen: HashSet<&str> = HashSet::new();
+                for (i, arm) in arms.iter().enumerate() {
+                    let mut arm_env = env.clone();
+                    let mut bindings: Vec<(&str, &Option<String>)> = Vec::new();
+                    match &arm.pattern {
+                        Pattern::Wildcard => {
+                            if i + 1 != arms.len() {
+                                return Err(
+                                    "Erreur de typage : le joker '_' / 'अन्यथा' doit être le dernier bras d'un परीक्ष".to_string(),
+                                );
+                            }
+                            has_wildcard = true;
                         }
+                        pattern => {
+                            let mut atoms = Vec::new();
+                            flatten_pattern(pattern, &mut atoms)?;
+                            for atom in &atoms {
+                                match atom {
+                                    Pattern::Variant {
+                                        enum_name,
+                                        variant,
+                                        bind_var,
+                                    } => {
+                                        if let Some(en) = enum_name
+                                            && en != &enum_def.name
+                                        {
+                                            return Err(format!(
+                                                "Erreur de typage : le motif '{}::{}' ne correspond pas au type '{}' de la valeur filtrée",
+                                                en, variant, enum_def.name
+                                            ));
+                                        }
+                                        let def = enum_def
+                                            .variants
+                                            .iter()
+                                            .find(|v| &v.name == variant)
+                                            .ok_or_else(|| {
+                                                format!(
+                                                    "Variante inconnue '{}' pour la जाति '{}'",
+                                                    variant, enum_def.name
+                                                )
+                                            })?;
+                                        if !seen.insert(def.name.as_str()) {
+                                            return Err(format!(
+                                                "Erreur de typage : la variante '{}::{}' apparaît dans plusieurs bras du परीक्ष",
+                                                enum_def.name, variant
+                                            ));
+                                        }
+                                        if bind_var.is_some() && atoms.len() > 1 {
+                                            return Err(format!(
+                                                "Erreur de typage : la liaison d'une valeur n'est pas permise dans une alternative de motifs ('{} | …')",
+                                                variant
+                                            ));
+                                        }
+                                        bindings.push((def.name.as_str(), bind_var));
+                                    }
+                                    Pattern::Wildcard => {
+                                        return Err(
+                                            "Erreur de typage : le joker '_' / 'अन्यथा' doit être seul dans son bras".to_string()
+                                        );
+                                    }
+                                    _ => {
+                                        return Err(format!(
+                                            "Erreur de typage : le motif entier '{}' ne s'applique pas à la जाति '{}'",
+                                            pattern_label(atom),
+                                            enum_def.name
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (variant_name, bind_var) in bindings {
+                        if let Some(var_name) = bind_var {
+                            let variant = enum_def
+                                .variants
+                                .iter()
+                                .find(|v| v.name == variant_name)
+                                .expect("variante déjà validée");
+                            let payload_ty = variant.payload_ty.as_ref().ok_or_else(|| {
+                                format!(
+                                    "La variante '{}' ne transporte aucune valeur à lier à '{}'",
+                                    variant_name, var_name
+                                )
+                            })?;
+                            let prov = self.mask(payload_ty, scrut_prov.inner());
+                            // Un payload रूपम्/जाति est une copie Data Stack : la
+                            // liaison peut la désigner directement.
+                            let decl = if Self::is_custom(payload_ty) {
+                                env.level.min(scrut_prov.all)
+                            } else {
+                                env.level
+                            };
+                            arm_env.vars.insert(
+                                var_name.clone(),
+                                VarInfo {
+                                    ty: payload_ty.clone(),
+                                    decl,
+                                    prov,
+                                    captured: false,
+                                    mutable: false,
+                                    decl_span: Span::NONE,
+                                },
+                            );
+                        }
+                    }
+                    self.check_match_arm_body(&arm.body, &mut arm_env, cx, env, &mut result)?;
+                }
+
+                if !has_wildcard {
+                    let missing: Vec<&str> = enum_def
+                        .variants
+                        .iter()
+                        .map(|v| v.name.as_str())
+                        .filter(|v| !seen.contains(v))
+                        .collect();
+                    if !missing.is_empty() {
+                        return Err(format!(
+                            "Erreur de typage : परीक्ष non exhaustif sur la जाति '{}' : variante(s) non traitée(s) {} (ajoutez un bras, ou un joker '_' / 'अन्यथा')",
+                            enum_def.name,
+                            missing
+                                .iter()
+                                .map(|m| format!("'{}'", m))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
                     }
                 }
             }
-        }
-
-        if !has_wildcard {
-            let missing: Vec<&str> = enum_def
-                .variants
-                .iter()
-                .map(|v| v.name.as_str())
-                .filter(|v| !seen.contains(v))
-                .collect();
-            if !missing.is_empty() {
+            ty if ty.is_integer() => {
+                let k = match ty {
+                    Type::Int(k) => *k,
+                    _ => unreachable!("is_integer"),
+                };
+                for (i, arm) in arms.iter().enumerate() {
+                    let mut arm_env = env.clone();
+                    match &arm.pattern {
+                        Pattern::Wildcard => {
+                            if i + 1 != arms.len() {
+                                return Err(
+                                    "Erreur de typage : le joker '_' / 'अन्यथा' doit être le dernier bras d'un परीक्ष".to_string(),
+                                );
+                            }
+                            has_wildcard = true;
+                        }
+                        pattern => {
+                            let mut atoms = Vec::new();
+                            flatten_pattern(pattern, &mut atoms)?;
+                            for atom in &atoms {
+                                match atom {
+                                    Pattern::Int(v) => Self::check_pattern_int(*v, k)?,
+                                    Pattern::IntRange { start, end, .. } => {
+                                        Self::check_pattern_int(*start, k)?;
+                                        Self::check_pattern_int(*end, k)?;
+                                    }
+                                    Pattern::Wildcard => {
+                                        return Err(
+                                            "Erreur de typage : le joker '_' / 'अन्यथा' doit être seul dans son bras".to_string()
+                                        );
+                                    }
+                                    Pattern::Variant { variant, .. } => {
+                                        return Err(format!(
+                                            "Erreur de typage : le motif de variante '{}' ne s'applique pas à un entier",
+                                            variant
+                                        ));
+                                    }
+                                    Pattern::Or(_) => unreachable!("flatten_pattern"),
+                                }
+                            }
+                        }
+                    }
+                    self.check_match_arm_body(&arm.body, &mut arm_env, cx, env, &mut result)?;
+                }
+                if !has_wildcard {
+                    return Err(
+                        "Erreur de typage : un परीक्ष sur un entier doit être exhaustif ; ajoutez un bras joker '_' / 'अन्यथा'"
+                            .to_string(),
+                    );
+                }
+            }
+            other => {
                 return Err(format!(
-                    "Erreur de typage : परीक्ष non exhaustif sur la जाति '{}' : variante(s) non traitée(s) {} (ajoutez un bras, ou un joker '_' / 'अन्यथा')",
-                    enum_def.name,
-                    missing
-                        .iter()
-                        .map(|m| format!("'{}'", m))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    "Filtrage par motif (परीक्ष) impossible sur le type '{}' (attendu une 'जाति' ou un entier)",
+                    other
                 ));
             }
         }
+
         // Tous les bras terminent : le परीक्ष ne rend jamais la main.
         cx.diverges = result.is_none();
         Ok(match result {
@@ -1800,6 +1995,50 @@ impl TypeChecker {
             Some((ty, prov, _)) => (ty, prov),
             None => (Type::Shunyam, Prov::NONE),
         })
+    }
+
+    /// Corps d'un bras : type, divergence, fusion des provenances et accord
+    /// avec le premier bras qui rend une valeur.
+    fn check_match_arm_body(
+        &self,
+        body: &Expr,
+        arm_env: &mut Env,
+        cx: &mut FnCtx,
+        env: &mut Env,
+        result: &mut Option<(Type, Prov, Span)>,
+    ) -> Result<(), Diag> {
+        let (arm_ty, arm_prov) = self.check_expr(body, arm_env, cx)?;
+        let arm_diverges = std::mem::take(&mut cx.diverges);
+        env.join_from(arm_env);
+        if !arm_diverges {
+            match result {
+                None => *result = Some((arm_ty, arm_prov, body.span)),
+                Some((ty, _, first_span)) => {
+                    if !Self::compatible(ty, body, &arm_ty) {
+                        return Err(Diag::error(format!(
+                            "Incohérence de type entre les bras d'un परीक्ष : ce bras rend '{}' et le premier bras qui rend une valeur rend '{}'",
+                            arm_ty, ty
+                        ))
+                        .with_label(*first_span, format!("rend '{}'", ty))
+                        .with_label(body.span, format!("rend '{}'", arm_ty)));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Une constante de motif doit tenir dans le type filtré.
+    fn check_pattern_int(v: i64, k: IntKind) -> Result<(), Diag> {
+        if !k.fits(i128::from(v)) {
+            return Err(format!(
+                "Erreur de typage : le motif '{}' ne tient pas dans le type '{}' (plage {})",
+                v,
+                Type::Int(k),
+                k.range()
+            ));
+        }
+        Ok(())
     }
 
     // ---------------------------------------------------------------------
@@ -2136,6 +2375,10 @@ impl TypeChecker {
                 Ok(result)
             }
             ExprKind::Match { expr, arms } => self.check_match(expr, arms, env, cx),
+            ExprKind::Range { .. } => Err(
+                "Un intervalle (.. / ..=) n'a pas de type propre : il s'écrit dans l'en-tête d'une boucle 'प्रति' ou dans un motif"
+                    .to_string(),
+            ),
             ExprKind::Binary { op, left, right } => {
                 let (left_ty, _) = self.check_expr(left, env, cx)?;
                 let (right_ty, _) = self.check_expr(right, env, cx)?;
@@ -2816,6 +3059,44 @@ fn expr_breaks(e: &Expr) -> bool {
     }
 }
 
+/// Aplatit les alternatives `A | B` d'un motif ; `out` reçoit les atomes.
+pub(crate) fn flatten_pattern<'a>(p: &'a Pattern, out: &mut Vec<&'a Pattern>) -> Result<(), Diag> {
+    match p {
+        Pattern::Or(items) => {
+            if items.is_empty() {
+                return Err("Erreur interne : alternative de motifs vide".to_string());
+            }
+            for item in items {
+                flatten_pattern(item, out)?;
+            }
+            Ok(())
+        }
+        other => {
+            out.push(other);
+            Ok(())
+        }
+    }
+}
+
+/// Étiquette courte d'un motif pour les messages d'erreur.
+pub(crate) fn pattern_label(p: &Pattern) -> String {
+    match p {
+        Pattern::Wildcard => "_".to_string(),
+        Pattern::Variant { variant, .. } => variant.clone(),
+        Pattern::Int(v) => v.to_string(),
+        Pattern::IntRange {
+            start,
+            end,
+            inclusive,
+        } => format!("{}{}{}", start, if *inclusive { "..=" } else { ".." }, end),
+        Pattern::Or(items) => items
+            .iter()
+            .map(pattern_label)
+            .collect::<Vec<_>>()
+            .join(" | "),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2855,6 +3136,10 @@ mod tests {
                 StatementKind::While { body, .. }
                 | StatementKind::Scope(body)
                 | StatementKind::Async { body, .. } => rewrite_stmts(body),
+                StatementKind::For { iter, body, .. } => {
+                    rewrite_expr(iter);
+                    rewrite_stmts(body);
+                }
                 _ => {}
             }
         }
@@ -4872,6 +5157,161 @@ mod tests {
                 e
             ),
             &["Incohérence de type entre les bras"],
+        );
+    }
+
+    #[test]
+    fn test_for_loop_types_and_scope() {
+        // Intervalle sur u8 : la variable de boucle est un u8.
+        ok(r#"
+        karyam f(n: u8) -> purnanka {
+            parivartya total = 0;
+            prati i anu 0..n { total = total + (i as purnanka); }
+            pratigaccha total;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(5); }
+        "#);
+        // Entier nu et श्रेणी.
+        ok(r#"
+        karyam mukhyam() -> purnanka {
+            prati i anu 3 { mudraya("%ld\n", i); }
+            prati x anu [1, 2, 3] { mudraya("%ld\n", x); }
+            prati j anu 0..=3 { mudraya("%ld\n", j); }
+            pratigaccha 0;
+        }
+        "#);
+        // La variable de boucle ne survit pas au corps.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            prati i anu 0..3 { }
+            mudraya("%ld\n", i);
+            pratigaccha 0;
+        }
+        "#,
+            &["Variable non déclarée : 'i'"],
+        );
+        // Elle est immuable.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            prati i anu 0..3 { i = 1; }
+            pratigaccha 0;
+        }
+        "#,
+            &["est immuable", "parivartya"],
+        );
+        // Bornes non entières, itérable invalide.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            prati i anu 0.0..2.0 { }
+            pratigaccha 0;
+        }
+        "#,
+            &["bornes", "entières"],
+        );
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            prati i anu "abc" { }
+            pratigaccha 0;
+        }
+        "#,
+            &["intervalle, un entier ou une श्रेणी"],
+        );
+    }
+
+    #[test]
+    fn test_integer_match_patterns() {
+        ok(r#"
+        karyam classe(n: purnanka) -> purnanka {
+            pratigaccha pariksha n {
+                0 => 0,
+                1..10 => 1,
+                10..=99 => 2,
+                100 | 200 => 3,
+                _ => 4
+            };
+        }
+        karyam mukhyam() -> purnanka { pratigaccha classe(5); }
+        "#);
+        // Sans joker, un filtrage sur entier n'est pas exhaustif.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            pratigaccha pariksha 3 { 1 => 1, 2 => 2 };
+        }
+        "#,
+            &["exhaustif", "joker"],
+        );
+        // Un motif doit tenir dans le type filtré.
+        err(
+            r#"
+        karyam f(x: u8) -> purnanka {
+            pratigaccha pariksha x { 300 => 1, _ => 0 };
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(3); }
+        "#,
+            &["ne tient pas", "u8"],
+        );
+        // Un motif de variante ne s'applique pas à un entier.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            pratigaccha pariksha 3 { r::a => 1, _ => 0 };
+        }
+        "#,
+            &["ne s'applique pas à un entier"],
+        );
+        // Le joker doit être le dernier bras.
+        err(
+            r#"
+        karyam mukhyam() -> purnanka {
+            pratigaccha pariksha 3 { _ => 1, 2 => 2 };
+        }
+        "#,
+            &["dernier bras"],
+        );
+    }
+
+    #[test]
+    fn test_enum_match_alternatives() {
+        let e = "jati r { a(purnanka), b, c(purnanka) }\n";
+        ok(&format!(
+            r#"
+        {} karyam f(v: r) -> purnanka {{
+            pratigaccha pariksha v {{ r::a | r::c => 1, r::b => 2 }};
+        }}
+        karyam mukhyam() -> purnanka {{ pratigaccha f(r::b); }}
+        "#,
+            e
+        ));
+        // La liaison d'un payload n'a pas de sens dans une alternative.
+        err(
+            &format!(
+                r#"
+        {} karyam f(v: r) -> purnanka {{
+            pratigaccha pariksha v {{ r::a(x) | r::c(y) => 1, r::b => 2 }};
+        }}
+        karyam mukhyam() -> purnanka {{ pratigaccha f(r::b); }}
+        "#,
+                e
+            ),
+            &["alternative de motifs"],
+        );
+        // Une variante inconnue dans une alternative est signalée.
+        err(
+            &format!(
+                r#"
+        {} karyam f(v: r) -> purnanka {{
+            pratigaccha pariksha v {{ r::a | r::z => 1, r::b => 2 }};
+        }}
+        karyam mukhyam() -> purnanka {{ pratigaccha f(r::b); }}
+        "#,
+                e
+            ),
+            &["Variante inconnue 'z'"],
         );
     }
 

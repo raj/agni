@@ -691,6 +691,7 @@ impl Parser {
                 Ok(StatementKind::Expr(expr))
             }
             TokenKind::Yavat => self.parse_while(),
+            TokenKind::Prati => self.parse_for(),
             TokenKind::Pratigaccha => self.parse_return(),
             TokenKind::Asamakalika => self.parse_async(),
             TokenKind::Preshaya => self.parse_chan_send(),
@@ -735,6 +736,43 @@ impl Parser {
         }
     }
 
+    /// `प्रति i अनु <itérable> { … }` : la variable est immuable et limitée au
+    /// corps. L'itérable est un intervalle, un entier (0..n) ou une श्रेणी.
+    fn parse_for(&mut self) -> Result<StatementKind, Diag> {
+        self.advance(); // consume 'prati'
+        let var_tok = self.advance().clone();
+        let var = match var_tok.kind {
+            TokenKind::Ident(n) => n,
+            other => {
+                return Err(format!(
+                    "Nom de variable de boucle attendu après 'प्रति' (prati), trouvé {} à {}:{}",
+                    other, var_tok.line, var_tok.col
+                ));
+            }
+        };
+        self.expect(
+            &TokenKind::Anu,
+            "attendu 'अनु' (anu) après la variable de boucle",
+        )?;
+        let iter = self.parse_expr(0)?;
+        self.expect(
+            &TokenKind::LBrace,
+            "attendu '{' pour ouvrir le corps de la boucle 'प्रति' (prati)",
+        )?;
+        self.loop_depth += 1;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            body.push(self.parse_statement()?);
+        }
+        self.loop_depth -= 1;
+        self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' pour fermer le corps de la boucle 'प्रति' (prati)",
+        )?;
+        self.match_token(&TokenKind::Semicolon);
+        Ok(StatementKind::For { var, iter, body })
+    }
+
     fn parse_match(&mut self) -> Result<Expr, Diag> {
         let start = self.peek_span();
         self.advance(); // consume 'pariksha'
@@ -770,16 +808,51 @@ impl Parser {
     }
 
     fn parse_match_arm(&mut self) -> Result<MatchArm, Diag> {
+        let pattern = self.parse_pattern()?;
+        self.expect(&TokenKind::FatArrow, "attendu '=>' dans la branche परीक्ष")?;
+        let body = self.parse_match_arm_body()?;
+        Ok(MatchArm { pattern, body })
+    }
+
+    /// Motif d'un bras : `_` / `अन्यथा`, un entier, un intervalle, une variante
+    /// de जाति, ou des alternatives séparées par `|`.
+    fn parse_pattern(&mut self) -> Result<Pattern, Diag> {
+        let mut pats = vec![self.parse_pattern_atom()?];
+        while self.match_token(&TokenKind::BitOr) {
+            pats.push(self.parse_pattern_atom()?);
+        }
+        if pats.len() == 1 {
+            Ok(pats.pop().expect("un motif"))
+        } else {
+            Ok(Pattern::Or(pats))
+        }
+    }
+
+    fn parse_pattern_atom(&mut self) -> Result<Pattern, Diag> {
         if self.match_token(&TokenKind::Underscore) || self.match_token(&TokenKind::Anyatha) {
-            self.expect(&TokenKind::FatArrow, "attendu '=>' après '_'")?;
-            let body = self.parse_match_arm_body()?;
-            return Ok(MatchArm {
-                enum_name: None,
-                variant: "_".to_string(),
-                bind_var: None,
-                is_wildcard: true,
-                body,
-            });
+            return Ok(Pattern::Wildcard);
+        }
+
+        // Nombre, éventuellement négatif, puis intervalle éventuel.
+        let negative = self.match_token(&TokenKind::Minus);
+        match self.peek_kind().clone() {
+            TokenKind::IntLit(v) => {
+                self.advance();
+                let start = if negative { -v } else { v };
+                return self.parse_pattern_range_tail(start);
+            }
+            TokenKind::IntLitMinMagnitude if negative => {
+                self.advance();
+                return self.parse_pattern_range_tail(i64::MIN);
+            }
+            _ if negative => {
+                let tok = self.peek().clone();
+                return Err(format!(
+                    "Nombre attendu après '-' dans un motif, trouvé {} à {}:{}",
+                    tok.kind, tok.line, tok.col
+                ));
+            }
+            _ => {}
         }
 
         let first_tok = self.advance().clone();
@@ -787,8 +860,8 @@ impl Parser {
             Some(n) => n,
             None => {
                 return Err(format!(
-                    "Nom de motif attendu dans परीक्ष, trouvé {}",
-                    first_tok.kind
+                    "Motif attendu dans परीक्ष (nombre, intervalle, variante ou '_'), trouvé {} à {}:{}",
+                    first_tok.kind, first_tok.line, first_tok.col
                 ));
             }
         };
@@ -825,15 +898,47 @@ impl Parser {
             self.expect(&TokenKind::RParen, "attendu ')' après le nom de variable")?;
         }
 
-        self.expect(&TokenKind::FatArrow, "attendu '=>' dans la branche परीक्ष")?;
-        let body = self.parse_match_arm_body()?;
-
-        Ok(MatchArm {
+        Ok(Pattern::Variant {
             enum_name,
             variant,
             bind_var,
-            is_wildcard: false,
-            body,
+        })
+    }
+
+    /// Après le début d'un motif entier : `..` / `..=` éventuel puis la fin.
+    fn parse_pattern_range_tail(&mut self, start: i64) -> Result<Pattern, Diag> {
+        let inclusive = if self.match_token(&TokenKind::DotDot) {
+            false
+        } else if self.match_token(&TokenKind::DotDotEqual) {
+            true
+        } else {
+            return Ok(Pattern::Int(start));
+        };
+        let negative = self.match_token(&TokenKind::Minus);
+        let tok = self.advance().clone();
+        let end = match tok.kind {
+            TokenKind::IntLit(v) => {
+                if negative {
+                    -v
+                } else {
+                    v
+                }
+            }
+            TokenKind::IntLitMinMagnitude if negative => i64::MIN,
+            other => {
+                return Err(format!(
+                    "Fin d'intervalle entière attendue après '{}', trouvé {} à {}:{}",
+                    if inclusive { "..=" } else { ".." },
+                    other,
+                    tok.line,
+                    tok.col
+                ));
+            }
+        };
+        Ok(Pattern::IntRange {
+            start,
+            end,
+            inclusive,
         })
     }
 
@@ -1097,7 +1202,27 @@ impl Parser {
     // fort au plus faible :
     //   unaire - ~  >  * / %  >  + -  >  << >>  >  &  >  ^  >  |
     //   >  comparaisons == != < <= > >= (NON associatives)  >  &&  >  ||
+    /// Expression, intervalles compris : `a..b` et `a..=b` ne sont reconnus
+    /// qu'au niveau le plus bas (pas dans un opérande), et ne s'enchaînent pas.
     fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, Diag> {
+        let lhs = self.parse_binary_expr(min_bp)?;
+        if min_bp == 0 && matches!(self.peek_kind(), TokenKind::DotDot | TokenKind::DotDotEqual) {
+            let inclusive = self.advance().kind == TokenKind::DotDotEqual;
+            let end = self.parse_binary_expr(0)?;
+            let span = lhs.span.to(end.span);
+            return Ok(Expr::new(
+                ExprKind::Range {
+                    start: Box::new(lhs),
+                    end: Box::new(end),
+                    inclusive,
+                },
+                span,
+            ));
+        }
+        Ok(lhs)
+    }
+
+    fn parse_binary_expr(&mut self, min_bp: u8) -> Result<Expr, Diag> {
         let mut lhs = self.parse_unary()?;
         // Vrai si `lhs` est une comparaison construite dans CETTE boucle :
         // `a < b < c` / `a == b == c` sont rejetés (écrire `(a < b) == c`).
@@ -1143,7 +1268,7 @@ impl Parser {
             }
 
             self.advance(); // consume operator
-            let rhs = self.parse_expr(r_bp)?;
+            let rhs = self.parse_binary_expr(r_bp)?;
             let span = lhs.span.to(rhs.span);
             lhs = Expr::new(
                 ExprKind::Binary {
@@ -1694,13 +1819,19 @@ mod tests {
         let ExprKind::Match { arms, .. } = pariksha.kind() else {
             panic!("परीक्ष attendu, obtenu {:?}", pariksha.kind());
         };
-        assert!(!arms[0].is_wildcard);
+        assert!(matches!(arms[0].pattern, Pattern::Variant { .. }));
         assert!(
-            arms[1].is_wildcard,
+            matches!(arms[1].pattern, Pattern::Wildcard),
             "'_' doit être un joker : {:?}",
             arms[1]
         );
-        assert_eq!(arms[1].enum_name, None);
+        assert!(matches!(
+            &arms[0].pattern,
+            Pattern::Variant {
+                enum_name: Some(_),
+                ..
+            }
+        ));
         // '_x' reste un identifiant ordinaire (nom de variable valide).
         assert_eq!(
             main_body("mana _x = 1;")[0],
@@ -2277,6 +2408,176 @@ mod tests {
         );
         // Cast d'un littéral : le pliage du moins unaire a eu lieu avant.
         assert_eq!(expr("-1 as u8"), cast("-1", Type::Int(IntKind::U8), true));
+    }
+
+    #[test]
+    fn test_for_loop_and_ranges() {
+        // Intervalle exclusif.
+        let body = main_body("prati i anu 0..n { mudraya(\"%ld\", i); }");
+        let StatementKind::For {
+            var: loop_var,
+            iter,
+            body: inner,
+        } = &body[0].kind
+        else {
+            panic!("boucle प्रति attendue : {:?}", body[0].kind());
+        };
+        assert_eq!(loop_var, "i");
+        assert_eq!(
+            iter,
+            &ExprKind::Range {
+                start: Box::new(ExprKind::Number(0).into()),
+                end: Box::new(var("n")),
+                inclusive: false,
+            }
+        );
+        assert_eq!(inner.len(), 1);
+
+        // Intervalle inclusif.
+        let body = main_body("prati i anu 0..=5 { }");
+        let StatementKind::For { iter, .. } = &body[0].kind else {
+            panic!("boucle प्रति attendue");
+        };
+        assert!(matches!(
+            iter.kind(),
+            ExprKind::Range {
+                inclusive: true,
+                ..
+            }
+        ));
+
+        // Parcours d'une श्रेणी.
+        let body = main_body("prati x anu xs { mudraya(\"%ld\", x); }");
+        assert_eq!(
+            body[0].kind(),
+            &StatementKind::For {
+                var: "x".to_string(),
+                iter: var("xs"),
+                body: vec![Statement::new(
+                    StatementKind::Expr(Expr::new(
+                        ExprKind::Call {
+                            func: "mudraya".to_string(),
+                            args: vec![ExprKind::StringLit("%ld".to_string()).into(), var("x"),],
+                        },
+                        Span::NONE,
+                    )),
+                    Span::NONE,
+                )],
+            }
+        );
+
+        // Un intervalle ne s'enchaîne pas ; les opérateurs l'englobent.
+        assert_eq!(
+            expr("1 + 2..n * 3"),
+            ExprKind::Range {
+                start: Box::new(bin(BinOp::Add, ExprKind::Number(1), ExprKind::Number(2))),
+                end: Box::new(bin(BinOp::Mul, var("n"), ExprKind::Number(3))),
+                inclusive: false,
+            }
+        );
+        assert!(expr_err("1..2..3").contains("attendu ';'"));
+    }
+
+    #[test]
+    fn test_scalar_and_alternative_patterns() {
+        let body =
+            main_body("pariksha n { 0 => 0, 1..10 => 1, 10..=99 => 2, 100 | 200 => 3, _ => 4 }");
+        let StatementKind::Expr(e) = &body[0].kind else {
+            panic!("परीक्ष attendu");
+        };
+        let ExprKind::Match { arms, .. } = e.kind() else {
+            panic!("परीक्ष attendu");
+        };
+        assert_eq!(arms[0].pattern, Pattern::Int(0));
+        assert_eq!(
+            arms[1].pattern,
+            Pattern::IntRange {
+                start: 1,
+                end: 10,
+                inclusive: false,
+            }
+        );
+        assert_eq!(
+            arms[2].pattern,
+            Pattern::IntRange {
+                start: 10,
+                end: 99,
+                inclusive: true,
+            }
+        );
+        assert_eq!(
+            arms[3].pattern,
+            Pattern::Or(vec![Pattern::Int(100), Pattern::Int(200)])
+        );
+        assert_eq!(arms[4].pattern, Pattern::Wildcard);
+
+        // Variantes, avec et sans `::`, et alternatives.
+        assert_eq!(
+            expr("pariksha v { r::a(x) => x, b | c => 0, _ => 1 }"),
+            ExprKind::Match {
+                expr: Box::new(var("v")),
+                arms: vec![
+                    MatchArm {
+                        pattern: Pattern::Variant {
+                            enum_name: Some("r".to_string()),
+                            variant: "a".to_string(),
+                            bind_var: Some("x".to_string()),
+                        },
+                        body: Box::new(Expr::new(
+                            ExprKind::Block {
+                                stmts: vec![Statement::new(
+                                    StatementKind::Expr(var("x")),
+                                    Span::NONE,
+                                )],
+                                has_value: true,
+                            },
+                            Span::NONE,
+                        )),
+                    },
+                    MatchArm {
+                        pattern: Pattern::Or(vec![
+                            Pattern::Variant {
+                                enum_name: None,
+                                variant: "b".to_string(),
+                                bind_var: None,
+                            },
+                            Pattern::Variant {
+                                enum_name: None,
+                                variant: "c".to_string(),
+                                bind_var: None,
+                            },
+                        ]),
+                        body: Box::new(Expr::new(
+                            ExprKind::Block {
+                                stmts: vec![Statement::new(
+                                    StatementKind::Expr(ExprKind::Number(0).into()),
+                                    Span::NONE,
+                                )],
+                                has_value: true,
+                            },
+                            Span::NONE,
+                        )),
+                    },
+                    MatchArm {
+                        pattern: Pattern::Wildcard,
+                        body: Box::new(Expr::new(
+                            ExprKind::Block {
+                                stmts: vec![Statement::new(
+                                    StatementKind::Expr(ExprKind::Number(1).into()),
+                                    Span::NONE,
+                                )],
+                                has_value: true,
+                            },
+                            Span::NONE,
+                        )),
+                    },
+                ],
+            }
+        );
+
+        // Le joker reste un joker ; la fin d'intervalle doit être entière.
+        assert!(expr_err("pariksha n { 0.. => 1 }").contains("Fin d'intervalle"));
+        assert!(expr_err("pariksha n { 0..=x => 1 }").contains("Fin d'intervalle"));
     }
 
     #[test]

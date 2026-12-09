@@ -26,7 +26,8 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 
 - **Paramètres typés obligatoirement** avec `:` (fonctions, méthodes, signatures de `धर्म`) : `कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`. Le type de retour suit `->` ; `->` est refusé pour un paramètre ou une variable (`मान x: purnanka = 1 ;`).
 - **Littéraux** : `1e5`, `2.5e-3`, `१e३` sont des flottants (`दशांशः`) ; un exposant sans chiffres est une erreur. Hexadécimal `0xFF`, séparateurs `_` (`1_000_000`) et littéraux caractère (`'A'` vaut 65) sont acceptés. `-9223372036854775808` (i64::MIN) s'écrit directement ; au-delà de `i64::MAX` et jusqu'à `u64::MAX`, un littéral est une constante `u64`. Un échappement inconnu (`\x`) ou un `/*` non fermé est une erreur avec position.
-- **Joker** : `_ => { … }` capture toutes les variantes restantes d'un `परीक्ष` / `pariksha`.
+- **Joker** : `_ => { … }` capture toutes les variantes restantes d'un `परीक्ष` / `pariksha` (sur un entier, il est obligatoire pour l'exhaustivité).
+- **Boucles** : `यावत्` (tant que) et `प्रति i अनु …` (intervalle `0..n` / `0..=n`, entier nu ou `श्रेणी`). La variable de boucle est immuable et limitée au corps ; le parcours d'une `श्रेणी` recopie chaque élément.
 - **Expressions** : un bloc `{ … }` rend sa dernière expression (sans `;`), `यदि … अन्यथा …` et `परीक्ष` sont des expressions (un bras de `परीक्ष` peut être une expression seule). Un `यदि` sans `अन्यथा` n'a pas de valeur ; un bras terminé par `प्रतिगच्छ`, `त्यज` ou `पुनः` n'en rend pas non plus.
 - **Immuabilité** : `मान` / `mana` déclare une variable non réaffectable ; une variable qu'on modifie se déclare avec `परिवर्त्य` / `parivartya`. L'immuabilité est superficielle : les champs et les éléments d'une variable `मान` restent modifiables.
 - **Précédence (style Rust)**, du plus fort au plus faible : unaire `-` `~` `!` › `* / %` › `+ -` › `<< >>` › `&` › `^` › `|` › comparaisons `== != < <= > >=` › `&&` › `||`. Donc `x & 1 == 1` vaut `(x & 1) == 1`, `-a * b` vaut `(-a) * b`, et les comparaisons ne s'enchaînent pas (`a < b < c` est une erreur de syntaxe).
@@ -54,6 +55,8 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 | **`तर्हि`** | `tarhi` | Alors (optionnel) | `{` |
 | **`अन्यथा`** | `anyatha` | Sinon | `else` |
 | **`यावत्`** | `yavat` | Boucle tant que | `while` |
+| **`प्रति`** | `prati` | Boucle sur intervalle / collection | `for` |
+| **`अनु`** | `anu` | « dans » : itérable d'une boucle `प्रति` | `in` |
 | **`प्रतिगच्छ`** | `pratigaccha` | Retour de valeur | `return` |
 | **`मुद्रय`** | `mudraya` | Affichage standard | `printf` |
 | **`सत्यम्`** | `satyam` | Vrai / Type booléen | `true` / `bool` |

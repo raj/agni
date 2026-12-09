@@ -1,0 +1,5 @@
+// Un परीक्ष sur entier exige un joker.
+karyam mukhyam() -> purnanka {
+    mudraya("%ld\n", pariksha 3 { 1 => 1, 2 => 2 });
+    pratigaccha 0;
+}

@@ -1,6 +1,7 @@
 use crate::ast::*;
 use crate::diag::{Diag, Err};
 use crate::ty::{FloatKind, IntKind};
+use crate::typechecker::{flatten_pattern, pattern_label};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone)]
@@ -1014,6 +1015,9 @@ impl CodeGen {
                 out.push_str(&format!("{}:\n", end_lbl));
                 Ok(false)
             }
+            StatementKind::For { var, iter, body } => {
+                self.generate_for(var, iter, body, locals, out)
+            }
             StatementKind::Break | StatementKind::Continue => {
                 let is_break = matches!(stmt.kind(), StatementKind::Break);
                 let loop_info = self.ctx.loop_stack.last().cloned().ok_or_else(|| {
@@ -1185,105 +1189,166 @@ impl CodeGen {
         locals: &Locals,
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
-        let (enum_ptr, enum_ty) = self.generate_expr(expr, locals, out)?;
-        let enum_name = match enum_ty {
-            Type::Custom(ref n) if self.is_enum(n) => n.clone(),
-            other => {
-                return Err(format!(
-                    "परीक्ष (match) attend une जाति (enum), trouvé {}",
-                    other
-                ));
-            }
-        };
-        let enum_def = self.enum_map[&enum_name].clone();
-        let enum_ty_str = enum_type_name(&enum_name);
-
-        let tag_ptr = self.new_reg();
-        out.push_str(&format!(
-            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
-            tag_ptr, enum_ty_str, enum_ty_str, enum_ptr
-        ));
-        let tag_val = self.new_reg();
-        out.push_str(&format!(
-            "  {} = load i64, i64* {}, align 8\n",
-            tag_val, tag_ptr
-        ));
-
-        // Bras effectivement générés : (bras, index de variante, label)
-        let mut planned: Vec<(&MatchArm, usize, String)> = Vec::new();
-        let mut seen = HashSet::new();
-        let mut wildcard: Option<&MatchArm> = None;
-        for arm in arms {
-            if arm.is_wildcard {
-                wildcard = Some(arm);
-                break;
-            }
-            let v_idx = enum_def
-                .variants
-                .iter()
-                .position(|v| v.name == arm.variant)
-                .ok_or_else(|| {
-                    format!(
-                        "Variante inconnue '{}' pour la जाति '{}'",
-                        arm.variant, enum_name
-                    )
-                })?;
-            // Une variante déjà traitée ne peut plus être atteinte
-            if seen.insert(v_idx) {
-                let lbl = self.new_label(&format!("match.case{}", v_idx));
-                planned.push((arm, v_idx, lbl));
-            }
-        }
-
-        let default_lbl = self.new_label("match.default");
+        let (scrut_val, scrut_ty) = self.generate_expr(expr, locals, out)?;
         let merge_lbl = self.new_label("match.merge");
-        let cases: Vec<String> = planned
-            .iter()
-            .map(|(_, idx, lbl)| format!("i64 {}, label %{}", idx, lbl))
-            .collect();
-        out.push_str(&format!(
-            "  switch i64 {}, label %{} [ {} ]\n",
-            tag_val,
-            default_lbl,
-            cases.join(" ")
-        ));
-
-        // Valeur du résultat : un alloca hoisté, écrit par chaque bras qui
-        // rend une valeur, lu à la jonction. Le premier bras qui en rend une
-        // fixe le type ; les autres y sont convertis.
         let mut result: Option<(String, Type)> = None;
-        for (arm, v_idx, lbl) in &planned {
-            out.push_str(&format!("{}:\n", lbl));
-            let mut arm_locals = locals.clone();
-            let variant = &enum_def.variants[*v_idx];
-            if let (Some(var_name), Some(payload_ty)) = (&arm.bind_var, &variant.payload_ty) {
-                // Liaison par valeur du payload dans un alloca hoisté
-                let payload_ptr = self.new_reg();
+
+        match scrut_ty.clone() {
+            Type::Custom(enum_name) if self.is_enum(&enum_name) => {
+                let enum_def = self.enum_map[&enum_name].clone();
+                let enum_ty_str = enum_type_name(&enum_name);
+                let tag_ptr = self.new_reg();
                 out.push_str(&format!(
-                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
-                    payload_ptr, enum_ty_str, enum_ty_str, enum_ptr
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+                    tag_ptr, enum_ty_str, enum_ty_str, scrut_val
                 ));
-                let raw = self.new_reg();
+                let tag_val = self.new_reg();
                 out.push_str(&format!(
                     "  {} = load i64, i64* {}, align 8\n",
-                    raw, payload_ptr
+                    tag_val, tag_ptr
                 ));
-                let val = self.emit_from_slot(&raw, payload_ty, out)?;
-                let slot = self.alloca(payload_ty);
-                self.store_value(payload_ty, &val, &slot, out)?;
-                arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
-            }
-            self.generate_branch(&arm.body, &mut arm_locals, &mut result, &merge_lbl, out)?;
-        }
 
-        out.push_str(&format!("{}:\n", default_lbl));
-        match wildcard {
-            Some(w_arm) => {
-                let mut w_locals = locals.clone();
-                self.generate_branch(&w_arm.body, &mut w_locals, &mut result, &merge_lbl, out)?;
+                let labels: Vec<String> =
+                    arms.iter().map(|_| self.new_label("match.arm")).collect();
+                let mut default_lbl: Option<String> = None;
+                let mut cases: Vec<(usize, usize)> = Vec::new();
+                for (i, arm) in arms.iter().enumerate() {
+                    match &arm.pattern {
+                        Pattern::Wildcard => default_lbl = Some(labels[i].clone()),
+                        pattern => {
+                            let mut atoms = Vec::new();
+                            flatten_pattern(pattern, &mut atoms)?;
+                            for atom in atoms {
+                                let Pattern::Variant { variant, .. } = atom else {
+                                    return Err(format!(
+                                        "परीक्ष sur une जाति : motif inattendu '{}'",
+                                        pattern_label(atom)
+                                    ));
+                                };
+                                let v_idx = enum_def
+                                    .variants
+                                    .iter()
+                                    .position(|v| &v.name == variant)
+                                    .ok_or_else(|| {
+                                        format!(
+                                            "Variante inconnue '{}' pour la जाति '{}'",
+                                            variant, enum_name
+                                        )
+                                    })?;
+                                cases.push((v_idx, i));
+                            }
+                        }
+                    }
+                }
+                let default_target = default_lbl.clone().unwrap_or_else(|| merge_lbl.clone());
+                let case_list: Vec<String> = cases
+                    .iter()
+                    .map(|(tag, arm_i)| format!("i64 {}, label %{}", tag, labels[*arm_i]))
+                    .collect();
+                out.push_str(&format!(
+                    "  switch i64 {}, label %{} [ {} ]\n",
+                    tag_val,
+                    default_target,
+                    case_list.join(" ")
+                ));
+
+                for (i, arm) in arms.iter().enumerate() {
+                    out.push_str(&format!("{}:\n", labels[i]));
+                    let mut arm_locals = locals.clone();
+                    if let Pattern::Variant {
+                        variant,
+                        bind_var: Some(var_name),
+                        ..
+                    } = &arm.pattern
+                    {
+                        let variant_def = enum_def
+                            .variants
+                            .iter()
+                            .find(|v| &v.name == variant)
+                            .ok_or_else(|| {
+                                format!(
+                                    "Variante inconnue '{}' pour la जाति '{}'",
+                                    variant, enum_name
+                                )
+                            })?;
+                        let payload_ty = variant_def.payload_ty.as_ref().ok_or_else(|| {
+                            format!(
+                                "La variante '{}' ne transporte aucune valeur à lier à '{}'",
+                                variant, var_name
+                            )
+                        })?;
+                        let payload_ptr = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
+                            payload_ptr, enum_ty_str, enum_ty_str, scrut_val
+                        ));
+                        let raw = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = load i64, i64* {}, align 8\n",
+                            raw, payload_ptr
+                        ));
+                        let val = self.emit_from_slot(&raw, payload_ty, out)?;
+                        let slot = self.alloca(payload_ty);
+                        self.store_value(payload_ty, &val, &slot, out)?;
+                        arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
+                    }
+                    self.generate_branch(&arm.body, &mut arm_locals, &mut result, &merge_lbl, out)?;
+                }
             }
-            None => {
-                out.push_str(&format!("  br label %{}\n", merge_lbl));
+            Type::Int(_) => {
+                let labels: Vec<String> =
+                    arms.iter().map(|_| self.new_label("match.arm")).collect();
+                let mut wildcard_i: Option<usize> = None;
+                let mut non_wild: Vec<usize> = Vec::new();
+                for (i, arm) in arms.iter().enumerate() {
+                    if matches!(arm.pattern, Pattern::Wildcard) {
+                        wildcard_i = Some(i);
+                    } else {
+                        non_wild.push(i);
+                    }
+                }
+
+                // Chaîne de tests : test.0 -> test.1 -> … -> défaut. Le corps
+                // des bras est émis après tous les tests, chaque test sautant
+                // à son label de bras ou au test suivant.
+                let mut test_lbl = self.new_label("match.test");
+                out.push_str(&format!("  br label %{}\n", test_lbl));
+                for (n, i) in non_wild.iter().enumerate() {
+                    out.push_str(&format!("{}:\n", test_lbl));
+                    let cond = self.generate_pattern_condition(
+                        &scrut_val,
+                        &scrut_ty,
+                        &arms[*i].pattern,
+                        out,
+                    )?;
+                    let next = if n + 1 < non_wild.len() {
+                        self.new_label("match.test")
+                    } else {
+                        self.new_label("match.default")
+                    };
+                    out.push_str(&format!(
+                        "  br i1 {}, label %{}, label %{}\n",
+                        cond, labels[*i], next
+                    ));
+                    test_lbl = next;
+                }
+                out.push_str(&format!("{}:\n", test_lbl));
+                match wildcard_i {
+                    Some(i) => out.push_str(&format!("  br label %{}\n", labels[i])),
+                    None => out.push_str(&format!("  br label %{}\n", merge_lbl)),
+                }
+
+                for (i, arm) in arms.iter().enumerate() {
+                    out.push_str(&format!("{}:\n", labels[i]));
+                    let mut arm_locals = locals.clone();
+                    self.generate_branch(&arm.body, &mut arm_locals, &mut result, &merge_lbl, out)?;
+                }
+            }
+            other => {
+                return Err(format!(
+                    "परीक्ष (match) attend une जाति (enum) ou un entier, trouvé {}",
+                    other
+                ));
             }
         }
 
@@ -1305,6 +1370,283 @@ impl CodeGen {
             }
             None => ("0".to_string(), Type::Shunyam),
         })
+    }
+
+    /// Condition `i1` d'un motif entier (littéral, intervalle, alternative).
+    fn generate_pattern_condition(
+        &mut self,
+        val: &str,
+        ty: &Type,
+        pattern: &Pattern,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        let k = match ty {
+            Type::Int(k) => *k,
+            other => {
+                return Err(format!(
+                    "Erreur interne : motif entier sur le type '{}'",
+                    other
+                ));
+            }
+        };
+        let ty_str = k.llvm();
+        let signed = k.is_signed();
+        match pattern {
+            Pattern::Int(n) => {
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = icmp eq {} {}, {}\n", r, ty_str, val, n));
+                Ok(r)
+            }
+            Pattern::IntRange {
+                start,
+                end,
+                inclusive,
+            } => {
+                let lo = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = icmp {} {} {}, {}\n",
+                    lo,
+                    if signed { "sge" } else { "uge" },
+                    ty_str,
+                    val,
+                    start
+                ));
+                let hi = self.new_reg();
+                let hi_pred = match (inclusive, signed) {
+                    (true, true) => "sle",
+                    (true, false) => "ule",
+                    (false, true) => "slt",
+                    (false, false) => "ult",
+                };
+                out.push_str(&format!(
+                    "  {} = icmp {} {} {}, {}\n",
+                    hi, hi_pred, ty_str, val, end
+                ));
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = and i1 {}, {}\n", r, lo, hi));
+                Ok(r)
+            }
+            Pattern::Or(items) => {
+                if items.is_empty() {
+                    return Err("Erreur interne : alternative de motifs vide".to_string());
+                }
+                let first = self.generate_pattern_condition(val, ty, &items[0], out)?;
+                let mut acc = first;
+                for item in &items[1..] {
+                    let c = self.generate_pattern_condition(val, ty, item, out)?;
+                    let r = self.new_reg();
+                    out.push_str(&format!("  {} = or i1 {}, {}\n", r, acc, c));
+                    acc = r;
+                }
+                Ok(acc)
+            }
+            Pattern::Wildcard | Pattern::Variant { .. } => {
+                Err("Erreur interne : motif non entier dans un परीक्ष entier".to_string())
+            }
+        }
+    }
+
+    /// Boucle `प्रति i अनु …` : intervalle, entier (0..n) ou श्रेणी.
+    fn generate_for(
+        &mut self,
+        var: &str,
+        iter: &Expr,
+        body: &[Statement],
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<bool, Diag> {
+        let cond_lbl = self.new_label("for.cond");
+        let inc_lbl = self.new_label("for.inc");
+        let body_lbl = self.new_label("for.body");
+        let end_lbl = self.new_label("for.end");
+        let mut body_locals = locals.clone();
+
+        // Type de la variable, type du compteur (i64 pour une श्रेणी), valeur
+        // initiale et borne, évaluées une seule fois avant la boucle.
+        let mut element_source: Option<(String, Type)> = None;
+        let (var_ty, counter_ty, counter_init, bound_val, inclusive) = match iter.kind() {
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let (sv, st) = self.generate_expr(start, locals, out)?;
+                let (ev, et) = self.generate_expr(end, locals, out)?;
+                let vt = match (crate::ty::int_const(start), crate::ty::int_const(end)) {
+                    (None, Some(_)) => st.clone(),
+                    (Some(_), None) => et.clone(),
+                    (Some(_), Some(_)) => st.clone(),
+                    (None, None) => {
+                        if st == et {
+                            st.clone()
+                        } else if crate::ty::is_implicit(&st, &et) {
+                            et.clone()
+                        } else {
+                            st.clone()
+                        }
+                    }
+                };
+                let sv = self.coerce(sv, start, &st, &vt, out)?;
+                let ev = self.coerce(ev, end, &et, &vt, out)?;
+                (vt.clone(), vt, sv, ev, *inclusive)
+            }
+            _ => {
+                let (iv, it) = self.generate_expr(iter, locals, out)?;
+                match it {
+                    Type::Shreni(elem) => {
+                        let len = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = call i64 @agni_array_len(i64* {})\n",
+                            len, iv
+                        ));
+                        element_source = Some((iv, (*elem).clone()));
+                        (
+                            (*elem).clone(),
+                            Type::Int(IntKind::I64),
+                            "0".to_string(),
+                            len,
+                            false,
+                        )
+                    }
+                    t @ Type::Int(_) => (t.clone(), t, "0".to_string(), iv, false),
+                    other => {
+                        return Err(format!(
+                            "Une boucle 'प्रति' parcourt un intervalle, un entier ou une श्रेणी, trouvé {}",
+                            other
+                        ));
+                    }
+                }
+            }
+        };
+
+        let counter_slot = self.alloca(&counter_ty);
+        self.store_value(&counter_ty, &counter_init, &counter_slot, out)?;
+        let bound_slot = self.alloca(&counter_ty);
+        self.store_value(&counter_ty, &bound_val, &bound_slot, out)?;
+        let var_slot = if element_source.is_some() {
+            self.alloca(&var_ty)
+        } else {
+            counter_slot.clone()
+        };
+
+        out.push_str(&format!("  br label %{}\n", cond_lbl));
+        out.push_str(&format!("{}:\n", cond_lbl));
+        let counter = self.new_reg();
+        out.push_str(&format!(
+            "  {} = load {}, {}* {}, align {}\n",
+            counter,
+            self.llvm_type(&counter_ty),
+            self.llvm_type(&counter_ty),
+            counter_slot,
+            llvm_align(&counter_ty)
+        ));
+        let bound = self.new_reg();
+        out.push_str(&format!(
+            "  {} = load {}, {}* {}, align {}\n",
+            bound,
+            self.llvm_type(&counter_ty),
+            self.llvm_type(&counter_ty),
+            bound_slot,
+            llvm_align(&counter_ty)
+        ));
+        let cmp = self.new_reg();
+        let signed = matches!(&counter_ty, Type::Int(k) if k.is_signed());
+        let pred = match (inclusive, signed) {
+            (true, true) => "sle",
+            (true, false) => "ule",
+            (false, true) => "slt",
+            (false, false) => "ult",
+        };
+        out.push_str(&format!(
+            "  {} = icmp {} {} {}, {}\n",
+            cmp,
+            pred,
+            self.llvm_type(&counter_ty),
+            counter,
+            bound
+        ));
+        out.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n",
+            cmp, body_lbl, end_lbl
+        ));
+
+        out.push_str(&format!("{}:\n", body_lbl));
+        if let Some((arr, elem_ty)) = &element_source {
+            let idx = self.new_reg();
+            out.push_str(&format!(
+                "  {} = load i64, i64* {}, align 8\n",
+                idx, counter_slot
+            ));
+            let raw = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call i64 @agni_array_get(i64* {}, i64 {})\n",
+                raw, arr, idx
+            ));
+            let val = self.emit_from_slot(&raw, elem_ty, out)?;
+            self.store_value(elem_ty, &val, &var_slot, out)?;
+        }
+        body_locals.insert(var.to_string(), (var_slot, var_ty));
+
+        self.ctx.loop_stack.push(LoopLabels {
+            cond_label: inc_lbl.clone(),
+            end_label: end_lbl.clone(),
+            entry_scope_depth: self.ctx.scope_stack.len(),
+        });
+        let body_term = self.generate_block(body, &mut body_locals, out);
+        self.ctx.loop_stack.pop();
+        if !body_term? {
+            out.push_str(&format!("  br label %{}\n", inc_lbl));
+        }
+
+        out.push_str(&format!("{}:\n", inc_lbl));
+        let current = self.new_reg();
+        out.push_str(&format!(
+            "  {} = load {}, {}* {}, align {}\n",
+            current,
+            self.llvm_type(&counter_ty),
+            self.llvm_type(&counter_ty),
+            counter_slot,
+            llvm_align(&counter_ty)
+        ));
+        // Intervalle inclusif : sortir avant d'incrémenter la dernière valeur,
+        // sinon un compteur au maximum de son type reviendrait à zéro.
+        if inclusive {
+            let last_bound = self.new_reg();
+            out.push_str(&format!(
+                "  {} = load {}, {}* {}, align {}\n",
+                last_bound,
+                self.llvm_type(&counter_ty),
+                self.llvm_type(&counter_ty),
+                bound_slot,
+                llvm_align(&counter_ty)
+            ));
+            let is_last = self.new_reg();
+            out.push_str(&format!(
+                "  {} = icmp eq {} {}, {}\n",
+                is_last,
+                self.llvm_type(&counter_ty),
+                current,
+                last_bound
+            ));
+            let step_lbl = self.new_label("for.step");
+            out.push_str(&format!(
+                "  br i1 {}, label %{}, label %{}\n",
+                is_last, end_lbl, step_lbl
+            ));
+            out.push_str(&format!("{}:\n", step_lbl));
+        }
+        let next = self.new_reg();
+        out.push_str(&format!(
+            "  {} = add {} {}, 1\n",
+            next,
+            self.llvm_type(&counter_ty),
+            current
+        ));
+        self.store_value(&counter_ty, &next, &counter_slot, out)?;
+        out.push_str(&format!("  br label %{}\n", cond_lbl));
+
+        out.push_str(&format!("{}:\n", end_lbl));
+        Ok(false)
     }
 
     /// La valeur d'une branche de `यदि` ou de `परीक्ष`, quand elle en rend
@@ -1957,6 +2299,10 @@ impl CodeGen {
                 out,
             ),
             ExprKind::Match { expr, arms } => self.generate_match(expr, arms, locals, out),
+            ExprKind::Range { .. } => Err(
+                "Un intervalle (.. / ..=) n'a pas de valeur : il s'écrit dans l'en-tête d'une boucle 'प्रति' ou dans un motif"
+                    .to_string(),
+            ),
             ExprKind::Binary {
                 op: op @ (BinOp::And | BinOp::Or),
                 left,
@@ -2953,7 +3299,9 @@ fn is_len_method(m: &str) -> bool {
 fn contains_async(stmts: &[Statement]) -> bool {
     stmts.iter().any(|s| match s.kind() {
         StatementKind::Async { .. } => true,
-        StatementKind::Scope(b) | StatementKind::While { body: b, .. } => contains_async(b),
+        StatementKind::Scope(b)
+        | StatementKind::While { body: b, .. }
+        | StatementKind::For { body: b, .. } => contains_async(b),
         StatementKind::Expr(e) => expr_contains_async(e),
         _ => false,
     })
@@ -3003,6 +3351,10 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
             }
             StatementKind::While { cond, body } => {
                 collect_names_in_expr(cond, names);
+                collect_names_in_block(body, names);
+            }
+            StatementKind::For { iter, body, .. } => {
+                collect_names_in_expr(iter, names);
                 collect_names_in_block(body, names);
             }
             StatementKind::Return(Some(e)) | StatementKind::Expr(e) => {
@@ -3071,6 +3423,10 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
             for a in arms {
                 collect_names_in_expr(&a.body, names);
             }
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_names_in_expr(start, names);
+            collect_names_in_expr(end, names);
         }
     }
 }
@@ -3975,10 +4331,11 @@ mod tests {
                 continue;
             };
             if let ExprKind::Match { arms, .. } = &mut e.kind {
-                let arm = arms.iter_mut().find(|a| a.variant == variant).unwrap();
-                arm.is_wildcard = true;
-                arm.enum_name = None;
-                arm.variant = "_".to_string();
+                let arm = arms
+                    .iter_mut()
+                    .find(|a| matches!(&a.pattern, Pattern::Variant { variant: v, .. } if v == variant))
+                    .unwrap();
+                arm.pattern = Pattern::Wildcard;
             }
         }
         program
@@ -4512,22 +4869,94 @@ mod tests {
             ir
         );
         let switch = ir.lines().find(|l| l.contains("switch i64")).unwrap();
-        assert_eq!(switch.matches("label %match.case").count(), 2, "{}", switch);
-        assert!(switch.contains("label %match.default"), "{}", switch);
+        // Deux variantes restantes + le joker comme défaut du switch.
+        assert_eq!(switch.matches("label %match.arm").count(), 3, "{}", switch);
+        assert!(
+            !switch.contains("match.default"),
+            "le joker est la cible par défaut, sans bloc par défaut séparé : {}",
+            switch
+        );
     }
 
     #[test]
-    fn test_match_wildcard_in_middle_shadows_later_arms() {
-        let ir = ir_of_program(&match_program_with_wildcard("b"));
-        let w = string_global(&ir, "W\\0A").expect("chaîne du joker");
-        assert_eq!(ir.matches(&format!("{}, i32 0", w)).count(), 1, "{}", ir);
+    fn test_for_range_emits_counter_loop() {
+        let ir = ir_of(
+            r#"
+        karyam mukhyam() -> purnanka {
+            parivartya t = 0;
+            prati i anu 0..=5 { t = t + (i as purnanka); }
+            pratigaccha t;
+        }
+        "#,
+        );
+        for needle in ["for.cond", "for.body", "for.inc", "for.end"] {
+            assert!(ir.contains(needle), "label {} absent :\n{}", needle, ir);
+        }
+        assert!(ir.contains("icmp sle i64"), "borne inclusive :\n{}", ir);
+        let ir = ir_of(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana xs = [1, 2, 3];
+            parivartya t = 0;
+            prati x anu xs { t = t + x; }
+            pratigaccha t;
+        }
+        "#,
+        );
+        assert!(ir.contains("agni_array_len"), "{}", ir);
+        assert!(ir.contains("agni_array_get"), "{}", ir);
+    }
+
+    #[test]
+    fn test_integer_match_emits_range_and_alternative_tests() {
+        let ir = ir_of(
+            r#"
+        karyam f(n: purnanka) -> purnanka {
+            pratigaccha pariksha n { 1..10 => 1, 10 | 20 => 2, _ => 0 };
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(3); }
+        "#,
+        );
+        assert!(ir.contains("icmp sge i64"), "borne basse :\n{}", ir);
         assert!(
-            string_global(&ir, "G\\0A").is_none(),
-            "bras après le joker inatteignable :\n{}",
+            ir.contains("icmp slt i64"),
+            "borne haute exclusive :\n{}",
             ir
         );
+        assert!(ir.contains("icmp eq i64"), "alternative :\n{}", ir);
+        assert!(ir.contains("or i1"), "alternative :\n{}", ir);
+        assert!(ir.contains("match.test"), "{}", ir);
+    }
+
+    #[test]
+    fn test_enum_match_alternatives_share_an_arm_label() {
+        let ir = ir_of(
+            r#"
+        jati c { r, g, b }
+        karyam f(v: c) -> purnanka {
+            pratigaccha pariksha v { c::r | c::g => 1, c::b => 2 };
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(c::r); }
+        "#,
+        );
         let switch = ir.lines().find(|l| l.contains("switch i64")).unwrap();
-        assert_eq!(switch.matches("label %match.case").count(), 1, "{}", switch);
+        // Deux variantes pour le premier bras, une pour le second.
+        assert_eq!(switch.matches("i64 0, label").count(), 1, "{}", switch);
+        assert_eq!(switch.matches("i64 1, label").count(), 1, "{}", switch);
+        assert_eq!(switch.matches("i64 2, label").count(), 1, "{}", switch);
+        // Le premier `label %` est la cible par défaut (la jonction), puis
+        // viennent les cas, dans l'ordre des variantes.
+        let labels: Vec<&str> = switch
+            .split("label %")
+            .skip(2)
+            .map(|s| s.split_whitespace().next().unwrap())
+            .collect();
+        assert_eq!(
+            labels[0], labels[1],
+            "r et g partagent un bras : {}",
+            switch
+        );
+        assert_ne!(labels[0], labels[2], "{}", switch);
     }
 
     // --- Point 15 : vérification LLVM de programmes représentatifs ---

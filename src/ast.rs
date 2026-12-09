@@ -199,6 +199,13 @@ pub enum ExprKind {
         expr: Box<Expr>,
         arms: Vec<MatchArm>,
     },
+    /// Intervalle `a..b` / `a..=b`. Pas de type propre : il n'est accepté que
+    /// dans l'en-tête d'une boucle `प्रति`, un motif, ou un index (étape 10).
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
+    },
 }
 
 /// Une expression : sa nature et la portion de source qui la produit.
@@ -287,12 +294,33 @@ impl PartialEq for Statement {
     }
 }
 
+/// Motif d'un bras de `परीक्ष`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pattern {
+    /// `_` / `अन्यथा` : toutes les valeurs restantes.
+    Wildcard,
+    /// Variante d'une जाति : `वर्णः::रक्त`, ou `रक्त` si le type est connu,
+    /// avec liaison éventuelle du payload `(x)`.
+    Variant {
+        enum_name: Option<String>,
+        variant: String,
+        bind_var: Option<String>,
+    },
+    /// Entier littéral : `0`, `-1`.
+    Int(i64),
+    /// Intervalle d'entiers : `1..10` (exclusif) ou `1..=10` (inclusif).
+    IntRange {
+        start: i64,
+        end: i64,
+        inclusive: bool,
+    },
+    /// Alternatives : `1 | 2`, `रक्त | हरित`.
+    Or(Vec<Pattern>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
-    pub enum_name: Option<String>,
-    pub variant: String,
-    pub bind_var: Option<String>,
-    pub is_wildcard: bool,
+    pub pattern: Pattern,
     /// Corps du bras, en expression : presque toujours un bloc.
     pub body: Box<Expr>,
 }
@@ -323,6 +351,14 @@ pub enum StatementKind {
         expr: Expr,
     },
     Scope(Vec<Statement>),
+    /// `प्रति i अनु <itérable> { … }` : la variable de boucle est immuable et
+    /// limitée au corps. L'itérable est un intervalle, un entier (0..n) ou une
+    /// श्रेणी (parcours par valeur).
+    For {
+        var: String,
+        iter: Expr,
+        body: Vec<Statement>,
+    },
     Async {
         task_var: Option<String>,
         body: Vec<Statement>,

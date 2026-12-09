@@ -1,0 +1,11 @@
+// Boucle 'prati' : intervalles exclusif/inclusif, entier, et variable u8.
+karyam mukhyam() -> purnanka {
+    prati i anu 0..5 { mudraya("%ld ", i); }
+    mudraya("\n");
+    prati i anu 0..=5 { mudraya("%ld ", i); }
+    mudraya("\n");
+    mana n: u8 = 3;
+    prati i anu 0..=n { mudraya("%ld ", i as purnanka); }
+    mudraya("\n");
+    pratigaccha 0;
+}

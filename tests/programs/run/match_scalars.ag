@@ -1,0 +1,25 @@
+// परीक्ष sur scalaires : littéraux, intervalles, alternatives, joker ; et
+// alternatives de variantes sur une जाति.
+jati varna { rakta, harita, nila }
+karyam nom(v: varna) -> vakyam {
+    pratigaccha pariksha v {
+        varna::rakta | varna::harita => "chaud",
+        varna::nila => "froid"
+    };
+}
+karyam classe(n: purnanka) -> vakyam {
+    pratigaccha pariksha n {
+        0 => "zero",
+        1..10 => "petit",
+        10..=99 => "moyen",
+        100 | 200 => "rond",
+        _ => "grand"
+    };
+}
+karyam mukhyam() -> purnanka {
+    mudraya("%s %s %s\n", nom(varna::rakta), nom(varna::nila), nom(varna::harita));
+    mudraya("%s %s %s %s\n", classe(0), classe(5), classe(42), classe(100));
+    mana x: u8 = 250;
+    mudraya("%ld\n", pariksha x { 0..=127 => 1, 128..=255 => 2, _ => 0 });
+    pratigaccha 0;
+}
