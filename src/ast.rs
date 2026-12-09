@@ -21,6 +21,9 @@ pub enum Type {
         pointee: Box<Type>,
         is_const: bool,
     },
+    /// Tranche `T[:]` (étape 10) : vue `(adresse, longueur)` sur un tableau,
+    /// sans possession — les règles de racine de l'étape 9 s'appliquent.
+    Slice(Box<Type>),
     Nadi,     // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
     Pratijna, // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
     /// Agrégat de plusieurs valeurs de retour (`-> T1, T2`). Interne : il
@@ -108,6 +111,7 @@ impl std::fmt::Display for Type {
                     write!(f, "{}&", pointee)
                 }
             }
+            Type::Slice(elem) => write!(f, "{}[:]", elem),
             Type::Nadi => write!(f, "नाडी (nadi / canal)"),
             Type::Pratijna => write!(f, "प्रतिज्ञा (pratijna / tâche)"),
             Type::Tuple(types) => {
@@ -240,11 +244,12 @@ pub enum ExprKind {
         expr: Box<Expr>,
         arms: Vec<MatchArm>,
     },
-    /// Intervalle `a..b` / `a..=b`. Pas de type propre : il n'est accepté que
-    /// dans l'en-tête d'une boucle `प्रति`, un motif, ou un index (étape 10).
+    /// Intervalle `a..b` / `a..=b`, bornes éventuellement omises (`..b`,
+    /// `a..`, `..` — tranches, étape 10). Pas de type propre : accepté dans
+    /// l'en-tête d'une boucle `प्रति`, un motif, ou un index de tranche.
     Range {
-        start: Box<Expr>,
-        end: Box<Expr>,
+        start: Option<Box<Expr>>,
+        end: Option<Box<Expr>>,
         inclusive: bool,
     },
     /// `प्रतिगच्छ a, b;` : les valeurs d'un retour multiple, réunies en un

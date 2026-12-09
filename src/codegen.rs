@@ -49,6 +49,17 @@ struct LoopLabels {
     growable_depth: usize,
 }
 
+/// Conteneur parcouru par une boucle `प्रति` (étape 8/10).
+#[derive(Debug, Clone)]
+enum ForContainer {
+    /// `श्रेणी[T]` : éléments après l'en-tête de longueur.
+    Header,
+    /// `T[k]` : tableau fixe en ligne.
+    Fixed(Type),
+    /// `T[:]` : vue (adresse, longueur) — étape 10.
+    Slice,
+}
+
 /// Nature de la fonction LLVM en cours de génération (détermine la forme du
 /// `ret` : `i32` pour main, `i8*` pour un corps de tâche असमकालिक).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,6 +383,8 @@ impl CodeGen {
             Type::FixedArray(elem, k) => format!("[{} x {}]", k, self.llvm_type(elem)),
             // Référence : pointeur vers le stockage du type désigné.
             Type::Ref { pointee, .. } => format!("{}*", self.llvm_type(pointee)),
+            // Tranche (étape 10) : vue `{ adresse élémentaire, longueur }`.
+            Type::Slice(elem) => format!("{{ {}*, i64 }}", self.llvm_type(elem)),
             Type::Nadi | Type::Pratijna => "i8*".to_string(),
             Type::Tuple(types) => format!(
                 "{{ {} }}",
@@ -389,7 +402,9 @@ impl CodeGen {
     fn llvm_param_type(&self, ty: &Type) -> String {
         match ty {
             // रूपम् / जाति et tableaux fixes : par pointeur (copie à l'entrée)
-            Type::Custom(_) | Type::FixedArray(_, _) => format!("{}*", self.llvm_type(ty)),
+            Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) => {
+                format!("{}*", self.llvm_type(ty))
+            }
             // Références : déjà des pointeurs (pointee |x| elle-même).
             Type::Ref { .. } => self.llvm_type(ty),
             _ => self.llvm_type(ty),
@@ -405,7 +420,9 @@ impl CodeGen {
             Type::Vakya | Type::Shreni(_) | Type::Nadi | Type::Pratijna | Type::Ref { .. } => {
                 "null"
             }
-            Type::Custom(_) | Type::Tuple(_) | Type::FixedArray(_, _) => "zeroinitializer",
+            Type::Custom(_) | Type::Tuple(_) | Type::FixedArray(_, _) | Type::Slice(_) => {
+                "zeroinitializer"
+            }
             Type::Shunyam => "",
         }
     }
@@ -439,6 +456,7 @@ impl CodeGen {
                     Err(format!("type inconnu '{}' pour 'मात्रा' / 'विस्थापनम्'", name))
                 }
             }
+            Type::Slice(_) => Ok((16, 8)),
             Type::FixedArray(elem, k) => {
                 let (es, ea) = self.layout_size_and_align(elem)?;
                 match es.checked_mul(*k) {
@@ -689,6 +707,157 @@ impl CodeGen {
         ptr
     }
 
+    /// Champs d'une tranche (valeur = pointeur vers l'alloca `{elem*, i64}`) :
+    /// charge l'adresse de départ et la longueur.
+    fn slice_field_ptrs(
+        &mut self,
+        slice_val: &str,
+        elem_ty: &Type,
+        out: &mut String,
+    ) -> (String, String) {
+        let slice_ty = self.llvm_type(&Type::Slice(Box::new(elem_ty.clone())));
+        let elem_ty_str = self.llvm_type(elem_ty);
+        let p0 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+            p0, slice_ty, slice_ty, slice_val
+        ));
+        let base = self.new_reg();
+        out.push_str(&format!(
+            "  {} = load {}*, {}** {}, align 8\n",
+            base, elem_ty_str, elem_ty_str, p0
+        ));
+        let p1 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
+            p1, slice_ty, slice_ty, slice_val
+        ));
+        let len = self.new_reg();
+        out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", len, p1));
+        (base, len)
+    }
+
+    /// GEP typé depuis une adresse d'élément déjà calculée (`idx` non vérifié).
+    fn emit_elem_gep(&mut self, base: &str, idx: &str, elem_ty: &Type, out: &mut String) -> String {
+        let elem_ty_str = self.llvm_type(elem_ty);
+        let ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
+            ptr, elem_ty_str, elem_ty_str, base, idx
+        ));
+        ptr
+    }
+
+    /// Crée une tranche (étape 10) depuis un conteneur déjà évalué :
+    /// vérifie les deux bornes contre la longueur et `début ≤ fin`, puis
+    /// matérialise `{ adresse+début, fin-début }` dans un alloca.
+    #[allow(clippy::too_many_arguments)]
+    fn generate_slice_creation(
+        &mut self,
+        arr_val: String,
+        arr_ty: Type,
+        start: Option<&Expr>,
+        end: Option<&Expr>,
+        inclusive: bool,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        // (type d'élément, adresse de l'élément 0, longueur)
+        let (elem_ty, data_ptr, len) = match &arr_ty {
+            Type::Shreni(elem) => {
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, arr_val
+                ));
+                let ptr = self.emit_array_element_ptr_unchecked(&arr_val, "0", elem, out);
+                ((**elem).clone(), ptr, len)
+            }
+            Type::FixedArray(elem, k) => {
+                let ptr = self.emit_fixed_gep(&arr_val, &arr_ty, "0", false, out);
+                ((**elem).clone(), ptr, k.to_string())
+            }
+            Type::Slice(elem) => {
+                let (base, len) = self.slice_field_ptrs(&arr_val, elem, out);
+                ((**elem).clone(), base, len)
+            }
+            other => {
+                return Err(format!("Tranche sur un type non-tableau : '{}'", other));
+            }
+        };
+        let start_val = match start {
+            Some(e) => {
+                let (v, vt) = self.generate_expr(e, locals, out)?;
+                self.emit_convert(&v, &vt, &Type::Int(IntKind::I64), out)?
+            }
+            None => "0".to_string(),
+        };
+        let raw_end = match end {
+            Some(e) => {
+                let (v, vt) = self.generate_expr(e, locals, out)?;
+                self.emit_convert(&v, &vt, &Type::Int(IntKind::I64), out)?
+            }
+            None => len.clone(),
+        };
+        let eff_end = if inclusive && end.is_some() {
+            let r = self.new_reg();
+            out.push_str(&format!("  {} = add i64 {}, 1\n", r, raw_end));
+            r
+        } else {
+            raw_end
+        };
+        // Bornes : 0 <= début, eff_end <= len (via len+1), et début <= eff_end.
+        let len_plus1 = self.new_reg();
+        out.push_str(&format!("  {} = add i64 {}, 1\n", len_plus1, len));
+        out.push_str(&format!(
+            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+            start_val, len_plus1
+        ));
+        out.push_str(&format!(
+            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+            eff_end, len_plus1
+        ));
+        let inverted = self.new_reg();
+        out.push_str(&format!(
+            "  {} = icmp sgt i64 {}, {}\n",
+            inverted, start_val, eff_end
+        ));
+        self.emit_panic_if(
+            &inverted,
+            "Tranche invalide : borne de début supérieure à la borne de fin",
+            out,
+        );
+        let slice_len = self.new_reg();
+        out.push_str(&format!(
+            "  {} = sub i64 {}, {}\n",
+            slice_len, eff_end, start_val
+        ));
+        let elem_ptr = self.emit_elem_gep(&data_ptr, &start_val, &elem_ty, out);
+        let slice_ty = Type::Slice(Box::new(elem_ty.clone()));
+        let slot = self.alloca(&slice_ty);
+        let slice_ty_str = self.llvm_type(&slice_ty);
+        let elem_ty_str = self.llvm_type(&elem_ty);
+        let p0 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+            p0, slice_ty_str, slice_ty_str, slot
+        ));
+        out.push_str(&format!(
+            "  store {}* {}, {}** {}, align 8\n",
+            elem_ty_str, elem_ptr, elem_ty_str, p0
+        ));
+        let p1 = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
+            p1, slice_ty_str, slice_ty_str, slot
+        ));
+        out.push_str(&format!(
+            "  store i64 {}, i64* {}, align 8\n",
+            slice_len, p1
+        ));
+        Ok((slot, slice_ty))
+    }
+
     /// Matérialise un littéral `[e0, e1, …]` dans un alloca `[k x T]` et
     /// renvoie son adresse (invariant « valeur fixe = pointeur »).
     fn generate_fixed_literal(
@@ -875,7 +1044,7 @@ impl CodeGen {
     ) -> Result<(), Diag> {
         let ty = self.resolve_type(ty);
         match &ty {
-            Type::Custom(_) | Type::FixedArray(_, _) => {
+            Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) => {
                 let ty_str = self.llvm_type(&ty);
                 self.emit_copy(&ty_str, val, dst, out);
             }
@@ -908,7 +1077,7 @@ impl CodeGen {
     fn load_value(&mut self, ty: &Type, addr: &str, out: &mut String) -> String {
         let ty = self.resolve_type(ty);
         match &ty {
-            Type::Custom(_) | Type::FixedArray(_, _) => addr.to_string(),
+            Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) => addr.to_string(),
             Type::Tuple(_) => {
                 unreachable!(
                     "un agrégat de retours multiples n'est jamais chargé depuis une variable"
@@ -982,7 +1151,12 @@ impl CodeGen {
                 out.push_str(&format!("  {} = zext i32 {} to i64\n", r, bits));
             }
             Type::Satyam => out.push_str(&format!("  {} = zext i1 {} to i64\n", r, val)),
-            Type::Vakya | Type::Nadi | Type::Pratijna | Type::Shreni(_) | Type::Ref { .. } => {
+            Type::Vakya
+            | Type::Nadi
+            | Type::Pratijna
+            | Type::Shreni(_)
+            | Type::Ref { .. }
+            | Type::Slice(_) => {
                 let ty_str = self.llvm_type(ty);
                 out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", r, ty_str, val));
             }
@@ -1046,6 +1220,7 @@ impl CodeGen {
             | Type::Shreni(_)
             | Type::Custom(_)
             | Type::Ref { .. }
+            | Type::Slice(_)
             | Type::FixedArray(_, _) => {
                 let ty_str = self.llvm_param_type(ty);
                 out.push_str(&format!("  {} = inttoptr i64 {} to {}\n", r, raw, ty_str));
@@ -1130,6 +1305,15 @@ impl CodeGen {
                     }
                     Type::FixedArray(elem_ty, _) => {
                         let ptr = self.emit_fixed_gep(&arr_val, &arr_ty, &idx_val, true, out);
+                        Ok((ptr, (**elem_ty).clone()))
+                    }
+                    Type::Slice(elem_ty) => {
+                        let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
+                        out.push_str(&format!(
+                            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+                            idx_val, len
+                        ));
+                        let ptr = self.emit_elem_gep(&base, &idx_val, elem_ty, out);
                         Ok((ptr, (**elem_ty).clone()))
                     }
                     other => Err(format!(
@@ -1248,7 +1432,7 @@ impl CodeGen {
                 out.push_str(&format!("  store {} {}, {}* {}\n", ty_str, v, ty_str, tmp));
                 (tmp, ret_ty.clone())
             }
-            Type::FixedArray(_, _) => {
+            Type::FixedArray(_, _) | Type::Slice(_) => {
                 let ty_str = self.llvm_type(ret_ty);
                 let v = self.new_reg();
                 out.push_str(&format!(
@@ -1521,7 +1705,7 @@ impl CodeGen {
             }
             FnKind::Normal => match &ret_type {
                 Type::Shunyam => ("void".to_string(), None),
-                Type::Custom(_) | Type::FixedArray(_, _) => {
+                Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) => {
                     let ty_str = self.llvm_type(&ret_type);
                     let v = match val {
                         Some((p, _)) => {
@@ -1977,6 +2161,7 @@ impl CodeGen {
                 let (elem_ty, fixed_container) = match &arr_ty {
                     Type::Shreni(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
                             "L'indexation attend une श्रेणी (tableau), trouvé {}",
@@ -1989,7 +2174,17 @@ impl CodeGen {
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                 let (val, _) = self.generate_expr_for_target(expr, &elem_ty, locals, out)?;
                 let ptr = match &fixed_container {
-                    Some(ct) => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
+                    Some(ct) => match ct {
+                        Type::Slice(elem_ty) => {
+                            let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
+                            out.push_str(&format!(
+                                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+                                idx_val, len
+                            ));
+                            self.emit_elem_gep(&base, &idx_val, elem_ty, out)
+                        }
+                        _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
+                    },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
                 self.store_value(&elem_ty, &val, &ptr, out)?;
@@ -2041,6 +2236,7 @@ impl CodeGen {
                 let (elem_ty, fixed_container) = match &arr_ty {
                     Type::Shreni(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
                             "L'indexation attend une श्रेणी (tableau), trouvé {}",
@@ -2054,7 +2250,17 @@ impl CodeGen {
                 let elem_ty_str = self.llvm_type(&elem_ty);
                 let elem_align = llvm_align(&elem_ty);
                 let ptr = match &fixed_container {
-                    Some(ct) => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
+                    Some(ct) => match ct {
+                        Type::Slice(elem_ty) => {
+                            let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
+                            out.push_str(&format!(
+                                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+                                idx_val, len
+                            ));
+                            self.emit_elem_gep(&base, &idx_val, elem_ty, out)
+                        }
+                        _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
+                    },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
                 let cur = self.new_reg();
@@ -2159,13 +2365,26 @@ impl CodeGen {
             // Case de tableau imbriqué : réécriture via GEP typé + store
             ExprKind::IndexAccess { array, index } => {
                 let (outer_val, outer_ty) = self.generate_expr(array, locals, out)?;
-                let Type::Shreni(elem_ty) = outer_ty else {
-                    return Err("Le push imbriqué attend un tableau de tableaux".to_string());
-                };
+                let (outer_val, outer_ty) = self.deref_if_ref(outer_val, &outer_ty, out);
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
-                let ptr = self.emit_array_element_ptr(&outer_val, &idx_val, &elem_ty, out);
+                let ptr = match &outer_ty {
+                    Type::Shreni(elem_ty) => {
+                        self.emit_array_element_ptr(&outer_val, &idx_val, elem_ty, out)
+                    }
+                    Type::Slice(elem_ty) => {
+                        let (base, len) = self.slice_field_ptrs(&outer_val, elem_ty, out);
+                        out.push_str(&format!(
+                            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+                            idx_val, len
+                        ));
+                        self.emit_elem_gep(&base, &idx_val, elem_ty, out)
+                    }
+                    _ => {
+                        return Err("Le push imbriqué attend un tableau de tableaux".to_string());
+                    }
+                };
                 out.push_str(&format!(
                     "  store i64* {}, i64** {}, align 8\n",
                     new_ptr, ptr
@@ -2481,13 +2700,22 @@ impl CodeGen {
         // Type de la variable, type du compteur (i64 pour une श्रेणी), valeur
         // initiale et borne, évaluées une seule fois avant la boucle.
         // (adresse du conteneur, type d'élément, conteneur fixe éventuel)
-        let mut element_source: Option<(String, Type, Option<Type>)> = None;
+        let mut element_source: Option<(String, Type, ForContainer)> = None;
         let (var_ty, counter_ty, counter_init, bound_val, inclusive) = match iter.kind() {
             ExprKind::Range {
                 start,
                 end,
                 inclusive,
             } => {
+                let (start, end) = match (start, end) {
+                    (Some(s), Some(e)) => (s.as_ref(), e.as_ref()),
+                    _ => {
+                        return Err(
+                            "Intervalle de boucle `प्रति` incomplet : les deux bornes sont requises (les bornes omises ne valent que pour les tranches)"
+                                .to_string(),
+                        );
+                    }
+                };
                 let (sv, st) = self.generate_expr(start, locals, out)?;
                 let (ev, et) = self.generate_expr(end, locals, out)?;
                 let vt = match (crate::ty::int_const(start), crate::ty::int_const(end)) {
@@ -2518,7 +2746,7 @@ impl CodeGen {
                             "  {} = call i64 @agni_array_len(i64* {})\n",
                             len, iv
                         ));
-                        element_source = Some((iv, (*elem).clone(), None));
+                        element_source = Some((iv, (*elem).clone(), ForContainer::Header));
                         (
                             (*elem).clone(),
                             Type::Int(IntKind::I64),
@@ -2529,12 +2757,24 @@ impl CodeGen {
                     }
                     Type::FixedArray(elem, k) => {
                         let container = Type::FixedArray(elem.clone(), k);
-                        element_source = Some((iv, (*elem).clone(), Some(container)));
+                        element_source =
+                            Some((iv, (*elem).clone(), ForContainer::Fixed(container)));
                         (
                             (*elem).clone(),
                             Type::Int(IntKind::I64),
                             "0".to_string(),
                             k.to_string(),
+                            false,
+                        )
+                    }
+                    Type::Slice(elem) => {
+                        let (_, len) = self.slice_field_ptrs(&iv, &elem, out);
+                        element_source = Some((iv, (*elem).clone(), ForContainer::Slice));
+                        (
+                            (*elem).clone(),
+                            Type::Int(IntKind::I64),
+                            "0".to_string(),
+                            len,
                             false,
                         )
                     }
@@ -2608,11 +2848,18 @@ impl CodeGen {
                 idx, counter_slot
             ));
             let ptr = match fixed_container {
-                // Compteur borné par k : vérification inutile.
-                Some(ct) => self.emit_fixed_gep(arr, ct, &idx, false, out),
-                None => self.emit_array_element_ptr(arr, &idx, elem_ty, out),
+                // Compteur borné par k / longueur de tranche : vérification inutile.
+                ForContainer::Fixed(ct) => self.emit_fixed_gep(arr, ct, &idx, false, out),
+                ForContainer::Slice => {
+                    let (base, _) = self.slice_field_ptrs(arr, elem_ty, out);
+                    self.emit_elem_gep(&base, &idx, elem_ty, out)
+                }
+                ForContainer::Header => self.emit_array_element_ptr(arr, &idx, elem_ty, out),
             };
-            if matches!(elem_ty, Type::Custom(_) | Type::FixedArray(_, _)) {
+            if matches!(
+                elem_ty,
+                Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_)
+            ) {
                 // Les agrégats sont copiés depuis leur adresse en ligne.
                 let elem_ty_str = self.llvm_type(elem_ty);
                 self.emit_copy(&elem_ty_str, &ptr, &var_slot, out);
@@ -3321,6 +3568,10 @@ impl CodeGen {
                     if let Type::FixedArray(_, k) = obj_ty {
                         return Ok((k.to_string(), Type::Int(IntKind::I64)));
                     }
+                    if let Type::Slice(elem) = &obj_ty {
+                        let (_, len) = self.slice_field_ptrs(&obj_val, elem, out);
+                        return Ok((len, Type::Int(IntKind::I64)));
+                    }
                     if let Type::Shreni(_) = obj_ty {
                         let len_reg = self.new_reg();
                         out.push_str(&format!(
@@ -3573,9 +3824,27 @@ impl CodeGen {
             ExprKind::IndexAccess { array, index } => {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
+                // Tranche (étape 10) : index = intervalle.
+                if let ExprKind::Range {
+                    start,
+                    end,
+                    inclusive,
+                } = index.kind()
+                {
+                    return self.generate_slice_creation(
+                        arr_val,
+                        arr_ty,
+                        start.as_deref(),
+                        end.as_deref(),
+                        *inclusive,
+                        locals,
+                        out,
+                    );
+                }
                 let (elem_ty, fixed_container) = match &arr_ty {
                     Type::Shreni(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
                             "L'indexation attend une श्रेणी (tableau), trouvé {}",
@@ -3587,12 +3856,25 @@ impl CodeGen {
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                 let ptr = match &fixed_container {
-                    Some(ct) => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
+                    Some(ct) => match ct {
+                        Type::Slice(elem_ty) => {
+                            let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
+                            out.push_str(&format!(
+                                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+                                idx_val, len
+                            ));
+                            self.emit_elem_gep(&base, &idx_val, elem_ty, out)
+                        }
+                        _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
+                    },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
-                // Pour une रूपम् / जाति / tableau fixe, on retourne l'adresse
-                // de l'élément (pointeur), pas la valeur chargée.
-                if matches!(&elem_ty, Type::Custom(_) | Type::FixedArray(_, _)) {
+                // Pour une रूपम् / जाति / tableau fixe / tranche, on retourne
+                // l'adresse de l'élément (pointeur), pas la valeur chargée.
+                if matches!(
+                    &elem_ty,
+                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_)
+                ) {
                     Ok((ptr, elem_ty))
                 } else {
                     let elem_ty_str = self.llvm_type(&elem_ty);
@@ -4315,8 +4597,13 @@ impl CodeGen {
                     "La fonction 'dairghyam' attend exactement un argument".to_string()
                 })?;
                 let (val, ty) = self.generate_expr(arg, locals, out)?;
+                let (val, ty) = self.deref_if_ref(val, &ty, out);
                 match ty {
                     Type::FixedArray(_, k) => Ok((k.to_string(), Type::Int(IntKind::I64))),
+                    Type::Slice(elem) => {
+                        let (_, len) = self.slice_field_ptrs(&val, &elem, out);
+                        Ok((len, Type::Int(IntKind::I64)))
+                    }
                     _ => {
                         let r = self.new_reg();
                         out.push_str(&format!(
@@ -4754,8 +5041,12 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
             }
         }
         ExprKind::Range { start, end, .. } => {
-            collect_names_in_expr(start, names);
-            collect_names_in_expr(end, names);
+            if let Some(start) = start {
+                collect_names_in_expr(start, names);
+            }
+            if let Some(end) = end {
+                collect_names_in_expr(end, names);
+            }
         }
     }
 }
@@ -6690,6 +6981,31 @@ mod tests {
         assert!(
             function_body(&ir2, "@agni_f.g(").contains("@agni_array_push(i64*"),
             "push paramètre sur pile commune :\n{ir2}"
+        );
+    }
+
+    #[test]
+    fn test_slice_ir_shape() {
+        let ir = generate_ir(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a: shreni[purnanka] = [10, 20, 30, 40] ;
+            mana s = a[1..3] ;
+            s[0] = 99 ;
+            pratigaccha a[1] + s.dairghyam() ;
+        }
+        "#,
+            false,
+        );
+        // Vue { adresse, longueur } en ligne, bornes vérifiées.
+        assert!(ir.contains("alloca { i64*, i64 }"), "vue tranche :\n{ir}");
+        assert!(
+            ir.contains("@agni_bounds_check"),
+            "bornes de tranche :\n{ir}"
+        );
+        assert!(
+            ir.contains("getelementptr inbounds { i64*, i64 }"),
+            "champs de tranche :\n{ir}"
         );
     }
 

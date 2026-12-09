@@ -731,6 +731,7 @@ impl TypeChecker {
             }
             Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::FixedArray(elem, _) => self.validate_type(elem, TypePos::Element, ctx),
+            Type::Slice(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::Ref { pointee, .. } => {
                 if matches!(self.resolve_type(pointee), Type::Ref { .. }) {
                     return Err(format!(
@@ -1223,6 +1224,7 @@ impl TypeChecker {
                 pointee: Box::new(self.resolve_type(pointee)),
                 is_const: *is_const,
             },
+            Type::Slice(elem) => Type::Slice(Box::new(self.resolve_type(elem))),
             other => other.clone(),
         }
     }
@@ -1250,6 +1252,7 @@ impl TypeChecker {
                 pointee: Box::new(self.resolve_type_raw(program, pointee)?),
                 is_const: *is_const,
             }),
+            Type::Slice(elem) => Ok(Type::Slice(Box::new(self.resolve_type_raw(program, elem)?))),
             _ => Ok(ty.clone()),
         }
     }
@@ -1440,6 +1443,8 @@ impl TypeChecker {
             // pour le masquage de provenance, elle « tient » toujours de la
             // pile (native ou données) de son hôte.
             Type::Ref { .. } => true,
+            // Une tranche pointe dans un conteneur qui peut mourir avant elle.
+            Type::Slice(_) => true,
             Type::FixedArray(elem, k) => *k > 0 && self.holds_ds_rec(elem, visiting),
             Type::Tuple(types) => types.iter().any(|t| self.holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
@@ -2061,6 +2066,12 @@ impl TypeChecker {
                 Ok(())
             }
             StatementKind::IndexAssign { array, index, expr } => {
+                if matches!(index.kind(), ExprKind::Range { .. }) {
+                    return Err(
+                        "Erreur de typage : assignation à une tranche interdite (une tranche est une vue en lecture/écriture par élément, pas une cible d'assignation)"
+                            .to_string(),
+                    );
+                }
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if !idx_ty.is_integer() {
@@ -2084,6 +2095,7 @@ impl TypeChecker {
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty) => *elem_ty,
                     Type::FixedArray(elem_ty, _) => *elem_ty,
+                    Type::Slice(elem_ty) => *elem_ty,
                     other => {
                         return Err(format!(
                             "Impossible d'indexer un type qui n'est pas une श्रेणी (tableau) : '{}'",
@@ -2296,6 +2308,7 @@ impl TypeChecker {
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty) => *elem_ty,
                     Type::FixedArray(elem_ty, _) => *elem_ty,
+                    Type::Slice(elem_ty) => *elem_ty,
                     other => {
                         return Err(format!(
                             "Impossible d'indexer un type qui n'est pas une श्रेणी : '{}'",
@@ -2381,6 +2394,15 @@ impl TypeChecker {
                 // qu'elle reçoit (un élément de श्रेणी hérite de la श्रेणी).
                 let (loop_ty, loop_prov) = match iter.kind() {
                     ExprKind::Range { start, end, .. } => {
+                        let (start, end) = match (start, end) {
+                            (Some(s), Some(e)) => (s.as_ref(), e.as_ref()),
+                            _ => {
+                                return Err(
+                                    "Intervalle de boucle 'प्रति' incomplet : les deux bornes sont requises (les bornes omises ne valent que pour les tranches)"
+                                        .to_string(),
+                                );
+                            }
+                        };
                         let (start_ty, _) = self.check_expr(start, env, cx)?;
                         let (end_ty, _) = self.check_expr(end, env, cx)?;
                         if !start_ty.is_integer() || !end_ty.is_integer() {
@@ -2402,6 +2424,10 @@ impl TypeChecker {
                                 (*elem, p)
                             }
                             Type::FixedArray(elem, _) => {
+                                let p = self.mask(&elem, prov.inner());
+                                (*elem, p)
+                            }
+                            Type::Slice(elem) => {
                                 let p = self.mask(&elem, prov.inner());
                                 (*elem, p)
                             }
@@ -2601,9 +2627,13 @@ impl TypeChecker {
                     ));
                 }
                 let v = self.mask(expected, prov);
-                if matches!(self.resolve_type(expected), Type::Ref { .. }) && v.hi >= 1 {
+                if matches!(
+                    self.resolve_type(expected),
+                    Type::Ref { .. } | Type::Slice(_)
+                ) && v.hi >= 1
+                {
                     return Err(
-                        "Incohérence d'échappement : référence vers un stockage local rendue dans un retour multiple — elle ne survivrait pas au retour"
+                        "Incohérence d'échappement : référence/tranche vers un stockage local rendue dans un retour multiple — elle ne survivrait pas au retour"
                             .to_string(),
                     );
                 }
@@ -2669,11 +2699,15 @@ impl TypeChecker {
                     });
                 }
                 let v = self.mask(&ret_type, prov);
-                // Étape 9 : une référence rendue vers un stockage LOCAL à la
-                // fonction serait pendante chez l'appelant — refusée (racine
-                // niveau >= 1). Les références vers l'appelant (paramètres
-                // externes via idam, niveau 0) restent admises.
-                if matches!(self.resolve_type(&ret_type), Type::Ref { .. }) && v.hi >= 1 {
+                // Étapes 9-10 : une référence/tranche rendue vers un stockage
+                // LOCAL à la fonction serait pendante chez l'appelant —
+                // refusée (racine niveau >= 1). Les vues vers l'appelant
+                // (paramètres, idam, niveau 0) restent admises.
+                if (matches!(
+                    self.resolve_type(&ret_type),
+                    Type::Ref { .. } | Type::Slice(_)
+                ) && v.hi >= 1)
+                {
                     let root_name = expr_opt.and_then(|e| match e.kind() {
                         ExprKind::RefOf(inner) => Self::place_root(inner),
                         _ => None,
@@ -3278,6 +3312,42 @@ impl TypeChecker {
                     Type::Ref { pointee, .. } => self.resolve_type(pointee),
                     t => t.clone(),
                 };
+                // Tranche (étape 10) : index = intervalle `a..b` / `..b` / `a..` / `..`.
+                if let ExprKind::Range {
+                    start,
+                    end,
+                    inclusive,
+                } = index.kind()
+                {
+                    let elem_ty = match &arr_ty {
+                        Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => (**e).clone(),
+                        other => {
+                            return Err(format!(
+                                "Impossible de trancher un type qui n'est pas un tableau : '{}'",
+                                other
+                            ));
+                        }
+                    };
+                    for bound in [start, end].into_iter().flatten() {
+                        let (bound_ty, _) = self.check_expr(bound, env, cx)?;
+                        if !bound_ty.is_integer() {
+                            return Err(format!(
+                                "Les bornes d'une tranche doivent être entières, trouvé '{}'",
+                                bound_ty
+                            ));
+                        }
+                    }
+                    let _ = inclusive;
+                    // La tranche est enracinée au conteneur : niveau de son
+                    // stockage (prov.top du conteneur).
+                    let storage = arr_prov.top.min(env.level);
+                    let prov = Prov {
+                        hi: storage,
+                        top: storage,
+                        all: storage,
+                    };
+                    return Ok((Type::Slice(Box::new(elem_ty)), prov));
+                }
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if !idx_ty.is_integer() {
                     return Err(format!(
@@ -3291,6 +3361,10 @@ impl TypeChecker {
                         Ok((*elem_ty, p))
                     }
                     Type::FixedArray(elem_ty, _) => {
+                        let p = self.mask(&elem_ty, arr_prov.inner());
+                        Ok((*elem_ty, p))
+                    }
+                    Type::Slice(elem_ty) => {
                         let p = self.mask(&elem_ty, arr_prov.inner());
                         Ok((*elem_ty, p))
                     }
@@ -3979,6 +4053,24 @@ impl TypeChecker {
                     ));
                 }
                 Err(format!("Méthode inconnue '{}' sur un tableau fixe", method))
+            }
+            Type::Slice(_) => {
+                if is_len_method(method) {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "La méthode '{}' sur une tranche n'attend aucun argument",
+                            method
+                        ));
+                    }
+                    return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_push_method(method) {
+                    return Err(format!(
+                        "La méthode '{}' (योजय / push) est impossible sur une tranche (une vue ne possède pas le stockage)",
+                        method
+                    ));
+                }
+                Err(format!("Méthode inconnue '{}' sur une tranche", method))
             }
             Type::Custom(s_name) if self.structs.contains_key(s_name) => {
                 let m_info = self
@@ -5573,6 +5665,66 @@ mod tests {
         if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
+    }
+
+    #[test]
+    fn test_slice_typing_and_survival() {
+        // Formes valides : toutes les bornes, conteneurs famille, param.
+        let ok = parse_and_check(
+            r#"
+        karyam somme(s: purnanka[:]) -> purnanka { mana t: purnanka = s[0] ; pratigaccha t ; }
+        karyam mukhyam() -> purnanka {
+            mana a: shreni[purnanka] = [10, 20, 30, 40] ;
+            mana s1 = a[1..3] ;
+            mana s2 = a[..2] ;
+            mana s3 = a[2..] ;
+            mana s4 = a[:] ;
+            s1[0] = 99 ;
+            mana total = somme(s1) + s2.dairghyam() + s4[3] ;
+            pratigaccha total ;
+        }
+        "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+
+        // Rendre une tranche d'une variable locale : refusé.
+        let ret = parse_and_check(
+            r#"
+        karyam mauvais() -> purnanka[:] { mana a: shreni[purnanka] = [1, 2] ; pratigaccha a[0..1] ; }
+        karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+        "#,
+        );
+        assert!(ret.is_err(), "tranche locale rendue acceptée à tort");
+
+        // Ranger une tranche de conteneur intérieur dans une variable
+        // externe depuis un क्षेत्र : refusé (racine plus courte).
+        let scope = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a: shreni[purnanka] = [1, 2, 3] ;
+            parivartya s = a[:] ;
+            kshetram { mana b: shreni[purnanka] = [9] ; s = b[0..1] ; }
+            pratigaccha 0 ;
+        }
+        "#,
+        );
+        assert!(
+            scope.is_err(),
+            "tranche courte rangée à l'extérieur acceptée"
+        );
+
+        // Push sur une tranche : refusé.
+        let push = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            mana a: shreni[purnanka] = [1, 2] ;
+            mana s = a[:] ;
+            s.yojaya(3) ;
+            pratigaccha 0 ;
+        }
+        "#,
+        );
+        assert!(push.is_err(), "push sur tranche accepté");
     }
 
     #[test]

@@ -754,6 +754,12 @@ impl Parser {
             if !self.match_token(&TokenKind::LBracket) {
                 break;
             }
+            if self.match_token(&TokenKind::Colon) {
+                // `T[:]` (étape 10) : tranche.
+                self.expect(&TokenKind::RBracket, "attendu ']' après '[:'")?;
+                ty = Type::Slice(Box::new(ty));
+                continue;
+            }
             if self.match_token(&TokenKind::Greater) {
                 self.expect(&TokenKind::DotDot, "attendu '..' dans la syntaxe '[>..]'")?;
                 self.expect(&TokenKind::RBracket, "attendu ']' après '[>..'")?;
@@ -1576,12 +1582,27 @@ impl Parser {
         let lhs = self.parse_binary_expr(min_bp)?;
         if min_bp == 0 && matches!(self.peek_kind(), TokenKind::DotDot | TokenKind::DotDotEqual) {
             let inclusive = self.advance().kind == TokenKind::DotDotEqual;
-            let end = self.parse_binary_expr(0)?;
-            let span = lhs.span.to(end.span);
+            // Borne de fin omise (`a..`, `a..=`) si un terminateur suit.
+            let end = if matches!(
+                self.peek_kind(),
+                TokenKind::RBracket
+                    | TokenKind::RBrace
+                    | TokenKind::Comma
+                    | TokenKind::Semicolon
+                    | TokenKind::Eof
+            ) {
+                None
+            } else {
+                Some(Box::new(self.parse_binary_expr(0)?))
+            };
+            let span = end
+                .as_ref()
+                .map(|e| lhs.span.to(e.span))
+                .unwrap_or(lhs.span);
             return Ok(Expr::new(
                 ExprKind::Range {
-                    start: Box::new(lhs),
-                    end: Box::new(end),
+                    start: Some(Box::new(lhs)),
+                    end,
                     inclusive,
                 },
                 span,
@@ -1807,7 +1828,35 @@ impl Parser {
                     );
                 }
             } else if self.match_token(&TokenKind::LBracket) {
-                let index = self.parse_expr(0)?;
+                // Tranche complète ou borne de début omise (étape 10) :
+                // `arr[:]`, `arr[..b]`, `arr[..=b]`, `arr[..]`.
+                let index = if self.match_token(&TokenKind::Colon) {
+                    Expr::new(
+                        ExprKind::Range {
+                            start: None,
+                            end: None,
+                            inclusive: false,
+                        },
+                        expr.span,
+                    )
+                } else if matches!(self.peek_kind(), TokenKind::DotDot | TokenKind::DotDotEqual) {
+                    let inclusive = self.advance().kind == TokenKind::DotDotEqual;
+                    let end = if self.check(&TokenKind::RBracket) {
+                        None
+                    } else {
+                        Some(Box::new(self.parse_expr(0)?))
+                    };
+                    Expr::new(
+                        ExprKind::Range {
+                            start: None,
+                            end,
+                            inclusive,
+                        },
+                        expr.span,
+                    )
+                } else {
+                    self.parse_expr(0)?
+                };
                 self.expect(&TokenKind::RBracket, "attendu ']' après l'index du tableau")?;
                 let span = expr.span.to(self.prev_span());
                 expr = Expr::new(
@@ -2900,6 +2949,41 @@ mod tests {
     }
 
     #[test]
+    fn test_slice_syntax() {
+        use crate::ty::IntKind;
+        let param_ty = |decl: &str| parse_ok(decl).functions[0].params[0].ty.clone();
+        assert_eq!(
+            param_ty("karyam f(a: i32[:]) -> shunyam { }"),
+            Type::Slice(Box::new(Type::Int(IntKind::I32)))
+        );
+        // Bornes omises : `arr[..b]`, `arr[a..]`, `arr[:]`.
+        let idx_of = |src: &str| {
+            let prog = parse_ok(&format!(
+                "karyam mukhyam() -> purnanka {{ mana a = [1, 2, 3] ; mana s = a{} ; pratigaccha 0 ; }}",
+                src
+            ));
+            let StatementKind::VarDecl { init, .. } = &prog.functions[0].body[1].kind else {
+                panic!("VarDecl attendue");
+            };
+            let ExprKind::IndexAccess { index, .. } = init.kind() else {
+                panic!("IndexAccess attendue : {:?}", init.kind());
+            };
+            match index.kind() {
+                ExprKind::Range {
+                    start,
+                    end,
+                    inclusive,
+                } => (start.is_some(), end.is_some(), *inclusive),
+                other => panic!("Range attendue : {:?}", other),
+            }
+        };
+        assert_eq!(idx_of("[..2]"), (false, true, false));
+        assert_eq!(idx_of("[1..]"), (true, false, false));
+        assert_eq!(idx_of("[:]"), (false, false, false));
+        assert_eq!(idx_of("[1..=2]"), (true, true, true));
+    }
+
+    #[test]
     fn test_casts_bind_tighter_than_binary_operators() {
         let cast = |e: &str, ty: Type, checked| -> Expr {
             ExprKind::Cast {
@@ -2962,8 +3046,8 @@ mod tests {
         assert_eq!(
             iter,
             &ExprKind::Range {
-                start: Box::new(ExprKind::Number(0).into()),
-                end: Box::new(var("n")),
+                start: Some(Box::new(ExprKind::Number(0).into())),
+                end: Some(Box::new(var("n"))),
                 inclusive: false,
             }
         );
@@ -3006,8 +3090,12 @@ mod tests {
         assert_eq!(
             expr("1 + 2..n * 3"),
             ExprKind::Range {
-                start: Box::new(bin(BinOp::Add, ExprKind::Number(1), ExprKind::Number(2))),
-                end: Box::new(bin(BinOp::Mul, var("n"), ExprKind::Number(3))),
+                start: Some(Box::new(bin(
+                    BinOp::Add,
+                    ExprKind::Number(1),
+                    ExprKind::Number(2)
+                ))),
+                end: Some(Box::new(bin(BinOp::Mul, var("n"), ExprKind::Number(3)))),
                 inclusive: false,
             }
         );

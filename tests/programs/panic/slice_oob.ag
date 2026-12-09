@@ -1,0 +1,6 @@
+// Étape 10 : borne de tranche hors limites — panic du runtime.
+karyam mukhyam() -> purnanka {
+  mana a = [1, 2, 3];
+  mana s = a[0..9];
+  pratigaccha 0;
+}

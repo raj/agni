@@ -1,0 +1,6 @@
+// Étape 10 : tranche inversée (`début > fin`) — panic du runtime.
+karyam mukhyam() -> purnanka {
+  mana a = [1, 2, 3];
+  mana s = a[2..1];
+  pratigaccha 0;
+}

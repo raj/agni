@@ -1,0 +1,19 @@
+// Étape 10 : tranches `T[:]` — vues (adresse, longueur) sur les trois
+// familles de tableaux, écriture au travers, paramètre, boucle, inclusif.
+karyam somme(s: purnanka[:]) -> purnanka {
+    parivartya t: purnanka = 0 ;
+    prati v anu s { t = t + v ; }
+    pratigaccha t ;
+}
+karyam milieu(a: shreni[purnanka]) -> purnanka[:] { pratigaccha a[1..3] ; }
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20, 30, 40, 50] ;
+    mana s = a[1..4] ;
+    s[0] = 99 ;
+    mana f: i32[3] = [7, 8, 9] ;
+    mana sf = f[..] ;
+    mana ss = s[1..] ;
+    mana inc = a[1..=2] ;
+    mudraya("%ld %ld %ld %ld %ld %ld %ld %ld\n", a[1], s.dairghyam(), somme(s), somme(a[0..1]), sf[2] as purnanka, ss[1], inc.dairghyam(), somme(milieu(a))) ;
+    pratigaccha 0 ;
+}

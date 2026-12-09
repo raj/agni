@@ -294,6 +294,7 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
             Some(fields) => layout_struct(fields, custom),
             None => Ok((16, 8)), // enum : { i64 tag, i64 payload }
         },
+        Type::Slice(_) => Ok((16, 8)), // vue { adresse, longueur }
         Type::FixedArray(elem, k) => {
             let (es, ea) = layout_size_and_align(elem, custom)?;
             es.checked_mul(*k)
