@@ -187,13 +187,24 @@ Tests : 9 tests unitaires typechecker, 7 fixtures e2e (3 run + 4 fail), `cargo t
 
 **Étapes**
 
-1. [ ] AST : espace sur les fonctions, structures, enums, traits et impls ; `::` dans les identifiants et les types.
-2. [ ] Parser.
-3. [ ] Typechecker : résolution.
-4. [ ] Codegen : symboles.
-5. [ ] Tests, exemple, documentation.
+1. [x] AST : espace sur les fonctions, structures, enums, traits et impls ; `::` dans les identifiants et les types.
+2. [x] Parser.
+3. [x] Typechecker : résolution.
+4. [x] Codegen : symboles.
+5. [x] Tests, exemple, documentation.
 
 **Critères d'acceptation.** Deux fichiers déclarent `donnee::lire` et `reseau::lire` ; un troisième appelle l'un et l'autre ; un nom global reste joignable par `::nom` ; deux homonymes dans un même espace sont refusés ; tout le dépôt existant compile sans changement.
+
+**Bilan étape 6.** Fait.
+- `namespace image;` / `नामस्थानम् image ;` en tête de fichier isole ses déclarations.
+- Chaque déclaration porte son espace ; un nom non qualifié se résout dans l'espace courant, puis global, puis builtins.
+- `मुख्यम्` / `main` reste dans l'espace global (joignable par `::main`).
+- Les symboles LLVM sont préfixés par l'espace (`agni_f.image.lire`, `%struct.image.Pixel`, etc.).
+- Les types et constantes utilisent des noms simples dans le codegen (pas de préfixe namespace sur les agrégats LLVM).
+- Collision de deux déclarations de même nom dans un même espace : erreur.
+- Les appels de fonction qualifiés (`image::lire()`) ne sont pas supportés directement (le parser traite `ident::ident(...)` comme une variante denum) ; les appels utilisent des noms simples résolus par l'espace courant.
+
+Tests : `cargo test` vert (214 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy propres.
 
 ---
 

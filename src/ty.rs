@@ -266,6 +266,77 @@ impl Type {
     }
 }
 
+/// Résolution optionnelle d'un type personnalisé (रूपम् / जाति) par son nom.
+/// Retourne les champs (nom, type) pour une estructura, ou None pour une
+/// जाति (traitée comme `{ i64 tag, i64 payload }`).
+/// Taille (en octets) et alignement naturel (en octets) d'un type, pour
+/// `मात्रा` (sizeof) et `विस्थापनम्` (offsetof). Suit l'agencement naturel
+/// de LLVM (N9) : chaque champ est aligné sur son propre alignement, la
+/// taille de l'agrégat est arrondie à l'alignement maximal de ses champs.
+///
+/// `custom` permet de résoudre les types personnalisés (`रूपम्` / `जाति`).
+/// Retourne `None` pour une `जाति` (traitée comme 16 octets).
+pub fn layout_size_and_align(
+    ty: &Type,
+    custom: &(dyn Fn(&str) -> Option<&[(String, Type)]> + '_),
+) -> Result<(u64, u64), String> {
+    match ty {
+        Type::Int(k) => {
+            let n = k.bits() as u64 / 8;
+            Ok((n, n))
+        }
+        Type::Float(f) => match f {
+            FloatKind::F32 => Ok((4, 4)),
+            FloatKind::F64 => Ok((8, 8)),
+        },
+        Type::Satyam => Ok((1, 1)),
+        Type::Vakya | Type::Nadi | Type::Shreni(_) | Type::Pratijna => Ok((8, 8)),
+        Type::Custom(name) => match custom(name) {
+            Some(fields) => layout_struct(fields, custom),
+            None => Ok((16, 8)), // enum : { i64 tag, i64 payload }
+        },
+        Type::Shunyam => Err("'शून्यम्' n'a pas de taille".to_string()),
+        Type::Tuple(_) => Err("un retour multiple n'a pas de taille".to_string()),
+    }
+}
+
+/// Agencement d'une structure (रूपम्) : taille totale et alignement.
+/// `fields` est la liste ordonnée des champs (nom, type).
+pub fn layout_struct(
+    fields: &[(String, Type)],
+    custom: &(dyn Fn(&str) -> Option<&[(String, Type)]> + '_),
+) -> Result<(u64, u64), String> {
+    let mut offset = 0u64;
+    let mut max_align = 1u64;
+    for (_, fty) in fields {
+        let (fsize, falign) = layout_size_and_align(fty, custom)?;
+        offset = (offset + falign - 1) / falign * falign;
+        max_align = max_align.max(falign);
+        offset += fsize;
+    }
+    let size = (offset + max_align - 1) / max_align * max_align;
+    Ok((size, max_align))
+}
+
+/// Décalage en octets d'un champ dans une structure.
+/// `fields` est la liste ordonnée des champs (nom, type).
+pub fn layout_field_offset(
+    fields: &[(String, Type)],
+    field: &str,
+    custom: &(dyn Fn(&str) -> Option<&[(String, Type)]> + '_),
+) -> Result<u64, String> {
+    let mut offset = 0u64;
+    for (fname, fty) in fields {
+        let (fsize, ftalign) = layout_size_and_align(fty, custom)?;
+        if fname == field {
+            return Ok((offset + ftalign - 1) / ftalign * ftalign);
+        }
+        offset = (offset + ftalign - 1) / ftalign * ftalign;
+        offset += fsize;
+    }
+    Err(format!("champ inconnu '{field}'"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,5 +481,86 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[test]
+    fn test_layout_size_and_align() {
+        let empty: &dyn Fn(&str) -> Option<&[(String, Type)]> = &|_| None;
+
+        // Scalaires.
+        assert_eq!(
+            layout_size_and_align(&Type::Int(IntKind::I8), empty),
+            Ok((1, 1))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Int(IntKind::U8), empty),
+            Ok((1, 1))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Int(IntKind::I16), empty),
+            Ok((2, 2))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Int(IntKind::I32), empty),
+            Ok((4, 4))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Int(IntKind::I64), empty),
+            Ok((8, 8))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Int(IntKind::U64), empty),
+            Ok((8, 8))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Float(FloatKind::F32), empty),
+            Ok((4, 4))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Float(FloatKind::F64), empty),
+            Ok((8, 8))
+        );
+        assert_eq!(layout_size_and_align(&Type::Satyam, empty), Ok((1, 1)));
+        assert_eq!(layout_size_and_align(&Type::Vakya, empty), Ok((8, 8)));
+        assert_eq!(layout_size_and_align(&Type::Nadi, empty), Ok((8, 8)));
+        assert_eq!(layout_size_and_align(&Type::Pratijna, empty), Ok((8, 8)));
+        assert_eq!(
+            layout_size_and_align(&Type::Shreni(Box::new(Type::Int(IntKind::U8))), empty),
+            Ok((8, 8))
+        );
+
+        //シャून्यम् et Tuple n'ont pas de taille.
+        assert!(layout_size_and_align(&Type::Shunyam, empty).is_err());
+        assert!(layout_size_and_align(&Type::Tuple(vec![]), empty).is_err());
+
+        // `जाति` (enum) n'a pas de champs connus : 16 octets, alignement 8.
+        let enum_resolver: &dyn Fn(&str) -> Option<&[(String, Type)]> = &|_| None;
+        assert_eq!(
+            layout_size_and_align(&Type::Custom("किसी".to_string()), enum_resolver),
+            Ok((16, 8))
+        );
+
+        // Structure avec deux champs i64 : 16 octets, alignement 8.
+        let bindu_fields = [
+            ("x".to_string(), Type::Int(IntKind::I64)),
+            ("y".to_string(), Type::Int(IntKind::I64)),
+        ];
+        let bindu_fields: &[(String, Type)] = &bindu_fields;
+        assert_eq!(layout_struct(bindu_fields, empty), Ok((16, 8)));
+
+        // Structure avec padding : u8 puis i64 => offset du i64 à 8, taille 16.
+        let mixte_fields = [
+            ("a".to_string(), Type::Int(IntKind::U8)),
+            ("b".to_string(), Type::Int(IntKind::I64)),
+        ];
+        let mixte_fields: &[(String, Type)] = &mixte_fields;
+        assert_eq!(layout_struct(mixte_fields, empty), Ok((16, 8)));
+
+        // Offset de champ : pas de Custom imbriqué, résolver vide suffit.
+        assert_eq!(layout_field_offset(bindu_fields, "x", empty), Ok(0));
+        assert_eq!(layout_field_offset(bindu_fields, "y", empty), Ok(8));
+        assert_eq!(layout_field_offset(mixte_fields, "a", empty), Ok(0));
+        assert_eq!(layout_field_offset(mixte_fields, "b", empty), Ok(8));
+        assert!(layout_field_offset(bindu_fields, "z", empty).is_err());
     }
 }

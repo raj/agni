@@ -900,7 +900,10 @@ impl TypeChecker {
                         method.name, impl_block.struct_name
                     ));
                 }
-                let owner = format!("la méthode '{}' de '{}'", method.name, impl_block.struct_name);
+                let owner = format!(
+                    "la méthode '{}' de '{}'",
+                    method.name, impl_block.struct_name
+                );
                 self.validate_params(&method.params, &owner)?;
                 self.validate_type(
                     &method.return_type,

@@ -4008,7 +4008,12 @@ pub fn function_symbol(ns: Option<&str>, name: &str) -> String {
 /// de la structure si présent.
 pub fn method_symbol(ns: Option<&str>, struct_name: &str, method: &str) -> String {
     match ns {
-        Some(ns) => format!("agni_m.{}.{}.{}", mangle(ns), mangle(struct_name), mangle(method)),
+        Some(ns) => format!(
+            "agni_m.{}.{}.{}",
+            mangle(ns),
+            mangle(struct_name),
+            mangle(method)
+        ),
         None => format!("agni_m.{}.{}", mangle(struct_name), mangle(method)),
     }
 }
