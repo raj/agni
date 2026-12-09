@@ -127,6 +127,9 @@ pub struct CodeGen {
     const_values: HashMap<String, (String, Type)>,
     /// Alias de types `प्रकार` / `type` résolus : nom → type visé.
     type_aliases: HashMap<String, Type>,
+    /// Espace de noms de la fonction en cours de generation, utilise pour
+    /// resoudre les appels de fonctions non qualifies.
+    current_namespace: Option<String>,
 }
 
 impl CodeGen {
@@ -146,6 +149,7 @@ impl CodeGen {
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
             const_values: HashMap::new(),
             type_aliases: HashMap::new(),
+            current_namespace: None,
         }
     }
 
@@ -1024,6 +1028,7 @@ impl CodeGen {
     }
 
     fn generate_function(&mut self, f: &Function) -> Result<String, Diag> {
+        self.current_namespace = f.namespace.clone();
         let (signature, kind) = if f.name == "main" {
             (
                 "define i32 @main(i32 %argc, i8** %argv)".to_string(),
@@ -3586,14 +3591,25 @@ impl CodeGen {
                 self.generate_parivartaya(&v, &ty, out)
             }
             _ => {
+                // Resolve an eventual qualified call (ns::func). Otherwise use
+                // the current namespace, then the global namespace.
+                let current_ns = self.current_namespace.clone();
+                let (call_ns, call_name) = if func.contains("::") {
+                    match func.rsplit_once("::") {
+                        Some((ns, name)) => (Some(ns), name),
+                        None => (None, func),
+                    }
+                } else {
+                    (current_ns.as_deref(), func)
+                };
                 let sig = self
                     .fn_sigs
-                    .get(func)
+                    .get(call_name)
                     .cloned()
                     .ok_or_else(|| format!("Fonction inconnue : '{}'", func))?;
                 let arg_parts = self.generate_args(args, &sig.params, locals, out)?;
                 Ok(self.emit_call(
-                    &function_symbol(None, func),
+                    &function_symbol(call_ns, call_name),
                     &sig.return_type,
                     &arg_parts,
                     out,

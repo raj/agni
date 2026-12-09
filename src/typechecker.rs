@@ -1251,6 +1251,7 @@ impl TypeChecker {
         for _ in 0..max_rounds {
             let mut new: HashMap<Callee, Summary> = HashMap::new();
             for impl_block in &program.impls {
+                self.current_namespace = impl_block.namespace.clone();
                 for method in &impl_block.methods {
                     let kind = CtxKind::Method(impl_block.struct_name.clone(), method.name.clone());
                     let s = self.check_callable_body(
@@ -1269,6 +1270,7 @@ impl TypeChecker {
                 }
             }
             for func in &program.functions {
+                self.current_namespace = func.namespace.clone();
                 let kind = if func.name == "main" {
                     CtxKind::Main
                 } else {
@@ -2821,8 +2823,15 @@ impl TypeChecker {
                 Ok((Type::Int(IntKind::I64), Prov::NONE))
             }
             ExprKind::Variable(name) => {
-                // Constante globale `नित्यम्` / `const`.
-                if let Some(cty) = self.consts.get(name) {
+                // Constante globale `नित्यम्` / `const` : résolue dans
+                // l'espace courant, puis dans l'espace global.
+                let qualified = qname(&self.current_namespace, name);
+                let global = qname(&None, name);
+                let cty = self
+                    .consts
+                    .get(&qualified)
+                    .or_else(|| self.consts.get(&global));
+                if let Some(cty) = cty {
                     return Ok((cty.clone(), Prov::NONE));
                 }
                 let info = match env.vars.get(name) {
@@ -2844,8 +2853,10 @@ impl TypeChecker {
                 Ok((info.ty.clone(), self.mask(&info.ty, Prov::EXTERN)))
             }
             ExprKind::StructInit { name, fields } => {
-                let s_info = self.structs.get(name).ok_or_else(|| {
-                    if self.enums.contains_key(name) {
+                let qualified = qname(&self.current_namespace, name);
+                let global = qname(&None, name);
+                let s_info = self.structs.get(&qualified).or_else(|| self.structs.get(&global)).ok_or_else(|| {
+                    if self.enums.contains_key(&qualified) || self.enums.contains_key(&global) {
                         format!("'{}' est une जाति, pas une रूपम् : instanciez une variante avec '{}::...'", name, name)
                     } else {
                         format!("Structure non déclarée : '{}'", name)
@@ -2896,9 +2907,14 @@ impl TypeChecker {
             ExprKind::FieldAccess { object, field } => {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
                 match &obj_ty {
-                    Type::Custom(s_name) if self.structs.contains_key(s_name) => {
+                    Type::Custom(s_name) => {
+                        let qualified = qname(&self.current_namespace, s_name);
+                        let global = qname(&None, s_name);
+                        let s_info = self.structs.get(&qualified).or_else(|| self.structs.get(&global)).ok_or_else(|| {
+                            format!("Structure non déclarée : '{}'", s_name)
+                        })?;
                         let f_ty =
-                            self.structs[s_name]
+                            s_info
                                 .fields
                                 .get(field)
                                 .cloned()
@@ -3162,9 +3178,17 @@ impl TypeChecker {
                 if let Some((b, canonical)) = lookup_builtin(func) {
                     return self.check_builtin_call(b, func, canonical, args, env, cx);
                 }
+                // Résolution de la fonction : si déjà qualifié (contient '::'),
+                // utilisé tel quel ; sinon espace courant, puis global.
+                let (qualified, global) = if func.contains("::") {
+                    (func.clone(), func.clone())
+                } else {
+                    (qname(&self.current_namespace, func), qname(&None, func))
+                };
                 let sig = self
                     .functions
-                    .get(func)
+                    .get(&qualified)
+                    .or_else(|| self.functions.get(&global))
                     .ok_or_else(|| format!("Fonction non déclarée : '{}'", func))?;
                 if args.len() != sig.param_types.len() {
                     return Err(format!(
