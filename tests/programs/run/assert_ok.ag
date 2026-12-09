@@ -1,0 +1,9 @@
+// Assertion : la condition est évaluable en vérité et vraie.
+karyam mukhyam() -> purnanka {
+    nishchayam(1);
+    nishchayam(satyam);
+    mana x = 7;
+    nishchayam(x > 0);
+    mudraya("assert OK\n");
+    pratigaccha 0;
+}

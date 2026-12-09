@@ -1099,6 +1099,24 @@ impl CodeGen {
             StatementKind::For { var, iter, body } => {
                 self.generate_for(var, iter, body, locals, out)
             }
+            StatementKind::Assert { cond, line, col } => {
+                let (val, ty) = self.generate_expr(cond, locals, out)?;
+                let cond_bool = self.emit_condition(val, &ty, out);
+                let panic_lbl = self.new_label("assert.panic");
+                let cont_lbl = self.new_label("assert.cont");
+                out.push_str(&format!(
+                    "  br i1 {}, label %{}, label %{}\n",
+                    cond_bool, cont_lbl, panic_lbl
+                ));
+                out.push_str(&format!("{}:\n", panic_lbl));
+                let msg = format!(
+                    "échec de l'assertion (निश्चयम् / assert) à {}:{}",
+                    line, col
+                );
+                self.emit_panic(&msg, out);
+                out.push_str(&format!("{}:\n", cont_lbl));
+                Ok(false)
+            }
             StatementKind::Break | StatementKind::Continue => {
                 let is_break = matches!(stmt.kind(), StatementKind::Break);
                 let loop_info = self.ctx.loop_stack.last().cloned().ok_or_else(|| {
@@ -3498,6 +3516,9 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
             StatementKind::For { iter, body, .. } => {
                 collect_names_in_expr(iter, names);
                 collect_names_in_block(body, names);
+            }
+            StatementKind::Assert { cond, .. } => {
+                collect_names_in_expr(cond, names)
             }
             StatementKind::Return(Some(e)) | StatementKind::Expr(e) => {
                 collect_names_in_expr(e, names)

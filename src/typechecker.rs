@@ -1721,6 +1721,16 @@ impl TypeChecker {
             // 'त्यज' (break) et 'पुनः' (continue) : le parser garantit déjà
             // qu'ils n'apparaissent qu'à l'intérieur d'une boucle 'यावत्'.
             StatementKind::Break | StatementKind::Continue => Ok(()),
+            StatementKind::Assert { cond, .. } => {
+                let (ty, _) = self.check_expr(cond, env, cx)?;
+                if !matches!(ty, Type::Satyam) && !ty.is_integer() {
+                    return Err(format!(
+                        "Erreur de typage : la condition de 'निश्चयम्' (nishchayam / assert) doit être évaluable en vérité ('सत्यम्' ou nombre), trouvée '{}'",
+                        ty
+                    ));
+                }
+                Ok(())
+            }
             StatementKind::Expr(e) => {
                 let (ty, _) = self.check_expr(e, env, cx)?;
                 if let Type::Tuple(types) = ty {
@@ -5980,5 +5990,22 @@ mod tests {
         let err = parse_and_check("karyam mukhyam() -> purnanka { mana b = !1 ; pratigaccha 0 ; }")
             .unwrap_err();
         assert!(err.contains("'!'") && err.contains("'सत्यम्'"), "{err}");
+    }
+
+    #[test]
+    fn test_assert_typecheck() {
+        // Conditions acceptées : सत्यम् et nombres entiers.
+        ok(
+            "karyam mukhyam() -> purnanka { mana x = 7 ; nishchayam(satyam) ; nishchayam(1) ; nishchayam(x > 0) ; pratigaccha 0 ; }",
+        );
+        // Une condition qui n'est pas évaluable en vérité est refusée.
+        err(
+            "karyam mukhyam() -> purnanka { nishchayam(\"pas un boolean\") ; pratigaccha 0 ; }",
+            &["doit être évaluable en vérité"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { nishchayam([1, 2]) ; pratigaccha 0 ; }",
+            &["doit être évaluable en vérité"],
+        );
     }
 }

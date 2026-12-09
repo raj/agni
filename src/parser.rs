@@ -740,6 +740,7 @@ impl Parser {
                 }
                 Ok(StatementKind::Continue)
             }
+            TokenKind::Nishchayam => self.parse_assert(),
             TokenKind::Kshetram => {
                 if self.pos + 1 < self.tokens.len()
                     && self.tokens[self.pos + 1].kind == TokenKind::LBrace
@@ -1251,6 +1252,30 @@ impl Parser {
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer la boucle")?;
 
         Ok(StatementKind::While { cond, body })
+    }
+
+    /// `निश्चयम्` / `assert(cond)` : la condition doit être évaluable en
+    /// vérité (`सत्यम्` ou nombre).
+    fn parse_assert(&mut self) -> Result<StatementKind, Diag> {
+        let tok = self.advance().clone(); // consume 'निश्चयम्' / 'assert'
+        self.expect(
+            &TokenKind::LParen,
+            "attendu '(' après 'निश्चयम्' (nishchayam / assert)",
+        )?;
+        let cond = self.parse_expr(0)?;
+        self.expect(
+            &TokenKind::RParen,
+            "attendu ')' après la condition de l'assertion",
+        )?;
+        self.expect(
+            &TokenKind::Semicolon,
+            "attendu ';' ou '॥' après l'assertion",
+        )?;
+        Ok(StatementKind::Assert {
+            cond,
+            line: tok.line,
+            col: tok.col,
+        })
     }
 
     fn parse_return(&mut self) -> Result<StatementKind, Diag> {

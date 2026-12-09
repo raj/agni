@@ -1,0 +1,6 @@
+// L'assertion est fausse : abandon en runtime (code 1, rien sur stdout).
+karyam mukhyam() -> purnanka {
+    nishchayam(0);
+    mudraya("jamais affiche\n");
+    pratigaccha 0;
+}

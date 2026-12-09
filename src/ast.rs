@@ -404,6 +404,9 @@ pub enum StatementKind {
     // d'une boucle (garanti par le parser via loop_depth).
     Break,    // त्यज / tyaj / break
     Continue, // पुनः / punah / continue
+    /// `निश्चयम्` / `assert(cond)` : abandonne l'exécution (avec la position
+    /// source) si `cond` est faux. La condition doit être évaluable en vérité.
+    Assert { cond: Expr, line: usize, col: usize },
     Expr(Expr),
 }
 

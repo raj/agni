@@ -1,0 +1,5 @@
+// L'assertion rejette une condition qui n'est pas évaluable en vérité.
+karyam mukhyam() -> purnanka {
+    nishchayam([1, 2]);
+    pratigaccha 0;
+}
