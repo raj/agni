@@ -202,6 +202,8 @@ enum ParamSpec {
     Numeric,
     /// श्रेणी de n'importe quel type d'élément
     AnyShreni,
+    /// Famille des chaînes sur octets (étape 11) : `u8[>..]`, `u8[k]`, `const u8[:]`.
+    Utf8Family,
 }
 
 /// Type de retour d'une fonction intégrée.
@@ -223,7 +225,9 @@ fn builtin_sig(b: Builtin) -> BuiltinSig {
     use ParamSpec::*;
     let p = Type::Int(IntKind::I64);
     let d = Type::Float(FloatKind::F64);
-    let v = Type::Vakya;
+    // `वाक्यम्` = `श्रेणी[u8]` (étape 11) ; les paramètres chaînes acceptent
+    // toute la famille `u8` (ParamSpec::Utf8Family).
+    let v = Type::Shreni(Box::new(Type::Int(IntKind::U8)));
     let (params, ret, allocates) = match b {
         // Traité à part (format littéral + arguments variadiques)
         Builtin::Mudraya => (vec![], RetSpec::Ty(p), false),
@@ -232,21 +236,21 @@ fn builtin_sig(b: Builtin) -> BuiltinSig {
         // Arguments du programme : alloués sur la Data Stack.
         Builtin::Args => (vec![], RetSpec::Ty(Type::Shreni(Box::new(v))), true),
         Builtin::Parivartaya => (vec![Numeric], RetSpec::SwapNumeric, false),
-        Builtin::AnkaPatha => (vec![Ty(v)], RetSpec::Ty(p), false),
-        Builtin::DashamshaPatha => (vec![Ty(v)], RetSpec::Ty(d), false),
+        Builtin::AnkaPatha => (vec![Utf8Family], RetSpec::Ty(p), false),
+        Builtin::DashamshaPatha => (vec![Utf8Family], RetSpec::Ty(d), false),
         Builtin::NadiNew => (vec![Ty(p)], RetSpec::Ty(Type::Nadi), false),
         Builtin::Vargamulam => (vec![Ty(d.clone())], RetSpec::Ty(d), false),
         Builtin::Ghatam => (vec![Ty(d.clone()), Ty(d.clone())], RetSpec::Ty(d), false),
         Builtin::Paramamulyam => (vec![Ty(p.clone())], RetSpec::Ty(p), false),
-        Builtin::SanchikaPatha => (vec![Ty(v.clone())], RetSpec::Ty(v), true),
-        Builtin::SanchikaLikha => (vec![Ty(v.clone()), Ty(v)], RetSpec::Ty(p), false),
+        Builtin::SanchikaPatha => (vec![Utf8Family], RetSpec::Ty(v), true),
+        Builtin::SanchikaLikha => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::PathaPankti => (vec![], RetSpec::Ty(v), true),
         Builtin::Virama => (vec![Ty(p)], RetSpec::Ty(Type::Shunyam), false),
         Builtin::Samarpana => (vec![], RetSpec::Ty(Type::Shunyam), false),
         Builtin::SamayaMili => (vec![], RetSpec::Ty(p), false),
-        Builtin::VakyaDairghyam => (vec![Ty(v)], RetSpec::Ty(p), false),
-        Builtin::VakyaAntarbhavati => (vec![Ty(v.clone()), Ty(v)], RetSpec::Ty(p), false),
-        Builtin::VakyaTulana => (vec![Ty(v.clone()), Ty(v)], RetSpec::Ty(p), false),
+        Builtin::VakyaDairghyam => (vec![Utf8Family], RetSpec::Ty(p), false),
+        Builtin::VakyaAntarbhavati => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
+        Builtin::VakyaTulana => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::VakyaSankhya => (vec![Ty(p)], RetSpec::Ty(v), true),
     };
     BuiltinSig {
@@ -258,7 +262,7 @@ fn builtin_sig(b: Builtin) -> BuiltinSig {
 
 fn describe_param_spec(spec: &ParamSpec) -> String {
     match spec {
-        ParamSpec::Ty(Type::Vakya) => "une chaîne ('वाक्यम्')".to_string(),
+        ParamSpec::Utf8Family => "une chaîne ('वाक्यम्' / tableau d'octets)".to_string(),
         ParamSpec::Ty(Type::Int(IntKind::I64)) => "un entier ('पूर्णाङ्कः')".to_string(),
         ParamSpec::Ty(Type::Float(FloatKind::F64)) => "un flottant ('दशांशः')".to_string(),
         ParamSpec::Ty(other) => format!("de type '{}'", other),
@@ -756,7 +760,7 @@ impl TypeChecker {
                 }
                 for ty in types {
                     match ty {
-                        Type::Shreni(_) | Type::Vakya => {
+                        Type::Shreni(_) => {
                             return Err(format!(
                                 "Erreur de typage : une श्रेणी ou un वाक्यम् dans un retour multiple sera admis à l'étape 8 (N6) ; pour l'instant, un retour multiple ne contient que des scalaires, des रूपम् et des जाति (trouvé '{}')",
                                 ty
@@ -775,7 +779,7 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            Type::Int(_) | Type::Float(_) | Type::Satyam | Type::Vakya | Type::Nadi => Ok(()),
+            Type::Int(_) | Type::Float(_) | Type::Satyam | Type::Nadi => Ok(()),
         }
     }
 
@@ -1438,7 +1442,7 @@ impl TypeChecker {
 
     fn holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
-            Type::Shreni(_) | Type::Vakya => true,
+            Type::Shreni(_) => true,
             // Une référence pointe vers un stockage qui meurt avec sa racine :
             // pour le masquage de provenance, elle « tient » toujours de la
             // pile (native ou données) de son hôte.
@@ -1500,6 +1504,18 @@ impl TypeChecker {
         }
         if let Type::Ref { pointee: ap, .. } = actual {
             return Self::compatible(expected, expr, ap);
+        }
+        // Tranches ↔ tableaux (étapes 10-11) : une vue complète d'un tableau
+        // (même élément) vaut une tranche ; l'inverse est une copie, admise
+        // aux sites d'affectation (le codegen matérialise la copie).
+        match (expected, actual) {
+            (Type::Slice(ee), Type::Shreni(ae) | Type::FixedArray(ae, _)) => {
+                return ee == ae;
+            }
+            (Type::Shreni(ee), Type::Slice(ae) | Type::FixedArray(ae, _)) => {
+                return ee == ae;
+            }
+            _ => {}
         }
         if matches!(expected, Type::Shreni(_))
             && matches!(expr.kind(), ExprKind::ArrayLit(elements) if elements.is_empty())
@@ -2737,7 +2753,6 @@ impl TypeChecker {
                 if v.hi >= 2 {
                     let promotable = !matches!(cx.kind, CtxKind::Method(_, _))
                         && match &ret_type {
-                            Type::Vakya => true,
                             Type::Shreni(elem) => !self.holds_ds(elem),
                             _ => false,
                         };
@@ -3106,7 +3121,11 @@ impl TypeChecker {
                     .to_string(),
             ),
             // Les littéraux de chaîne sont des constantes globales.
-            ExprKind::StringLit(_) => Ok((Type::Vakya, Prov::NONE)),
+            // Littéral de chaîne = `const u8[:]` statique (étape 11).
+            ExprKind::StringLit(_) => Ok((
+                Type::Slice(Box::new(Type::Int(IntKind::U8))),
+                Prov::NONE,
+            )),
             // `मात्रा(T)` / `sizeof(T)` et `विस्थापनम्(T, champ)` / `offsetof(T, champ)`
             // sont des constantes de compilation de type `पूर्णाङ्कः`.
             ExprKind::SizeOf { ty } => {
@@ -3303,7 +3322,14 @@ impl TypeChecker {
                 }
                 // Le conteneur lui-même est frais au niveau courant.
                 prov.top = level;
-                Ok((Type::Shreni(Box::new(first_ty)), prov))
+                // Étape 11 : un tableau de littéraux de chaîne est un tableau
+                // de chaînes (`श्रेणी[श्रेणी[u8]]`, éléments convertis).
+                let elem_ty = if first_ty == Type::Slice(Box::new(Type::Int(IntKind::U8))) {
+                    Type::Shreni(Box::new(Type::Int(IntKind::U8)))
+                } else {
+                    first_ty
+                };
+                Ok((Type::Shreni(Box::new(elem_ty)), prov))
             }
             ExprKind::IndexAccess { array, index } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
@@ -3618,6 +3644,21 @@ impl TypeChecker {
                     Type::Ref { pointee, .. } => self.resolve_type(pointee),
                     t => t.clone(),
                 };
+                // Étape 11 : la famille `u8` — `+` construit un `u8[>..]`,
+                // `==` / `!=` comparent les octets des deux vues/tableaux.
+                if crate::ty::is_u8_family(&left_ty) && crate::ty::is_u8_family(&right_ty) {
+                    return match op {
+                        BinOp::Add => Ok((
+                            Type::Shreni(Box::new(Type::Int(IntKind::U8))),
+                            Prov::fresh(level),
+                        )),
+                        BinOp::Eq | BinOp::Ne => Ok((Type::Satyam, Prov::NONE)),
+                        _ => Err(format!(
+                            "Incohérence de type pour l'opérateur '{:?}' : opérandes de la famille chaîne ('u8') incompatibles",
+                            op
+                        )),
+                    };
+                }
                 // En cas d'incohérence, chaque opérande est annoté de son type.
                 let ty = self
                     .check_binary(op, left, &left_ty, right, &right_ty)
@@ -3625,12 +3666,7 @@ impl TypeChecker {
                         d.with_label(left.span, format!("opérande gauche : '{}'", left_ty))
                             .with_label(right.span, format!("opérande droit : '{}'", right_ty))
                     })?;
-                // Concaténation de chaînes : nouveau वाक्यम् sur la Data Stack.
-                let prov = if *op == BinOp::Add && ty == Type::Vakya {
-                    Prov::fresh(level)
-                } else {
-                    Prov::NONE
-                };
+                let prov = Prov::NONE;
                 Ok((ty, prov))
             }
             ExprKind::Call { func, args } => {
@@ -3790,19 +3826,7 @@ impl TypeChecker {
             ));
         }
 
-        // 2. Chaînes : concaténation et égalité.
-        if both(Type::Vakya) {
-            return match op {
-                BinOp::Add => Ok(Type::Vakya),
-                BinOp::Eq | BinOp::Ne => Ok(Type::Satyam),
-                _ => Err(format!(
-                    "Incohérence de type pour l'opérateur arithmétique '{:?}' : opérandes incompatibles de type '{}' et '{}'",
-                    op, left_ty, right_ty
-                )),
-            };
-        }
-
-        // 3. Booléens.
+        // 2. Booléens.
         if both(Type::Satyam) {
             return match op {
                 BinOp::Or | BinOp::And | BinOp::Eq | BinOp::Ne => Ok(Type::Satyam),
@@ -4196,6 +4220,13 @@ impl TypeChecker {
                 ParamSpec::Ty(expected) => Self::compatible(expected, arg, &t),
                 ParamSpec::Numeric => t.is_numeric(),
                 ParamSpec::AnyShreni => matches!(t, Type::Shreni(_) | Type::FixedArray(_, _)),
+                ParamSpec::Utf8Family => {
+                    let dt = match &t {
+                        Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                        t => t.clone(),
+                    };
+                    crate::ty::is_u8_family(&dt)
+                }
             };
             if !ok {
                 let detail = if b == Builtin::Parivartaya {
@@ -4269,7 +4300,13 @@ impl TypeChecker {
             let ok = match class {
                 FmtClass::Int => t.is_integer() || t == Type::Satyam,
                 FmtClass::Float => t.is_float(),
-                FmtClass::Str => t == Type::Vakya,
+                FmtClass::Str => {
+                    let dt = match &t {
+                        Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                        t => t.clone(),
+                    };
+                    crate::ty::is_u8_family(&dt)
+                }
             };
             if !ok {
                 let expected = match class {
@@ -6371,13 +6408,14 @@ mod tests {
         let ok = parse_and_check(code);
         assert!(ok.is_ok(), "{}", ok.unwrap_err());
 
-        // Mais sur un paramètre (représentation commune, pas de pile propre),
-        // l'assignation d'un littéral frais dans un क्षेत्र reste refusée.
+        // Mais dans un CHAMP (pile commune, pas de pile propre), l'assignation
+        // d'une concaténation fraîche dans un क्षेत्र reste refusée.
         let code_param = r#"
+        रूपम् B { s: वाक्यम् }
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
-            परिवर्त्य बाह्य: वाक्यम् = "init" ;
+            मान b = B { s: "init" } ;
             क्षेत्र {
-                बाह्य = "a" + "b" ;
+                b.s = "a" + "b" ;
             }
             प्रतिगच्छ ० ;
         }
@@ -6584,7 +6622,7 @@ mod tests {
             err
         );
         assert!(
-            err.contains("वाक्यम्"),
+            err.contains("श्रेणी[u8"),
             "le type fautif doit être mentionné : {}",
             err
         );
@@ -6906,10 +6944,18 @@ mod tests {
         "#,
             &["bornes", "entières"],
         );
+        // Une chaîne se parcourt (tranche d'octets, étape 11) ; un flottant non.
+        ok(r#"
+        karyam mukhyam() -> purnanka {
+            parivartya t: purnanka = 0;
+            prati c anu "ab" { t = t + (c as purnanka); }
+            pratigaccha t;
+        }
+        "#);
         err(
             r#"
         karyam mukhyam() -> purnanka {
-            prati i anu "abc" { }
+            prati i anu 1.5 { }
             pratigaccha 0;
         }
         "#,

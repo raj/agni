@@ -266,6 +266,15 @@ impl Type {
     }
 }
 
+/// Famille des chaînes sur octets (étape 11) : `u8[>..]`, `u8[k]`, `const u8[:]`.
+pub fn is_u8_family(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _)
+            if matches!(**e, Type::Int(IntKind::U8))
+    )
+}
+
 /// Résolution d'un type personnalisé (रूपम् / जाति) par son nom vers ses
 /// champs (nom, type), ou None pour une `जाति`.
 pub type CustomResolver<'a> = dyn Fn(&str) -> Option<&'a [(String, Type)]> + 'a;
@@ -287,9 +296,7 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
             FloatKind::F64 => Ok((8, 8)),
         },
         Type::Satyam => Ok((1, 1)),
-        Type::Vakya | Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => {
-            Ok((8, 8))
-        }
+        Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Ok((8, 8)),
         Type::Custom(name) => match custom(name) {
             Some(fields) => layout_struct(fields, custom),
             None => Ok((16, 8)), // enum : { i64 tag, i64 payload }
@@ -527,7 +534,10 @@ mod tests {
             Ok((8, 8))
         );
         assert_eq!(layout_size_and_align(&Type::Satyam, empty), Ok((1, 1)));
-        assert_eq!(layout_size_and_align(&Type::Vakya, empty), Ok((8, 8)));
+        assert_eq!(
+            layout_size_and_align(&Type::Shreni(Box::new(Type::Int(IntKind::U8))), empty),
+            Ok((8, 8))
+        );
         assert_eq!(layout_size_and_align(&Type::Nadi, empty), Ok((8, 8)));
         assert_eq!(layout_size_and_align(&Type::Pratijna, empty), Ok((8, 8)));
         assert_eq!(

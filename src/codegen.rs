@@ -376,7 +376,6 @@ impl CodeGen {
             Type::Int(k) => k.llvm().to_string(),
             Type::Float(f) => f.llvm().to_string(),
             Type::Satyam => "i1".to_string(),
-            Type::Vakya => "i8*".to_string(),
             Type::Shunyam => "void".to_string(),
             Type::Custom(name) => self.custom_ty(name),
             Type::Shreni(_) => "i64*".to_string(),
@@ -417,9 +416,7 @@ impl CodeGen {
         match &ty {
             Type::Int(_) | Type::Satyam => "0",
             Type::Float(_) => "0.0",
-            Type::Vakya | Type::Shreni(_) | Type::Nadi | Type::Pratijna | Type::Ref { .. } => {
-                "null"
-            }
+            Type::Shreni(_) | Type::Nadi | Type::Pratijna | Type::Ref { .. } => "null",
             Type::Custom(_) | Type::Tuple(_) | Type::FixedArray(_, _) | Type::Slice(_) => {
                 "zeroinitializer"
             }
@@ -443,9 +440,7 @@ impl CodeGen {
                 FloatKind::F64 => Ok((8, 8)),
             },
             Type::Satyam => Ok((1, 1)),
-            Type::Vakya | Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => {
-                Ok((8, 8))
-            }
+            Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Ok((8, 8)),
             Type::Custom(name) => {
                 if let Some(info) = self.struct_map.get(name) {
                     self.layout_struct(info)
@@ -707,6 +702,54 @@ impl CodeGen {
         ptr
     }
 
+    /// Parties `(données, longueur)` d'une valeur de la famille `u8`
+    /// (`u8[>..]` / `u8[k]` / `const u8[:]`), déjà déréférencée si besoin.
+    fn u8_family_parts(&mut self, val: &str, ty: &Type, out: &mut String) -> (String, String) {
+        let elem_ty = match ty {
+            Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => (**e).clone(),
+            other => {
+                let _ = other;
+                Type::Int(IntKind::U8)
+            }
+        };
+        match ty {
+            Type::Shreni(_) => {
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, val
+                ));
+                let data = self.emit_array_element_ptr_unchecked(val, "0", &elem_ty, out);
+                (data, len)
+            }
+            Type::Slice(_) => self.slice_field_ptrs(val, &elem_ty, out),
+            Type::FixedArray(_, k) => {
+                let data = self.emit_fixed_gep(val, ty, "0", false, out);
+                (data, k.to_string())
+            }
+            _ => (val.to_string(), "0".to_string()),
+        }
+    }
+
+    /// Génère une chaîne C NUL-terminée (pile commune) depuis une expression
+    /// de la famille `u8` (pour parsing, fichiers, `printf %s`).
+    fn gen_u8_cstr(
+        &mut self,
+        expr: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        let (val, ty) = self.generate_expr(expr, locals, out)?;
+        let (val, ty) = self.deref_if_ref(val, &ty, out);
+        let (data, len) = self.u8_family_parts(&val, &ty, out);
+        let r = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i8* @agni_bytes_to_cstr(i8* {}, i64 {})\n",
+            r, data, len
+        ));
+        Ok(r)
+    }
+
     /// Champs d'une tranche (valeur = pointeur vers l'alloca `{elem*, i64}`) :
     /// charge l'adresse de départ et la longueur.
     fn slice_field_ptrs(
@@ -879,11 +922,47 @@ impl CodeGen {
         let slot = self.alloca(&container_ty);
         for (i, elem) in elements.iter().enumerate() {
             let (val, val_ty) = self.generate_expr(elem, locals, out)?;
-            let val = self.coerce(val, elem, &val_ty, elem_ty, out)?;
+            let val = match self.try_shreni_convert(val.clone(), &val_ty, elem_ty, out) {
+                Some(r) => r?,
+                None => self.coerce(val, elem, &val_ty, elem_ty, out)?,
+            };
             let ptr = self.emit_fixed_gep(&slot, &container_ty, &i.to_string(), false, out);
             self.store_value(elem_ty, &val, &ptr, out)?;
         }
         Ok(slot)
+    }
+
+    /// Conversion tranche/fixe → tableau (même élément) par copie des
+    /// octets/éléments dans un nouvel en-tête (pile commune). `None` si le
+    /// couple (valeur, cible) n'est pas de cette forme.
+    fn try_shreni_convert(
+        &mut self,
+        val: String,
+        val_ty: &Type,
+        target: &Type,
+        out: &mut String,
+    ) -> Option<Result<String, Diag>> {
+        let (Type::Shreni(te), Type::Slice(_) | Type::FixedArray(_, _)) = (target, val_ty) else {
+            return None;
+        };
+        let val_elem = match val_ty {
+            Type::Slice(e) | Type::FixedArray(e, _) => self.resolve_type(e),
+            _ => return None,
+        };
+        if self.resolve_type(te) != val_elem {
+            return None;
+        }
+        let (data, len) = self.u8_family_parts(&val, val_ty, out);
+        let elem_size = match self.layout_size_and_align(te) {
+            Ok((n, _)) => n,
+            std::result::Result::Err(e) => return Some(std::result::Result::Err(e)),
+        };
+        let r = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64* @agni_array_from_bytes(i8* {}, i64 {}, i64 {})\n",
+            r, data, len, elem_size
+        ));
+        Some(Ok(r))
     }
 
     /// Génère une expression pour une cible de type connu : un littéral
@@ -910,6 +989,32 @@ impl CodeGen {
         } else {
             self.deref_if_ref(val, &val_ty, out)
         };
+        // Conversions tranche ↔ tableau (étapes 10-11), même type d'élément.
+        let fam_elem = |t: &Type| -> Option<Type> {
+            match t {
+                Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => {
+                    Some(self.resolve_type(e))
+                }
+                _ => None,
+            }
+        };
+        if let Type::Slice(te) = &target
+            && matches!(val_ty, Type::Shreni(_) | Type::FixedArray(_, _))
+            && fam_elem(&val_ty).as_ref() == Some(te)
+        {
+            return self.generate_slice_creation(val, val_ty, None, None, false, locals, out);
+        }
+        let converted = if matches!(target, Type::Shreni(_))
+            && matches!(val_ty, Type::Slice(_) | Type::FixedArray(_, _))
+            && fam_elem(&val_ty).is_some()
+        {
+            self.try_shreni_convert(val.clone(), &val_ty, &target, out)
+        } else {
+            None
+        };
+        if let Some(r) = converted {
+            return Ok((r?, target));
+        }
         let val = self.coerce(val, expr, &val_ty, &target, out)?;
         Ok((val, target))
     }
@@ -995,7 +1100,10 @@ impl CodeGen {
             (None, known_elem_ty.unwrap_or(Type::Int(IntKind::I64)))
         } else if let Some(et) = &known_elem_ty {
             let (v, vt) = self.generate_expr(&elements[0], locals, out)?;
-            let v = self.coerce(v, &elements[0], &vt, et, out)?;
+            let v = match self.try_shreni_convert(v.clone(), &vt, et, out) {
+                Some(r) => r?,
+                None => self.coerce(v, &elements[0], &vt, et, out)?,
+            };
             (Some(v), et.clone())
         } else {
             let (v, vt) = self.generate_expr(&elements[0], locals, out)?;
@@ -1025,7 +1133,10 @@ impl CodeGen {
                 first_val.clone().unwrap()
             } else {
                 let (v, vt) = self.generate_expr(elem, locals, out)?;
-                self.coerce(v, elem, &vt, &elem_ty, out)?
+                match self.try_shreni_convert(v.clone(), &vt, &elem_ty, out) {
+                    Some(r) => r?,
+                    None => self.coerce(v, elem, &vt, &elem_ty, out)?,
+                }
             };
             let ptr = self.emit_array_element_ptr_unchecked(&arr, &i.to_string(), &elem_ty, out);
             self.store_value(&elem_ty, &val, &ptr, out)?;
@@ -1151,12 +1262,7 @@ impl CodeGen {
                 out.push_str(&format!("  {} = zext i32 {} to i64\n", r, bits));
             }
             Type::Satyam => out.push_str(&format!("  {} = zext i1 {} to i64\n", r, val)),
-            Type::Vakya
-            | Type::Nadi
-            | Type::Pratijna
-            | Type::Shreni(_)
-            | Type::Ref { .. }
-            | Type::Slice(_) => {
+            Type::Nadi | Type::Pratijna | Type::Shreni(_) | Type::Ref { .. } => {
                 let ty_str = self.llvm_type(ty);
                 out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", r, ty_str, val));
             }
@@ -1165,7 +1271,7 @@ impl CodeGen {
                 let ty_str = self.custom_ty(name);
                 out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", r, ty_str, copy));
             }
-            Type::FixedArray(_, _) => {
+            Type::FixedArray(_, _) | Type::Slice(_) => {
                 // Comme une रूपम् : copie de l'agrégat sur la Data Stack.
                 let ty_str = self.llvm_type(ty);
                 let (size, _) = self.layout_size_and_align(ty)?;
@@ -1214,8 +1320,7 @@ impl CodeGen {
                 out.push_str(&format!("  {} = bitcast i32 {} to float\n", r, bits));
             }
             Type::Satyam => out.push_str(&format!("  {} = trunc i64 {} to i1\n", r, raw)),
-            Type::Vakya
-            | Type::Nadi
+            Type::Nadi
             | Type::Pratijna
             | Type::Shreni(_)
             | Type::Custom(_)
@@ -1551,9 +1656,7 @@ impl CodeGen {
 
         // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
         // retourne une valeur vivant sur la Data Stack (श्रेणी / वाक्यम्).
-        if self.ctx.kind == FnKind::Normal
-            && matches!(self.ctx.ret_type, Type::Shreni(_) | Type::Vakya)
-        {
+        if self.ctx.kind == FnKind::Normal && matches!(self.ctx.ret_type, Type::Shreni(_)) {
             let entry_top = self.new_reg();
             out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
             let marks0 = self.new_reg();
@@ -1744,7 +1847,6 @@ impl CodeGen {
                 let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
                 Some(("i64*", "agni_array_promote", Some(elem_size)))
             }
-            Type::Vakya => Some(("i8*", "agni_vakya_promote", None)),
             _ => None,
         };
         // Une श्रेणी rendue est TOUJOURS promue (étape 8) : elle peut vivre
@@ -2593,16 +2695,25 @@ impl CodeGen {
         out.push_str(&format!("{}:\n", merge_lbl));
         Ok(match result {
             Some((slot, ty)) => {
-                let r = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = load {}, {}* {}, align {}\n",
-                    r,
-                    self.llvm_type(&ty),
-                    self.llvm_type(&ty),
-                    slot,
-                    llvm_align(&ty)
-                ));
-                (r, ty)
+                // Types à valeur-pointeur (Custom/fixe/tranche/référence) :
+                // le slot EST la valeur. Sinon, charger l'agrégat/scalaire.
+                if matches!(
+                    ty,
+                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) | Type::Ref { .. }
+                ) {
+                    (slot, ty)
+                } else {
+                    let r = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = load {}, {}* {}, align {}\n",
+                        r,
+                        self.llvm_type(&ty),
+                        self.llvm_type(&ty),
+                        slot,
+                        llvm_align(&ty)
+                    ));
+                    (r, ty)
+                }
             }
             None => ("0".to_string(), Type::Shunyam),
         })
@@ -3087,16 +3198,23 @@ impl CodeGen {
         let result = if else_branch.is_some() { result } else { None };
         Ok(match result {
             Some((slot, ty)) => {
-                let r = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = load {}, {}* {}, align {}\n",
-                    r,
-                    self.llvm_type(&ty),
-                    self.llvm_type(&ty),
-                    slot,
-                    llvm_align(&ty)
-                ));
-                (r, ty)
+                if matches!(
+                    ty,
+                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) | Type::Ref { .. }
+                ) {
+                    (slot, ty)
+                } else {
+                    let r = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = load {}, {}* {}, align {}\n",
+                        r,
+                        self.llvm_type(&ty),
+                        self.llvm_type(&ty),
+                        slot,
+                        llvm_align(&ty)
+                    ));
+                    (r, ty)
+                }
             }
             None => ("0".to_string(), Type::Shunyam),
         })
@@ -3260,7 +3378,10 @@ impl CodeGen {
             unreachable!("le type tableau vient d'être vérifié")
         };
         let (val, val_ty) = self.generate_expr(&args[0], locals, out)?;
-        let val = self.coerce(val, &args[0], &val_ty, elem_ty, out)?;
+        let val = match self.try_shreni_convert(val.clone(), &val_ty, elem_ty, out) {
+            Some(r) => r?,
+            None => self.coerce(val, &args[0], &val_ty, elem_ty, out)?,
+        };
         let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
         let old_len = self.new_reg();
         out.push_str(&format!(
@@ -3488,17 +3609,40 @@ impl CodeGen {
             }
             ExprKind::BoolLit(b) => Ok((if *b { "1" } else { "0" }.to_string(), Type::Satyam)),
             ExprKind::StringLit(s) => {
+                // Littéral = `const u8[:]` statique (étape 11) : vue sur le
+                // global NUL-terminé (l'octet 0 final sert les API C).
                 let idx = self.get_or_create_string(s);
                 let (_, byte_len) = escape_llvm_string(s);
-                let ptr_reg = self.new_reg();
+                let data_ptr = self.new_reg();
                 out.push_str(&format!(
                     "  {} = getelementptr inbounds [{} x i8], [{} x i8]* @str.{}, i32 0, i32 0\n",
-                    ptr_reg,
+                    data_ptr,
                     byte_len + 1,
                     byte_len + 1,
                     idx
                 ));
-                Ok((ptr_reg, Type::Vakya))
+                let slice_ty = Type::Slice(Box::new(Type::Int(IntKind::U8)));
+                let slot = self.alloca(&slice_ty);
+                let slice_ty_str = self.llvm_type(&slice_ty);
+                let p0 = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+                    p0, slice_ty_str, slice_ty_str, slot
+                ));
+                out.push_str(&format!(
+                    "  store i8* {}, i8** {}, align 8\n",
+                    data_ptr, p0
+                ));
+                let p1 = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
+                    p1, slice_ty_str, slice_ty_str, slot
+                ));
+                out.push_str(&format!(
+                    "  store i64 {}, i64* {}, align 8\n",
+                    byte_len, p1
+                ));
+                Ok((slot, slice_ty))
             }
             ExprKind::Variable(name) => {
                 // Constante globale `नित्यम्` / `const` : sa valeur est substituée.
@@ -3770,9 +3914,18 @@ impl CodeGen {
                 // Le type et la taille des éléments sont déduits du premier élément,
                 // évalué une seule fois (son expression peut avoir des effets de bord).
                 let (first_val, elem_ty) = self.generate_expr(&elements[0], locals, out)?;
-                let (elem_size, _elem_align) = self.layout_size_and_align(&elem_ty)?;
-                let elem_ty_str = self.llvm_type(&elem_ty);
-                let elem_align = llvm_align(&elem_ty);
+                // Étape 11 : un tableau de littéraux de chaîne est un tableau
+                // de chaînes — les éléments tranches sont convertis en tableaux.
+                let u8_ty = Type::Int(IntKind::U8);
+                let str_elems = elem_ty == Type::Slice(Box::new(u8_ty.clone()));
+                let stored_ty = if str_elems {
+                    Type::Shreni(Box::new(u8_ty))
+                } else {
+                    elem_ty.clone()
+                };
+                let (elem_size, _elem_align) = self.layout_size_and_align(&stored_ty)?;
+                let elem_ty_str = self.llvm_type(&stored_ty);
+                let elem_align = llvm_align(&stored_ty);
 
                 let arr_reg = self.new_reg();
                 out.push_str(&format!(
@@ -3803,13 +3956,29 @@ impl CodeGen {
                     } else {
                         self.generate_expr(elem, locals, out)?
                     };
-                    let val = self.coerce(val, elem, &val_ty, &elem_ty, out)?;
+                    let val = if str_elems {
+                        let (v, vt) = self.deref_if_ref(val, &val_ty, out);
+                        match &vt {
+                            Type::Shreni(_) => v,
+                            _ => {
+                                let (data, len) = self.u8_family_parts(&v, &vt, out);
+                                let r = self.new_reg();
+                                out.push_str(&format!(
+                                    "  {} = call i64* @agni_array_from_bytes(i8* {}, i64 {}, i64 1)\n",
+                                    r, data, len
+                                ));
+                                r
+                            }
+                        }
+                    } else {
+                        self.coerce(val, elem, &val_ty, &elem_ty, out)?
+                    };
                     let ptr = self.new_reg();
                     out.push_str(&format!(
                         "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
                         ptr, elem_ty_str, elem_ty_str, arr_typed, i
                     ));
-                    if matches!(&elem_ty, Type::Custom(_)) {
+                    if matches!(&stored_ty, Type::Custom(_)) {
                         // Copie de la valeur रूपम् / जाति vers l'emplacement du tableau.
                         self.emit_copy(&elem_ty_str, &val, &ptr, out);
                     } else {
@@ -3819,7 +3988,7 @@ impl CodeGen {
                         ));
                     }
                 }
-                Ok((arr_reg, Type::Shreni(Box::new(elem_ty))))
+                Ok((arr_reg, Type::Shreni(Box::new(stored_ty))))
             }
             ExprKind::IndexAccess { array, index } => {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
@@ -3908,8 +4077,23 @@ impl CodeGen {
 
                 let payload_val = match payload {
                     Some(p) => {
-                        let (val, ty) = self.generate_expr(p, locals, out)?;
-                        self.emit_to_slot(&val, &ty, out)?
+                        // Conversion vers le type déclaré du payload (étape 11 :
+                        // un littéral de chaîne y devient un tableau d'octets).
+                        let declared = self
+                            .enum_map
+                            .get(enum_name)
+                            .and_then(|d| d.variants[v_idx].payload_ty.clone());
+                        match declared {
+                            Some(pt) => {
+                                let (val, _) =
+                                    self.generate_expr_for_target(p, &pt, locals, out)?;
+                                self.emit_to_slot(&val, &pt, out)?
+                            }
+                            None => {
+                                let (val, ty) = self.generate_expr(p, locals, out)?;
+                                self.emit_to_slot(&val, &ty, out)?
+                            }
+                        }
                     }
                     None => "0".to_string(),
                 };
@@ -4046,27 +4230,32 @@ impl CodeGen {
             return Ok((res, Type::Satyam));
         }
 
-        if *l_ty == Type::Vakya && *r_ty == Type::Vakya {
+        // Famille `u8` (étape 11) : concaténation et comparaison d'octets.
+        if crate::ty::is_u8_family(l_ty) && crate::ty::is_u8_family(r_ty) {
             return match op {
                 BinOp::Add => {
+                    let (ld, ll) = self.u8_family_parts(l_val, l_ty, out);
+                    let (rd, rl) = self.u8_family_parts(r_val, r_ty, out);
                     out.push_str(&format!(
-                        "  {} = call i8* @agni_string_concat(i8* {}, i8* {})\n",
-                        res, l_val, r_val
+                        "  {} = call i64* @agni_bytes_concat(i8* {}, i64 {}, i8* {}, i64 {})\n",
+                        res, ld, ll, rd, rl
                     ));
-                    Ok((res, Type::Vakya))
+                    Ok((res, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
                 }
                 BinOp::Eq | BinOp::Ne => {
+                    let (ld, ll) = self.u8_family_parts(l_val, l_ty, out);
+                    let (rd, rl) = self.u8_family_parts(r_val, r_ty, out);
                     let cmp = self.new_reg();
                     out.push_str(&format!(
-                        "  {} = call i64 @agni_vakya_tulana(i8* {}, i8* {})\n",
-                        cmp, l_val, r_val
+                        "  {} = call i64 @agni_bytes_cmp(i8* {}, i64 {}, i8* {}, i64 {})\n",
+                        cmp, ld, ll, rd, rl
                     ));
                     let pred = if matches!(op, BinOp::Eq) { "eq" } else { "ne" };
                     out.push_str(&format!("  {} = icmp {} i64 {}, 0\n", res, pred, cmp));
                     Ok((res, Type::Satyam))
                 }
                 _ => Err(format!(
-                    "Opération binaire non supportée sur वाक्यम् : {:?}",
+                    "Opération binaire non supportée sur la famille chaîne (u8) : {:?}",
                     op
                 )),
             };
@@ -4635,27 +4824,68 @@ impl CodeGen {
                 rt(self, "agni_paramamulyam", Int(IntKind::I64), &["i64"], out)
             }
             "anka_patha" | "अङ्क_पठ" | "parse_int" => {
-                rt(self, "agni_anka_patha", Int(IntKind::I64), &["i8*"], out)
+                let a = args
+                    .first()
+                    .ok_or_else(|| "La fonction 'anka_patha' attend un argument".to_string())?;
+                let cstr = self.gen_u8_cstr(a, locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_anka_patha(i8* {})\n",
+                    r, cstr
+                ));
+                Ok((r, Type::Int(IntKind::I64)))
             }
-            "dashamsha_patha" | "दशांश_पठ" | "parse_float" => rt(
-                self,
-                "agni_dashamsha_patha",
-                Float(FloatKind::F64),
-                &["i8*"],
-                out,
-            ),
+            "dashamsha_patha" | "दशांश_पठ" | "parse_float" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'dashamsha_patha' attend un argument".to_string()
+                })?;
+                let cstr = self.gen_u8_cstr(a, locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call double @agni_dashamsha_patha(i8* {})\n",
+                    r, cstr
+                ));
+                Ok((r, Type::Float(FloatKind::F64)))
+            }
             "sanchika_patha" | "सञ्चिका_पठ" => {
-                rt(self, "agni_sanchika_patha", Vakya, &["i8*"], out)
+                let a = args
+                    .first()
+                    .ok_or_else(|| "La fonction 'sanchika_patha' attend un argument".to_string())?;
+                let cstr = self.gen_u8_cstr(a, locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i8* @agni_sanchika_patha(i8* {})\n",
+                    r, cstr
+                ));
+                let w = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_cstr_to_shreni(i8* {})\n",
+                    w, r
+                ));
+                Ok((w, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
             }
-            "sanchika_likha" | "सञ्चिका_लिख" => rt(
-                self,
-                "agni_sanchika_likha",
-                Int(IntKind::I64),
-                &["i8*", "i8*"],
-                out,
-            ),
+            "sanchika_likha" | "सञ्चिका_लिख" => {
+                if args.len() != 2 {
+                    return Err("La fonction 'sanchika_likha' attend deux arguments".to_string());
+                }
+                let p = self.gen_u8_cstr(&args[0], locals, out)?;
+                let c = self.gen_u8_cstr(&args[1], locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_sanchika_likha(i8* {}, i8* {})\n",
+                    r, p, c
+                ));
+                Ok((r, Type::Int(IntKind::I64)))
+            }
             "patha_pankti" | "पठ_पङ्क्ति" => {
-                rt(self, "agni_patha_pankti", Vakya, &[], out)
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = call i8* @agni_patha_pankti()\n", r));
+                let w = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_cstr_to_shreni(i8* {})\n",
+                    w, r
+                ));
+                Ok((w, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
             }
             "virama" | "विराम" => rt(self, "agni_virama", Shunyam, &["i64"], out),
             "samarpana" | "समर्पण" => rt(self, "agni_samarpana", Shunyam, &[], out),
@@ -4665,33 +4895,72 @@ impl CodeGen {
             "args" | "तर्काः" | "tarkah" => rt(
                 self,
                 "agni_args",
-                Type::Shreni(Box::new(Type::Vakya)),
+                Type::Shreni(Box::new(Type::Shreni(Box::new(Type::Int(IntKind::U8))))),
                 &[],
                 out,
             ),
-            "vakya_dairghyam" | "वाक्य_दीर्घता" => rt(
-                self,
-                "agni_vakya_dairghyam",
-                Int(IntKind::I64),
-                &["i8*"],
-                out,
-            ),
-            "vakya_antarbhavati" | "वाक्य_अंतर्भवति" => rt(
-                self,
-                "agni_vakya_antarbhavati",
-                Int(IntKind::I64),
-                &["i8*", "i8*"],
-                out,
-            ),
-            "vakya_tulana" | "वाक्य_तुलना" => rt(
-                self,
-                "agni_vakya_tulana",
-                Int(IntKind::I64),
-                &["i8*", "i8*"],
-                out,
-            ),
+            "vakya_dairghyam" | "वाक्य_दीर्घता" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'vakya_dairghyam' attend un argument".to_string()
+                })?;
+                let (val, ty) = self.generate_expr(a, locals, out)?;
+                let (val, ty) = self.deref_if_ref(val, &ty, out);
+                let (_, len) = self.u8_family_parts(&val, &ty, out);
+                Ok((len, Type::Int(IntKind::I64)))
+            }
+            "vakya_antarbhavati" | "वाक्य_अंतर्भवति" => {
+                if args.len() != 2 {
+                    return Err(
+                        "La fonction 'vakya_antarbhavati' attend deux arguments".to_string()
+                    );
+                }
+                let (hv, ht) = self.generate_expr(&args[0], locals, out)?;
+                let (hv, ht) = self.deref_if_ref(hv, &ht, out);
+                let (hd, hl) = self.u8_family_parts(&hv, &ht, out);
+                let (nv, nt) = self.generate_expr(&args[1], locals, out)?;
+                let (nv, nt) = self.deref_if_ref(nv, &nt, out);
+                let (nd, nl) = self.u8_family_parts(&nv, &nt, out);
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_bytes_contains(i8* {}, i64 {}, i8* {}, i64 {})\n",
+                    r, hd, hl, nd, nl
+                ));
+                Ok((r, Type::Int(IntKind::I64)))
+            }
+            "vakya_tulana" | "वाक्य_तुलना" => {
+                if args.len() != 2 {
+                    return Err("La fonction 'vakya_tulana' attend deux arguments".to_string());
+                }
+                let (av, at) = self.generate_expr(&args[0], locals, out)?;
+                let (av, at) = self.deref_if_ref(av, &at, out);
+                let (ad, al) = self.u8_family_parts(&av, &at, out);
+                let (bv, bt) = self.generate_expr(&args[1], locals, out)?;
+                let (bv, bt) = self.deref_if_ref(bv, &bt, out);
+                let (bd, bl) = self.u8_family_parts(&bv, &bt, out);
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_bytes_cmp(i8* {}, i64 {}, i8* {}, i64 {})\n",
+                    r, ad, al, bd, bl
+                ));
+                Ok((r, Type::Int(IntKind::I64)))
+            }
             "vakya_sankhya" | "वाक्य_संख्या" => {
-                rt(self, "agni_vakya_sankhya", Vakya, &["i64"], out)
+                let a = args
+                    .first()
+                    .ok_or_else(|| "La fonction 'vakya_sankhya' attend un argument".to_string())?;
+                let (val, ty) = self.generate_expr(a, locals, out)?;
+                let val = self.emit_convert(&val, &ty, &Type::Int(IntKind::I64), out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i8* @agni_vakya_sankhya(i64 {})\n",
+                    r, val
+                ));
+                let w = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_cstr_to_shreni(i8* {})\n",
+                    w, r
+                ));
+                Ok((w, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
             }
             "parivartaya" | "परिवर्तय" | "convert" => {
                 let e = args
@@ -4739,11 +5008,28 @@ impl CodeGen {
         let fmt = args
             .first()
             .ok_or_else(|| "mudraya() attend au moins une chaîne de format".to_string())?;
-        let (fmt_val, _) = self.generate_expr(fmt, locals, out)?;
-        let mut parts = vec![format!("i8* {}", fmt_val)];
+        let (fmt_val, fmt_ty) = self.generate_expr(fmt, locals, out)?;
+        let (fmt_val, fmt_ty) = self.deref_if_ref(fmt_val, &fmt_ty, out);
+        let fmt_ptr = if crate::ty::is_u8_family(&fmt_ty) {
+            self.u8_family_parts(&fmt_val, &fmt_ty, out).0
+        } else {
+            fmt_val
+        };
+        let mut parts = vec![format!("i8* {}", fmt_ptr)];
         for arg in &args[1..] {
             let (val, ty) = self.generate_expr(arg, locals, out)?;
             let (val, ty) = self.deref_if_ref(val, &ty, out);
+            // Famille `u8` (étape 11) : copie C NUL-terminée pour %s.
+            if crate::ty::is_u8_family(&ty) {
+                let (data, len) = self.u8_family_parts(&val, &ty, out);
+                let cstr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i8* @agni_bytes_to_cstr(i8* {}, i64 {})\n",
+                    cstr, data, len
+                ));
+                parts.push(format!("i8* {}", cstr));
+                continue;
+            }
             match ty {
                 Type::Int(k) => {
                     let wide = if k.bits() == 64 {
@@ -4762,7 +5048,6 @@ impl CodeGen {
                     out.push_str(&format!("  {} = fpext float {} to double\n", r, val));
                     parts.push(format!("double {}", r));
                 }
-                Type::Vakya => parts.push(format!("i8* {}", val)),
                 Type::Satyam => {
                     let z = self.new_reg();
                     out.push_str(&format!("  {} = zext i1 {} to i64\n", z, val));
@@ -4841,9 +5126,14 @@ declare i8* @agni_stack_alloc(i64)
 declare i64 @agni_stack_used()
 declare i64 @agni_mark_depth()
 declare i64* @agni_array_promote(i64*, i64, i64, i64)
-declare i8* @agni_vakya_promote(i8*, i64, i64)
 declare void @agni_bounds_check(i64, i64)
-declare i8* @agni_string_concat(i8*, i8*)
+declare i64* @agni_array_from_bytes(i8*, i64, i64)
+declare i64* @agni_bytes_to_shreni(i8*, i64)
+declare i64* @agni_cstr_to_shreni(i8*)
+declare i8* @agni_bytes_to_cstr(i8*, i64)
+declare i64* @agni_bytes_concat(i8*, i64, i8*, i64)
+declare i64 @agni_bytes_cmp(i8*, i64, i8*, i64)
+declare i64 @agni_bytes_contains(i8*, i64, i8*, i64)
 declare i64* @agni_array_new(i64, i64)
 declare i64 @agni_array_len(i64*)
 declare i64* @agni_array_push(i64*, i64)
@@ -4869,9 +5159,6 @@ declare i64 @agni_samaya_mili()
 declare i8* @agni_sanchika_patha(i8*)
 declare i64 @agni_sanchika_likha(i8*, i8*)
 declare i8* @agni_patha_pankti()
-declare i64 @agni_vakya_dairghyam(i8*)
-declare i64 @agni_vakya_antarbhavati(i8*, i8*)
-declare i64 @agni_vakya_tulana(i8*, i8*)
 declare i8* @agni_vakya_sankhya(i64)
 declare i64 @agni_anka_patha(i8*)
 declare double @agni_dashamsha_patha(i8*)
@@ -6167,7 +6454,13 @@ mod tests {
             mko
         );
         assert!(main.contains("bitcast double 2.5 to i64"), "{}", main);
-        assert!(main.contains("ptrtoint i8* %r"), "{}", main);
+        // Payload chaîne (étape 11) : littéral converti en tableau d'octets,
+        // rangé par ptrtoint du pointeur d'en-tête.
+        assert!(
+            main.contains("@agni_array_from_bytes"),
+            "conversion tranche->tableau :\n{}",
+            main
+        );
         assert!(main.contains("ptrtoint i64* %r"), "{}", main);
     }
 
@@ -6408,7 +6701,8 @@ mod tests {
         let ir = ir_of(code);
         assert!(!ir.contains("%var."), "{}", ir);
         let task = function_body(&ir, "@agni_task.0(");
-        assert_eq!(task.matches(" = alloca ").count(), 2, "{}", task);
+        // 2 variables capturées + alloca de la tranche du littéral de format.
+        assert_eq!(task.matches(" = alloca ").count(), 3, "{}", task);
         assert_registers_local(&ir);
     }
 

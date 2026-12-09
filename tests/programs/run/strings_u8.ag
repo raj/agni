@@ -1,0 +1,17 @@
+// Étape 11 : les chaînes sont des tableaux d'octets — littéral `const u8[:]`
+// statique, `+` construit un `u8[>..]`, `==` compare les octets, `%s`
+// accepte toute la famille, tableaux de chaînes convertis par élément.
+karyam saluer(nom: vakyam) -> vakyam {
+    pratigaccha "Bonjour " + nom + "!" ;
+}
+karyam mukhyam() -> purnanka {
+    mana s = "hello" ;
+    mana t: vakyam = s + " monde" ;
+    mudraya("%s|%s|%ld|%ld\n", s, t, s == "hello", t == s) ;
+    mana tab = ["un", "deux"] ;
+    mudraya("%s %s %ld\n", tab[0], tab[1], vakya_dairghyam(t)) ;
+    mudraya("%s\n", saluer("Agni")) ;
+    mana n = anka_patha("42") + vakya_sankhya(7).dairghyam() ;
+    mudraya("n=%ld %ld %ld\n", n, vakya_tulana("a", "a"), vakya_antarbhavati(t, "monde")) ;
+    pratigaccha 0 ;
+}

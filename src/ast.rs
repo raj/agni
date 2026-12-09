@@ -8,8 +8,9 @@ pub enum Type {
     Int(IntKind),
     /// Flottant (`f32`, `f64`) ; `दशांशः` / `dashamsha` est `f64`.
     Float(FloatKind),
-    Satyam,            // सत्यम् / bool
-    Vakya,             // वाक्यम् / String (i8*)
+    Satyam, // सत्यम् / bool
+    // `वाक्यम्` / `vakyam` n'est plus un type à part (étape 11) : alias de
+    // `श्रेणी[u8]` — voir le parseur.
     Shunyam,           // शून्यम् / Void
     Custom(String),    // Nom de structure (ex: "बिन्दु" / "bindu")
     Shreni(Box<Type>), // श्रेणी[T] ≡ T[>..] : tableau croissant (pile propre, étape 8)
@@ -99,7 +100,6 @@ impl std::fmt::Display for Type {
             Type::Float(FloatKind::F64) => write!(f, "दशांशः (dashamsha / flottant f64)"),
             Type::Float(FloatKind::F32) => write!(f, "f32 (flottant 32 bits)"),
             Type::Satyam => write!(f, "सत्यम् (satyam / booléen)"),
-            Type::Vakya => write!(f, "वाक्यम् (vakyam / chaîne)"),
             Type::Shunyam => write!(f, "शून्यम् (shunyam / vide)"),
             Type::Custom(name) => write!(f, "{}", name),
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),

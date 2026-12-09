@@ -803,7 +803,8 @@ impl Parser {
             TokenKind::Purnanka => Ok(Type::Int(IntKind::I64)),
             TokenKind::Dashamsha => Ok(Type::Float(FloatKind::F64)),
             TokenKind::Satyam => Ok(Type::Satyam),
-            TokenKind::Vakya => Ok(Type::Vakya),
+            // `वाक्यम्` est un alias de `श्रेणी[u8]` (étape 11).
+            TokenKind::Vakya => Ok(Type::Shreni(Box::new(Type::Int(IntKind::U8)))),
             TokenKind::Shunyam => Ok(Type::Shunyam),
             TokenKind::Shreni => {
                 if self.match_token(&TokenKind::LBracket) {
@@ -830,7 +831,9 @@ impl Parser {
                     Ok(Type::Float(FloatKind::F64))
                 }
                 "satyam" | "bool" | "boolean" | "सत्यम्" => Ok(Type::Satyam),
-                "vakyam" | "string" | "str" | "वाक्यम्" => Ok(Type::Vakya),
+                "vakyam" | "string" | "str" | "वाक्यम्" => {
+                    Ok(Type::Shreni(Box::new(Type::Int(IntKind::U8))))
+                }
                 "shunyam" | "void" | "शून्यम्" => Ok(Type::Shunyam),
                 "pratijna" | "प्रतिज्ञा" | "task" => Ok(Type::Pratijna),
                 "shreni" | "श्रेणी" => {
@@ -2478,7 +2481,7 @@ mod tests {
             vec![
                 Type::Int(IntKind::I64),
                 Type::Float(FloatKind::F64),
-                Type::Shreni(Box::new(Type::Vakya)),
+                Type::Shreni(Box::new(Type::Shreni(Box::new(Type::Int(IntKind::U8))))),
                 Type::Nadi
             ]
         );
@@ -2498,7 +2501,7 @@ mod tests {
             Type::Tuple(vec![
                 Type::Int(IntKind::I64),
                 Type::Int(IntKind::U8),
-                Type::Shreni(Box::new(Type::Vakya)),
+                Type::Shreni(Box::new(Type::Shreni(Box::new(Type::Int(IntKind::U8))))),
             ])
         );
 

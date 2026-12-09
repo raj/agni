@@ -272,7 +272,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <tr><td>Flottant double précision</td><td><code>दशांशः</code></td><td><code>dashamsha</code> (<code>f64</code>, <code>float</code>, <code>double</code>)</td><td><code>double</code></td></tr>
 <tr><td>Flottant simple précision</td><td>—</td><td><code>f32</code></td><td><code>float</code></td></tr>
 <tr><td>Booléen</td><td><code>सत्यम्</code></td><td><code>satyam</code> (<code>bool</code>, <code>boolean</code>)</td><td><code>i1</code></td></tr>
-<tr><td>Chaîne UTF-8</td><td><code>वाक्यम्</code></td><td><code>vakyam</code> (<code>string</code>, <code>str</code>)</td><td><code>i8*</code></td></tr>
+<tr><td>Chaîne UTF-8</td><td><code>वाक्यम्</code></td><td><code>vakyam</code> (<code>string</code>, <code>str</code>)</td><td>alias de <code>श्रेणी[u8]</code> (voir section&nbsp;5)</td></tr>
 <tr><td>Vide (retour uniquement)</td><td><code>शून्यम्</code></td><td><code>shunyam</code> (<code>void</code>)</td><td>—</td></tr>
 <tr><td>Tableau dynamique</td><td><code>श्रेणी[T]</code></td><td><code>shreni[T]</code>, <code>T[&gt;..]</code> (ou <code>[T]</code>)</td><td><code>i64*</code> (pile propre de la variable locale)</td></tr>
 <tr><td>Tableau fixe</td><td>—</td><td><code>T[k]</code></td><td><code>[k x T]</code> en ligne</td></tr>
@@ -426,7 +426,7 @@ v = v + 10 ;                        <span class="cm">// 4 : 260 modulo 256, les 
 
 <h2 id="s5"><span class="num">5.</span>Chaînes de caractères (वाक्यम्)</h2>
 
-<p>Les chaînes sont UTF-8 et vivent sur la pile de données. L'opérateur <code>+</code> concatène, <code>==</code> et <code>!=</code> comparent&nbsp;:</p>
+<p>Une chaîne est un <strong>tableau d'octets</strong> (étape&nbsp;11)&nbsp;: <code>वाक्यम्</code> / <code>vakyam</code> est un alias exact de <code>श्रेणी[u8]</code> (<code>u8[&gt;..]</code>, croissante et modifiable par indice/push), les littéraux sont des <code>const u8[:]</code> statiques (vus sans copie), et toute la famille <code>u8</code> (<code>u8[&gt;..]</code>, <code>u8[k]</code>, <code>const u8[:]</code>) est acceptée là où une chaîne est attendue — avec copie vers le tableau quand la destination est une <code>श्रेणी[u8]</code>. L'opérateur <code>+</code> concatène deux valeurs de la famille et construit un nouveau <code>u8[&gt;..]</code>&nbsp;; <code>==</code> et <code>!=</code> comparent les octets (longueur comprise, pas de terminaison&nbsp;NUL requise)&nbsp;:</p>
 
 <pre><code><span class="kw">mana</span> s1: <span class="kw">vakyam</span> = <span class="st">"नमस्ते "</span> ;
 <span class="kw">mana</span> s2: <span class="kw">vakyam</span> = <span class="st">"अग्नि !"</span> ;
@@ -921,7 +921,7 @@ p.darshaya() ;</code></pre>
 <tbody>
 <tr><td><code>%d %i %u %x %X %o %c</code> (modificateurs <code>l ll h hh z j</code> optionnels)</td><td><code>purnanka</code> ou <code>satyam</code> (affiché 0 / 1)</td></tr>
 <tr><td><code>%f %F %e %E %g %G %a %A</code> (<code>l</code> toléré)</td><td><code>dashamsha</code></td></tr>
-<tr><td><code>%s</code></td><td><code>vakyam</code></td></tr>
+<tr><td><code>%s</code></td><td><code>vakyam</code> (toute la famille <code>u8</code>)</td></tr>
 <tr><td><code>%%</code></td><td>aucun (affiche <code>%</code>)</td></tr>
 </tbody>
 </table>

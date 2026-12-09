@@ -335,34 +335,83 @@ void agni_bounds_check(int64_t index, int64_t len) {
     }
 }
 
-// Concaténation dynamique de chaînes sur la pile de données
-char* agni_string_concat(const char* s1, const char* s2) {
-    if (!s1) s1 = "";
-    if (!s2) s2 = "";
-    size_t l1 = strlen(s1);
-    size_t l2 = strlen(s2);
-    char* res = (char*)agni_stack_alloc(l1 + l2 + 1);
-    memcpy(res, s1, l1);
-    memcpy(res + l1, s2, l2);
-    res[l1 + l2] = '\0';
+// Chaînes sur octets (étape 11) : une chaîne est un tableau d'octets
+// (`u8[>..]` = en-tête + données sur la pile commune pour les valeurs
+// construites ; `const u8[:]` = vue sur des données statiques). Les
+// helpers échangent entre vues (pointeur, longueur en octets), tableaux
+// en-tête et chaînes C NUL-terminées (API fichiers/parsing/printf).
+
+// Enveloppe `len` octets dans un tableau en-tête [len][données][0] (pile commune ;
+// l'octet supplémentaire après les données permet l'usage en chaîne C).
+static int64_t* agni_bytes_wrap(const uint8_t* p, int64_t len, uint64_t elem_size) {
+    if (len < 0 || (elem_size > 0 && (uint64_t)len > (UINT64_MAX - 16) / elem_size)) {
+        agni_panic("Chaîne de taille invalide");
+    }
+    uint64_t bytes = 8 + (uint64_t)len * elem_size;
+    int64_t* arr = (int64_t*)agni_stack_alloc(bytes + 1);
+    arr[0] = len;
+    if (len > 0 && p != NULL) {
+        memcpy(arr + 1, p, (size_t)(len * (int64_t)elem_size));
+    }
+    ((char*)(arr + 1))[(size_t)(len * (int64_t)elem_size)] = '\0';
+    return arr;
+}
+
+int64_t* agni_array_from_bytes(const uint8_t* p, int64_t len, uint64_t elem_size) {
+    return agni_bytes_wrap(p, len, elem_size);
+}
+
+int64_t* agni_bytes_to_shreni(const uint8_t* p, int64_t len) {
+    return agni_bytes_wrap(p, len, 1);
+}
+
+int64_t* agni_cstr_to_shreni(const char* s) {
+    if (!s) s = "";
+    return agni_bytes_wrap((const uint8_t*)s, (int64_t)strlen(s), 1);
+}
+
+// Copie NUL-terminée sur la pile commune (pour les API C : fichiers, parsing, printf %s).
+char* agni_bytes_to_cstr(const uint8_t* p, int64_t len) {
+    if (len < 0) len = 0;
+    char* res = (char*)agni_stack_alloc((uint64_t)len + 1);
+    if (len > 0) {
+        memcpy(res, p, (size_t)len);
+    }
+    res[len] = '\0';
     return res;
 }
 
-int64_t agni_vakya_dairghyam(const char* s) {
-    if (!s) return 0;
-    return (int64_t)strlen(s);
+// Concaténation de deux vues d'octets -> nouveau tableau en-tête.
+int64_t* agni_bytes_concat(const uint8_t* a, int64_t alen, const uint8_t* b, int64_t blen) {
+    if (alen < 0 || blen < 0 || alen > INT64_MAX - blen) {
+        agni_panic("Concaténation de chaînes : taille invalide");
+    }
+    int64_t total = alen + blen;
+    int64_t* arr = agni_bytes_wrap(NULL, total, 1);
+    uint8_t* dst = (uint8_t*)(arr + 1);
+    if (alen > 0) memcpy(dst, a, (size_t)alen);
+    if (blen > 0) memcpy(dst + alen, b, (size_t)blen);
+    return arr;
 }
 
-int64_t agni_vakya_antarbhavati(const char* haystack, const char* needle) {
-    if (!haystack || !needle) return 0;
-    return (strstr(haystack, needle) != NULL) ? 1 : 0;
+// Comparaison lexicographique d'octets (signe façon strcmp).
+int64_t agni_bytes_cmp(const uint8_t* a, int64_t alen, const uint8_t* b, int64_t blen) {
+    if (alen < 0) alen = 0;
+    if (blen < 0) blen = 0;
+    int64_t n = alen < blen ? alen : blen;
+    int c = n > 0 ? memcmp(a, b, (size_t)n) : 0;
+    if (c != 0) return c < 0 ? -1 : 1;
+    if (alen == blen) return 0;
+    return alen < blen ? -1 : 1;
 }
 
-int64_t agni_vakya_tulana(const char* s1, const char* s2) {
-    if (!s1 && !s2) return 0;
-    if (!s1) return -1;
-    if (!s2) return 1;
-    return (int64_t)strcmp(s1, s2);
+int64_t agni_bytes_contains(const uint8_t* hay, int64_t hlen, const uint8_t* needle, int64_t nlen) {
+    if (nlen <= 0) return 1;
+    if (hlen < nlen) return 0;
+    for (int64_t i = 0; i + nlen <= hlen; i++) {
+        if (memcmp(hay + i, needle, (size_t)nlen) == 0) return 1;
+    }
+    return 0;
 }
 
 char* agni_vakya_sankhya(int64_t n) {
@@ -500,13 +549,14 @@ int64_t* agni_array_new(int64_t len, uint64_t elem_size) {
     return arr;
 }
 
-// Tableau de chaînes (créneaux i64) : [0] est le chemin du programme.
+// Arguments du programme : tableau de chaînes (chaque élément est un
+// tableau d'octets en-tête, étape 11) ; [0] est le chemin du programme.
 int64_t* agni_args(void) {
     agni_init();
     int64_t n = (agni_argc > 0) ? (int64_t)agni_argc : 0;
     int64_t* arr = agni_array_new(n, sizeof(int64_t));
     for (int64_t i = 0; i < n; i++) {
-        arr[1 + i] = (int64_t)(intptr_t)agni_argv[i];
+        arr[1 + i] = (int64_t)(intptr_t)agni_cstr_to_shreni(agni_argv[i]);
     }
     return arr;
 }
@@ -676,14 +726,6 @@ int64_t* agni_array_promote(int64_t* arr, uint64_t elem_size, uint64_t entry_top
     }
     uint64_t bytes = 8 + (uint64_t)arr[0] * elem_size;
     return (int64_t*)agni_promote_bytes(arr, bytes, entry_top, marks0);
-}
-
-char* agni_vakya_promote(char* s, uint64_t entry_top, int64_t marks0) {
-    if (!s) {
-        agni_panic("Promotion d'un वाक्यम् nul au retour (Null pointer)");
-    }
-    uint64_t bytes = (uint64_t)strlen(s) + 1;
-    return (char*)agni_promote_bytes(s, bytes, entry_top, marks0);
 }
 
 // =========================================================================

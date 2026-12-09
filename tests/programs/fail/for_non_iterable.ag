@@ -1,5 +1,5 @@
-// Une boucle प्रति ne parcourt pas une chaîne.
+// Une boucle प्रति ne parcourt ni un flottant ni une structure.
 karyam mukhyam() -> purnanka {
-    prati i anu "abc" { mudraya("%s\n", "x"); }
+    prati i anu 1.5 { mudraya("%ld\n", i); }
     pratigaccha 0;
 }

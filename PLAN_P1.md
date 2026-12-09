@@ -356,12 +356,20 @@ Tests : `cargo test` vert (225 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy pr
 
 **Étapes**
 
-1. [ ] Littéraux de chaîne en `const u8[:]` statiques.
-2. [ ] `+` construit un `u8[>..]` ; `==` compare des tranches.
-3. [ ] `वाक्यम्` / `vakyam` devient un alias de `u8[>..]`.
-4. [ ] `%s` de `मुद्रय` accepte la famille ; runtime de chaînes sur `(adresse, longueur)`.
-5. [ ] Migration de `std/vakya.ag`.
-6. [ ] Tests, documentation.
+1. [x] Littéraux de chaîne en `const u8[:]` statiques.
+2. [x] `+` construit un `u8[>..]` ; `==` compare des tranches.
+3. [x] `वाक्यम्` / `vakyam` devient un alias de `u8[>..]`.
+4. [x] `%s` de `मुद्रय` accepte la famille ; runtime de chaînes sur `(adresse, longueur)`.
+5. [x] Migration de `std/vakya.ag`.
+6. [x] Tests, documentation.
+
+**Bilan étape 11.** Fait.
+- `Type::Vakya` supprimé : `वाक्यम्`/`vakyam`/`string`/`str` parsés en `श्रेणी[u8]` ; les littéraux ont le type `const u8[:]` (`Slice[u8]`, vue statique zéro-copie sur le global NUL-terminé existant). La famille `u8` (`u8[>..]`, `u8[k]`, `const u8[:]`) est acceptée partout où une chaîne est attendue, avec conversions aux sites d'affectation (`shreni ← slice/fixe` par copie `agni_array_from_bytes`, `slice ← shreni/fixe` par vue complète) — y compris les éléments de littéraux tableaux (`["a","b"]` = `श्रेणी[श्रेणी[u8]]`, éléments convertis), les payloads d'enum et le push de littéraux.
+- `+` sur deux valeurs de la famille construit un nouveau `u8[>..]` (`agni_bytes_concat` sur `(adresse, longueur)` des deux côtés) ; `==`/`!=` comparent les octets (`agni_bytes_cmp` lexicographique, longueur comprise). Le runtime de chaînes historique en C (`agni_string_concat`, `agni_vakya_*` comparaison/longueur/promotion) est supprimé ; les API C restantes (parsing strict, fichiers, `printf %s`) passent par `agni_bytes_to_cstr` (copie NUL-terminée) et les résultats C reviennent par `agni_cstr_to_shreni` (`vakya_sankhya`, lecture de fichier/ligne). `args()` rend des chaînes en-tête (`श्रेणी[श्रेणी[u8]]`, éléments enveloppés par le runtime au démarrage).
+- Builtins : `ParamSpec::Utf8Family` pour `anka_patha`, `dashamsha_patha`, `sanchika_*`, `vakya_dairghyam/antarbhavati/tulana` ; `%s` de `mudraya` accepte la famille (copie C à l'impression, formats littéraux inclus). `std/vakya.ag` fonctionne **sans modification** (l'alias suffit).
+- Conséquences assumées : `mana s = "…"` infère une tranche (vue statique, pas de push — déclarer `vakyam` pour une chaîne croissante copiée sur pile propre) ; les chaînes issues de `+`/conversions vivent sur la pile commune jusqu'à copie dans une variable croissante ; la promotion au retour passe par `agni_array_promote` comme toute `श्रेणी`.
+
+Tests : `cargo test` vert (225 unit + 10 CLI + 8 e2e + 5 lib_api, exemples et std inclus), fmt/clippy propres.
 
 **Pièges.** C'est la dernière grande rupture de P1 : plus aucun code ne devrait être écrit sur le `वाक्यम्` actuel en attendant.
 
