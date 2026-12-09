@@ -63,14 +63,14 @@ Relevé sur le commit `705dcaf`, à la fin de P0.
 
 **Objectif.** Ce qui tient en un lexer, une option de ligne de commande ou un opérateur, sans toucher à l'AST.
 
-- [ ] Littéraux entiers hexadécimaux `0xFF`, `0X…`.
-- [ ] Séparateurs `_` entre deux chiffres d'un même bloc : `1_000_000`, `0xFF_AA`. `1__0`, `1_`, `0x_1` sont des erreurs.
-- [ ] Échappements `\xNN` (deux chiffres hexadécimaux) et `\'` dans les chaînes.
-- [ ] Littéraux caractère `'a'`, `'\n'`, `'\x1B'` : une constante entière, la valeur de l'octet.
-- [ ] `!` logique, sur un booléen.
-- [ ] `agnic run prog.ag -- arg1 arg2` : les arguments vont au programme.
-- [ ] Primitive `args() -> श्रेणी[वाक्यम्]` : le chemin du programme puis ses arguments.
-- [ ] `agnic toolchain` : les outils trouvés (`llc`, `gcc`), le répertoire de la stdlib, les versions.
+- [x] Littéraux entiers hexadécimaux `0xFF`, `0X…`.
+- [x] Séparateurs `_` entre deux chiffres d'un même bloc : `1_000_000`, `0xFF_AA`. `1__0`, `1_`, `0x_1` sont des erreurs.
+- [x] Échappements `\xNN` (deux chiffres hexadécimaux) et `\'` dans les chaînes.
+- [x] Littéraux caractère `'a'`, `'\n'`, `'\x1B'` : une constante entière, la valeur de l'octet.
+- [x] `!` logique, sur un booléen.
+- [x] `agnic run prog.ag -- arg1 arg2` : les arguments vont au programme.
+- [x] Primitive `args() -> श्रेणी[वाक्यम्]` : le chemin du programme puis ses arguments.
+- [x] `agnic toolchain` : les outils trouvés (`llc`, `gcc`), le répertoire de la stdlib, les versions.
 
 **Pièges**
 
@@ -329,4 +329,6 @@ Les étapes 7 à 11 sont conçues ensemble. La cible est celle de Goose : les do
 
 ## État d'avancement
 
-À remplir au fil des étapes : ce qui est fait, ce qui ne l'est pas, ce qui a été appris.
+Ce qui est fait, ce qui ne l'est pas, et ce qui a été appris.
+
+**Étape 1.** Fait. Vérifiée de bout en bout : `0xFF_AA` vaut 65450, `'A'` vaut 65, `"\\x41\\x62"` vaut `Ab`, `!satyam` vaut `मिथ्या`, `agnic run prog.ag -- un deux` transmet ses arguments à `args()`, `agnic toolchain` rend compte de `llc`, `gcc` et de la stdlib (code 1 s'il en manque un). Un `_` mal placé (`1__0`, `1_`) est une erreur du lexer, comme dans Goose ; `_1` reste un identifiant. Le nom sanskrit retenu pour `args()` est `तर्काः` / `tarkah`.

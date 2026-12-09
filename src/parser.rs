@@ -20,7 +20,7 @@ fn token_to_name(tok: &Token) -> Option<String> {
 
 /// Répertoire de la bibliothèque standard (मूल / mūla) : variable
 /// d'environnement `AGNI_STD_DIR`, sinon le dossier `std/` du dépôt.
-fn std_dir() -> PathBuf {
+pub fn std_dir() -> PathBuf {
     match std::env::var_os("AGNI_STD_DIR") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/std")),
@@ -1158,6 +1158,19 @@ impl Parser {
                 };
                 Ok(Expr::new(kind, span))
             }
+            TokenKind::Bang => {
+                let bang = self.peek_span();
+                self.advance();
+                let inner = self.parse_unary_operand()?;
+                let span = bang.to(inner.span);
+                Ok(Expr::new(
+                    ExprKind::Unary {
+                        op: UnOp::Not,
+                        expr: Box::new(inner),
+                    },
+                    span,
+                ))
+            }
             TokenKind::BitNot => {
                 let tilde = self.peek_span();
                 self.advance();
@@ -2161,5 +2174,20 @@ mod tests {
             parse_err("karyam mukhyam() -> purnanka { pratigaccha 18446744073709551616 ; }")
                 .contains("hors limites")
         );
+    }
+
+    #[test]
+    fn test_logical_not_parses_like_other_prefix_operators() {
+        let not = |e: &str| {
+            Expr::from(ExprKind::Unary {
+                op: UnOp::Not,
+                expr: Box::new(expr(e)),
+            })
+        };
+        assert_eq!(expr("!a"), not("a"));
+        // Plus serré que les binaires, plus lâche que les suffixes.
+        assert_eq!(expr("!a && b"), bin(BinOp::And, not("a"), var("b")));
+        assert_eq!(expr("!f(x)"), not("f(x)"));
+        assert_eq!(expr("!!a"), not("!a"));
     }
 }

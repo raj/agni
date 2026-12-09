@@ -86,6 +86,7 @@ pub enum TokenKind {
     BitOr,        // | (OU bit à bit)
     BitXor,       // ^ (OU exclusif bit à bit)
     BitNot,       // ~ (NON bit à bit, unaire)
+    Bang,         // ! (NON logique, unaire)
     Shl,          // << (décalage à gauche)
     Shr,          // >> (décalage à droite)
     As,           // as (conversion explicite, vérifiée en mode debug)
@@ -170,6 +171,7 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Equal => write!(f, "'='"),
             TokenKind::EqualEqual => write!(f, "'=='"),
             TokenKind::BangEqual => write!(f, "'!='"),
+            TokenKind::Bang => write!(f, "'!'"),
             TokenKind::Less => write!(f, "'<'"),
             TokenKind::LessEqual => write!(f, "'<='"),
             TokenKind::Greater => write!(f, "'>'"),

@@ -1,0 +1,15 @@
+// Littéraux hexadécimaux, séparateurs `_`, littéraux caractère, échappements
+// `\xNN` et `\'`, NON logique `!`, arguments du programme (un seul sans `--`).
+karyam mukhyam() -> purnanka {
+  mana masque = 0xFF_AA ;
+  mana million = 1_000_000 ;
+  mana crore = १_००_००_००० ;
+  mana lettre = 'A' ;
+  mana echap = '\x1B' ;
+  mana ok = !mithya ;
+  mana rien = !satyam ;
+  mana n = args().dairghyam() ;
+  mudraya("%ld %ld %ld %ld %ld %ld %ld %ld\n", masque, million, crore, lettre, echap as i64, ok, rien, n) ;
+  mudraya("It's \x41\x62\n") ;
+  pratigaccha 0;
+}

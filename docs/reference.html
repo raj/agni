@@ -227,6 +227,17 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 
 <p><code>१०</code> et <code>10</code> désignent la même valeur. Le moins unaire est accepté&nbsp;: <code>-४२</code>.</p>
 
+<p>Un entier s'écrit aussi en <strong>hexadécimal</strong> (<code>0xFF</code>, <code>0Xaa</code>, chiffres ASCII seulement) et avec des <strong>séparateurs</strong> <code>_</code> entre deux chiffres d'un même nombre (<code>1_000_000</code>, <code>0xFF_AA</code>, <code>१_०००</code>)&nbsp;: ils ne comptent pas dans la valeur. <code>1__0</code>, <code>1_</code> et <code>0x_1</code> sont des erreurs. Un <strong>littéral caractère</strong> (<code>'A'</code>, <code>'\n'</code>, <code>'\x1B'</code>, <code>'\''</code>) est un entier&nbsp;: la valeur de son octet. Il contient un seul caractère ASCII, ou une séquence d'échappement.</p>
+
+<pre><code><span class="kw">mana</span> masque = 0xFF_AA ;         <span class="cm">// 65450</span>
+<span class="kw">mana</span> million = 1_000_000 ;
+<span class="kw">mana</span> lettre = 'A' ;            <span class="cm">// 65 : un caractère est un entier</span>
+<span class="kw">mana</span> echap = '\x1B' ;          <span class="cm">// 27</span>
+<span class="kw">mana</span> alerte = !satyam ;        <span class="cm">// mithya : NON logique</span>
+<span class="kw">mudraya</span>(<span class="st">"%ld %ld %ld %ld %ld\n"</span>, masque, million, lettre, echap as i64, alerte) ;
+<span class="kw">mudraya</span>(<span class="st">"It\'s \x41\x62\n"</span>) ;       <span class="cm">// échappements d'une chaîne</span></code></pre>
+<pre class="output">65450 1000000 65 27 0<br>It's Ab</pre>
+
 <p>Un littéral entier va jusqu'à <code>u64::MAX</code> (<code>18446744073709551615</code>)&nbsp;; au-delà, il est «&nbsp;hors limites&nbsp;». Un littéral n'a pas de type à lui&nbsp;: il prend celui que demande le contexte (<code>मान x: u8 = 255 ;</code>), et vaut <code>i64</code> sans contexte — <code>u64</code> au-dessus de <code>i64::MAX</code>. La valeur minimale <code>i64::MIN</code> s'écrit <code>-9223372036854775808</code> — le moins unaire appliqué directement au littéral est replié en une seule constante. <code>-(9223372036854775809)</code> n'est représentable dans aucun type et est une erreur.</p>
 
 <p><strong>Flottants</strong> (<code>दशांशः</code> / <code>dashamsha</code>) avec un point décimal et/ou un exposant, dans les deux écritures&nbsp;: <code>3.14159</code>, <code>१.५</code>, <code>4.0</code>, <code>1e5</code>, <code>2.5e-3</code>, <code>6.02E+23</code>, <code>१e३</code>. Un exposant suffit à faire du littéral un flottant (<code>1e5</code> vaut <code>100000.0</code>). Un exposant sans chiffres (<code>1.0e</code>, <code>1e+</code>) est une erreur de compilation. Un point non suivi d'un chiffre n'est pas une partie décimale&nbsp;: <code>3.</code> n'est pas un flottant.</p>
@@ -243,7 +254,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 
 <h3 id="s1-chaines">Chaînes et échappements</h3>
 
-<p>Les chaînes sont délimitées par <code>"…"</code> et supportent les échappements <code>\n \t \r \\ \" \0</code>. Toute autre séquence (<code>\x</code>, <code>\q</code>…) est une <strong>erreur de compilation</strong> qui donne la position de la barre oblique inverse. Les chaînes sont UTF-8 natif&nbsp;:</p>
+<p>Les chaînes sont délimitées par <code>"…"</code> et supportent les échappements <code>\n \t \r \\ \" \' \0</code> et <code>\xNN</code> (un octet, deux chiffres hexadécimaux). Toute autre séquence (<code>\q</code>…), ou un <code>\x</code> qui n'est pas suivi de deux chiffres hexadécimaux, est une <strong>erreur de compilation</strong> qui donne la position de la barre oblique inverse. Les chaînes sont UTF-8 natif&nbsp;:</p>
 
 <pre><code><span class="kw">mudraya</span>(<span class="st">"नमस्ते जगत् !\n"</span>) ;</code></pre>
 
@@ -325,15 +336,15 @@ ankani[0] = 100 ;                     <span class="cm">// valide : les élément
 <tr><td><code>&lt;&lt; &gt;&gt;</code></td><td><code>purnanka</code> homogènes (compteur masqué à 63, <code>&gt;&gt;</code> arithmétique)</td><td><code>purnanka</code></td></tr>
 <tr><td><code>+ -</code></td><td><code>purnanka</code>, <code>dashamsha</code> ; <code>+</code> concatène les <code>vakyam</code></td><td>type des opérandes</td></tr>
 <tr><td><code>* / %</code></td><td><code>purnanka</code> et <code>dashamsha</code> ; <code>%</code> entiers uniquement</td><td>type des opérandes</td></tr>
-<tr><td>unaires <code>-x ~x</code></td><td><code>-</code> : entiers et flottants ; <code>~</code> : entiers</td><td>type de l'opérande</td></tr>
+<tr><td>unaires <code>-x ~x !x</code></td><td><code>-</code> : entiers et flottants ; <code>~</code> : entiers ; <code>!</code> : booléens</td><td>type de l'opérande</td></tr>
 </tbody>
 </table>
 
 <p>Les opérateurs binaires d'un même niveau sont associatifs à gauche (<code>a - b - c</code> = <code>(a - b) - c</code>), <strong>sauf les comparaisons</strong> qui ne s'enchaînent pas&nbsp;: <code>a &lt; b &lt; c</code>, <code>a == b == c</code> ou <code>a &lt; b == c</code> sont des erreurs de syntaxe — écrivez <code>a &lt; b &amp;&amp; b &lt; c</code> ou parenthésez explicitement <code>(a &lt; b) == c</code>.</p>
 
-<p>Les opérateurs unaires lient plus fort que tous les opérateurs binaires&nbsp;: <code>-a * b</code> vaut <code>(-a) * b</code> et <code>~x &amp; m</code> vaut <code>(~x) &amp; m</code>. Ils lient en revanche moins fort que les suffixes&nbsp;: <code>-p.x</code> vaut <code>-(p.x)</code>, <code>-t[0]</code> vaut <code>-(t[0])</code>. Le moins unaire appliqué à un littéral est replié à la compilation (<code>-2 * 3</code> → <code>(-2) * 3</code>).</p>
+<p>Les opérateurs unaires lient plus fort que tous les opérateurs binaires&nbsp;: <code>-a * b</code> vaut <code>(-a) * b</code> <code>~x &amp; m</code> vaut <code>(~x) &amp; m</code> et <code>!a &amp;&amp; b</code> vaut <code>(!a) &amp;&amp; b</code>. Ils lient en revanche moins fort que les suffixes&nbsp;: <code>-p.x</code> vaut <code>-(p.x)</code>, <code>-t[0]</code> vaut <code>-(t[0])</code>. Le moins unaire appliqué à un littéral est replié à la compilation (<code>-2 * 3</code> → <code>(-2) * 3</code>).</p>
 
-<p>Le moins unaire s'applique aux entiers et flottants, le NON bit à bit <code>~x</code> aux entiers uniquement (<code>xor -1</code>). Il n'y a <strong>pas</strong> d'opérateur logique <code>!</code>, pas d'assignation composée (<code>+=</code>), pas d'incrémentation. Une condition <code>यदि</code> accepte <code>satyam</code>, <code>purnanka</code> (non-nul = vrai) et <code>dashamsha</code> (non-nul = vrai).</p>
+<p>Le moins unaire s'applique aux entiers et flottants, le NON bit à bit <code>~x</code> aux entiers uniquement (<code>xor -1</code>). Le NON logique <code>!x</code> s'applique aux booléens uniquement (<code>xor</code> sur <code>i1</code>). Il n'y a pas d'assignation composée (<code>+=</code>), pas d'incrémentation. Une condition <code>यदि</code> accepte <code>satyam</code>, <code>purnanka</code> (non-nul = vrai) et <code>dashamsha</code> (non-nul = vrai).</p>
 
 <p><strong>Division entière.</strong> <code>/</code> et <code>%</code> sur des <code>purnanka</code> vérifient <strong>toujours</strong> (y compris en mode optimisé) la division par zéro et le cas <code>i64::MIN / -1</code>&nbsp;: le programme s'arrête avec un panic Agni explicite (code de sortie 1) au lieu d'un comportement indéfini&nbsp;:</p>
 
@@ -822,7 +833,9 @@ agnic compile exemple.ag --emit-llvm      <span class="cm"># conserve le .ll int
 agnic compile exemple.ag -O 3             <span class="cm"># niveau 0/1/2/3/s/z (défaut : 2)</span>
 agnic compile exemple.ag --debug          <span class="cm"># instrumentation : overflow détecté (ou -O 0)</span>
 agnic check exemple.ag                    <span class="cm"># vérifie syntaxe + typage + échappement, sans binaire</span>
-agnic run exemple.ag                      <span class="cm"># compile et exécute</span></code></pre>
+agnic run exemple.ag                      <span class="cm"># compile et exécute</span>
+agnic run exemple.ag -- arg1 arg2         <span class="cm"># arguments transmis au programme, lus par args()</span>
+agnic toolchain                           <span class="cm"># outils trouvés : llc, gcc, bibliothèque standard</span></code></pre>
 
 <p>Les erreurs statiques (lexing, parsing, typage, échappement) s'affichent en français avec ligne et colonne ; les erreurs dynamiques prennent la forme <code>🔥 [अग्नि-प्रमाद / Agni Panic]</code>. La division et le modulo entiers par zéro, ainsi que <code>i64::MIN / -1</code>, paniquent <strong>dans tous les modes</strong>, optimisé compris. En mode debug (<code>--debug</code> ou <code>-O 0</code>), les débordements d'entiers (<code>+ - *</code>) et <code>-i64::MIN</code> paniquent aussi avec un message explicite&nbsp;; en mode optimisé, ces opérations bouclent silencieusement (sémantique wrap).</p>
 
@@ -919,6 +932,7 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <tr><td><code>अङ्क_पठ(s)</code></td><td><code>anka_patha(s)</code> / <code>parse_int(s)</code></td><td><code>-&gt; purnanka</code> : chaîne → entier (strict, panic si illisible)</td></tr>
 <tr><td><code>दशांश_पठ(s)</code></td><td><code>dashamsha_patha(s)</code> / <code>parse_float(s)</code></td><td><code>-&gt; dashamsha</code> : chaîne → flottant (strict, panic si illisible)</td></tr>
 <tr><td><code>समय_मिलि()</code></td><td><code>samaya_mili()</code></td><td><code>-&gt; purnanka</code> : horloge ms</td></tr>
+<tr><td><code>तर्काः()</code></td><td><code>args()</code></td><td><code>-&gt; श्रेणी[वाक्यम्]</code> : les arguments du programme, précédés du chemin de l'exécutable (<code>agnic run prog.ag -- …</code>)</td></tr>
 <tr><td><code>विराम(ms)</code></td><td><code>virama(ms)</code></td><td>pause millisecondes</td></tr>
 <tr><td><code>समर्पण()</code></td><td><code>samarpana()</code></td><td>cède la main</td></tr>
 <tr><td><code>नाडी_नवीन(n)</code></td><td><code>nadi_new(n)</code></td><td><code>-&gt; nadi</code> : canal</td></tr>
@@ -936,7 +950,7 @@ agnic run exemple.ag                      <span class="cm"># compile et exécute
 <li>Les tableaux (<code>श्रेणी</code>) et les payloads d'enum stockent encore chaque élément sur 8 octets&nbsp;: un <code>shreni[u8]</code> n'économise pas de mémoire.</li>
 <li>Les opérateurs logiques <code>&amp;&amp;</code> et <code>||</code> sur des entiers ne donnent un résultat entier que pour deux <code>i64</code>&nbsp;; pour les autres largeurs, comparer avec <code>!= 0</code>.</li>
 <li>Les canaux et le résultat des tâches restent des <code>i64</code> (ou s'y élargissent).</li>
-<li>Pas d'opérateur <code>!</code> logique, pas d'assignation composée.</li>
+<li>Pas d'assignation composée (<code>+=</code>), pas d'incrémentation.</li>
 <li>Pas de <code>for</code> — boucle <code>यावत्</code> avec <code>त्यज</code> / <code>पुनः</code>.</li>
 <li>Débordement arithmétique (<code>+ - *</code>) : détecté uniquement en mode debug (<code>--debug</code> / <code>-O 0</code>) ; wrap silencieux sinon. La division par zéro panique toujours.</li>
 <li>Les canaux transportent des <code>purnanka</code> uniquement, et une tâche ne rend qu'un <code>purnanka</code>.</li>

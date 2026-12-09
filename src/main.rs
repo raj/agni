@@ -1,5 +1,6 @@
-use agni::compiler::{Compiler, CompilerOptions, OptLevel, exit_code_for};
+use agni::compiler::{Compiler, CompilerOptions, OptLevel, exit_code_for, toolchain_report};
 use clap::{Parser as ClapParser, Subcommand};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::exit;
 
@@ -55,7 +56,14 @@ enum Commands {
         /// Active les contrôles d'overflow arithmétique en mode debug
         #[arg(long)]
         debug: bool,
+
+        /// Arguments transmis au programme, après `--`
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<OsString>,
     },
+
+    /// Diagnostique l'environnement : llc, gcc, bibliothèque standard
+    Toolchain,
 }
 
 fn main() {
@@ -108,10 +116,18 @@ fn main() {
                 }
             }
         }
-        Commands::Run { file, debug } => {
+        Commands::Toolchain => {
+            let (report, ok) = toolchain_report();
+            println!("{report}");
+            if !ok {
+                exit(1);
+            }
+        }
+
+        Commands::Run { file, debug, args } => {
             // `run` n'écrit RIEN sur stdout en dehors de la sortie du programme :
             // les diagnostics du compilateur vont sur stderr.
-            match Compiler::run(&file, debug) {
+            match Compiler::run(&file, debug, &args) {
                 Ok(status) => {
                     let (code, message) = exit_code_for(&status);
                     if let Some(m) = message {

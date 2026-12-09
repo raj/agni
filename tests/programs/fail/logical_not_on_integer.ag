@@ -1,0 +1,6 @@
+// Le NON logique s'applique à un booléen.
+karyam mukhyam() -> purnanka {
+  mana x = 0 ;
+  mana y = !x ;
+  pratigaccha 0;
+}

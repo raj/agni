@@ -1,0 +1,35 @@
+// akshara_latin.ag - Littéraux : hexadécimal, séparateurs `_`, caractères, échappements ; `!` ; arguments
+// Version en translittération latine de akshara.ag
+
+karyam mukhyam() -> purnanka {
+    mudraya("=== Agni - akshara (Latin) ===\n\n") ;
+
+    // 1. Hexadécimal et séparateurs : même valeur, écriture lisible
+    mana masque = 0xFF_AA ;
+    mana million = 1_000_000 ;
+    mudraya("[1] %ld %ld\n", masque, million) ;
+
+    // 2. Un caractère est un entier : la valeur de son octet
+    mana lettre = 'A' ;
+    mana son = '\x07' ;
+    mudraya("[2] 'A' = %ld, bell = %ld\n", lettre, son as i64) ;
+
+    // 3. Échappements dans une chaîne
+    mudraya("[3] It\'s \x41\x62\n") ;
+
+    // 4. NON logique
+    mana libre = mithya ;
+    mana occupe = !libre ;
+    yadi (occupe) { mudraya("[4] occupe\n") ; } anyatha { mudraya("[4] libre\n") ; }
+
+    // 5. Arguments du programme : `agnic run akshara_latin.ag -- un deux`
+    mana arguments = args() ;
+    mudraya("[5] %ld argument(s)\n", arguments.dairghyam()) ;
+    parivartya i = 1 ;
+    yavat (i < arguments.dairghyam()) {
+        mudraya("    [%ld] %s\n", i, arguments[i]) ;
+        i = i + 1 ;
+    }
+
+    pratigaccha 0 ;
+}

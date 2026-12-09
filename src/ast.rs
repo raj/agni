@@ -93,6 +93,7 @@ impl std::fmt::Display for Type {
 pub enum UnOp {
     Neg,    // -
     BitNot, // ~ (NON bit à bit, complément à un)
+    Not,    // ! (NON logique)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

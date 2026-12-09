@@ -20,7 +20,7 @@ fn compile_to_ir_produces_a_complete_module_in_memory() {
     );
     // `मुख्यम्` (mukhyam) est le point d'entrée : abaissé en `main` C (i32).
     assert!(
-        ir.contains("define i32 @main()"),
+        ir.contains("define i32 @main(i32 %argc, i8** %argv)"),
         "fonction main absente :\n{ir}"
     );
     assert!(

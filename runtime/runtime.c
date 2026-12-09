@@ -58,6 +58,20 @@ __attribute__((noreturn)) void agni_panic(const char* msg) {
     exit(1);
 }
 
+// ---------------------------------------------------------------------------
+// Arguments du programme : chemin de l'exécutable, puis ce qui suit '--'
+// dans `agnic run prog.ag -- args`, ou les arguments du binaire lui-même.
+// ---------------------------------------------------------------------------
+
+static int agni_argc = 0;
+static char** agni_argv = NULL;
+
+void agni_set_args(int argc, char** argv) {
+    agni_argc = argc;
+    agni_argv = argv;
+}
+
+
 void agni_init(void) {
     if (agni_data_stack != NULL) {
         return;
@@ -348,6 +362,17 @@ int64_t* agni_array_new(int64_t len) {
     int64_t* arr = (int64_t*)agni_stack_alloc(bytes);
     arr[0] = len;
     memset(arr + 1, 0, (size_t)len * sizeof(int64_t));
+    return arr;
+}
+
+// Tableau de chaînes (créneaux i64) : [0] est le chemin du programme.
+int64_t* agni_args(void) {
+    agni_init();
+    int64_t n = (agni_argc > 0) ? (int64_t)agni_argc : 0;
+    int64_t* arr = agni_array_new(n);
+    for (int64_t i = 0; i < n; i++) {
+        arr[1 + i] = (int64_t)(intptr_t)agni_argv[i];
+    }
     return arr;
 }
 

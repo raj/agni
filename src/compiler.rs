@@ -12,7 +12,7 @@ use crate::ast::Program;
 use crate::codegen::CodeGen;
 use crate::diag::{self, Diag, Err, Span};
 use crate::lexer::Lexer;
-use crate::parser::Parser;
+use crate::parser::{Parser, std_dir};
 use crate::typechecker::TypeChecker;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -161,13 +161,18 @@ impl Compiler {
     /// (stdin/stdout/stderr hérités). Rien n'est écrit sur stdout par le
     /// compilateur lui-même : seuls les messages d'erreur vont sur stderr.
     /// Renvoie le statut de sortie du programme (voir [`exit_code_for`]).
-    pub fn run(input_file: &Path, debug_checks: bool) -> Result<ExitStatus, Diag> {
+    pub fn run(
+        input_file: &Path,
+        debug_checks: bool,
+        args: &[OsString],
+    ) -> Result<ExitStatus, Diag> {
         let tmp = TempDir::new("agni-run")
             .map_err(|e| format!("Impossible de créer le répertoire temporaire : {}", e))?;
         let bin = tmp.path().join("programme");
         build(input_file, &bin, OptLevel::O2, debug_checks, None, &tmp)?;
 
         Command::new(&bin)
+            .args(args)
             .status()
             .map_err(|e| Diag::error(format!("Erreur lors de l'exécution du binaire : {}", e)))
         // `tmp` (et donc le binaire) est supprimé après la fin du programme.
@@ -732,6 +737,75 @@ fn llc_from_rustc_sysroot() -> Option<PathBuf> {
 }
 
 /// Extrait le triple hôte de la sortie de `rustc -vV` (ligne `host: ...`).
+/// Outils dont `agnic` dépend, pour `agnic toolchain` : le rapport, et `true`
+/// quand `llc` et `gcc` sont tous les deux là.
+pub fn toolchain_report() -> (String, bool) {
+    let mut lines = vec![format!("agnic   {AGNIC_VERSION}")];
+    let mut ok = true;
+    match find_llc() {
+        Ok(path) => {
+            let from_env = std::env::var_os("AGNI_LLC").is_some_and(|v| !v.is_empty());
+            let origin = if from_env {
+                "variable AGNI_LLC"
+            } else if llc_from_rustc_sysroot().is_some_and(|p| p == path) {
+                "outils LLVM du sysroot rustup"
+            } else {
+                "PATH"
+            };
+            lines.push(format!(
+                "llc     {} — {}{}",
+                path.display(),
+                origin,
+                first_output_line(&path, "--version")
+            ));
+        }
+        Result::Err(e) => {
+            ok = false;
+            lines.push(format!("llc     introuvable : {}", e.message));
+        }
+    }
+    match search_path(OsStr::new("gcc")) {
+        Some(path) => lines.push(format!(
+            "gcc     {}{}",
+            path.display(),
+            first_output_line(&path, "--version")
+        )),
+        None => {
+            ok = false;
+            lines.push("gcc     introuvable dans le PATH".to_string());
+        }
+    }
+    let from_env = std::env::var_os("AGNI_STD_DIR").is_some_and(|v| !v.is_empty());
+    lines.push(format!(
+        "stdlib  {}{}",
+        std_dir().display(),
+        if from_env {
+            " — variable AGNI_STD_DIR"
+        } else {
+            ""
+        }
+    ));
+    (lines.join("\n"), ok)
+}
+
+/// Première ligne de la sortie d'une commande, précédée d'un tiret cadratin ;
+/// vide si la commande ne rend rien.
+fn first_output_line(cmd: &Path, arg: &str) -> String {
+    Command::new(cmd)
+        .arg(arg)
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .next()
+                .map(String::from)
+        })
+        .map(|l| format!(" — {l}"))
+        .unwrap_or_default()
+}
+
 fn parse_rustc_host(vv: &str) -> Option<&str> {
     vv.lines()
         .find_map(|l| l.trim().strip_prefix("host:"))

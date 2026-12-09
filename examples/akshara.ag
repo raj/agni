@@ -1,0 +1,35 @@
+// akshara.ag - Littéraux : hexadécimal, séparateurs `_`, caractères, échappements ; `!` ; arguments
+// अक्षराणि : षोडशसङ्ख्या, विभाजक `_`, अक्षरलघुचिह्नानि, पलायनानि ; `!` ; तर्काः
+
+कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+    मुद्रय("=== Agni - अक्षर (Devanāgarī) ===\n\n") ;
+
+    // १. Hexadécimal et séparateurs : même valeur, écriture lisible
+    मान आवरणम् = 0xFF_AA ;
+    मान लक्षम् = १_०००_००० ;
+    मुद्रय("[1] %ld %ld\n", आवरणम्, लक्षम्) ;
+
+    // २. Un caractère est un entier : la valeur de son octet
+    मान अक्षरम् = 'A' ;
+    मान ध्वनिः = '\x07' ;
+    मुद्रय("[2] 'A' = %ld, bell = %ld\n", अक्षरम्, ध्वनिः as i64) ;
+
+    // ३. Échappements dans une chaîne
+    मुद्रय("[3] It\'s \x41\x62\n") ;
+
+    // ४. NON logique
+    मान मुक्तम् = मिथ्या ;
+    मान व्याप्तम् = !मुक्तम् ;
+    यदि (व्याप्तम्) { मुद्रय("[4] occupe\n") ; } अन्यथा { मुद्रय("[4] libre\n") ; }
+
+    // ५. Arguments du programme : `agnic run akshara.ag -- un deux`
+    मान तर्काः = args() ;
+    मुद्रय("[5] %ld argument(s)\n", तर्काः.दीर्घता()) ;
+    परिवर्त्य सूचकः = १ ;
+    यावत् (सूचकः < तर्काः.दीर्घता()) {
+        मुद्रय("    [%ld] %s\n", सूचकः, तर्काः[सूचकः]) ;
+        सूचकः = सूचकः + १ ;
+    }
+
+    प्रतिगच्छ ० ;
+}

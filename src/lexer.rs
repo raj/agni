@@ -161,7 +161,28 @@ impl<'a> Lexer<'a> {
                 }
             };
 
-            // Nombres (ASCII ou Devanāgarī : ० १ २ ३ ४ ५ ६ ७ ८ ९)
+            // Hexadécimal : 0xFF, 0XAA_BC
+            if c == '0' && matches!(self.peek_next_char(), Some('x') | Some('X')) {
+                let value = self.read_hex_number(token_line, token_col)?;
+                let kind = integer_token(value);
+                self.push(&mut tokens, kind, token_line, token_col, token_start);
+                continue;
+            }
+
+            // Littéral caractère : 'a', '\n', '\x1B' (constante entière)
+            if c == '\'' {
+                let value = self.read_char_literal(token_line, token_col)?;
+                self.push(
+                    &mut tokens,
+                    TokenKind::IntLit(i64::from(value)),
+                    token_line,
+                    token_col,
+                    token_start,
+                );
+                continue;
+            }
+
+            // Nombres (ASCII ou Devanāgarī : ० १ २ ३ ४ ५ ६ ७ ८ ९), séparateurs `_`
             if c.is_ascii_digit() || is_devanagari_digit(c) {
                 let kind = self
                     .read_number(token_line, token_col)
@@ -233,10 +254,7 @@ impl<'a> Lexer<'a> {
                         self.advance();
                         TokenKind::BangEqual
                     } else {
-                        return Err(self.at(
-                            token_start,
-                            format!("Caractère inattendu '!' à {}:{}", token_line, token_col),
-                        ));
+                        TokenKind::Bang
                     }
                 }
                 '<' => {
@@ -316,23 +334,147 @@ impl<'a> Lexer<'a> {
     }
 
     /// Consomme une suite de chiffres (ASCII ou Devanāgarī) ; renvoie leur nombre.
-    fn read_digits(&mut self, s: &mut String) -> usize {
+    /// Lit une suite de chiffres acceptés par `is_digit`, en les recopiant dans
+    /// `s`. Un `_` est accepté seulement entre deux chiffres (`1_000`) : il n'est
+    /// pas recopié. Un `_` mal placé (`1__0`, `1_`, `1_.5`) est une erreur.
+    /// Rend le nombre de chiffres lus.
+    fn read_digits_with(
+        &mut self,
+        s: &mut String,
+        is_digit: fn(char) -> bool,
+    ) -> Result<usize, String> {
         let mut n = 0;
         while let Some(c) = self.peek_char() {
-            if c.is_ascii_digit() || is_devanagari_digit(c) {
+            if is_digit(c) {
                 s.push(c);
                 self.advance();
                 n += 1;
+            } else if c == '_' && self.peek_next_char().is_some_and(is_digit) {
+                // Valide seulement entre deux chiffres.
+                if n == 0 {
+                    return Err(self.stray_underscore());
+                }
+                self.advance();
             } else {
                 break;
             }
         }
-        n
+        if self.peek_char() == Some('_') {
+            return Err(self.stray_underscore());
+        }
+        Ok(n)
+    }
+
+    fn stray_underscore(&self) -> String {
+        format!(
+            "Séparateur '_' mal placé à {}:{} : il va entre deux chiffres d'un même nombre (1_000)",
+            self.line, self.col
+        )
+    }
+
+    /// Chiffres décimaux, ASCII ou devanāgarī.
+    fn read_digits(&mut self, s: &mut String) -> Result<usize, String> {
+        self.read_digits_with(s, |c| c.is_ascii_digit() || is_devanagari_digit(c))
+    }
+
+    /// Lit `0x` et ses chiffres hexadécimaux (ASCII). Rend la valeur.
+    fn read_hex_number(&mut self, line: usize, col: usize) -> Result<u64, String> {
+        self.advance(); // 0
+        self.advance(); // x ou X
+        let mut s = String::new();
+        if self.read_digits_with(&mut s, |c| c.is_ascii_hexdigit())? == 0 {
+            return Err(format!(
+                "Littéral hexadécimal sans chiffre à {}:{} (ex. 0xFF)",
+                line, col
+            ));
+        }
+        u64::from_str_radix(&s, 16).map_err(|_| {
+            format!(
+                "Littéral hexadécimal '0x{}' hors limites à {}:{} (maximum 0xFFFFFFFFFFFFFFFF)",
+                s, line, col
+            )
+        })
+    }
+
+    /// Littéral caractère : `'a'`, `'\n'`, `'\x1B'`, `'\''`. Rend la valeur de
+    /// l'octet. Un seul caractère ASCII, ou une séquence d'échappement.
+    fn read_char_literal(&mut self, line: usize, col: usize) -> Result<u8, String> {
+        self.advance(); // '
+        let value = match self.peek_char() {
+            Some('\\') => {
+                self.advance();
+                let bad = |what: &str| {
+                    format!(
+                        "Séquence d'échappement inconnue '{}' dans un littéral caractère à {}:{}",
+                        what, line, col
+                    )
+                };
+                match self.advance() {
+                    Some('n') => b'\n',
+                    Some('t') => b'\t',
+                    Some('r') => b'\r',
+                    Some('\\') => b'\\',
+                    Some('\'') => b'\'',
+                    Some('"') => b'"',
+                    Some('0') => b'\0',
+                    Some('x') => self.read_hex_byte().ok_or_else(|| bad("\\x"))?,
+                    Some(other) => return Err(bad(&format!("\\{}", other))),
+                    None => return Err(bad("\\")),
+                }
+            }
+            Some(c) if c.is_ascii() && c != '\'' => {
+                self.advance();
+                c as u8
+            }
+            Some(c) => {
+                return Err(format!(
+                    "Littéral caractère à {}:{} : un seul caractère ASCII, ou une séquence d'échappement (trouvé '{}')",
+                    line, col, c
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "Littéral caractère non terminé débutant à {}:{}",
+                    line, col
+                ));
+            }
+        };
+        match self.peek_char() {
+            Some('\'') => {
+                self.advance();
+            }
+            // Fin du fichier : le littéral n'est jamais refermé.
+            None => {
+                return Err(format!(
+                    "Littéral caractère non terminé débutant à {}:{}",
+                    line, col
+                ));
+            }
+            Some(_) => {
+                return Err(format!(
+                    "Littéral caractère à {}:{} : attendu '\'' fermant",
+                    line, col
+                ));
+            }
+        }
+        Ok(value)
+    }
+
+    /// Deux chiffres hexadécimaux après un `\x`.
+    fn read_hex_byte(&mut self) -> Option<u8> {
+        let hi = self.peek_char()?;
+        let lo = self.peek_next_char()?;
+        if !hi.is_ascii_hexdigit() || !lo.is_ascii_hexdigit() {
+            return None;
+        }
+        self.advance();
+        self.advance();
+        u8::from_str_radix(&format!("{}{}", hi, lo), 16).ok()
     }
 
     fn read_number(&mut self, line: usize, col: usize) -> Result<TokenKind, String> {
         let mut s = String::new();
-        self.read_digits(&mut s);
+        self.read_digits(&mut s)?;
 
         // Vérifie s'il y a un point décimal suivi de chiffres
         let mut is_float = false;
@@ -343,7 +485,7 @@ impl<'a> Lexer<'a> {
             is_float = true;
             s.push('.');
             self.advance(); // consume '.'
-            self.read_digits(&mut s);
+            self.read_digits(&mut s)?;
         }
 
         // Notation exponentielle optionnelle (ex. 1e5, 3.14e-2, 2E+3) : un
@@ -354,7 +496,7 @@ impl<'a> Lexer<'a> {
             if self.peek_char() == Some('+') || self.peek_char() == Some('-') {
                 s.push(self.advance().unwrap());
             }
-            if self.read_digits(&mut s) == 0 {
+            if self.read_digits(&mut s)? == 0 {
                 return Err(format!(
                     "Littéral numérique invalide '{}' à {}:{} : exposant sans chiffres",
                     s, line, col
@@ -371,16 +513,7 @@ impl<'a> Lexer<'a> {
         } else {
             let magnitude =
                 parse_sanskrit_number(&s).map_err(|e| format!("{} à {}:{}", e, line, col))?;
-            if magnitude <= i64::MAX as u64 {
-                Ok(TokenKind::IntLit(magnitude as i64))
-            } else if magnitude == i64::MIN.unsigned_abs() {
-                // 9223372036854775808 (= 2^63) vaut i64.MIN précédé d'un moins
-                // unaire : le parser tranche entre les deux lectures.
-                Ok(TokenKind::IntLitMinMagnitude)
-            } else {
-                // Jusqu'à u64::MAX : constante u64.
-                Ok(TokenKind::IntLitU64(magnitude))
-            }
+            Ok(integer_token(magnitude))
         }
     }
 
@@ -404,10 +537,20 @@ impl<'a> Lexer<'a> {
                     Some('r') => s.push('\r'),
                     Some('\\') => s.push('\\'),
                     Some('"') => s.push('"'),
+                    Some('\'') => s.push('\''),
                     Some('0') => s.push('\0'),
+                    Some('x') => match self.read_hex_byte() {
+                        Some(byte) => s.push(byte as char),
+                        None => {
+                            return Err(format!(
+                                "Séquence d'échappement '\\x' à {}:{} : attendu deux chiffres hexadécimaux (ex. \\x1B)",
+                                esc_line, esc_col
+                            ));
+                        }
+                    },
                     Some(other) => {
                         return Err(format!(
-                            "Séquence d'échappement inconnue '\\{}' à {}:{} (acceptées : \\n \\t \\r \\\\ \\\" \\0)",
+                            "Séquence d'échappement inconnue '\\{}' à {}:{} (acceptées : \\n \\t \\r \\\\ \\\" \\' \\xNN \\0)",
                             other, esc_line, esc_col
                         ));
                     }
@@ -441,6 +584,20 @@ impl<'a> Lexer<'a> {
             }
         }
         s
+    }
+}
+
+/// Jeton d'un littéral entier de magnitude `value` : `i64`, la magnitude de
+/// `i64::MIN`, ou une constante `u64` au-delà.
+fn integer_token(value: u64) -> TokenKind {
+    if value <= i64::MAX as u64 {
+        TokenKind::IntLit(value as i64)
+    } else if value == i64::MIN.unsigned_abs() {
+        // 9223372036854775808 (= 2^63) vaut i64.MIN précédé d'un moins unaire :
+        // le parser tranche entre les deux lectures.
+        TokenKind::IntLitMinMagnitude
+    } else {
+        TokenKind::IntLitU64(value)
     }
 }
 
@@ -720,9 +877,18 @@ mod tests {
 
     #[test]
     fn test_unknown_escape_is_error() {
+        // `\x` exige deux chiffres hexadécimaux.
         let e = lex_err("\"a\\x\"");
         assert!(
-            e.contains("échappement inconnue") && e.contains("'\\x'") && e.contains("1:3"),
+            e.contains("deux chiffres hexadécimaux") && e.contains("1:3"),
+            "{}",
+            e
+        );
+        let e = lex_err("\"a\\x1G\"");
+        assert!(e.contains("deux chiffres hexadécimaux"), "{}", e);
+        let e = lex_err("\"a\\q\"");
+        assert!(
+            e.contains("échappement inconnue") && e.contains("'\\q'") && e.contains("1:3"),
             "{}",
             e
         );
@@ -781,6 +947,102 @@ mod tests {
         assert_eq!(
             kinds("parivartyam")[0],
             TokenKind::Ident("parivartyam".to_string())
+        );
+    }
+
+    #[test]
+    fn test_hexadecimal_and_separators() {
+        for (src, value) in [
+            ("0xFF", 0xFF),
+            ("0Xff", 0xFF),
+            ("0xff_aa", 0xFF_AA),
+            ("0x000F_FFFF", 0xFFFFF),
+        ] {
+            assert_eq!(
+                kinds(src),
+                vec![TokenKind::IntLit(value), TokenKind::Eof],
+                "{src}"
+            );
+        }
+        assert_eq!(
+            kinds("0xFFFFFFFFFFFFFFFF"),
+            vec![TokenKind::IntLitU64(u64::MAX), TokenKind::Eof]
+        );
+        let e = lex_err("0x1FFFFFFFFFFFFFFFF");
+        assert!(e.contains("hors limites"), "{e}");
+        let e = lex_err("0x");
+        assert!(e.contains("sans chiffre"), "{e}");
+        // Séparateurs : seulement entre deux chiffres d'un même bloc.
+        assert_eq!(
+            kinds("1_000_000"),
+            vec![TokenKind::IntLit(1_000_000), TokenKind::Eof]
+        );
+        assert_eq!(kinds("१_००"), vec![TokenKind::IntLit(100), TokenKind::Eof]);
+        assert_eq!(
+            kinds("1_000.000_5e1_0"),
+            vec![fl(10_000_005_000_000.0, "1000.0005e10"), TokenKind::Eof]
+        );
+        // (`_1` reste un identifiant, comme `_x`.)
+        for bad in ["1__0", "1_", "0x_1", "1_.0", "1_,", "0xFF_"] {
+            let e = lex_err(&format!("{bad} "));
+            assert!(!e.is_empty(), "{bad} doit être refusé");
+        }
+        // `1_000` suivi d'un identifiant : l'identifiant reste séparé.
+        assert_eq!(
+            kinds("1_000x"),
+            vec![TokenKind::IntLit(1000), ident("x"), TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn test_character_literals() {
+        for (src, value) in [
+            ("'a'", b'a'),
+            ("'\\n'", b'\n'),
+            ("'\\t'", b'\t'),
+            ("'\\r'", b'\r'),
+            ("'\\0'", 0),
+            ("'\\\\'", b'\\'),
+            ("'\\''", b'\''),
+            ("'\\\"'", b'"'),
+            ("'\\x1B'", 0x1B),
+            ("'\\x7f'", 0x7F),
+            ("'0'", b'0'),
+        ] {
+            assert_eq!(
+                kinds(src),
+                vec![TokenKind::IntLit(i64::from(value)), TokenKind::Eof],
+                "{src}"
+            );
+        }
+        let e = lex_err("'ab'");
+        assert!(e.contains("fermant") && e.contains("1:1"), "{e}");
+        let e = lex_err("'अ'");
+        assert!(e.contains("un seul caractère ASCII"), "{e}");
+        let e = lex_err("'a");
+        assert!(e.contains("non terminé"), "{e}");
+        let e = lex_err("'\\q'");
+        assert!(e.contains("échappement inconnue"), "{e}");
+        // Dans une chaîne : `\'`, et `\xNN` donne l'octet.
+        assert_eq!(
+            kinds(r#""it\'s \x41\x62""#),
+            vec![TokenKind::StringLit("it's Ab".to_string()), TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn test_bang_is_logical_not() {
+        assert_eq!(
+            kinds("!x"),
+            vec![TokenKind::Bang, ident("x"), TokenKind::Eof]
+        );
+        assert_eq!(
+            kinds("a != b"),
+            vec![ident("a"), TokenKind::BangEqual, ident("b"), TokenKind::Eof]
+        );
+        assert_eq!(
+            kinds("!!b"),
+            vec![TokenKind::Bang, TokenKind::Bang, ident("b"), TokenKind::Eof]
         );
     }
 }

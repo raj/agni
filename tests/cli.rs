@@ -329,3 +329,64 @@ fn check_prints_source_excerpts() {
     assert!(stderr.contains("^^^"), "{stderr}");
     assert!(stderr.contains("hors limites"), "{stderr}");
 }
+
+/// `agnic run prog.ag -- args` transmet les arguments au programme ; `args()`
+/// les rend, précédés du chemin de l'exécutable.
+#[test]
+fn run_forwards_arguments_after_separator() {
+    let work = Work::new("args");
+    let program = concat!(
+        "karyam mukhyam() -> purnanka {\n",
+        "    mana a = args() ;\n",
+        "    parivartya i = 1 ;\n",
+        "    yavat (i < a.dairghyam()) { mudraya(\"[%ld] %s\\n\", i, a[i]) ; i = i + 1 ; }\n",
+        "    pratigaccha a.dairghyam() - 1 ;\n",
+        "}\n",
+    );
+    let src = work.write("args.ag", program);
+    let out = work
+        .agnic()
+        .arg("run")
+        .arg(&src)
+        .arg("--")
+        .arg("alpha")
+        .arg("deux mots")
+        .arg("--pas-une-option")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "stderr : {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stdout, "[1] alpha\n[2] deux mots\n[3] --pas-une-option\n");
+}
+
+/// `agnic toolchain` liste llc, gcc et la stdlib ; code 1 si un outil manque.
+#[test]
+fn toolchain_reports_llc_gcc_and_stdlib() {
+    let work = Work::new("toolchain");
+    let out = work.agnic().arg("toolchain").output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr : {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("llc") && stdout.contains("gcc") && stdout.contains("stdlib"),
+        "{stdout}"
+    );
+
+    let out = work
+        .agnic()
+        .arg("toolchain")
+        .env("AGNI_LLC", "/nimporte/ou/llc")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("introuvable"));
+}

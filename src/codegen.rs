@@ -707,6 +707,7 @@ impl CodeGen {
 
         if self.ctx.kind == FnKind::Main {
             out.push_str("  call void @agni_init()\n");
+            out.push_str("  call void @agni_set_args(i32 %argc, i8** %argv)\n");
         }
 
         // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
@@ -798,7 +799,10 @@ impl CodeGen {
 
     fn generate_function(&mut self, f: &Function) -> Result<String, Diag> {
         let (signature, kind) = if f.name == "main" {
-            ("define i32 @main()".to_string(), FnKind::Main)
+            (
+                "define i32 @main(i32 %argc, i8** %argv)".to_string(),
+                FnKind::Main,
+            )
         } else {
             (
                 format!(
@@ -1793,6 +1797,15 @@ impl CodeGen {
                         out.push_str(&format!("  {} = fneg {} {}\n", r, f.llvm(), val));
                         Ok((r, ty))
                     }
+                    (UnOp::Not, Type::Satyam) => {
+                        let r = self.new_reg();
+                        out.push_str(&format!("  {} = xor i1 {}, true\n", r, val));
+                        Ok((r, ty))
+                    }
+                    (UnOp::Not, other) => Err(format!(
+                        "Erreur interne : l'opérateur '!' sur un '{}'",
+                        other
+                    )),
                     // Complément à un : ~x == x ^ -1 (tous les bits inversés)
                     (UnOp::BitNot, Type::Int(k)) => {
                         let r = self.new_reg();
@@ -2595,6 +2608,13 @@ impl CodeGen {
             "samaya_mili" | "समय_मिलि" => {
                 rt(self, "agni_samaya_mili", Int(IntKind::I64), &[], out)
             }
+            "args" | "तर्काः" | "tarkah" => rt(
+                self,
+                "agni_args",
+                Type::Shreni(Box::new(Type::Vakya)),
+                &[],
+                out,
+            ),
             "vakya_dairghyam" | "वाक्य_दीर्घता" => rt(
                 self,
                 "agni_vakya_dairghyam",
@@ -2742,6 +2762,8 @@ const IDAM_NAMES: [&str; 2] = ["इदम्", "idam"];
 const RUNTIME_DECLS: &str = "declare i32 @printf(i8*, ...)
 declare i32 @fflush(i8*)
 declare void @agni_init()
+declare void @agni_set_args(i32, i8**)
+declare i64* @agni_args()
 declare i64 @agni_stack_save()
 declare void @agni_stack_restore(i64)
 declare i8* @agni_stack_alloc(i64)
@@ -4612,6 +4634,23 @@ mod tests {
         assert!(
             ir.contains("call i64 @agni_array_get"),
             "lecture via le runtime :\n{ir}"
+        );
+    }
+
+    #[test]
+    fn test_logical_not_is_a_xor_on_i1() {
+        let code = r#"
+        karyam f(a: satyam, b: satyam) -> i64 {
+            yadi (!a || b) { pratigaccha 1 ; }
+            pratigaccha 0 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(satyam, mithya) ; }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains(" = xor i1 "), "NON logique :\n{ir}");
+        assert!(
+            !ir.contains("xor i64 "),
+            "pas de NON bit à bit sur i64 :\n{ir}"
         );
     }
 }

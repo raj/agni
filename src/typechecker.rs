@@ -48,6 +48,7 @@ enum Builtin {
     Mudraya,
     SmritiUpayogah,
     Dairghyam,
+    Args,
     Parivartaya,
     AnkaPatha,
     DashamshaPatha,
@@ -74,6 +75,7 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["mudraya", "मुद्रय"], Builtin::Mudraya),
     (&["smriti_upayogah", "स्मृति_उपयोगः"], Builtin::SmritiUpayogah),
     (&["dairghyam", "दीर्घता"], Builtin::Dairghyam),
+    (&["args", "तर्काः", "tarkah"], Builtin::Args),
     (&["parivartaya", "परिवर्तय", "convert"], Builtin::Parivartaya),
     (&["anka_patha", "अङ्क_पठ", "parse_int"], Builtin::AnkaPatha),
     (
@@ -143,6 +145,8 @@ fn builtin_sig(b: Builtin) -> BuiltinSig {
         Builtin::Mudraya => (vec![], RetSpec::Ty(p), false),
         Builtin::SmritiUpayogah => (vec![], RetSpec::Ty(p), false),
         Builtin::Dairghyam => (vec![AnyShreni], RetSpec::Ty(p), false),
+        // Arguments du programme : alloués sur la Data Stack.
+        Builtin::Args => (vec![], RetSpec::Ty(Type::Shreni(Box::new(v))), true),
         Builtin::Parivartaya => (vec![Numeric], RetSpec::SwapNumeric, false),
         Builtin::AnkaPatha => (vec![Ty(v)], RetSpec::Ty(p), false),
         Builtin::DashamshaPatha => (vec![Ty(v)], RetSpec::Ty(d), false),
@@ -1979,6 +1983,13 @@ impl TypeChecker {
                         Type::Float(_) => Ok((inner_ty, Prov::NONE)),
                         other => Err(format!(
                             "Incohérence de type : l'opérateur unaire '-' ne peut pas s'appliquer au type '{}'",
+                            other
+                        )),
+                    },
+                    UnOp::Not => match inner_ty {
+                        Type::Satyam => Ok((Type::Satyam, Prov::NONE)),
+                        other => Err(format!(
+                            "Incohérence de type : l'opérateur unaire '!' (NON logique) s'applique uniquement aux booléens ('सत्यम्' / satyam), trouvé '{}'",
                             other
                         )),
                     },
@@ -4872,5 +4883,14 @@ mod tests {
             text.contains("^^^^^^^\n"),
             "seul l'identifiant est souligné :\n{text}"
         );
+    }
+
+    #[test]
+    fn test_logical_not_needs_a_boolean() {
+        let ok = "karyam mukhyam() -> purnanka { mana a = satyam ; mana b = !a ; yadi (!b || a) { } pratigaccha 0 ; }";
+        parse_and_check(ok).unwrap_or_else(|e| panic!("{e}"));
+        let err = parse_and_check("karyam mukhyam() -> purnanka { mana b = !1 ; pratigaccha 0 ; }")
+            .unwrap_err();
+        assert!(err.contains("'!'") && err.contains("'सत्यम्'"), "{err}");
     }
 }
