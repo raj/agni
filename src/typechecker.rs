@@ -604,6 +604,40 @@ impl TypeChecker {
                 }
             }
             Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
+            Type::Tuple(types) => {
+                if pos != TypePos::Return {
+                    return Err(format!(
+                        "Erreur de typage : un retour multiple (T1, T2, …) n'est autorisé que pour le type de retour d'une fonction, pas pour {}",
+                        where_
+                    ));
+                }
+                if types.len() < 2 {
+                    return Err(
+                        "Erreur de typage : un retour multiple doit comporter au moins deux types"
+                            .to_string(),
+                    );
+                }
+                for ty in types {
+                    match ty {
+                        Type::Shreni(_) | Type::Vakya => {
+                            return Err(format!(
+                                "Erreur de typage : une श्रेणी ou un वाक्यम् dans un retour multiple sera admis à l'étape 8 (N6) ; pour l'instant, un retour multiple ne contient que des scalaires, des रूपम् et des जाति (trouvé '{}')",
+                                ty
+                            ));
+                        }
+                        Type::Int(_) | Type::Float(_) | Type::Satyam | Type::Custom(_) => {
+                            self.validate_type(ty, TypePos::Return, ctx)?;
+                        }
+                        other => {
+                            return Err(format!(
+                                "Erreur de typage : le type '{}' n'est pas admis dans un retour multiple (scalaires, रूपम् et जाति seulement)",
+                                other
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            }
             Type::Int(_) | Type::Float(_) | Type::Satyam | Type::Vakya | Type::Nadi => Ok(()),
         }
     }
@@ -1029,6 +1063,7 @@ impl TypeChecker {
     fn holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Shreni(_) | Type::Vakya => true,
+            Type::Tuple(types) => types.iter().any(|t| self.holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
                 if let Some(e) = self.enums.get(name) {
                     return e.variants.iter().any(|v| match &v.payload_ty {
@@ -1292,6 +1327,12 @@ impl TypeChecker {
                 mutable,
             } => {
                 let (init_ty, init_prov) = self.check_expr(init, env, cx)?;
+                if let Type::Tuple(types) = &init_ty {
+                    return Err(format!(
+                        "Erreur de typage : l'appel rend {} valeurs ; déstructurez-le avec `mana a, b = ...` (ou `_` pour ignorer une valeur)",
+                        types.len()
+                    ));
+                }
                 if init_ty == Type::Shunyam {
                     return Err(format!(
                         "Erreur de typage : impossible d'assigner une expression de type 'शून्यम्' (void) à la variable '{}'",
@@ -1330,6 +1371,50 @@ impl TypeChecker {
                         decl_span: stmt.span,
                     },
                 );
+                Ok(())
+            }
+            StatementKind::TupleDecl {
+                names,
+                init,
+                mutable,
+            } => {
+                let (init_ty, init_prov) = self.check_expr(init, env, cx)?;
+                let Type::Tuple(elem_tys) = init_ty else {
+                    return Err(format!(
+                        "Erreur de typage : la déconstruction attend un appel à retours multiples, trouvé '{}'",
+                        init_ty
+                    ));
+                };
+                if names.len() != elem_tys.len() {
+                    return Err(format!(
+                        "Nombre de noms incorrect dans la déconstruction : attendu {}, trouvé {}",
+                        elem_tys.len(),
+                        names.len()
+                    ));
+                }
+                let mut seen = HashSet::new();
+                for (name, ty) in names.iter().zip(&elem_tys) {
+                    if let Some(name) = name {
+                        if !seen.insert(name) {
+                            return Err(format!(
+                                "Erreur de typage : variable '{}' liée plusieurs fois dans la même déconstruction",
+                                name
+                            ));
+                        }
+                        let prov = self.mask(ty, init_prov);
+                        env.vars.insert(
+                            name.clone(),
+                            VarInfo {
+                                ty: ty.clone(),
+                                decl: env.level,
+                                prov,
+                                captured: false,
+                                mutable: *mutable,
+                                decl_span: stmt.span,
+                            },
+                        );
+                    }
+                }
                 Ok(())
             }
             StatementKind::Assign { name, expr } => {
@@ -1637,7 +1722,13 @@ impl TypeChecker {
             // qu'ils n'apparaissent qu'à l'intérieur d'une boucle 'यावत्'.
             StatementKind::Break | StatementKind::Continue => Ok(()),
             StatementKind::Expr(e) => {
-                self.check_expr(e, env, cx)?;
+                let (ty, _) = self.check_expr(e, env, cx)?;
+                if let Type::Tuple(types) = ty {
+                    return Err(format!(
+                        "Erreur de typage : le résultat de {} valeur(s) de retour multiple est ignoré ; déstructurez-le avec `mana a, b = ...` (ou `_` pour ignorer une valeur)",
+                        types.len()
+                    ));
+                }
                 Ok(())
             }
         }
@@ -1649,6 +1740,61 @@ impl TypeChecker {
         env: &mut Env,
         cx: &mut FnCtx,
     ) -> Result<(), Diag> {
+        if let Type::Tuple(elem_tys) = cx.ret_type.clone() {
+            let label = cx.label();
+            let Some(e) = expr_opt else {
+                return Err(format!(
+                    "Erreur de typage : '{}' rend {} valeurs ; 'प्रतिगच्छ' doit les fournir",
+                    label,
+                    elem_tys.len()
+                ));
+            };
+            let ExprKind::TupleLit(items) = e.kind() else {
+                return Err(format!(
+                    "Erreur de typage : '{}' rend {} valeurs ; séparez-les par des virgules dans 'प्रतिगच्छ'",
+                    label,
+                    elem_tys.len()
+                ));
+            };
+            if items.len() != elem_tys.len() {
+                return Err(format!(
+                    "Nombre de valeurs de retour incorrect pour '{}' : attendu {}, trouvé {}",
+                    label,
+                    elem_tys.len(),
+                    items.len()
+                ));
+            }
+            for (item, expected) in items.iter().zip(elem_tys.iter()) {
+                let (actual, prov) = self.check_expr(item, env, cx)?;
+                if actual == Type::Shunyam {
+                    return Err(format!(
+                        "Erreur de typage : une valeur de retour de '{}' ne peut pas être de type 'शून्यम्'",
+                        label
+                    ));
+                }
+                if !Self::compatible(expected, item, &actual) {
+                    return Err(Self::mismatch(
+                        expected,
+                        item,
+                        format!(
+                            "Incohérence de type pour un retour de '{}' : attendu '{}', trouvé '{}'",
+                            label, expected, actual
+                        ),
+                    ));
+                }
+                let v = self.mask(expected, prov);
+                if v.hi >= 1 {
+                    cx.summary.fresh = true;
+                }
+            }
+            return Ok(());
+        }
+        if matches!(expr_opt.map(|e| e.kind()), Some(ExprKind::TupleLit(_))) {
+            return Err(format!(
+                "Erreur de typage : '{}' ne rend qu'une valeur, mais 'प्रतिगच्छ' en fournit plusieurs",
+                cx.label()
+            ));
+        }
         let (actual_ty, prov) = match expr_opt {
             Some(e) => self.check_expr(e, env, cx)?,
             None => (Type::Shunyam, Prov::NONE),
@@ -2073,6 +2219,10 @@ impl TypeChecker {
                 Ok((ty.clone(), Prov::NONE))
             }
             ExprKind::BoolLit(_) => Ok((Type::Satyam, Prov::NONE)),
+            ExprKind::TupleLit(_) => Err(
+                "Un agrégat de retours multiples ne s'écrit que dans 'प्रतिगच्छ a, b;' ; déstructurez un appel avec `mana a, b = ...`"
+                    .to_string(),
+            ),
             // Les littéraux de chaîne sont des constantes globales.
             ExprKind::StringLit(_) => Ok((Type::Vakya, Prov::NONE)),
             ExprKind::Variable(name) => {
@@ -2181,6 +2331,12 @@ impl TypeChecker {
                     ));
                 }
                 let (first_ty, first_prov) = self.check_expr(&elements[0], env, cx)?;
+                if matches!(first_ty, Type::Tuple(_)) {
+                    return Err(
+                        "Erreur de typage : une श्रेणी ne peut pas contenir un agrégat de retours multiples ; déstructurez l'appel d'abord"
+                            .to_string(),
+                    );
+                }
                 if first_ty == Type::Shunyam || first_ty == Type::Pratijna {
                     return Err(format!(
                         "Erreur de typage : une श्रेणी ne peut pas contenir de valeurs de type '{}'",
@@ -2382,6 +2538,12 @@ impl TypeChecker {
             ExprKind::Binary { op, left, right } => {
                 let (left_ty, _) = self.check_expr(left, env, cx)?;
                 let (right_ty, _) = self.check_expr(right, env, cx)?;
+                if matches!(left_ty, Type::Tuple(_)) || matches!(right_ty, Type::Tuple(_)) {
+                    return Err(
+                        "Un agrégat de retours multiples ne peut pas être utilisé comme opérande"
+                            .to_string(),
+                    );
+                }
                 // En cas d'incohérence, chaque opérande est annoté de son type.
                 let ty = self
                     .check_binary(op, left, &left_ty, right, &right_ty)
@@ -3124,6 +3286,7 @@ mod tests {
             Type::Custom(n) if n == "NADI_T" => *t = Type::Nadi,
             Type::Custom(n) if n == "PRATIJNA_T" => *t = Type::Pratijna,
             Type::Shreni(e) => subst_ty(e),
+            Type::Tuple(types) => types.iter_mut().for_each(subst_ty),
             _ => {}
         }
     }
@@ -4468,6 +4631,176 @@ mod tests {
         if let Result::Err(e) = parse_and_check(code) {
             panic!("ERROR: {}", e);
         }
+    }
+
+    #[test]
+    fn test_multiple_returns_typecheck() {
+        ok(r#"
+        rupam bindu { x: purnanka, y: purnanka }
+        jati fal { asti(purnanka), nasti }
+        karyam divmod(a: purnanka, b: purnanka) -> purnanka, purnanka {
+            pratigaccha a / b, a % b;
+        }
+        karyam pair(t: u8) -> bindu, u8, fal {
+            pratigaccha bindu { x: 1, y: 2 }, t, fal::asti(3);
+        }
+        karyam mukhyam() -> purnanka {
+            mana q, r = divmod(17, 5);
+            mana _, reste = divmod(9, 4);
+            mana _, _ = divmod(1, 1);
+            mana p, n, f = pair(200);
+            mudraya("%ld %ld %ld %ld %ld
+", q, r, reste, p.x, n as purnanka);
+            mudraya("%ld
+", pariksha f { fal::asti(v) => v, fal::nasti => -1 });
+            pratigaccha 0;
+        }
+        "#);
+        // Une méthode peut aussi rendre plusieurs valeurs.
+        ok(r#"
+        rupam bindu { x: purnanka }
+        bindu sadhayati {
+            karyam double(a: purnanka) -> purnanka, purnanka {
+                pratigaccha a, a * 2;
+            }
+        }
+        karyam mukhyam() -> purnanka {
+            mana b = bindu { x: 1 };
+            mana a, c = b.double(21);
+            pratigaccha a + c;
+        }
+        "#);
+
+        // Mauvais nombre de noms.
+        err(
+            r#"
+        karyam divmod(a: purnanka, b: purnanka) -> purnanka, purnanka {
+            pratigaccha a / b, a % b;
+        }
+        karyam mukhyam() -> purnanka {
+            mana q, r, s = divmod(17, 5);
+            pratigaccha 0;
+        }
+        "#,
+            &["Nombre de noms incorrect", "attendu 2", "trouvé 3"],
+        );
+        // Un agrégat ne se lie pas à une variable simple.
+        err(
+            r#"
+        karyam divmod(a: purnanka, b: purnanka) -> purnanka, purnanka {
+            pratigaccha a / b, a % b;
+        }
+        karyam mukhyam() -> purnanka {
+            mana q = divmod(17, 5);
+            pratigaccha 0;
+        }
+        "#,
+            &["déstructurez"],
+        );
+        // Mauvais nombre de valeurs rendues (ou une seule sans virgule).
+        err(
+            r#"
+        karyam f() -> purnanka, purnanka {
+            pratigaccha 1, 2, 3;
+        }
+        karyam mukhyam() -> purnanka {
+            mana a, b = f();
+            pratigaccha 0;
+        }
+        "#,
+            &[
+                "Nombre de valeurs de retour incorrect",
+                "attendu 2",
+                "trouvé 3",
+            ],
+        );
+        err(
+            r#"
+        karyam f() -> purnanka, purnanka {
+            pratigaccha 1;
+        }
+        karyam mukhyam() -> purnanka {
+            mana a, b = f();
+            pratigaccha 0;
+        }
+        "#,
+            &["séparez-les par des virgules"],
+        );
+        // Une fonction à retour simple n'accepte pas plusieurs valeurs.
+        err(
+            r#"
+        karyam f() -> purnanka {
+            pratigaccha 1, 2;
+        }
+        karyam mukhyam() -> purnanka {
+            pratigaccha f();
+        }
+        "#,
+            &["ne rend qu'une valeur"],
+        );
+        // Les श्रेणी et वाक्यम् sont refusés (N6, étape 8).
+        err(
+            r#"
+        karyam f() -> purnanka, shreni[purnanka] {
+            pratigaccha 1, [2, 3];
+        }
+        karyam mukhyam() -> purnanka {
+            mana a, b = f();
+            pratigaccha 0;
+        }
+        "#,
+            &["étape 8", "N6"],
+        );
+        err(
+            r#"
+        karyam f() -> purnanka, vakyam {
+            pratigaccha 1, "deux";
+        }
+        karyam mukhyam() -> purnanka {
+            mana a, b = f();
+            pratigaccha 0;
+        }
+        "#,
+            &["étape 8", "N6"],
+        );
+        // Un agrégat ignoré est une erreur, et les noms sont uniques.
+        err(
+            r#"
+        karyam f() -> purnanka, purnanka {
+            pratigaccha 1, 2;
+        }
+        karyam mukhyam() -> purnanka {
+            f();
+            pratigaccha 0;
+        }
+        "#,
+            &["ignoré", "déstructurez"],
+        );
+        err(
+            r#"
+        karyam f() -> purnanka, purnanka {
+            pratigaccha 1, 2;
+        }
+        karyam mukhyam() -> purnanka {
+            mana a, a = f();
+            pratigaccha 0;
+        }
+        "#,
+            &["plusieurs fois"],
+        );
+        // Chaque valeur est vérifiée dans son type.
+        err(
+            r#"
+        karyam f() -> u8, u8 {
+            pratigaccha 300, 1;
+        }
+        karyam mukhyam() -> purnanka {
+            mana a, b = f();
+            pratigaccha 0;
+        }
+        "#,
+            &["hors limites", "u8"],
+        );
     }
 
     #[test]

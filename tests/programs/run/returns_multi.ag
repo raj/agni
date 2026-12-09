@@ -1,0 +1,22 @@
+// Retours multiples : déconstruction, joker, रूपम् et जाति.
+rupam bindu { x: purnanka, y: purnanka }
+jati fal { asti(purnanka), nasti }
+
+karyam divmod(a: purnanka, b: purnanka) -> purnanka, purnanka {
+    pratigaccha a / b, a % b;
+}
+
+karyam point(t: u8) -> bindu, u8, fal {
+    pratigaccha bindu { x: 7, y: 8 }, t, fal::asti(3);
+}
+
+karyam mukhyam() -> purnanka {
+    mana q, r = divmod(17, 5);
+    mudraya("%ld %ld\n", q, r);
+    mana _, reste = divmod(9, 4);
+    mudraya("%ld\n", reste);
+    mana p, n, f = point(200);
+    mudraya("%ld %ld %ld %ld\n", p.x, p.y, n as purnanka,
+            pariksha f { fal::asti(v) => v, fal::nasti => -1 });
+    pratigaccha 0;
+}

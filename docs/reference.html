@@ -285,7 +285,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 
 <p>Les <code>रूपम्</code> et <code>जाति</code> ont une <strong>sémantique de valeur</strong> (copie)&nbsp;: affectation, passage en paramètre et retour copient la valeur (<a href="#s7">section 7</a>). Une <code>प्रतिज्ञा</code> n'existe que comme variable locale initialisée par <code>असमकालिक</code> (<a href="#s13">section 13</a>).</p>
 
-<div class="note">Il n'y a pas de <code>char</code>, pas d'entiers 8/16/32 bits, pas de non-signés, pas de tuples, ni de conversions implicites entre types numériques — la conversion explicite <code>परिवर्तय</code> (<a href="#s4">section 4</a>) est le seul pont.</div>
+<div class="note">Il n'y a pas de <code>char</code>, pas de tuples de première classe (les retours multiples de la <a href="#s10">section 10</a> sont des agrégats internes), ni de conversions implicites entre types numériques — la conversion explicite <code>परिवर्तय</code> (<a href="#s4">section 4</a>) est le seul pont.</div>
 
 <hr>
 
@@ -346,7 +346,7 @@ ankani[0] = 100 ;                     <span class="cm">// valide : les élément
 
 <p>Le moins unaire s'applique aux entiers et flottants, le NON bit à bit <code>~x</code> aux entiers uniquement (<code>xor -1</code>). Le NON logique <code>!x</code> s'applique aux booléens uniquement (<code>xor</code> sur <code>i1</code>). Il n'y a pas d'assignation composée (<code>+=</code>), pas d'incrémentation. Une condition <code>यदि</code> accepte <code>satyam</code>, <code>purnanka</code> (non-nul = vrai) et <code>dashamsha</code> (non-nul = vrai).</p>
 
-<p><strong>Division entière.</strong> <code>/</code> et <code>%</code> sur des <code>purnanka</code> vérifient <strong>toujours</strong> (y compris en mode optimisé) la division par zéro et le cas <code>i64::MIN / -1</code>&nbsp;: le programme s'arrête avec un panic Agni explicite (code de sortie 1) au lieu d'un comportement indéfini&nbsp;:</p>
+<p><strong>Division entière.</strong> Le quotient est tronqué vers zéro et le reste suit le signe du dividende (sémantique C)&nbsp;: <code>-7 / 3</code> vaut <code>-2</code> et <code>-7 % 3</code> vaut <code>-1</code>. Les variantes euclidiennes (<code>div_euclid</code>, <code>rem</code>) seront des fonctions explicites en P2. <code>/</code> et <code>%</code> sur des <code>purnanka</code> vérifient <strong>toujours</strong> (y compris en mode optimisé) la division par zéro et le cas <code>i64::MIN / -1</code>&nbsp;: le programme s'arrête avec un panic Agni explicite (code de sortie 1) au lieu d'un comportement indéfini&nbsp;:</p>
 
 <pre class="output">🔥 [अग्नि-प्रमाद / Agni Panic] : Division par zéro</pre>
 
@@ -647,6 +647,21 @@ p.darshaya() ;</code></pre>
   │                                ^</pre>
 
 <p>Le type de retour suit <code>-&gt;</code> (<code>:</code> est toléré)&nbsp;; sans type de retour, la fonction retourne <code>शून्यम्</code>. Une fonction qui retourne une valeur doit le faire sur tous les chemins.</p>
+
+<p><strong>Retours multiples.</strong> Une fonction peut rendre plusieurs valeurs, séparées par des virgules après <code>-&gt;</code>&nbsp;; l'appel se déstructure dans une déclaration, avec exactement autant de noms que de valeurs&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> divmod(a: <span class="kw">purnanka</span>, b: <span class="kw">purnanka</span>) -&gt; <span class="kw">purnanka</span>, <span class="kw">purnanka</span> {
+    <span class="kw">pratigaccha</span> a / b, a % b ;
+}
+
+<span class="kw">karyam</span> mukhyam() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> q, r = divmod(17, 5) ;      <span class="cm">// q = 3, r = 2</span>
+    <span class="kw">mana</span> _, reste = divmod(9, 4) ;   <span class="cm">// ignore le quotient</span>
+    <span class="kw">mudraya</span>(<span class="st">"%ld %ld\n"</span>, q, r) ;
+    <span class="kw">pratigaccha</span> 0 ;
+}</code></pre>
+
+<p>Le joker <code>_</code> ignore une valeur&nbsp;; les noms d'une même déconstruction doivent être distincts et ne s'annotonent pas (les types viennent de la signature). Un agrégat n'est pas une valeur de première classe&nbsp;: il ne se lie pas à une variable simple, ne s'utilise pas comme opérande, argument ou élément de <code>श्रेणी</code>. Les valeurs rendues sont limitées aux scalaires, aux <code>रूपम्</code> et aux <code>जाति</code> (N6)&nbsp;; une <code>श्रेणी</code> ou un <code>वाक्यम्</code> dans un retour multiple sera admis à l'étape 8. <code>मुख्यम्</code> et les poignées <code>प्रतिज्ञा</code> gardent un seul type de retour.</p>
 
 <p>Le point d'entrée est <code>कार्यम् मुख्यम्()</code> (<code>karyam mukhyam()</code> ou <code>karyam main()</code>), de retour <code>पूर्णाङ्कः</code>. Une fonction qui ne rend rien retourne <code>शून्यम्</code>. Les appels imbriqués (<code>gunaya(gunaya(2, 3), 4)</code>) et la récursivité sont vérifiés statiquement (arité, types, existence).</p>
 
@@ -1008,6 +1023,7 @@ agnic toolchain                           <span class="cm"># outils trouvés : l
 <li>Les canaux et le résultat des tâches restent des <code>i64</code> (ou s'y élargissent).</li>
 <li>Pas d'assignation composée (<code>+=</code>), pas d'incrémentation.</li>
 <li>Un intervalle n'est pas une valeur de première classe : il ne s'écrit que dans l'en-tête d'un <code>प्रति</code> ou dans un motif.</li>
+<li>Les retours multiples sont des agrégats internes, pas des tuples&nbsp;: ils ne se stockent pas dans une variable et se limitent aux scalaires, <code>रूपम्</code> et <code>जाति</code> (N6).</li>
 <li><code>प्रति</code> sur une <code>श्रेणी</code> parcourt par valeur (copie de chaque élément), pas par référence.</li>
 <li>Débordement arithmétique (<code>+ - *</code>) : détecté uniquement en mode debug (<code>--debug</code> / <code>-O 0</code>) ; wrap silencieux sinon. La division par zéro panique toujours.</li>
 <li>Les canaux transportent des <code>purnanka</code> uniquement, et une tâche ne rend qu'un <code>purnanka</code>.</li>

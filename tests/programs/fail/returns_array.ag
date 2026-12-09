@@ -1,0 +1,8 @@
+// Une श्रेणी dans un retour multiple attend l'étape 8 (N6).
+karyam f() -> purnanka, shreni[purnanka] {
+    pratigaccha 1, [2, 3];
+}
+karyam mukhyam() -> purnanka {
+    mana a, b = f();
+    pratigaccha 0;
+}

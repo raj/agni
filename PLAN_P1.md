@@ -42,7 +42,7 @@ Les mots-clés nouveaux sont bilingues, comme les autres. Les noms sanskrits ci-
 | N8. Espaces de noms | **Sans rupture** : un fichier sans `namespace` déclare dans l'espace global, comme aujourd'hui. Un import ne met aucun nom à portée ; on qualifie (`io::path`, `::mukhyam`). | Rendre `namespace` obligatoire. Tous les exemples et la stdlib seraient à réécrire. |
 | N9. Alignement des `रूपम्` | **Alignement naturel de LLVM**, au moins jusqu'aux tranches et à la sérialisation. | Compresser sans bourrage comme Goose (sa spécification, §3.2). Il faudra alors des accès non alignés partout. C'est la décision D6 de `PLAN_P0.md`. |
 | N10. Paramètres génériques | `<T>` explicites, et paramètre non typé = générique, comme Goose. `जाति<T>` fournit `Option` et `Result`. | `<T>` seuls. |
-| D5. Sémantique de `%` | Toujours ouverte (voir `PLAN_P0.md`). À trancher avant les retours multiples, qui serviront à `div_euclid` et `rem`. | — |
+| D5. Sémantique de `%` | **Décidé** : le reste est tronquant, comme C et le comportement actuel (`-7 % 3` vaut `-1`). Les variantes euclidiennes (`div_euclid`, `rem`) seront des fonctions explicites en P2. | Un modulo euclidien global, qui changerait silencieusement le résultat des programmes existants. |
 
 ## État de départ
 
@@ -137,10 +137,10 @@ Relevé sur le commit `705dcaf`, à la fin de P0.
 
 **Étapes**
 
-1. [ ] AST et parser : liste de types de retour, déconstruction.
-2. [ ] Typechecker.
-3. [ ] Codegen.
-4. [ ] Tests, fixtures, exemple, documentation.
+1. [x] AST et parser : liste de types de retour, déconstruction.
+2. [x] Typechecker.
+3. [x] Codegen.
+4. [x] Tests, fixtures, exemple, documentation.
 
 **Pièges**
 
@@ -336,3 +336,5 @@ Ce qui est fait, ce qui ne l'est pas, et ce qui a été appris.
 **Étape 2.** Fait. `StatementKind::If`/`Match` ont disparu au profit de `ExprKind::{Block, If, Match}` ; un bloc rend sa dernière expression sans terminateur, `अन्यथा यदि` s'enchaîne, un bras de `परीक्ष` peut être une expression seule. Le typeur suit la divergence (`प्रतिगच्छ`, `त्यज`, `पुनः`) : un bras divergent ne fixe pas le type, les autres doivent s'accorder, un `यदि` sans `अन्यथा` n'a pas de valeur ; la portée du bloc est isolée sans rollback de la Data Stack. Codegen : alloca hoisté pour le résultat, écriture par bras non divergent, chargement à la jonction, bloc mort rouvert après un terminateur. 6 tests unitaires, 3 fixtures `run`, 5 fixtures `fail`, exemple bilingue `prayogah`. Limite connue : un littéral seul ne prend pas le type contextuel attendu à l'extérieur d'un `यदि`/`परीक्ष` (ex. `mana x: u8 = yadi ... { 1 } ...`).
 
 **Étape 3.** Fait. `प्रति i अनु …` parcourt un intervalle exclusif/inclusif, un entier nu ou une `श्रेणी` ; les bornes sont évaluées une fois, la variable de boucle est immuable et limitée au corps, et un intervalle sur `u8` donne une variable `u8`. `त्यज` / `पुनः` fonctionnent, y compris dans des boucles imbriquées ; le parcours d'une `श्रेणी` recopie chaque élément. Un intervalle reste sans type propre : hors en-tête de boucle et hors motif, le typeur le refuse. `परीक्ष` accepte les motifs `1`, `-1`, `a..b`, `a..=b`, `A | B` et `_` sur les entiers (joker obligatoire pour l'exhaustivité, constantes bornées au type filtré) ; sur une `जाति`, les variantes peuvent partager un bras, sans liaison de payload dans une alternative. Codegen : compteur et borne en alloca, `switch` pour les enums, chaîne de comparaisons pour les entiers, boucle avec test de dernière valeur pour `..=` (pas de débordement à `u8::MAX`). 8 tests unitaires, 3 fixtures `run`, 4 fixtures `fail`, exemple bilingue `chakra`, docs et grammaire VS Code à jour.
+
+**Étape 4.** Fait. Retours multiples `-> T1, T2, …` et déconstruction `mana a, b = f();` (joker `_` accepté). AST : `Type::Tuple(Vec<Type>)` interne, `ExprKind::TupleLit`, `StatementKind::TupleDecl`. Parser : `parse_return_type` pour la liste ; `parse_var_decl` refuse l'annotation et accepte `Ident`/`क्षेत्रम्`/`_` ; `parse_return` construit un `TupleLit`. Typechecker : `validate_type` n'accepte `Tuple` qu'en `TypePos::Return` avec éléments scalaires/`रूपम्`/`जाति` (refus `श्रेणी`/`वाक्यम्`/`शून्यम्`/`नाडी`/`प्रतिज्ञा`/imbriqué, message vers étape 8 N6) ; `check_return` vérifie élément par élément, `fresh` si provenance `hi ≥ 1` ; `TupleDecl` vérifie arité, noms uniques, lie chaque variable avec provenance masquée ; rejets explicites : `VarDecl` simple, expression seule, opérandes binaires, éléments de `श्रेणी`. Codegen : signature LLVM `{ T1, T2 }`, `insertvalue` pour construire le retour, `extractvalue` pour déconstruire, `Custom` chargé avant `insertvalue` / stocké après `extractvalue` ; `emit_call` branche générique (registre). 10 tests unitaires (parser 1, typechecker 1, codegen 2, types/program 6), 3 fixtures `run`, 2 fixtures `fail`, exemple bilingue `vibhajanam`/`vibhajanam_latin`, docs `reference.html` §10 + annexe C, `README.md` dictionnaire.

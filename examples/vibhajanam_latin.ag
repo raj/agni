@@ -1,0 +1,23 @@
+// vibhajanam.ag — multiple returns and destructuring.
+
+rupam bindu { x: purnanka, y: purnanka }
+
+karyam bhajanaphalam(a: purnanka, b: purnanka) -> purnanka, purnanka {
+    pratigaccha a / b, a % b;
+}
+
+karyam bindu_janaya(t: u8) -> bindu, u8 {
+    pratigaccha bindu { x: 3, y: 4 }, t;
+}
+
+karyam mukhyam() -> purnanka {
+    mana bhagah, sheshah = bhajanaphalam(17, 5);
+    mudraya("bhagah = %ld, sheshah = %ld\n", bhagah, sheshah);
+
+    mana _, sheshah2 = bhajanaphalam(9, 4);
+    mudraya("dvitiyah sheshah = %ld\n", sheshah2);
+
+    mana p, t = bindu_janaya(200);
+    mudraya("bindu = (%ld, %ld), t = %ld\n", p.x, p.y, t as purnanka);
+    pratigaccha 0;
+}

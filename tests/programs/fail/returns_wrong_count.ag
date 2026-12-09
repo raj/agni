@@ -1,0 +1,8 @@
+// Le nombre de noms d'une déconstruction doit être exact.
+karyam divmod(a: purnanka, b: purnanka) -> purnanka, purnanka {
+    pratigaccha a / b, a % b;
+}
+karyam mukhyam() -> purnanka {
+    mana q, r, s = divmod(17, 5);
+    pratigaccha 0;
+}

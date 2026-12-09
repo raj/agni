@@ -320,6 +320,14 @@ impl CodeGen {
             Type::Custom(name) => self.custom_ty(name),
             Type::Shreni(_) => "i64*".to_string(),
             Type::Nadi | Type::Pratijna => "i8*".to_string(),
+            Type::Tuple(types) => format!(
+                "{{ {} }}",
+                types
+                    .iter()
+                    .map(|t| self.llvm_type(t))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         }
     }
 
@@ -338,7 +346,7 @@ impl CodeGen {
             Type::Int(_) | Type::Satyam => "0",
             Type::Float(_) => "0.0",
             Type::Vakya | Type::Shreni(_) | Type::Nadi | Type::Pratijna => "null",
-            Type::Custom(_) => "zeroinitializer",
+            Type::Custom(_) | Type::Tuple(_) => "zeroinitializer",
             Type::Shunyam => "",
         }
     }
@@ -386,6 +394,12 @@ impl CodeGen {
             Type::Shunyam => {
                 return Err("Impossible de stocker une valeur 'शून्यम्' (shunyam / vide)".to_string());
             }
+            Type::Tuple(_) => {
+                return Err(
+                    "Un agrégat de retours multiples ne peut pas être stocké dans une variable ; déstructurez-le avec `mana a, b = ...`"
+                        .to_string(),
+                );
+            }
             _ => {
                 let ty_str = self.llvm_type(ty);
                 out.push_str(&format!(
@@ -406,6 +420,11 @@ impl CodeGen {
     fn load_value(&mut self, ty: &Type, addr: &str, out: &mut String) -> String {
         match ty {
             Type::Custom(_) => addr.to_string(),
+            Type::Tuple(_) => {
+                unreachable!(
+                    "un agrégat de retours multiples n'est jamais chargé depuis une variable"
+                )
+            }
             _ => {
                 let ty_str = self.llvm_type(ty);
                 let r = self.new_reg();
@@ -488,6 +507,12 @@ impl CodeGen {
                     "Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être stockée".to_string(),
                 );
             }
+            Type::Tuple(_) => {
+                return Err(
+                    "Un agrégat de retours multiples ne peut pas être placé dans une श्रेणी"
+                        .to_string(),
+                );
+            }
         }
         Ok(r)
     }
@@ -518,6 +543,12 @@ impl CodeGen {
             }
             Type::Shunyam => {
                 return Err("Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être lue".to_string());
+            }
+            Type::Tuple(_) => {
+                return Err(
+                    "Un agrégat de retours multiples ne peut pas être lu depuis une श्रेणी"
+                        .to_string(),
+                );
             }
         }
         Ok(r)
@@ -962,6 +993,56 @@ impl CodeGen {
                 locals.insert(name.clone(), (slot, var_ty));
                 Ok(false)
             }
+            StatementKind::TupleDecl {
+                names,
+                init,
+                mutable: _,
+            } => {
+                let (val, init_ty) = self.generate_expr(init, locals, out)?;
+                let Type::Tuple(elem_tys) = &init_ty else {
+                    return Err(
+                        "La déconstruction attend un appel à retours multiples, mais l'expression n'en produit pas"
+                            .to_string(),
+                    );
+                };
+                if names.len() != elem_tys.len() {
+                    return Err(format!(
+                        "Nombre de noms incorrect dans la déconstruction : attendu {}, trouvé {}",
+                        elem_tys.len(),
+                        names.len()
+                    ));
+                }
+                let agg_ty = self.llvm_type(&init_ty);
+                for (i, (name, ty)) in names.iter().zip(elem_tys).enumerate() {
+                    let Some(name) = name else {
+                        continue;
+                    };
+                    let extracted = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = extractvalue {} {}, {}\n",
+                        extracted, agg_ty, val, i
+                    ));
+                    let slot = self.alloca(ty);
+                    let ty_str = self.llvm_type(ty);
+                    if matches!(ty, Type::Custom(_)) {
+                        out.push_str(&format!(
+                            "  store {} {}, {}* {}\n",
+                            ty_str, extracted, ty_str, slot
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "  store {} {}, {}* {}, align {}\n",
+                            ty_str,
+                            extracted,
+                            ty_str,
+                            slot,
+                            llvm_align(ty)
+                        ));
+                    }
+                    locals.insert(name.clone(), (slot, ty.clone()));
+                }
+                Ok(false)
+            }
             StatementKind::Assign { name, expr } => {
                 let (slot, var_ty) = locals
                     .get(name)
@@ -1042,10 +1123,65 @@ impl CodeGen {
                 Ok(true)
             }
             StatementKind::Return(expr_opt) => {
+                let ret_type = self.ctx.ret_type.clone();
+                if let Type::Tuple(elem_tys) = &ret_type {
+                    let Some(e) = expr_opt else {
+                        return Err(format!(
+                            "La fonction rend {} valeurs ; 'प्रतिगच्छ' doit en fournir {}",
+                            elem_tys.len(),
+                            elem_tys.len()
+                        ));
+                    };
+                    let ExprKind::TupleLit(items) = e.kind() else {
+                        return Err(format!(
+                            "La fonction rend {} valeurs : 'प्रतिगच्छ' doit les séparer par des virgules",
+                            elem_tys.len()
+                        ));
+                    };
+                    if items.len() != elem_tys.len() {
+                        return Err(format!(
+                            "Nombre de valeurs de retour incorrect : attendu {}, trouvé {}",
+                            elem_tys.len(),
+                            items.len()
+                        ));
+                    }
+                    let agg_ty = self.llvm_type(&ret_type);
+                    let mut agg = "undef".to_string();
+                    for (i, (item, ty)) in items.iter().zip(elem_tys).enumerate() {
+                        let (val, val_ty) = self.generate_expr(item, locals, out)?;
+                        let val = self.coerce(val, item, &val_ty, ty, out)?;
+                        // Une रूपम् / जाति est représentée par un pointeur ;
+                        // l'agrégat, lui, embarque la valeur elle-même.
+                        let val = match ty {
+                            Type::Custom(_) => {
+                                let ty_str = self.llvm_type(ty);
+                                let loaded = self.new_reg();
+                                out.push_str(&format!(
+                                    "  {} = load {}, {}* {}\n",
+                                    loaded, ty_str, ty_str, val
+                                ));
+                                loaded
+                            }
+                            _ => val,
+                        };
+                        let next = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = insertvalue {} {}, {} {}, {}\n",
+                            next,
+                            agg_ty,
+                            agg,
+                            self.llvm_type(ty),
+                            val,
+                            i
+                        ));
+                        agg = next;
+                    }
+                    self.emit_return(Some((agg, ret_type)), out)?;
+                    return Ok(true);
+                }
                 let val = match expr_opt {
                     Some(e) => {
                         let (val, val_ty) = self.generate_expr(e, locals, out)?;
-                        let ret_type = self.ctx.ret_type.clone();
                         let val = self.coerce(val, e, &val_ty, &ret_type, out)?;
                         Some((val, ret_type))
                     }
@@ -2303,6 +2439,10 @@ impl CodeGen {
                 "Un intervalle (.. / ..=) n'a pas de valeur : il s'écrit dans l'en-tête d'une boucle 'प्रति' ou dans un motif"
                     .to_string(),
             ),
+            ExprKind::TupleLit(_) => Err(
+                "Un agrégat de retours multiples ne s'écrit que dans 'प्रतिगच्छ a, b;' ; déstructurez un appel avec `mana a, b = ...`"
+                    .to_string(),
+            ),
             ExprKind::Binary {
                 op: op @ (BinOp::And | BinOp::Or),
                 left,
@@ -3328,7 +3468,9 @@ fn expr_contains_async(e: &Expr) -> bool {
 fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
     for s in stmts {
         match s.kind() {
-            StatementKind::VarDecl { init, .. } => collect_names_in_expr(init, names),
+            StatementKind::VarDecl { init, .. } | StatementKind::TupleDecl { init, .. } => {
+                collect_names_in_expr(init, names)
+            }
             StatementKind::Assign { name, expr } => {
                 names.insert(name.clone());
                 collect_names_in_expr(expr, names);
@@ -3399,7 +3541,9 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
             collect_names_in_expr(left, names);
             collect_names_in_expr(right, names);
         }
-        ExprKind::Call { args, .. } => args.iter().for_each(|a| collect_names_in_expr(a, names)),
+        ExprKind::Call { args, .. } | ExprKind::TupleLit(args) => {
+            args.iter().for_each(|a| collect_names_in_expr(a, names))
+        }
         ExprKind::EnumVariant { payload, .. } => {
             if let Some(p) = payload {
                 collect_names_in_expr(p, names);
@@ -4957,6 +5101,75 @@ mod tests {
             switch
         );
         assert_ne!(labels[0], labels[2], "{}", switch);
+    }
+
+    #[test]
+    fn test_multiple_returns_emit_aggregate() {
+        let ir = ir_of(
+            r#"
+        karyam divmod(a: purnanka, b: purnanka) -> purnanka, purnanka {
+            pratigaccha a / b, a % b;
+        }
+        karyam mukhyam() -> purnanka {
+            mana q, r = divmod(17, 5);
+            mudraya("%ld %ld\n", q, r);
+            mana _, x = divmod(9, 4);
+            mudraya("%ld\n", x);
+            pratigaccha 0;
+        }
+        "#,
+        );
+        assert!(
+            ir.contains("define { i64, i64 } @agni_f.divmod"),
+            "signature agrégée :\n{}",
+            ir
+        );
+        assert!(
+            ir.contains("insertvalue { i64, i64 }"),
+            "construction du retour :\n{}",
+            ir
+        );
+        // q, r puis x : le joker n'extrait rien.
+        assert_eq!(
+            ir.matches("extractvalue { i64, i64 }").count(),
+            3,
+            "déconstruction :\n{}",
+            ir
+        );
+        assert!(ir.contains("ret { i64, i64 }"), "retour agrégé :\n{}", ir);
+    }
+
+    #[test]
+    fn test_multiple_returns_of_struct_and_enum() {
+        let ir = ir_of(
+            r#"
+        rupam bindu { x: purnanka }
+        jati fal { asti(purnanka), nasti }
+        karyam f() -> bindu, fal {
+            pratigaccha bindu { x: 1 }, fal::asti(2);
+        }
+        karyam mukhyam() -> purnanka {
+            mana p, v = f();
+            mudraya("%ld %ld\n", p.x, pariksha v { fal::asti(n) => n, fal::nasti => -1 });
+            pratigaccha 0;
+        }
+        "#,
+        );
+        assert!(
+            ir.contains("define { %struct.bindu, %enum.fal } @agni_f.f"),
+            "signature :\n{}",
+            ir
+        );
+        assert!(
+            ir.contains("insertvalue { %struct.bindu, %enum.fal }"),
+            "agrégat de रूपम् / जाति :\n{}",
+            ir
+        );
+        assert!(
+            ir.contains("extractvalue { %struct.bindu, %enum.fal }"),
+            "déconstruction :\n{}",
+            ir
+        );
     }
 
     // --- Point 15 : vérification LLVM de programmes représentatifs ---

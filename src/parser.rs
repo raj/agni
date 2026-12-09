@@ -422,7 +422,7 @@ impl Parser {
 
             let mut return_type = Type::Shunyam;
             if self.match_token(&TokenKind::Arrow) || self.match_token(&TokenKind::Colon) {
-                return_type = self.parse_type()?;
+                return_type = self.parse_return_type()?;
             }
 
             self.expect(
@@ -528,7 +528,7 @@ impl Parser {
 
         let mut return_type = Type::Shunyam;
         if self.match_token(&TokenKind::Arrow) || self.match_token(&TokenKind::Colon) {
-            return_type = self.parse_type()?;
+            return_type = self.parse_return_type()?;
         }
 
         self.expect(
@@ -598,6 +598,23 @@ impl Parser {
             }
         }
         Ok(params)
+    }
+
+    /// Type de retour : un seul type, ou la liste `T1, T2, …` d'un retour
+    /// multiple, réunie en `Type::Tuple`.
+    fn parse_return_type(&mut self) -> Result<Type, Diag> {
+        let first = self.parse_type()?;
+        if !self.match_token(&TokenKind::Comma) {
+            return Ok(first);
+        }
+        let mut types = vec![first];
+        loop {
+            types.push(self.parse_type()?);
+            if !self.match_token(&TokenKind::Comma) {
+                break;
+            }
+        }
+        Ok(Type::Tuple(types))
     }
 
     fn parse_type(&mut self) -> Result<Type, Diag> {
@@ -1049,15 +1066,64 @@ impl Parser {
         // मान / mana : immuable ; परिवर्त्य / parivartya : réassignable.
         let mutable = self.advance().kind == TokenKind::Parivartya;
         let name_tok = self.advance().clone();
-        let name = match name_tok.kind {
-            TokenKind::Ident(n) => n,
-            TokenKind::Kshetram => "क्षेत्र".to_string(),
+        let first = match name_tok.kind {
+            TokenKind::Ident(n) => Some(n),
+            TokenKind::Kshetram => Some("क्षेत्र".to_string()),
+            TokenKind::Underscore => None,
             other => {
                 return Err(format!(
                     "Nom de variable attendu, trouvé {} à {}:{}",
                     other, name_tok.line, name_tok.col
                 ));
             }
+        };
+
+        // Déconstruction d'un retour multiple : `mana a, b = f();`.
+        if self.check(&TokenKind::Comma) {
+            let mut names = vec![first];
+            while self.match_token(&TokenKind::Comma) {
+                let tok = self.advance().clone();
+                let name = match tok.kind {
+                    TokenKind::Ident(n) => Some(n),
+                    TokenKind::Kshetram => Some("क्षेत्र".to_string()),
+                    TokenKind::Underscore => None,
+                    other => {
+                        return Err(format!(
+                            "Nom de variable attendu dans la déconstruction, trouvé {} à {}:{}",
+                            other, tok.line, tok.col
+                        ));
+                    }
+                };
+                names.push(name);
+            }
+            if self.check(&TokenKind::Colon) {
+                let tok = self.peek().clone();
+                return Err(format!(
+                    "Erreur de syntaxe à {}:{} : une déconstruction `mana a, b = ...` ne s'annote pas ; les types viennent des retours de la fonction",
+                    tok.line, tok.col
+                ));
+            }
+            self.expect(
+                &TokenKind::Equal,
+                "attendu '=' pour initialiser la déconstruction",
+            )?;
+            let init = self.parse_expr(0)?;
+            self.expect(
+                &TokenKind::Semicolon,
+                "attendu ';' ou '॥' après la déconstruction",
+            )?;
+            return Ok(StatementKind::TupleDecl {
+                names,
+                init,
+                mutable,
+            });
+        }
+
+        let Some(name) = first else {
+            return Err(format!(
+                "Erreur de syntaxe à {}:{} : '_' n'est permis que dans une déconstruction `mana a, _ = ...`",
+                name_tok.line, name_tok.col
+            ));
         };
 
         let mut ty = None;
@@ -1189,12 +1255,22 @@ impl Parser {
 
     fn parse_return(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'pratigaccha'
-        let expr = if self.check(&TokenKind::Semicolon) {
-            None
-        } else {
-            Some(self.parse_expr(0)?)
-        };
+        let mut exprs = Vec::new();
+        if !self.check(&TokenKind::Semicolon) {
+            exprs.push(self.parse_expr(0)?);
+            while self.match_token(&TokenKind::Comma) {
+                exprs.push(self.parse_expr(0)?);
+            }
+        }
         self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après return")?;
+        let expr = match exprs.len() {
+            0 => None,
+            1 => exprs.pop(),
+            _ => {
+                let span = exprs.first().unwrap().span.to(exprs.last().unwrap().span);
+                Some(Expr::new(ExprKind::TupleLit(exprs), span))
+            }
+        };
         Ok(StatementKind::Return(expr))
     }
 
@@ -2007,6 +2083,53 @@ mod tests {
             prog.traits[0].methods[0].params[0].ty,
             Type::Int(IntKind::I64)
         );
+    }
+
+    #[test]
+    fn test_multiple_returns_and_destructuring() {
+        let prog = parse_ok("karyam f() -> purnanka, u8, shreni[vakyam] { pratigaccha 1, 2, x; }");
+        assert_eq!(
+            prog.functions[0].return_type,
+            Type::Tuple(vec![
+                Type::Int(IntKind::I64),
+                Type::Int(IntKind::U8),
+                Type::Shreni(Box::new(Type::Vakya)),
+            ])
+        );
+
+        // Les valeurs d'un retour multiple forment un agrégat.
+        let body = main_body("pratigaccha 1, 2;");
+        let StatementKind::Return(Some(e)) = &body[0].kind else {
+            panic!("retour attendu : {:?}", body[0].kind());
+        };
+        let ExprKind::TupleLit(items) = e.kind() else {
+            panic!("agrégat de retour attendu : {:?}", e.kind());
+        };
+        let expected: Vec<Expr> = vec![ExprKind::Number(1).into(), ExprKind::Number(2).into()];
+        assert_eq!(items, &expected);
+
+        // Déconstruction, avec joker.
+        let body = main_body("mana q, r = divmod(17, 5); parivartya _, x = f();");
+        let StatementKind::TupleDecl {
+            names,
+            mutable,
+            init,
+        } = &body[0].kind
+        else {
+            panic!("déconstruction attendue : {:?}", body[0].kind());
+        };
+        assert_eq!(names, &vec![Some("q".to_string()), Some("r".to_string())]);
+        assert!(!*mutable);
+        assert!(matches!(init.kind(), ExprKind::Call { func, .. } if func == "divmod"));
+        let StatementKind::TupleDecl { names, mutable, .. } = &body[1].kind else {
+            panic!("déconstruction attendue");
+        };
+        assert_eq!(names, &vec![None, Some("x".to_string())]);
+        assert!(*mutable);
+
+        // Une déconstruction ne s'annote pas ; '_' seul n'est pas un nom.
+        assert!(parse_err("karyam f() { mana a, b: purnanka = g(); }").contains("ne s'annote pas"));
+        assert!(parse_err("karyam f() { mana _ = g(); }").contains("déconstruction"));
     }
 
     // --- 7. Précédence ---

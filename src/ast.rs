@@ -15,6 +15,10 @@ pub enum Type {
     Shreni(Box<Type>), // श्रेणी / Tableau sur Data Stack
     Nadi,              // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
     Pratijna,          // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
+    /// Agrégat de plusieurs valeurs de retour (`-> T1, T2`). Interne : il
+    /// n'apparaît que comme type de retour d'une fonction, jamais comme type
+    /// de variable, de paramètre ou de champ.
+    Tuple(Vec<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +89,17 @@ impl std::fmt::Display for Type {
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
             Type::Nadi => write!(f, "नाडी (nadi / canal)"),
             Type::Pratijna => write!(f, "प्रतिज्ञा (pratijna / tâche)"),
+            Type::Tuple(types) => {
+                write!(
+                    f,
+                    "({})",
+                    types
+                        .iter()
+                        .map(|t| t.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
         }
     }
 }
@@ -206,6 +221,10 @@ pub enum ExprKind {
         end: Box<Expr>,
         inclusive: bool,
     },
+    /// `प्रतिगच्छ a, b;` : les valeurs d'un retour multiple, réunies en un
+    /// agrégat. Ce n'est pas une valeur de première classe : seuls
+    /// `प्रतिगच्छ` et la déconstruction d'une déclaration l'acceptent.
+    TupleLit(Vec<Expr>),
 }
 
 /// Une expression : sa nature et la portion de source qui la produit.
@@ -334,6 +353,15 @@ pub enum StatementKind {
         ty: Option<Type>,
         init: Expr,
         /// Vrai pour `परिवर्त्य` / `parivartya` : la variable peut être réaffectée.
+        mutable: bool,
+    },
+    /// `मान a, b = f();` : déconstruction d'un retour multiple. `None` est le
+    /// joker `_`, qui ignore la valeur correspondante.
+    TupleDecl {
+        names: Vec<Option<String>>,
+        init: Expr,
+        /// Vrai pour `परिवर्त्य` / `parivartya` : toutes les variables liées
+        /// peuvent être réaffectées.
         mutable: bool,
     },
     Assign {
