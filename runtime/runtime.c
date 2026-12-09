@@ -14,30 +14,44 @@
 #include <time.h>
 #include <sys/time.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdatomic.h>
 
-// Pile de données de 64 Mo isolée par thread (style Goose Data Stack)
+// Piles de données par thread (style Goose Data Stack), étape 8 : N piles.
+// La pile 0 est la pile commune historique (chaînes, littéraux, promotions) ;
+// chaque pile id > 0 appartient à une variable locale `T[>..]` du codegen.
+// Chaque pile fait 64 Mo mappés, suivis d'une page de garde PROT_NONE : un
+// dépassement par écriture directe avorte proprement (voir le handler SIGSEGV).
 #define AGNI_STACK_DEFAULT_CAP (64 * 1024 * 1024)
+#define AGNI_STACK_COMMON_ID 0
 
-static __thread char* agni_data_stack = NULL;
-static __thread uint64_t agni_data_stack_top = 0;
-static __thread uint64_t agni_data_stack_cap = 0;
-// Origine de la pile de données : 1 = mmap, 0 = repli malloc (libération différente)
-static __thread int agni_data_stack_is_mmap = 0;
-
-// Pile fantôme des marques de scope (क्षेत्र) actives.
+// Pile fantôme des marques de scope (क्षेत्र) actives d'une pile.
 // Nécessaire au push dynamique (योजय) : une श्रेणी ne peut être étendue que si
 // aucune marque de scope active ne risquerait de tronquer sa croissance au rollback.
 // Chaque marque mémorise aussi le nombre de tâches (प्रतिज्ञा) lancées par le
 // thread courant au moment de l'ouverture du क्षेत्र : le rollback joint les
-// tâches lancées depuis (concurrence structurée).
+// tâches lancées depuis (concurrence structurée, pile commune uniquement).
 #define AGNI_MAX_SCOPE_MARKS 1024
 typedef struct {
-    uint64_t top;     // sommet de la pile de données à l'ouverture du scope
+    uint64_t top;     // sommet de la pile à l'ouverture du scope
     int64_t ntasks;   // nombre de tâches enregistrées à l'ouverture du scope
 } agni_scope_mark_t;
-static __thread agni_scope_mark_t agni_scope_marks[AGNI_MAX_SCOPE_MARKS];
-static __thread int64_t agni_scope_depth = 0;
+
+typedef struct {
+    char* base;             // début de la zone utile (cap octets)
+    uint64_t cap;           // capacité utile
+    uint64_t top;           // sommet courant (offset depuis base)
+    uint64_t map_len;       // longueur mmap totale (cap + garde), 0 si malloc
+    uint64_t guard_len;     // taille de la page de garde (0 si malloc)
+    agni_scope_mark_t marks[AGNI_MAX_SCOPE_MARKS];
+    int64_t scope_depth;
+} AgniStack;
+
+static __thread AgniStack* agni_stacks = NULL;      // piles du thread, par identifiant
+static __thread uint64_t agni_stacks_count = 0;      // nombre de piles créées
+
+static AgniStack* agni_stack_get(int64_t id);        // définition plus bas
+static void agni_stack_init_one(AgniStack* st);
 
 // Liste thread-locale des tâches lancées par le thread courant (définie plus bas)
 static __thread int64_t agni_tasks_len = 0;
@@ -72,127 +86,245 @@ void agni_set_args(int argc, char** argv) {
 }
 
 
-void agni_init(void) {
-    if (agni_data_stack != NULL) {
+// Page de garde : une écriture directe au-delà de la capacité d'une pile
+// (ex. élément écrit par le codegen après allocation) faute dans la page
+// PROT_NONE qui suit la zone utile. Le handler avorte proprement si l'adresse
+// fautive tombe dans la garde d'une pile du thread courant ; sinon, panne
+// mémoire ordinaire (comportement par défaut du processus).
+static atomic_int agni_guard_handler_installed = 0;
+
+static void agni_guardsegv_handler(int sig, siginfo_t* info, void* ctx) {
+    (void)ctx;
+    char* addr = (char*)info->si_addr;
+    for (uint64_t i = 0; i < agni_stacks_count; i++) {
+        AgniStack* st = &agni_stacks[i];
+        if (st->base != NULL && st->guard_len > 0
+            && addr >= st->base + st->cap
+            && addr < st->base + st->cap + st->guard_len) {
+            static const char msg[] =
+                "\n🔥 [अग्नि-प्रमाद / Agni Panic] : Dépassement de la pile de données (page de garde)\n";
+            ssize_t ignored = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+            (void)ignored;
+            _exit(1);
+        }
+    }
+    // Pas notre garde : restaurer le comportement par défaut et se re-déclencher.
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void agni_install_guard_handler(void) {
+    if (atomic_exchange(&agni_guard_handler_installed, 1) != 0) {
         return;
     }
-    agni_data_stack_cap = AGNI_STACK_DEFAULT_CAP;
-    void* mem = mmap(
-        NULL,
-        agni_data_stack_cap,
-        PROT_READ | PROT_WRITE,
-        MAP_PRIVATE | MAP_ANONYMOUS,
-        -1,
-        0
-    );
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = agni_guardsegv_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+}
+
+static uint64_t agni_page_size(void) {
+    long ps = sysconf(_SC_PAGESIZE);
+    return ps > 0 ? (uint64_t)ps : 4096;
+}
+
+// Crée la zone mémoire d'une pile (mmap + page de garde, repli malloc).
+static void agni_stack_init_one(AgniStack* st) {
+    st->cap = AGNI_STACK_DEFAULT_CAP;
+    uint64_t guard = agni_page_size();
+    uint64_t total = st->cap + guard;
+    void* mem = mmap(NULL, total, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mem == MAP_FAILED) {
-        // Repli sur malloc en cas d'échec mmap
-        mem = malloc(agni_data_stack_cap);
+        // Repli sur malloc en cas d'échec mmap (sans page de garde)
+        mem = malloc(st->cap);
         if (!mem) {
-            agni_data_stack_cap = 0;
             agni_panic("Impossible d'allouer la pile de données Agni (Data Stack)");
         }
-        agni_data_stack_is_mmap = 0;
+        st->map_len = 0;
+        st->guard_len = 0;
     } else {
-        agni_data_stack_is_mmap = 1;
+        st->map_len = total;
+        st->guard_len = guard;
+        if (mprotect((char*)mem + st->cap, guard, PROT_NONE) != 0) {
+            st->guard_len = 0; // garde indisponible : les contrôles d'allocation restent
+        }
+        agni_install_guard_handler();
     }
-    agni_data_stack = (char*)mem;
-    agni_data_stack_top = 0;
+    st->base = (char*)mem;
+    st->top = 0;
 }
 
-// Libère la pile de données du thread courant selon son origine (mmap / malloc)
+// Pile d'identifiant `id` du thread courant, créée paresseusement.
+static AgniStack* agni_stack_get(int64_t id) {
+    if (id < 0) {
+        agni_panic("Identifiant de pile de données invalide");
+    }
+    if ((uint64_t)id >= agni_stacks_count) {
+        uint64_t old = agni_stacks_count;
+        uint64_t want = (uint64_t)id + 1;
+        uint64_t nc = old ? old : 4;
+        while (nc < want) {
+            nc *= 2;
+        }
+        AgniStack* grown = (AgniStack*)realloc(agni_stacks, (size_t)nc * sizeof(AgniStack));
+        if (!grown) {
+            agni_panic("Impossible d'allouer la liste des piles de données");
+        }
+        memset(grown + old, 0, (size_t)(nc - old) * sizeof(AgniStack));
+        agni_stacks = grown;
+        agni_stacks_count = nc;
+    }
+    AgniStack* st = &agni_stacks[id];
+    if (st->base == NULL) {
+        agni_stack_init_one(st);
+    }
+    return st;
+}
+
+void agni_init(void) {
+    (void)agni_stack_get(AGNI_STACK_COMMON_ID);
+}
+
+// Libère toutes les piles du thread courant (fin de tâche : voir agni_task_worker)
 static void agni_stack_release(void) {
-    if (agni_data_stack == NULL) {
-        return;
+    for (uint64_t i = 0; i < agni_stacks_count; i++) {
+        AgniStack* st = &agni_stacks[i];
+        if (st->base != NULL) {
+            if (st->map_len > 0) {
+                munmap(st->base, st->map_len);
+            } else {
+                free(st->base);
+            }
+        }
     }
-    if (agni_data_stack_is_mmap) {
-        munmap(agni_data_stack, agni_data_stack_cap);
-    } else {
-        free(agni_data_stack);
-    }
-    agni_data_stack = NULL;
-    agni_data_stack_top = 0;
-    agni_data_stack_cap = 0;
-    agni_data_stack_is_mmap = 0;
-    agni_scope_depth = 0;
+    free(agni_stacks);
+    agni_stacks = NULL;
+    agni_stacks_count = 0;
 }
 
-uint64_t agni_stack_save(void) {
-    if (agni_data_stack == NULL) {
-        agni_init();
-    }
-    if (agni_scope_depth >= AGNI_MAX_SCOPE_MARKS) {
+static uint64_t agni_stack_save_on(AgniStack* st) {
+    if (st->scope_depth >= AGNI_MAX_SCOPE_MARKS) {
         // Ignorer la marque fausserait योजय (push) et la jointure des tâches
         agni_panic("Trop de क्षेत्र (scopes) imbriqués : limite de 1024 niveaux dépassée");
     }
-    agni_scope_marks[agni_scope_depth].top = agni_data_stack_top;
-    agni_scope_marks[agni_scope_depth].ntasks = agni_tasks_len;
-    agni_scope_depth++;
-    return agni_data_stack_top;
+    st->marks[st->scope_depth].top = st->top;
+    st->marks[st->scope_depth].ntasks = agni_tasks_len;
+    st->scope_depth++;
+    return st->top;
 }
 
-// Retire les marques d'indice >= depth en joignant d'abord les tâches lancées
-// depuis la plus ancienne d'entre elles.
-static void agni_pop_marks_to(int64_t depth) {
-    if (depth < agni_scope_depth) {
-        agni_task_join_from(agni_scope_marks[depth].ntasks);
-        agni_scope_depth = depth;
+// Retire les marques d'indice >= depth de `st` ; joint les tâches lancées
+// depuis la plus ancienne uniquement pour la pile commune (join_tasks).
+static void agni_pop_marks_on(AgniStack* st, int64_t depth, int join_tasks) {
+    if (depth < st->scope_depth) {
+        if (join_tasks) {
+            agni_task_join_from(st->marks[depth].ntasks);
+        }
+        st->scope_depth = depth;
     }
 }
 
-void agni_stack_restore(uint64_t mark) {
-    if (mark > agni_data_stack_cap) {
+static void agni_stack_restore_on(AgniStack* st, uint64_t mark, int join_tasks) {
+    if (mark > st->cap) {
         agni_panic("Marque de pile de données invalide (stack_restore)");
     }
     // Dépile les marques des scopes désormais terminés : toutes celles situées
     // au-dessus de la marque, puis UNE SEULE marque égale (celle du scope qui
     // se ferme). Deux क्षेत्र imbriqués sans allocation entre eux ont la même
     // marque : fermer l'intérieur ne doit pas fermer l'extérieur.
-    int64_t depth = agni_scope_depth;
-    while (depth > 0 && agni_scope_marks[depth - 1].top > mark) {
+    int64_t depth = st->scope_depth;
+    while (depth > 0 && st->marks[depth - 1].top > mark) {
         depth--;
     }
-    if (depth > 0 && agni_scope_marks[depth - 1].top == mark) {
+    if (depth > 0 && st->marks[depth - 1].top == mark) {
         depth--;
     }
     // Jointure des tâches AVANT de libérer la mémoire qu'elles pourraient lire
-    agni_pop_marks_to(depth);
-    agni_data_stack_top = mark;
+    agni_pop_marks_on(st, depth, join_tasks);
+    st->top = mark;
 }
 
-void* agni_stack_alloc(uint64_t bytes) {
-    if (agni_data_stack == NULL) {
-        agni_init();
-    }
+static void* agni_stack_alloc_on(AgniStack* st, uint64_t bytes) {
     // Le pointeur retourné est aligné sur 8 octets (en-têtes i64, agrégats) :
     // on comble par du padding si le sommet est désaligné (ex. après une
     // श्रेणी d'éléments étroits). L'avancement est ensuite EXACTEMENT de
     // `bytes` octets : une श्रेणी de 1000 u8 occupe 1008 octets, pas 1016,
     // et l'extension en place de agni_array_push reste possible.
-    uint64_t padding = (8 - (agni_data_stack_top & 7)) & 7;
-    uint64_t start = agni_data_stack_top + padding;
-    // Test sans débordement : on compare à l'espace restant (top <= cap)
-    if (start > agni_data_stack_cap || bytes > agni_data_stack_cap - start) {
+    uint64_t padding = (8 - (st->top & 7)) & 7;
+    uint64_t start = st->top + padding;
+    // Test sans débordement : on compare à l'espace restant (top <= cap).
+    // La page de garde reste un filet pour les écritures directes du codegen.
+    if (start > st->cap || bytes > st->cap - start) {
         agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
     }
-    void* ptr = (void*)(agni_data_stack + start);
-    agni_data_stack_top = start + bytes;
+    void* ptr = (void*)(st->base + start);
+    st->top = start + bytes;
     return ptr;
 }
 
+// --- API publique historique (pile commune, id 0) : signatures inchangées ---
+
+uint64_t agni_stack_save(void) {
+    return agni_stack_save_on(agni_stack_get(AGNI_STACK_COMMON_ID));
+}
+
+void agni_stack_restore(uint64_t mark) {
+    agni_stack_restore_on(agni_stack_get(AGNI_STACK_COMMON_ID), mark, 1);
+}
+
+void* agni_stack_alloc(uint64_t bytes) {
+    return agni_stack_alloc_on(agni_stack_get(AGNI_STACK_COMMON_ID), bytes);
+}
+
 uint64_t agni_stack_used(void) {
-    return agni_data_stack_top;
+    return agni_stack_get(AGNI_STACK_COMMON_ID)->top;
 }
 
 // Profondeur courante de la pile fantôme de marques (pour la promotion au retour)
 int64_t agni_mark_depth(void) {
-    return agni_scope_depth;
+    return agni_stack_get(AGNI_STACK_COMMON_ID)->scope_depth;
 }
 
 void agni_truncate_marks(int64_t depth) {
-    if (depth >= 0 && depth <= agni_scope_depth) {
-        agni_pop_marks_to(depth);
+    AgniStack* st = agni_stack_get(AGNI_STACK_COMMON_ID);
+    if (depth >= 0 && depth <= st->scope_depth) {
+        agni_pop_marks_on(st, depth, 1);
     }
+}
+
+// --- API par identifiant (étape 8, piles de variables `T[>..]`) ---
+
+void* agni_stack_alloc_id(int64_t id, uint64_t bytes) {
+    return agni_stack_alloc_on(agni_stack_get(id), bytes);
+}
+
+uint64_t agni_stack_save_id(int64_t id) {
+    return agni_stack_save_on(agni_stack_get(id));
+}
+
+void agni_stack_restore_id(int64_t id, uint64_t mark) {
+    agni_stack_restore_on(agni_stack_get(id), mark, id == AGNI_STACK_COMMON_ID);
+}
+
+uint64_t agni_stack_top_id(int64_t id) {
+    return agni_stack_get(id)->top;
+}
+
+char* agni_stack_base_id(int64_t id) {
+    return agni_stack_get(id)->base;
+}
+
+// Ramène le sommet à une marque sauvegardée (sortie de portée d'une variable
+// croissante) : ni jointure de tâches ni dépilage de marques de scope.
+void agni_stack_set_top_id(int64_t id, uint64_t mark) {
+    AgniStack* st = agni_stack_get(id);
+    if (mark > st->cap) {
+        agni_panic("Marque de pile de données invalide (stack_set_top)");
+    }
+    st->top = mark;
 }
 
 void agni_bounds_check(int64_t index, int64_t len) {
@@ -407,26 +539,30 @@ int64_t* agni_array_push(int64_t* arr, uint64_t elem_size) {
     uint64_t arr_bytes = 8 + (uint64_t)len * elem_size;
     char* arr_start = (char*)arr;
 
-    if (agni_data_stack != NULL
-        && arr_start >= agni_data_stack
-        && arr_start < agni_data_stack + agni_data_stack_cap) {
-        uint64_t arr_end_off = (uint64_t)(arr_start - agni_data_stack) + arr_bytes;
+    // Tableaux historiques : pile commune (id 0). Le repli ci-dessous reste
+    // nécessaire tant que des श्रेणी vivent sur la pile commune ; l'étape 8.3
+    // donnera aux variables `T[>..]` leur propre pile (push sans recopie).
+    AgniStack* common = (agni_stacks_count > 0) ? &agni_stacks[AGNI_STACK_COMMON_ID] : NULL;
+    if (common != NULL && common->base != NULL
+        && arr_start >= common->base
+        && arr_start < common->base + common->cap) {
+        uint64_t arr_end_off = (uint64_t)(arr_start - common->base) + arr_bytes;
         // Marque de scope la plus profonde encore active
-        uint64_t floor_off = (agni_scope_depth > 0)
-            ? agni_scope_marks[agni_scope_depth - 1].top
+        uint64_t floor_off = (common->scope_depth > 0)
+            ? common->marks[common->scope_depth - 1].top
             : 0;
         if (floor_off >= arr_end_off) {
             agni_panic("योजय (push) interdit : la श्रेणी précède le क्षेत्र (scope) actif ; "
                        "déclarez le tableau à l'intérieur du क्षेत्र pour pouvoir l'étendre");
         }
-        if (arr_end_off == agni_data_stack_top) {
+        if (arr_end_off == common->top) {
             // Extension en place : avancement exact de elem_size octets,
             // sans padding d'alignement (le prochain agni_stack_alloc
             // comblera si nécessaire).
-            if (elem_size > agni_data_stack_cap - agni_data_stack_top) {
+            if (elem_size > common->cap - common->top) {
                 agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
             }
-            agni_data_stack_top += elem_size;
+            common->top += elem_size;
             arr[0] = len + 1;
             return arr;
         }
@@ -461,20 +597,18 @@ int64_t* agni_array_push(int64_t* arr, uint64_t elem_size) {
 // écriture (elles peuvent lire la zone écrasée).
 // =========================================================================
 static void* agni_promote_bytes(const void* val, uint64_t bytes, uint64_t entry_top, int64_t marks0) {
-    if (agni_data_stack == NULL) {
-        agni_init();
-    }
-    if (entry_top > agni_data_stack_top) {
+    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
+    if (entry_top > common->top) {
         agni_panic("Promotion au retour : niveau d'entrée de pile invalide");
     }
     const char* v = (const char*)val;
     agni_truncate_marks(marks0);                      // retire les marques de la fonction (+ jointure)
     // Déjà sous le niveau d'entrée de la fonction : pas de copie
-    if (v >= agni_data_stack && v < agni_data_stack + entry_top) {
-        agni_data_stack_top = entry_top;
+    if (v >= common->base && v < common->base + entry_top) {
+        common->top = entry_top;
         return (void*)val;
     }
-    agni_data_stack_top = entry_top;                  // rollback au niveau d'entrée
+    common->top = entry_top;                  // rollback au niveau d'entrée
     char* res = (char*)agni_stack_alloc(bytes);       // réallocation au niveau appelant
     memmove(res, val, bytes);                         // recouvrement possible
     return res;
