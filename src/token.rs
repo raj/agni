@@ -49,6 +49,9 @@ pub enum TokenKind {
     // Modules & Imports (Phase 1 & 6)
     Ayaata, // आयात / आयातम् / aayaata (import)
 
+    // Espaces de noms (Étape 6)
+    Namespace, // नामस्थानम् / namespace (en-tête de fichier)
+
     // Constantes, alias de types, assertions, tailles (Étape 5 - gains rapides lot 2)
     Nityam,      // नित्यम् / nityam (constante globale)
     Prakara,     // प्रकार / prakara (alias de type)
@@ -190,6 +193,7 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Svikuru => write!(f, "'स्वीकुरु / svikuru'"),
             TokenKind::Samarpana => write!(f, "'समर्पण / samarpana'"),
             TokenKind::Ayaata => write!(f, "'आयात / aayaata'"),
+            TokenKind::Namespace => write!(f, "'नामस्थानम् / namespace'"),
             TokenKind::Nityam => write!(f, "'नित्यम् / nityam'"),
             TokenKind::Prakara => write!(f, "'प्रकार / prakara'"),
             TokenKind::Nishchayam => write!(f, "'निश्चयम् / nishchayam'"),

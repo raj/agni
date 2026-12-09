@@ -786,6 +786,9 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "आयात" | "आयातम्" | "aayaata" | "import" => TokenKind::Ayaata,
         "as" => TokenKind::As,
 
+        // Espaces de noms (Étape 6)
+        "नामस्थानम्" | "namespace" => TokenKind::Namespace,
+
         // Mots-clés de contrôle & instructions
         "मान" | "mana" => TokenKind::Mana,
         "परिवर्त्य" | "parivartya" => TokenKind::Parivartya,

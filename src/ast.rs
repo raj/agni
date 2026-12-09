@@ -31,6 +31,8 @@ pub struct StructField {
 pub struct StructDef {
     pub name: String,
     pub fields: Vec<StructField>,
+    /// Espace de noms de la déclaration (`None` = espace global).
+    pub namespace: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +45,7 @@ pub struct EnumVariant {
 pub struct EnumDef {
     pub name: String,
     pub variants: Vec<EnumVariant>,
+    pub namespace: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +59,7 @@ pub struct MethodSignature {
 pub struct TraitDef {
     pub name: String,
     pub methods: Vec<MethodSignature>,
+    pub namespace: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +67,7 @@ pub struct ImplBlock {
     pub struct_name: String,
     pub trait_name: Option<String>,
     pub methods: Vec<Function>,
+    pub namespace: Option<String>,
 }
 
 impl std::fmt::Display for Type {
@@ -459,10 +464,13 @@ pub struct Function {
     pub params: Vec<Param>,
     pub return_type: Type,
     pub body: Vec<Statement>,
+    pub namespace: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
+    /// Espace de noms du fichier courant (`None` = espace global).
+    pub namespace: Option<String>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     pub traits: Vec<TraitDef>,
@@ -482,6 +490,7 @@ pub struct ConstDef {
     /// Type, déduit par le typeur quand non annoté à la déclaration.
     pub ty: Option<Type>,
     pub value: Expr,
+    pub namespace: Option<String>,
 }
 
 /// Alias de type `प्रकार Nom = T;` / `type Nom = T;`.
@@ -489,4 +498,5 @@ pub struct ConstDef {
 pub struct TypeAlias {
     pub name: String,
     pub ty: Type,
+    pub namespace: Option<String>,
 }

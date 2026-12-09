@@ -67,6 +67,9 @@ pub struct Parser {
     /// Vrai quand l'instruction qu'on vient de lire était une expression sans
     /// terminateur en fin de bloc : la valeur du bloc.
     last_stmt_was_value: bool,
+    /// Espace de noms du fichier courant (`None` = espace global), lu en tête
+    /// de fichier depuis `namespace` / `नामस्थानम्`.
+    current_namespace: Option<String>,
 }
 
 impl Parser {
@@ -80,6 +83,7 @@ impl Parser {
             import_stack: Vec::new(),
             loop_depth: 0,
             last_stmt_was_value: false,
+            current_namespace: None,
         }
     }
 
@@ -92,6 +96,7 @@ impl Parser {
             import_stack: Vec::new(),
             loop_depth: 0,
             last_stmt_was_value: false,
+            current_namespace: None,
         }
     }
 
@@ -163,6 +168,26 @@ impl Parser {
         let mut consts = Vec::new();
         let mut type_aliases = Vec::new();
 
+        // En-tête optionnelle : `namespace image;` / `नामस्थानम् image ;`
+        if self.check(&TokenKind::Namespace) {
+            self.advance(); // consume 'namespace' / 'नामस्थानम्'
+            let ns_tok = self.advance().clone();
+            let ns = match ns_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Nom d'espace de noms attendu après 'नामस्थानम्' (namespace), trouvé {} à {}:{}",
+                        other, ns_tok.line, ns_tok.col
+                    ));
+                }
+            };
+            self.expect(
+                &TokenKind::Semicolon,
+                "attendu ';' ou '॥' après le nom de l'espace de noms",
+            )?;
+            self.current_namespace = Some(ns);
+        }
+
         while !self.check(&TokenKind::Eof) {
             match self.peek_kind() {
                 TokenKind::Rupam => {
@@ -224,6 +249,7 @@ impl Parser {
         }
 
         Ok(Program {
+            namespace: self.current_namespace.clone(),
             structs,
             enums,
             traits,
@@ -256,7 +282,11 @@ impl Parser {
             &TokenKind::Semicolon,
             "attendu ';' ou '॥' après l'alias de type",
         )?;
-        Ok(TypeAlias { name, ty })
+        Ok(TypeAlias {
+            name,
+            ty,
+            namespace: self.current_namespace.clone(),
+        })
     }
 
     /// `नित्यम्` / `const name = expr;` (optionnellement `name: type = expr;`).
@@ -286,7 +316,12 @@ impl Parser {
             &TokenKind::Semicolon,
             "attendu ';' ou '॥' après la constante",
         )?;
-        Ok(ConstDef { name, ty, value })
+        Ok(ConstDef {
+            name,
+            ty,
+            value,
+            namespace: self.current_namespace.clone(),
+        })
     }
 
     fn parse_enum(&mut self) -> Result<EnumDef, Diag> {
@@ -329,7 +364,11 @@ impl Parser {
         }
         self.expect(&TokenKind::RBrace, "attendu '}' fermant la जाति")?;
         self.match_token(&TokenKind::Semicolon);
-        Ok(EnumDef { name, variants })
+        Ok(EnumDef {
+            name,
+            variants,
+            namespace: self.current_namespace.clone(),
+        })
     }
 
     fn parse_import(
@@ -395,6 +434,7 @@ impl Parser {
             import_stack: sub_stack,
             loop_depth: 0,
             last_stmt_was_value: false,
+            current_namespace: None,
         };
         let imported_prog = sub_parser.parse_program()?;
 
@@ -446,7 +486,11 @@ impl Parser {
         self.expect(&TokenKind::RBrace, "attendu '}' fermant la structure")?;
         self.match_token(&TokenKind::Semicolon);
 
-        Ok(StructDef { name, fields })
+        Ok(StructDef {
+            name,
+            fields,
+            namespace: self.current_namespace.clone(),
+        })
     }
 
     fn parse_trait(&mut self) -> Result<TraitDef, Diag> {
@@ -504,7 +548,11 @@ impl Parser {
         self.expect(&TokenKind::RBrace, "attendu '}' fermant le trait")?;
         self.match_token(&TokenKind::Semicolon);
 
-        Ok(TraitDef { name, methods })
+        Ok(TraitDef {
+            name,
+            methods,
+            namespace: self.current_namespace.clone(),
+        })
     }
 
     fn parse_impl(&mut self) -> Result<ImplBlock, Diag> {
@@ -568,6 +616,7 @@ impl Parser {
             struct_name,
             trait_name,
             methods,
+            namespace: self.current_namespace.clone(),
         })
     }
 
@@ -614,6 +663,7 @@ impl Parser {
             params,
             return_type,
             body,
+            namespace: self.current_namespace.clone(),
         })
     }
 
@@ -731,11 +781,28 @@ impl Parser {
                         Ok(Type::Shreni(Box::new(Type::Int(IntKind::I64))))
                     }
                 }
-                // `i8`…`u64` et `f32` : sinon, un nom de रूपम् / जाति.
-                other => Ok(IntKind::from_name(other)
-                    .map(Type::Int)
-                    .or_else(|| FloatKind::from_name(other).map(Type::Float))
-                    .unwrap_or_else(|| Type::Custom(other.to_string()))),
+                // `i8`…`u64` et `f32` : sinon, un nom de रूपम् / जाति,
+                // éventuellement qualifié d'un espace de noms (`image::Pixel`).
+                other => {
+                    if self.match_token(&TokenKind::DoubleColon) {
+                        let second_tok = self.advance().clone();
+                        let second = match second_tok.kind {
+                            TokenKind::Ident(n) => n,
+                            other2 => {
+                                return Err(format!(
+                                    "Nom de type attendu après '::', trouvé {} à {}:{}",
+                                    other2, second_tok.line, second_tok.col
+                                ));
+                            }
+                        };
+                        Ok(Type::Custom(format!("{}::{}", other, second)))
+                    } else {
+                        Ok(IntKind::from_name(other)
+                            .map(Type::Int)
+                            .or_else(|| FloatKind::from_name(other).map(Type::Float))
+                            .unwrap_or_else(|| Type::Custom(other.to_string())))
+                    }
+                }
             },
             other => Err(format!("Type inconnu {} à {}:{}", other, tok.line, tok.col)),
         }

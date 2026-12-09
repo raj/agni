@@ -198,7 +198,11 @@ impl CodeGen {
                 self.method_map.insert(
                     (impl_block.struct_name.clone(), method.name.clone()),
                     MethodInfo {
-                        mangled_name: method_symbol(&impl_block.struct_name, &method.name),
+                        mangled_name: method_symbol(
+                            impl_block.namespace.as_deref(),
+                            &impl_block.struct_name,
+                            &method.name,
+                        ),
                         return_type: method.return_type.clone(),
                         params: method.params.clone(),
                     },
@@ -280,7 +284,7 @@ impl CodeGen {
             let field_tys: Vec<String> = s.fields.iter().map(|f| self.llvm_type(&f.ty)).collect();
             full_ll.push_str(&format!(
                 "{} = type {{ {} }}\n",
-                struct_type_name(&s.name),
+                struct_type_name(None, &s.name),
                 field_tys.join(", ")
             ));
         }
@@ -292,7 +296,7 @@ impl CodeGen {
         for e in &program.enums {
             full_ll.push_str(&format!(
                 "{} = type {{ i64, i64 }}\n",
-                enum_type_name(&e.name)
+                enum_type_name(None, &e.name)
             ));
         }
         if !program.enums.is_empty() {
@@ -329,9 +333,9 @@ impl CodeGen {
     /// Type LLVM nommé d'une रूपम् (`%struct.X`) ou d'une जाति (`%enum.X`).
     fn custom_ty(&self, name: &str) -> String {
         if self.is_enum(name) {
-            enum_type_name(name)
+            enum_type_name(None, name)
         } else {
-            struct_type_name(name)
+            struct_type_name(None, name)
         }
     }
 
@@ -782,7 +786,7 @@ impl CodeGen {
             .get(field)
             .ok_or_else(|| format!("Champ inconnu '{}' sur structure '{}'", field, struct_name))?;
         let f_ty = info.fields[idx].1.clone();
-        let st = struct_type_name(struct_name);
+        let st = struct_type_name(None, struct_name);
         let r = self.new_reg();
         out.push_str(&format!(
             "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
@@ -998,7 +1002,7 @@ impl CodeGen {
         let signature = format!(
             "define {} @{}({})",
             self.llvm_type(&f.return_type),
-            method_symbol(struct_name, &f.name),
+            method_symbol(None, struct_name, &f.name),
             params.join(", ")
         );
         let self_type = Type::Custom(struct_name.to_string());
@@ -1030,7 +1034,7 @@ impl CodeGen {
                 format!(
                     "define {} @{}({})",
                     self.llvm_type(&f.return_type),
-                    function_symbol(&f.name),
+                    function_symbol(f.namespace.as_deref(), &f.name),
                     self.param_list(&f.params).join(", ")
                 ),
                 FnKind::Normal,
@@ -1596,7 +1600,7 @@ impl CodeGen {
         match scrut_ty.clone() {
             Type::Custom(enum_name) if self.is_enum(&enum_name) => {
                 let enum_def = self.enum_map[&enum_name].clone();
-                let enum_ty_str = enum_type_name(&enum_name);
+                let enum_ty_str = enum_type_name(None, &enum_name);
                 let tag_ptr = self.new_reg();
                 out.push_str(&format!(
                     "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
@@ -3588,7 +3592,12 @@ impl CodeGen {
                     .cloned()
                     .ok_or_else(|| format!("Fonction inconnue : '{}'", func))?;
                 let arg_parts = self.generate_args(args, &sig.params, locals, out)?;
-                Ok(self.emit_call(&function_symbol(func), &sig.return_type, &arg_parts, out))
+                Ok(self.emit_call(
+                    &function_symbol(None, func),
+                    &sig.return_type,
+                    &arg_parts,
+                    out,
+                ))
             }
         }
     }
@@ -3966,26 +3975,40 @@ pub fn mangle(s: &str) -> String {
     res
 }
 
-/// Symbole d'une fonction globale (`main` reste `main`).
-pub fn function_symbol(name: &str) -> String {
+/// Symbole d'une fonction globale (`main` reste `main`). Si un espace de
+/// noms est donné, le symbole est préfixé (`agni_f.<ns>.<nom>`).
+pub fn function_symbol(ns: Option<&str>, name: &str) -> String {
     if name == "main" {
         "main".to_string()
     } else {
-        format!("agni_f.{}", mangle(name))
+        match ns {
+            Some(ns) => format!("agni_f.{}.{}", mangle(ns), mangle(name)),
+            None => format!("agni_f.{}", mangle(name)),
+        }
     }
 }
 
-/// Symbole d'une méthode `struct.méthode`.
-pub fn method_symbol(struct_name: &str, method: &str) -> String {
-    format!("agni_m.{}.{}", mangle(struct_name), mangle(method))
+/// Symbole d'une méthode `struct.méthode`, préfixé par l'espace de noms
+/// de la structure si présent.
+pub fn method_symbol(ns: Option<&str>, struct_name: &str, method: &str) -> String {
+    match ns {
+        Some(ns) => format!("agni_m.{}.{}.{}", mangle(ns), mangle(struct_name), mangle(method)),
+        None => format!("agni_m.{}.{}", mangle(struct_name), mangle(method)),
+    }
 }
 
-fn struct_type_name(name: &str) -> String {
-    format!("%struct.{}", mangle(name))
+fn struct_type_name(ns: Option<&str>, name: &str) -> String {
+    match ns {
+        Some(ns) => format!("%struct.{}.{}", mangle(ns), mangle(name)),
+        None => format!("%struct.{}", mangle(name)),
+    }
 }
 
-fn enum_type_name(name: &str) -> String {
-    format!("%enum.{}", mangle(name))
+fn enum_type_name(ns: Option<&str>, name: &str) -> String {
+    match ns {
+        Some(ns) => format!("%enum.{}.{}", mangle(ns), mangle(name)),
+        None => format!("%enum.{}", mangle(name)),
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -5274,7 +5297,7 @@ mod tests {
         assert_eq!(mangle("a_b"), "a_5F_b");
         assert_eq!(mangle("क"), "_915_");
         assert_ne!(mangle("xक"), mangle("x_u915_"));
-        assert_eq!(function_symbol("main"), "main");
+        assert_eq!(function_symbol(None, "main"), "main");
         let code = r#"
         rupam P { x: purnanka }
         P sadhayati { karyam m() -> purnanka { pratigaccha 1; } }
