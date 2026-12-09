@@ -3,6 +3,90 @@ use crate::diag::{Diag, Err, Span};
 use crate::ty::{FloatKind, IntKind};
 use std::collections::{HashMap, HashSet};
 
+/// Distance d'édition de Levenshtein entre deux chaînes (coût 1 par
+/// insertion/suppression/substitution).
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (m, n) = (a.len(), b.len());
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for i in 0..=m {
+        dp[i][0] = i;
+    }
+    for j in 0..=n {
+        dp[0][j] = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            dp[i][j] = (dp[i - 1][j] + 1)
+                .min(dp[i][j - 1] + 1)
+                .min(dp[i - 1][j - 1] + cost);
+        }
+    }
+    dp[m][n]
+}
+
+/// Mots-clés du langage (devanāgarī et latin) pouvant être suggérés.
+const KEYWORDS: &[&str] = &[
+    "karyam",
+    "mukhyam",
+    "purnanka",
+    "dashamsha",
+    "vakyam",
+    "shunyam",
+    "mana",
+    "parivartya",
+    "yadi",
+    "tarhi",
+    "anyatha",
+    "yavat",
+    "prati",
+    "anu",
+    "pratigaccha",
+    "mudraya",
+    "tyaj",
+    "punah",
+    "satyam",
+    "mithya",
+    "rupam",
+    "dharma",
+    "sadhayati",
+    "idam",
+    "jati",
+    "pariksha",
+    "kshetram",
+    "shreni",
+    "nadi",
+    "pratijna",
+    "asamakalika",
+    "pratikshasva",
+    "preshaya",
+    "svikuru",
+    "samarpana",
+    "aayaata",
+    "import",
+    "as",
+    "नित्यम्",
+    "प्रकार",
+    "निश्चयम्",
+    "मात्रा",
+    "विस्थापनम्",
+];
+
+/// Suggère le nom le plus proche (distance d'édition ≤ 2) parmi les
+/// candidats, ou `None` si aucun n'est suffisamment proche.
+fn suggest_name<'a>(name: &str, candidates: &'a [&str]) -> Option<&'a str> {
+    let mut best: Option<(usize, &'a str)> = None;
+    for &c in candidates {
+        let d = levenshtein(name, c);
+        if d <= 2 && best.map_or(true, |(bd, _)| d < bd) {
+            best = Some((d, c));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
 // =========================================================================
 // Signatures enregistrées
 // =========================================================================
@@ -950,21 +1034,24 @@ impl TypeChecker {
             ExprKind::BigInt(_) => Ok(Type::Int(IntKind::U64)),
             ExprKind::FloatLit { .. } => Ok(Type::Float(FloatKind::F64)),
             ExprKind::BoolLit(_) => Ok(Type::Satyam),
-            ExprKind::Unary { op: UnOp::Neg, expr } => self.infer_const_type(const_name, expr),
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr,
+            } => self.infer_const_type(const_name, expr),
             ExprKind::Binary { op, left, right } => {
                 let lt = self.infer_const_type(const_name, left)?;
                 let rt = self.infer_const_type(const_name, right)?;
-                crate::ty::common_type(
-                    *op,
-                    &(lt.clone(), left),
-                    &(rt.clone(), right),
+                crate::ty::common_type(*op, &(lt.clone(), left), &(rt.clone(), right)).map_err(
+                    |m| {
+                        Diag::error(format!(
+                            "Erreur de typage de la constante '{}' : {m}",
+                            const_name
+                        ))
+                    },
                 )
-                .map_err(|m| Diag::error(format!("Erreur de typage de la constante '{}' : {m}", const_name)))
             }
             ExprKind::Cast { ty, .. } => Ok(ty.clone()),
-            ExprKind::SizeOf { .. } | ExprKind::OffsetOf { .. } => {
-                Ok(Type::Int(IntKind::I64))
-            }
+            ExprKind::SizeOf { .. } | ExprKind::OffsetOf { .. } => Ok(Type::Int(IntKind::I64)),
             other => Err(format!(
                 "Erreur de typage : la valeur de la constante '{}' n'est pas une expression constante (littéral, arithmétique, cast, मात्रा / sizeof ou विस्थापनम् / offsetof), trouvé {:?}",
                 const_name, other
@@ -1077,8 +1164,27 @@ impl TypeChecker {
                     .ok_or_else(|| format!("type inconnu '{}'", name))?;
                 self.resolve_type_raw(program, &alias.ty)
             }
-            Type::Shreni(elem) => Ok(Type::Shreni(Box::new(self.resolve_type_raw(program, elem)?))),
+            Type::Shreni(elem) => Ok(Type::Shreni(Box::new(
+                self.resolve_type_raw(program, elem)?,
+            ))),
             _ => Ok(ty.clone()),
+        }
+    }
+
+    /// Construit l'erreur « variable non déclarée », avec une suggestion
+    /// « vouliez-vous dire » quand un nom proche existe parmi les variables en
+    /// portée, les fonctions et les mots-clés.
+    fn unknown_variable_error(&self, name: &str, env: &Env) -> Diag {
+        let mut candidates: Vec<&str> = env.vars.keys().map(|s| s.as_str()).collect();
+        candidates.extend(self.functions.keys().map(|s| s.as_str()));
+        candidates.extend(KEYWORDS.iter().map(|s| *s));
+        if let Some(suggestion) = suggest_name(name, &candidates) {
+            Diag::error(format!(
+                "Variable non déclarée : '{}'. Voulez-vous dire '{}' ?",
+                name, suggestion
+            ))
+        } else {
+            Diag::error(format!("Variable non déclarée : '{}'", name))
         }
     }
 
@@ -1603,7 +1709,7 @@ impl TypeChecker {
                     .vars
                     .get(name)
                     .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                    .ok_or_else(|| self.unknown_variable_error(&name, env))?;
                 self.check_not_captured(&Some(name.clone()), env, "réassignation")?;
                 if !info.mutable {
                     let mut diag = Diag::error(format!(
@@ -1740,7 +1846,7 @@ impl TypeChecker {
                     .vars
                     .get(name)
                     .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                    .ok_or_else(|| self.unknown_variable_error(&name, env))?;
                 self.check_not_captured(&Some(name.clone()), env, "assignation composée")?;
                 if !info.mutable {
                     return Err(format!(
@@ -1773,17 +1879,14 @@ impl TypeChecker {
                 }
                 let (rhs_ty, rhs_prov) = self.check_expr(expr, env, cx)?;
                 let var_expr = ExprKind::Variable(name.clone()).into();
-                let common =
-                    crate::ty::common_type(*op, &(var_ty.clone(), &var_expr), &(rhs_ty.clone(), expr));
+                let common = crate::ty::common_type(
+                    *op,
+                    &(var_ty.clone(), &var_expr),
+                    &(rhs_ty.clone(), expr),
+                );
                 if common.as_ref().map(|ct| ct == var_ty).unwrap_or(false) {
                     let v = self.mask(var_ty, rhs_prov);
-                    self.store_check(
-                        v,
-                        info.decl,
-                        cx,
-                        &format!("la variable '{}'", name),
-                        None,
-                    )?;
+                    self.store_check(v, info.decl, cx, &format!("la variable '{}'", name), None)?;
                     if let Some(i) = env.vars.get_mut(name) {
                         i.prov = v;
                     }
@@ -1808,16 +1911,9 @@ impl TypeChecker {
                 let (obj_ty, _) = self.check_expr(object, env, cx)?;
                 let f_ty = match &obj_ty {
                     Type::Custom(n) if self.structs.contains_key(n) => {
-                        self.structs[n]
-                            .fields
-                            .get(field)
-                            .cloned()
-                            .ok_or_else(|| {
-                                format!(
-                                    "Champ inconnu '{}' sur la structure '{}'",
-                                    field, n
-                                )
-                            })?
+                        self.structs[n].fields.get(field).cloned().ok_or_else(|| {
+                            format!("Champ inconnu '{}' sur la structure '{}'", field, n)
+                        })?
                     }
                     other => {
                         return Err(format!(
@@ -1875,7 +1971,12 @@ impl TypeChecker {
                     ))
                 }
             }
-            StatementKind::IndexAssignOp { array, index, op, expr } => {
+            StatementKind::IndexAssignOp {
+                array,
+                index,
+                op,
+                expr,
+            } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if !idx_ty.is_integer() {
@@ -2671,10 +2772,10 @@ impl TypeChecker {
                 if let Some(cty) = self.consts.get(name) {
                     return Ok((cty.clone(), Prov::NONE));
                 }
-                let info = env
-                    .vars
-                    .get(name)
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let info = match env.vars.get(name) {
+                    Some(info) => info,
+                    None => return Err(self.unknown_variable_error(name, env)),
+                };
                 if info.captured && info.ty == Type::Pratijna {
                     return Err(format!(
                         "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas être capturée par une tâche असमकालिक",
@@ -6528,6 +6629,20 @@ mod tests {
         err(
             "प्रकार Inconnu = machin; karyam mukhyam() -> purnanka { pratigaccha 0 ; }",
             &["type inconnu"],
+        );
+    }
+
+    #[test]
+    fn test_suggestions() {
+        // Proche d'une variable en portée.
+        err(
+            "karyam mukhyam() -> purnanka { mana x = 7 ; mudraya(\"%ld\\n\", xot) ; pratigaccha 0 ; }",
+            &["Voulez-vous dire 'x' ?"],
+        );
+        // Aucun candidat proche : pas de suggestion.
+        err(
+            "karyam mukhyam() -> purnanka { pratigaccha qz ; }",
+            &["Variable non déclarée : 'qz'"],
         );
     }
 }

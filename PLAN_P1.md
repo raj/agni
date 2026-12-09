@@ -152,18 +152,27 @@ Relevé sur le commit `705dcaf`, à la fin de P0.
 
 ## Étape 5 — Gains rapides, lot 2
 
-- [ ] `नित्यम्` / `const` : constante globale à valeur constante, évaluée à la compilation (littéraux, arithmétique, casts). Type déductible.
-- [ ] `प्रकार Nom = T` / `type` : alias de type.
-- [ ] `assert(cond)` : avorte avec la position si la condition est fausse ; les prédicats serviront à l'élimination des bornes (P3).
-- [ ] `sizeof(T)`, `offsetof(T, champ)` : constantes, sur la taille que donne LLVM (N9).
-- [ ] Assignations composées `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` ; `++` et `--` en instruction.
-- [ ] « Vouliez-vous dire… » sur un identifiant inconnu : distance d'édition contre les variables en portée, les fonctions et les mots-clés des deux écritures.
+- [x] `नित्यम्` / `const` : constante globale à valeur constante, évaluée à la compilation (littéraux, arithmétique, casts). Type déductible.
+- [x] `प्रकार Nom = T` / `type` : alias de type.
+- [x] `assert(cond)` : avorte avec la position si la condition est fausse ; les prédicats serviront à l'élimination des bornes (P3).
+- [x] `sizeof(T)`, `offsetof(T, champ)` : constantes, sur la taille que donne LLVM (N9).
+- [x] Assignations composées `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` ; `++` et `--` en instruction.
+- [x] « Vouliez-vous dire… » sur un identifiant inconnu : distance d'édition contre les variables en portée, les fonctions et les mots-clés des deux écritures.
 
 **Pièges**
 
 - `++` sur un `u8` à 255 avorte en `--debug`, comme `+ 1`.
 - Une assignation composée réévalue-t-elle la destination ? Une seule fois : `a[i()] += 1` lit l'index une fois. La documenter.
 - Les mots-clés nouveaux (`prati`, `nityam`, …) ne sont utilisés nulle part dans le dépôt ; les ajouter à la grammaire VS Code.
+
+**Bilan étape 5.** Fait.
+- `नित्यम्` / `const` : constantes globales à valeur constante, évaluées à la compilation (littéraux, arithmétique, casts, `मात्रा` / `विस्थापनम्`), type déductible. Émises comme globales LLVM `@agni_c.<nom> = constant …`, substituées à l'usage.
+- `प्रकार` / `type` : alias de types, avec détection des cycles et résolution récursive (typechecker + codegen).
+- `निश्चयम्` / `assert` : instruction d'assertion avec panique runtime et position source ; condition évaluable en vérité (`सत्यम` ou entier).
+- `मात्रा` / `sizeof` et `विस्थापनम्` / `offsetof` : constantes de compilation de type `पूर्णाङ्कः`, disposition naturelle (N9) avec padding des champs, `जाति` = 16 octets.
+- Assignations composées `+=`…`>>=` et `++`/`--` : lecture-modification-écriture sur variable / champ / élément de `श्रेणी`, avec vérification de mutabilité et de type numérique.
+- Suggestions « Voulez-vous dire… » : distance d'édition (≤ 2) contre les variables en portée, les fonctions et les mots-clés, sur les identifiants inconnus.
+Tests : 9 tests unitaires typechecker, 7 fixtures e2e (3 run + 4 fail), `cargo test` vert (214 unit + 10 CLI + 8 e2e + 5 lib_api), fmt/clippy propres.
 
 ## Étape 6 — Espaces de noms
 

@@ -50,10 +50,10 @@ pub enum TokenKind {
     Ayaata, // आयात / आयातम् / aayaata (import)
 
     // Constantes, alias de types, assertions, tailles (Étape 5 - gains rapides lot 2)
-    Nityam,     // नित्यम् / nityam (constante globale)
-    Prakara,    // प्रकार / prakara (alias de type)
-    Nishchayam, // निश्चयम् / nishchayam (assert)
-    Matra,      // मात्रा / matra (sizeof)
+    Nityam,      // नित्यम् / nityam (constante globale)
+    Prakara,     // प्रकार / prakara (alias de type)
+    Nishchayam,  // निश्चयम् / nishchayam (assert)
+    Matra,       // मात्रा / matra (sizeof)
     Visthapanam, // विस्थापनम् / visthapanam (offsetof)
 
     // Identifiants & Littéraux
@@ -102,18 +102,18 @@ pub enum TokenKind {
     AsBang,       // as! (conversion explicite, jamais vérifiée)
 
     // Opérateurs composés et incrémentation (Étape 5)
-    PlusEqual,     // +=
-    MinusEqual,    // -=
-    StarEqual,     // *=
-    SlashEqual,    // /=
-    PercentEqual,  // %=
-    BitAndEqual,   // &=
-    BitOrEqual,    // |=
-    BitXorEqual,   // ^=
-    ShlEqual,      // <<=
-    ShrEqual,      // >>=
-    PlusPlus,      // ++
-    MinusMinus,    // --
+    PlusEqual,    // +=
+    MinusEqual,   // -=
+    StarEqual,    // *=
+    SlashEqual,   // /=
+    PercentEqual, // %=
+    BitAndEqual,  // &=
+    BitOrEqual,   // |=
+    BitXorEqual,  // ^=
+    ShlEqual,     // <<=
+    ShrEqual,     // >>=
+    PlusPlus,     // ++
+    MinusMinus,   // --
 
     // Ponctuation
     LParen,      // (

@@ -227,11 +227,16 @@ pub enum ExprKind {
     TupleLit(Vec<Expr>),
     /// `मात्रा(T)` / `sizeof(T)` : taille en octets du type `T`, constante de
     /// compilation. Résultat `पूर्णाङ्कः`.
-    SizeOf { ty: Type },
+    SizeOf {
+        ty: Type,
+    },
     /// `विस्थापनम्(T, champ)` / `offsetof(T, champ)` : décalage en octets du
     /// champ `champ` dans la structure `T`, constante de compilation.
     /// Résultat `पूर्णाङ्कः`.
-    OffsetOf { struct_name: String, field: String },
+    OffsetOf {
+        struct_name: String,
+        field: String,
+    },
 }
 
 /// Une expression : sa nature et la portion de source qui la produit.
@@ -434,7 +439,11 @@ pub enum StatementKind {
     Continue, // पुनः / punah / continue
     /// `निश्चयम्` / `assert(cond)` : abandonne l'exécution (avec la position
     /// source) si `cond` est faux. La condition doit être évaluable en vérité.
-    Assert { cond: Expr, line: usize, col: usize },
+    Assert {
+        cond: Expr,
+        line: usize,
+        col: usize,
+    },
     Expr(Expr),
 }
 

@@ -1110,16 +1110,10 @@ impl Parser {
             )?;
             self.assign_op_target(expr, op, rhs)
         } else if self.match_token(&TokenKind::PlusPlus) {
-            self.expect(
-                &TokenKind::Semicolon,
-                "attendu ';' ou '॥' après '++'",
-            )?;
+            self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après '++'")?;
             self.assign_op_target(expr, BinOp::Add, ExprKind::Number(1).into())
         } else if self.match_token(&TokenKind::MinusMinus) {
-            self.expect(
-                &TokenKind::Semicolon,
-                "attendu ';' ou '॥' après '--'",
-            )?;
+            self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après '--'")?;
             self.assign_op_target(expr, BinOp::Sub, ExprKind::Number(1).into())
         } else if allow_value && self.check(&TokenKind::RBrace) {
             // Dernière expression d'un bloc en expression, sans terminateur :

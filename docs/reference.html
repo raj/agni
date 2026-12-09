@@ -926,6 +926,48 @@ agnic toolchain                           <span class="cm"># outils trouvés : l
 
 <p>Sur un terminal, le message et les soulignements sont en couleur&nbsp;; <code>NO_COLOR=1</code> ou une sortie redirigée donnent le texte brut ci-dessus. Une erreur dans un module importé désigne son propre fichier.</p>
 
+<h2 id="s17"><span class="num">17.</span>Gains rapides (étape 5)</h2>
+
+<p><strong>Constantes globales.</strong> <code>नित्यम्</code> / <code>const</code> déclare une constante globale à valeur constante, évaluée à la compilation&nbsp;:</p>
+
+<pre><code><span class="kw">नित्यम्</span> SEUIL = 100 ;
+<span class="kw">नित्यम्</span> TAILLE : <span class="kw">purnanka</span> = <span class="kw">मात्रा</span>(<span class="kw">purnanka</span>) ;  <span class="cm">// = 8</span>
+
+<span class="kw">karyam</span> mukhyam() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> x = SEUIL + 5 ;
+    <span class="kw">pratigaccha</span> x ;
+}</code></pre>
+
+<p><strong>Alias de type.</strong> <code>प्रकार</code> / <code>type</code> introduit un alias&nbsp;:</p>
+
+<pre><code><span class="kw">प्रकार</span> Moneta = <span class="kw">purnanka</span> ;
+<span class="kw">प्रकार</span> Solde = Moneta ;
+
+<span class="kw">karyam</span> mukhyam() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> x: Moneta = 42 ;
+    <span class="kw">mana</span> y: Solde = x + 7 ;
+    <span class="kw">pratigaccha</span> y ;
+}</code></pre>
+
+<p><strong>Assertion.</strong> <code>निश्चयम्</code> / <code>assert(cond)</code> abandonne l'exécution (avec la position source) si la condition est fausse&nbsp;:</p>
+
+<pre><code><span class="kw">निश्चयम्</span>(x &gt; 0) ;   <span class="cm">// ou assert(x &gt; 0) ;</span></code></pre>
+
+<p><strong>Tailles et décalages.</strong> <code>मात्रा(T)</code> / <code>sizeof(T)</code> rend la taille en octets d'un type et <code>विस्थापनम्(T, champ)</code> / <code>offsetof(T, champ)</code> le décalage d'un champ de structure&nbsp;; ce sont des constantes de compilation de type <code>पूर्णाङ्कः</code>&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> s = <span class="kw">मात्रा</span>(<span class="kw">purnanka</span>) ;   <span class="cm">// 8</span>
+<span class="kw">mana</span> o = <span class="kw">विस्थापनम्</span>(bindu, y) ;</code></pre>
+
+<p><strong>Assignations composées.</strong> <code>+=</code>, <code>-=</code>, <code>*=</code>, <code>/=</code>, <code>%=</code>, <code>&amp;=</code>, <code>|</code><code>=</code>, <code>^=</code>, <code>&lt;&lt;=</code>, <code>&gt;&gt;=</code> effectuent une lecture-modification-écriture&nbsp;; <code>x++</code> et <code>x--</code> sont leurs cas particuliers avec une valeur de 1. La variable cible doit être déclarée <code>परिवर्त्य</code> / <code>parivartya</code> et d'un type numérique&nbsp;:</p>
+
+<pre><code><span class="kw">परिवर्त्य</span> x = 5 ;
+x += 3 ; x *= 2 ; x-- ;   <span class="cm">// x = 13</span></code></pre>
+
+<p><strong>Suggestions.</strong> Quand un identifiant est inconnu, le compilateur suggère le nom le plus proche (distance d'édition ≤ 2) parmi les variables en portée, les fonctions et les mots-clés&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> x = 5 ;
+mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Voulez-vous dire 'x' ?</span></code></pre>
+
 <hr>
 
 <h2 id="a">Annexe A. Mots-clés</h2>

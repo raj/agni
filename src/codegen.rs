@@ -403,10 +403,7 @@ impl CodeGen {
                     // Une जाति est `{ i64 tag, i64 payload }`.
                     Ok((16, 8))
                 } else {
-                    Err(format!(
-                        "type inconnu '{}' pour 'मात्रा' / 'विस्थापनम्'",
-                        name
-                    ))
+                    Err(format!("type inconnu '{}' pour 'मात्रा' / 'विस्थापनम्'", name))
                 }
             }
             Type::Shunyam => Err("'शून्यम्' n'a pas de taille".to_string()),
@@ -435,10 +432,7 @@ impl CodeGen {
             .get(struct_name)
             .ok_or_else(|| format!("structure inconnue '{}'", struct_name))?;
         if !info.fields.iter().any(|(n, _)| n == field) {
-            return Err(format!(
-                "champ inconnu '{}' sur '{}'",
-                field, struct_name
-            ));
+            return Err(format!("champ inconnu '{}' sur '{}'", field, struct_name));
         }
         let mut offset = 0u64;
         for (fname, ft) in &info.fields {
@@ -476,12 +470,17 @@ impl CodeGen {
                 Ok((format_llvm_float(*value), Type::Float(FloatKind::F64)))
             }
             ExprKind::BoolLit(b) => Ok((if *b { "1" } else { "0" }.to_string(), Type::Satyam)),
-            ExprKind::Unary { op: UnOp::Neg, expr } => {
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr,
+            } => {
                 let (v, t) = self.eval_const(expr)?;
                 match t {
                     Type::Int(k) => Ok((format!("-{}", v), Type::Int(k))),
                     Type::Float(f) => Ok((format!("-{}", v), Type::Float(f))),
-                    other => Err(format!("opérande unaire de constante non numérique : {other}")),
+                    other => Err(format!(
+                        "opérande unaire de constante non numérique : {other}"
+                    )),
                 }
             }
             ExprKind::Binary { op, left, right } => {
@@ -493,12 +492,8 @@ impl CodeGen {
                         op, lt, rt
                     )));
                 }
-                let common = crate::ty::common_type(
-                    *op,
-                    &(lt.clone(), left),
-                    &(rt.clone(), right),
-                )
-                .map_err(|m| Diag::error(format!("constante : {m}")))?;
+                let common = crate::ty::common_type(*op, &(lt.clone(), left), &(rt.clone(), right))
+                    .map_err(|m| Diag::error(format!("constante : {m}")))?;
                 if common != lt {
                     return Err(Diag::error(format!(
                         "Erreur de typage de la constante : le type commun '{common}' diffère des opérandes '{lt}'",
@@ -1175,9 +1170,7 @@ impl CodeGen {
                 mutable: _,
             } => {
                 let (val, init_ty) = self.generate_expr(init, locals, out)?;
-                let var_ty = self.resolve_type(
-                    &ty.clone().unwrap_or_else(|| init_ty.clone()),
-                );
+                let var_ty = self.resolve_type(&ty.clone().unwrap_or_else(|| init_ty.clone()));
                 if var_ty == Type::Shunyam {
                     return Err(format!(
                         "La variable '{}' ne peut pas recevoir une valeur 'शून्यम्' (shunyam / vide)",
@@ -1306,10 +1299,7 @@ impl CodeGen {
                     cond_bool, cont_lbl, panic_lbl
                 ));
                 out.push_str(&format!("{}:\n", panic_lbl));
-                let msg = format!(
-                    "échec de l'assertion (निश्चयम् / assert) à {}:{}",
-                    line, col
-                );
+                let msg = format!("échec de l'assertion (निश्चयम् / assert) à {}:{}", line, col);
                 self.emit_panic(&msg, out);
                 out.push_str(&format!("{}:\n", cont_lbl));
                 Ok(false)
@@ -1456,7 +1446,12 @@ impl CodeGen {
                 self.assign_op_store(&f_ptr, &f_ty, *op, &cur, expr, locals, out)?;
                 Ok(false)
             }
-            StatementKind::IndexAssignOp { array, index, op, expr } => {
+            StatementKind::IndexAssignOp {
+                array,
+                index,
+                op,
+                expr,
+            } => {
                 let (arr_val, _) = self.generate_expr(array, locals, out)?;
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
@@ -1467,8 +1462,7 @@ impl CodeGen {
                     cur, arr_val, idx_val
                 ));
                 let (rhs_val, rhs_ty) = self.generate_expr(expr, locals, out)?;
-                let rhs_val =
-                    self.coerce(rhs_val, expr, &rhs_ty, &Type::Int(IntKind::I64), out)?;
+                let rhs_val = self.coerce(rhs_val, expr, &rhs_ty, &Type::Int(IntKind::I64), out)?;
                 let gauche = ExprKind::Variable("__gauche_op__".to_string()).into();
                 let (result, _result_ty) = self.generate_binary(
                     op,
@@ -3812,7 +3806,9 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
                 collect_names_in_expr(object, names);
                 collect_names_in_expr(expr, names);
             }
-            StatementKind::IndexAssignOp { array, index, expr, .. } => {
+            StatementKind::IndexAssignOp {
+                array, index, expr, ..
+            } => {
                 collect_names_in_expr(array, names);
                 collect_names_in_expr(index, names);
                 collect_names_in_expr(expr, names);
@@ -3832,9 +3828,7 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
                 collect_names_in_expr(iter, names);
                 collect_names_in_block(body, names);
             }
-            StatementKind::Assert { cond, .. } => {
-                collect_names_in_expr(cond, names)
-            }
+            StatementKind::Assert { cond, .. } => collect_names_in_expr(cond, names),
             StatementKind::Return(Some(e)) | StatementKind::Expr(e) => {
                 collect_names_in_expr(e, names)
             }

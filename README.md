@@ -26,6 +26,12 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 
 - **Paramètres typés obligatoirement** avec `:` (fonctions, méthodes, signatures de `धर्म`) : `कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`. Le type de retour suit `->` ; `->` est refusé pour un paramètre ou une variable (`मान x: purnanka = 1 ;`).
 - **Retours multiples** : `-> T1, T2` puis `मान a, b = f() ;` (ou `_` pour ignorer une valeur). Les types viennent de la signature ; les valeurs rendues se limitent aux scalaires, `रूपम्` et `जाति` (N6).
+- **Constantes globales** : `नित्यम्` / `const N = expr ;` (valeur constante évaluée à la compilation, type déductible).
+- **Alias de type** : `प्रकार` / `type N = T ;` (résolution récursive, cycles détectés).
+- **Assertion** : `निश्चयम्` / `assert(cond)` ; panique avec la position si la condition est fausse.
+- **Tailles** : `मात्रा` / `sizeof(T)` et `विस्थापनम्` / `offsetof(T, champ)` ; constantes de compilation (`पूर्णाङ्कः`).
+- **Assignations composées** : `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` et `++` / `--` en instruction.
+- **Suggestions** : un identifiant inconnu propose le nom le plus proche (« Voulez-vous dire… »).
 - **Littéraux** : `1e5`, `2.5e-3`, `१e३` sont des flottants (`दशांशः`) ; un exposant sans chiffres est une erreur. Hexadécimal `0xFF`, séparateurs `_` (`1_000_000`) et littéraux caractère (`'A'` vaut 65) sont acceptés. `-9223372036854775808` (i64::MIN) s'écrit directement ; au-delà de `i64::MAX` et jusqu'à `u64::MAX`, un littéral est une constante `u64`. Un échappement inconnu (`\x`) ou un `/*` non fermé est une erreur avec position.
 - **Joker** : `_ => { … }` capture toutes les variantes restantes d'un `परीक्ष` / `pariksha` (sur un entier, il est obligatoire pour l'exhaustivité).
 - **Boucles** : `यावत्` (tant que) et `प्रति i अनु …` (intervalle `0..n` / `0..=n`, entier nu ou `श्रेणी`). La variable de boucle est immuable et limitée au corps ; le parcours d'une `श्रेणी` recopie chaque élément.
@@ -69,6 +75,11 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 | **`प्रतिज्ञा`** | `pratijna` / `task` | Type poignée de tâche | `ScopedJoinHandle` |
 | **`नाडी`** | `nadi` | Type canal d'entiers | `Sender` / `Receiver` |
 | **`आयात`** | `aayaata` / `import` | Import de module | `mod` / `#include` |
+| **`नित्यम्`** | `nityam` | Constante globale évaluée à la compilation | `const` |
+| **`प्रकार`** | `prakara` | Alias de type | `type` |
+| **`निश्चयम्`** | `nishchayam` | Assertion | `assert` |
+| **`मात्रा`** | `matra` | Taille d'un type en octets | `sizeof` |
+| **`विस्थापनम्`** | `visthapanam` | Décalage d'un champ de structure | `offsetof` |
 
 ---
 
