@@ -1037,6 +1037,25 @@ impl Parser {
                 }),
                 other => Err(format!("Cible d'assignation invalide : {:?}", other)),
             }
+        } else if let Some(op) = self.parse_compound_op() {
+            let rhs = self.parse_expr(0)?;
+            self.expect(
+                &TokenKind::Semicolon,
+                "attendu ';' ou '॥' après l'assignation composée",
+            )?;
+            self.assign_op_target(expr, op, rhs)
+        } else if self.match_token(&TokenKind::PlusPlus) {
+            self.expect(
+                &TokenKind::Semicolon,
+                "attendu ';' ou '॥' après '++'",
+            )?;
+            self.assign_op_target(expr, BinOp::Add, ExprKind::Number(1).into())
+        } else if self.match_token(&TokenKind::MinusMinus) {
+            self.expect(
+                &TokenKind::Semicolon,
+                "attendu ';' ou '॥' après '--'",
+            )?;
+            self.assign_op_target(expr, BinOp::Sub, ExprKind::Number(1).into())
         } else if allow_value && self.check(&TokenKind::RBrace) {
             // Dernière expression d'un bloc en expression, sans terminateur :
             // c'est la valeur du bloc.
@@ -1049,6 +1068,55 @@ impl Parser {
             )?;
             Ok(StatementKind::Expr(expr))
         }
+    }
+
+    /// Construit une assignation composée (`x op= e`, `x++`, `x--`) sur la cible
+    /// analysée : variable, champ ou indice.
+    fn assign_op_target(
+        &mut self,
+        expr: Expr,
+        op: BinOp,
+        rhs: Expr,
+    ) -> Result<StatementKind, Diag> {
+        match expr.kind {
+            ExprKind::Variable(name) => Ok(StatementKind::AssignOp {
+                name,
+                op,
+                expr: rhs,
+            }),
+            ExprKind::FieldAccess { object, field } => Ok(StatementKind::FieldAssignOp {
+                object: *object,
+                field,
+                op,
+                expr: rhs,
+            }),
+            ExprKind::IndexAccess { array, index } => Ok(StatementKind::IndexAssignOp {
+                array: *array,
+                index: *index,
+                op,
+                expr: rhs,
+            }),
+            other => Err(format!("Cible d'assignation invalide : {:?}", other)),
+        }
+    }
+
+    /// Reconnaît un opérateur d'assignation composée (`+=`, `-=`, …) et avance.
+    fn parse_compound_op(&mut self) -> Option<BinOp> {
+        let op = match self.peek_kind() {
+            TokenKind::PlusEqual => BinOp::Add,
+            TokenKind::MinusEqual => BinOp::Sub,
+            TokenKind::StarEqual => BinOp::Mul,
+            TokenKind::SlashEqual => BinOp::Div,
+            TokenKind::PercentEqual => BinOp::Mod,
+            TokenKind::BitAndEqual => BinOp::BitAnd,
+            TokenKind::BitOrEqual => BinOp::BitOr,
+            TokenKind::BitXorEqual => BinOp::BitXor,
+            TokenKind::ShlEqual => BinOp::Shl,
+            TokenKind::ShrEqual => BinOp::Shr,
+            _ => return None,
+        };
+        self.advance();
+        Some(op)
     }
 
     fn parse_scope(&mut self) -> Result<StatementKind, Diag> {

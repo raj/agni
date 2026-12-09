@@ -1,0 +1,6 @@
+// Assignation composée sur une variable immuable : refusé.
+karyam mukhyam() -> purnanka {
+    mana x = 5;
+    x += 1;
+    pratigaccha 0;
+}

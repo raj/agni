@@ -1310,6 +1310,61 @@ impl CodeGen {
                 ));
                 Ok(false)
             }
+            StatementKind::AssignOp { name, op, expr } => {
+                let (slot, var_ty) = locals
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let cur = self.load_value(&var_ty, &slot, out);
+                self.assign_op_store(&slot, &var_ty, *op, &cur, expr, locals, out)?;
+                Ok(false)
+            }
+            StatementKind::FieldAssignOp {
+                object,
+                field,
+                op,
+                expr,
+            } => {
+                let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
+                let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                let cur = self.load_value(&f_ty, &f_ptr, out);
+                self.assign_op_store(&f_ptr, &f_ty, *op, &cur, expr, locals, out)?;
+                Ok(false)
+            }
+            StatementKind::IndexAssignOp { array, index, op, expr } => {
+                let (arr_val, _) = self.generate_expr(array, locals, out)?;
+                let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
+                let idx_val =
+                    self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
+                let cur = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_get(i64* {}, i64 {})\n",
+                    cur, arr_val, idx_val
+                ));
+                let (rhs_val, rhs_ty) = self.generate_expr(expr, locals, out)?;
+                let rhs_val =
+                    self.coerce(rhs_val, expr, &rhs_ty, &Type::Int(IntKind::I64), out)?;
+                let gauche = ExprKind::Variable("__gauche_op__".to_string()).into();
+                let (result, _result_ty) = self.generate_binary(
+                    op,
+                    Operand {
+                        expr: &gauche,
+                        val: cur.clone(),
+                        ty: Type::Int(IntKind::I64),
+                    },
+                    Operand {
+                        expr: expr,
+                        val: rhs_val,
+                        ty: Type::Int(IntKind::I64),
+                    },
+                    out,
+                )?;
+                out.push_str(&format!(
+                    "  call void @agni_array_set(i64* {}, i64 {}, i64 {})\n",
+                    arr_val, idx_val, result
+                ));
+                Ok(false)
+            }
             StatementKind::Async { task_var, body } => {
                 self.generate_async(task_var.as_deref(), body, locals, out)?;
                 Ok(false)
@@ -2960,6 +3015,41 @@ impl CodeGen {
         Ok((res, if is_cmp { Type::Satyam } else { int }))
     }
 
+    /// Lecture-modification-écriture pour une assignation composée (`x op= e`).
+    /// `current_val` est la valeur chargée de l'emplacement `slot` (type `ty`);
+    /// on calcule `current_val op rhs`, on coercit le résultat à `ty` et on le
+    /// stocke.
+    fn assign_op_store(
+        &mut self,
+        slot: &str,
+        ty: &Type,
+        op: BinOp,
+        current_val: &str,
+        rhs: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(), Diag> {
+        let (rhs_val, rhs_ty) = self.generate_expr(rhs, locals, out)?;
+        let rhs_val = self.coerce(rhs_val, rhs, &rhs_ty, ty, out)?;
+        let gauche = ExprKind::Variable("__gauche_op__".to_string()).into();
+        let (result, _result_ty) = self.generate_binary(
+            &op,
+            Operand {
+                expr: &gauche,
+                val: current_val.to_string(),
+                ty: ty.clone(),
+            },
+            Operand {
+                expr: rhs,
+                val: rhs_val,
+                ty: ty.clone(),
+            },
+            out,
+        )?;
+        self.store_value(ty, &result, slot, out)?;
+        Ok(())
+    }
+
     /// Amène une valeur au type `target` : rien à faire si les types sont
     /// égaux, ou pour deux श्रेणी (même représentation, un pointeur : le
     /// littéral vide `[]` prend le type de sa destination) ; un littéral
@@ -3581,6 +3671,19 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
                 collect_names_in_expr(expr, names);
             }
             StatementKind::IndexAssign { array, index, expr } => {
+                collect_names_in_expr(array, names);
+                collect_names_in_expr(index, names);
+                collect_names_in_expr(expr, names);
+            }
+            StatementKind::AssignOp { name, expr, .. } => {
+                names.insert(name.clone());
+                collect_names_in_expr(expr, names);
+            }
+            StatementKind::FieldAssignOp { object, expr, .. } => {
+                collect_names_in_expr(object, names);
+                collect_names_in_expr(expr, names);
+            }
+            StatementKind::IndexAssignOp { array, index, expr, .. } => {
                 collect_names_in_expr(array, names);
                 collect_names_in_expr(index, names);
                 collect_names_in_expr(expr, names);

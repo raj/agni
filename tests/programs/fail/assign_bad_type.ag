@@ -1,0 +1,6 @@
+// Assignation composée avec un type incompatible : refusé.
+karyam mukhyam() -> purnanka {
+    parivartya x = 5;
+    x += 2.5;
+    pratigaccha 0;
+}

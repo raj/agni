@@ -1,0 +1,13 @@
+// Assignations composées et incrémentation/décrémentation (instructions).
+karyam mukhyam() -> purnanka {
+    parivartya x = 5;
+    x += 3;
+    x -= 2;
+    x *= 4;
+    x /= 2;
+    x %= 3;
+    x++;
+    x--;
+    mudraya("%ld\n", x);
+    pratigaccha 0;
+}

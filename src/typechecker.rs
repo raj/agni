@@ -1554,6 +1554,216 @@ impl TypeChecker {
                 Self::absorb_into_root(&root, v, env);
                 Ok(())
             }
+            StatementKind::AssignOp { name, op, expr } => {
+                let info = env
+                    .vars
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                self.check_not_captured(&Some(name.clone()), env, "assignation composée")?;
+                if !info.mutable {
+                    return Err(format!(
+                        "Erreur de typage : la variable '{}' est immuable (मान / mana) et ne peut pas faire l'objet d'une assignation composée",
+                        name
+                    ));
+                }
+                if info.ty == Type::Pratijna {
+                    return Err(format!(
+                        "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas faire l'objet d'une assignation composée",
+                        name
+                    ));
+                }
+                let var_ty = &info.ty;
+                if !var_ty.is_numeric() {
+                    return Err(format!(
+                        "Erreur de typage : l'assignation composée op= requiert une variable numérique, '{}' est de type '{}'",
+                        name, var_ty
+                    ));
+                }
+                if matches!(
+                    op,
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+                ) && !var_ty.is_integer()
+                {
+                    return Err(format!(
+                        "Erreur de typage : l'opérateur '{:?}' nécessite un entier, '{}' est de type '{}'",
+                        op, name, var_ty
+                    ));
+                }
+                let (rhs_ty, rhs_prov) = self.check_expr(expr, env, cx)?;
+                let var_expr = ExprKind::Variable(name.clone()).into();
+                let common =
+                    crate::ty::common_type(*op, &(var_ty.clone(), &var_expr), &(rhs_ty.clone(), expr));
+                if common.as_ref().map(|ct| ct == var_ty).unwrap_or(false) {
+                    let v = self.mask(var_ty, rhs_prov);
+                    self.store_check(
+                        v,
+                        info.decl,
+                        cx,
+                        &format!("la variable '{}'", name),
+                        None,
+                    )?;
+                    if let Some(i) = env.vars.get_mut(name) {
+                        i.prov = v;
+                    }
+                    Ok(())
+                } else {
+                    Err(Self::mismatch(
+                        var_ty,
+                        expr,
+                        format!(
+                            "Incohérence de type pour '{}' {:?} : attendu '{}', trouvé '{}'",
+                            name, op, var_ty, rhs_ty
+                        ),
+                    ))
+                }
+            }
+            StatementKind::FieldAssignOp {
+                object,
+                field,
+                op,
+                expr,
+            } => {
+                let (obj_ty, _) = self.check_expr(object, env, cx)?;
+                let f_ty = match &obj_ty {
+                    Type::Custom(n) if self.structs.contains_key(n) => {
+                        self.structs[n]
+                            .fields
+                            .get(field)
+                            .cloned()
+                            .ok_or_else(|| {
+                                format!(
+                                    "Champ inconnu '{}' sur la structure '{}'",
+                                    field, n
+                                )
+                            })?
+                    }
+                    other => {
+                        return Err(format!(
+                            "Impossible d'utiliser une assignation composée sur le champ '{}' d'un type non-structure '{}'",
+                            field, other
+                        ));
+                    }
+                };
+                if !f_ty.is_numeric() {
+                    return Err(format!(
+                        "Erreur de typage : l'assignation composée op= requiert un champ numérique, '{}' est de type '{}'",
+                        field, f_ty
+                    ));
+                }
+                if matches!(
+                    op,
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+                ) && !f_ty.is_integer()
+                {
+                    return Err(format!(
+                        "Erreur de typage : l'opérateur '{:?}' nécessite un entier, '{}' est de type '{}'",
+                        op, field, f_ty
+                    ));
+                }
+                let root = Self::place_root(object);
+                self.check_not_captured(&root, env, "modification de champ")?;
+                let (rhs_ty, rhs_prov) = self.check_expr(expr, env, cx)?;
+                let obj_expr = ExprKind::Variable("__gauche_op__".to_string()).into();
+                let common = crate::ty::common_type(
+                    *op,
+                    &(f_ty.clone(), &obj_expr),
+                    &(rhs_ty.clone(), expr),
+                );
+                if common.as_ref().map(|ct| *ct == f_ty).unwrap_or(false) {
+                    let v = self.mask(&f_ty, rhs_prov);
+                    let c = self.place_storage(object, env, cx)?;
+                    let target = match &root {
+                        Some(r) if r == IDAM => {
+                            format!("le champ '{}' de इदम् (objet de l'appelant)", field)
+                        }
+                        Some(r) => format!("le champ '{}' de '{}'", field, r),
+                        None => format!("le champ '{}'", field),
+                    };
+                    self.store_check(v, c, cx, &target, None)?;
+                    Self::absorb_into_root(&root, v, env);
+                    Ok(())
+                } else {
+                    Err(Self::mismatch(
+                        &f_ty,
+                        expr,
+                        format!(
+                            "Incohérence de type pour le champ '{}' : attendu '{}', trouvé '{}'",
+                            field, f_ty, rhs_ty
+                        ),
+                    ))
+                }
+            }
+            StatementKind::IndexAssignOp { array, index, op, expr } => {
+                let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
+                let (idx_ty, _) = self.check_expr(index, env, cx)?;
+                if !idx_ty.is_integer() {
+                    return Err(format!(
+                        "L'index d'un tableau doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
+                        idx_ty
+                    ));
+                }
+                let elem_ty = match arr_ty {
+                    Type::Shreni(elem_ty) => *elem_ty,
+                    other => {
+                        return Err(format!(
+                            "Impossible d'indexer un type qui n'est pas une श्रेणी : '{}'",
+                            other
+                        ));
+                    }
+                };
+                if !elem_ty.is_numeric() {
+                    return Err(format!(
+                        "Erreur de typage : l'assignation composée op= requiert un élément numérique, trouvé '{}'",
+                        elem_ty
+                    ));
+                }
+                if matches!(
+                    op,
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+                ) && !elem_ty.is_integer()
+                {
+                    return Err(format!(
+                        "Erreur de typage : l'opérateur '{:?}' nécessite un entier, l'élément est de type '{}'",
+                        op, elem_ty
+                    ));
+                }
+                let root = Self::place_root(array);
+                self.check_not_captured(&root, env, "modification d'élément")?;
+                let (rhs_ty, rhs_prov) = self.check_expr(expr, env, cx)?;
+                let arr_expr = ExprKind::Variable("__gauche_op__".to_string()).into();
+                let common = crate::ty::common_type(
+                    *op,
+                    &(elem_ty.clone(), &arr_expr),
+                    &(rhs_ty.clone(), expr),
+                );
+                if common.as_ref().map(|ct| *ct == elem_ty).unwrap_or(false) {
+                    let mut v = self.mask(&elem_ty, rhs_prov);
+                    if Self::is_custom(&elem_ty) {
+                        v = v.join(Prov::fresh(env.level));
+                    }
+                    let c = arr_prov.top.min(env.level);
+                    let target = match &root {
+                        Some(r) if r == IDAM => {
+                            "un élément d'une श्रेणी de इदम् (objet de l'appelant)".to_string()
+                        }
+                        Some(r) => format!("un élément de la श्रेणी '{}'", r),
+                        None => "un élément de la श्रेणी".to_string(),
+                    };
+                    self.store_check(v, c, cx, &target, None)?;
+                    Self::absorb_into_root(&root, v, env);
+                    Ok(())
+                } else {
+                    Err(Self::mismatch(
+                        &elem_ty,
+                        expr,
+                        format!(
+                            "Incohérence de type pour l'élément de la श्रेणी : attendu '{}', trouvé '{}'",
+                            elem_ty, rhs_ty
+                        ),
+                    ))
+                }
+            }
             StatementKind::While { cond, body } => {
                 // Itération jusqu'au point fixe des provenances (l'itération
                 // suivante voit l'état de fin de corps). Treillis fini : la
@@ -6071,6 +6281,33 @@ mod tests {
         err(
             "karyam mukhyam() -> purnanka { mana o = विस्थापनम्(bindu, z) ; pratigaccha 0 ; } rupam bindu { x: purnanka }",
             &["champ inconnu"],
+        );
+    }
+
+    #[test]
+    fn test_assign_compose_typecheck() {
+        // Assignation composée et incrémentation/décrémentation sur une
+        // variable mutable numérique.
+        ok(
+            "karyam mukhyam() -> purnanka { parivartya x = 5 ; x += 3 ; x -= 2 ; x *= 4 ; x /= 2 ; x %= 3 ; x++ ; x-- ; pratigaccha x ; }",
+        );
+        // Sur un champ de structure.
+        ok(
+            "karyam mukhyam() -> purnanka { mana b = bindu { x: 1, y: 2 } ; b.x += 10 ; b.y -= 3 ; pratigaccha b.x + b.y ; } rupam bindu { x: purnanka, y: purnanka }",
+        );
+        // Variable immuable : refusé.
+        err(
+            "karyam mukhyam() -> purnanka { mana x = 5 ; x += 1 ; pratigaccha 0 ; }",
+            &["immuable"],
+        );
+        // Type incompatible : refusé.
+        err(
+            "karyam mukhyam() -> purnanka { parivartya x = 5 ; x += 2.5 ; pratigaccha 0 ; }",
+            &["Incohérence de type"],
+        );
+        err(
+            "karyam mukhyam() -> purnanka { parivartya x = 5 ; x += \"texte\" ; pratigaccha 0 ; }",
+            &["Incohérence de type"],
         );
     }
 }

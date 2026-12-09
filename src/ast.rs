@@ -375,14 +375,35 @@ pub enum StatementKind {
         name: String,
         expr: Expr,
     },
+    /// `x op= e` (par exemple `x += 1`) : lecture-modification-écriture sur une
+    /// variable. `x++` / `x--` en sont des cas particuliers (`op = +` / `-`, `e = 1`).
+    AssignOp {
+        name: String,
+        op: BinOp,
+        expr: Expr,
+    },
     FieldAssign {
         object: Expr,
         field: String,
         expr: Expr,
     },
+    /// `p.f op= e`
+    FieldAssignOp {
+        object: Expr,
+        field: String,
+        op: BinOp,
+        expr: Expr,
+    },
     IndexAssign {
         array: Expr,
         index: Expr,
+        expr: Expr,
+    },
+    /// `a[i] op= e`
+    IndexAssignOp {
+        array: Expr,
+        index: Expr,
+        op: BinOp,
         expr: Expr,
     },
     Scope(Vec<Statement>),
