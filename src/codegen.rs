@@ -948,8 +948,12 @@ impl CodeGen {
                 "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
                 ptr, elem_ty_str, elem_ty_str, arr_typed, i
             ));
-            if matches!(&stored_ty, Type::Custom(_)) {
-                // Copie de la valeur रूपम् / जाति vers l'emplacement du tableau.
+            if matches!(
+                &stored_ty,
+                Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_)
+            ) {
+                // Copie de l'agrégat (रूपम् / जाति, tableau fixe ou tranche) :
+                // la « valeur » de ces types est un pointeur vers son stockage.
                 self.emit_copy(&elem_ty_str, &val, &ptr, out);
             } else {
                 out.push_str(&format!(
@@ -1956,6 +1960,10 @@ impl CodeGen {
     fn ty_holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Shreni(_) => true,
+            // Une tranche rangée dans un créneau (payload de जाति) est un
+            // pointeur vers un descripteur `{ pointeur, longueur }` alloué sur
+            // la Data Stack : il doit être recopié comme un agrégat.
+            Type::Slice(_) => true,
             Type::FixedArray(e, k) => *k > 0 && self.ty_holds_ds_rec(e, visiting),
             Type::Tuple(ts) => ts.iter().any(|t| self.ty_holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
@@ -2243,7 +2251,7 @@ impl CodeGen {
                     ));
                     body.push_str(&format!("  br label %{}\n", lbl_done));
                 }
-                Type::Custom(_) | Type::FixedArray(_, _) | Type::Tuple(_) => {
+                Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) | Type::Tuple(_) => {
                     let (p_bytes, _) = self.layout_size_and_align(&p_ty)?;
                     if p_bytes == 0 {
                         body.push_str(&format!("  br label %{}\n", lbl_done));

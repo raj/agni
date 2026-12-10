@@ -2918,18 +2918,17 @@ impl TypeChecker {
                 }
                 // Retour depuis un क्षेत्र d'une valeur allouée dans le
                 // क्षेत्र : श्रेणी, रूपम्, जाति et tableaux fixes sans vue sont
-                // promus automatiquement par le codegen (uniquement pour les
-                // fonctions ; les méthodes ne sont pas promues).
+                // promus automatiquement par le codegen, méthodes comprises
+                // (elles sont émises comme des fonctions `FnKind::Normal`).
                 if v.hi >= 2 {
-                    let promotable = !matches!(cx.kind, CtxKind::Method(_, _))
-                        && !self.ty_contains_view(&ret_type)
+                    let promotable = !self.ty_contains_view(&ret_type)
                         && matches!(
                             &ret_type,
                             Type::Shreni(_) | Type::Custom(_) | Type::FixedArray(_, _)
                         );
                     if !promotable {
                         return Err(
-                            "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; une valeur retournée depuis un क्षेत्र ne peut contenir ni vue (T& / T[:]) locale ni provenir d'une méthode — sortez du क्षेत्र ou retournez une copie indépendante".to_string(),
+                            "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; une valeur retournée depuis un क्षेत्र ne peut pas contenir de vue locale (T& / T[:]) — sortez du क्षेत्र ou retournez une copie indépendante".to_string(),
                         );
                     }
                 }
@@ -5248,13 +5247,10 @@ mod tests {
             jati E { a(P), b }
             karyam mk() -> E { kshetram { pratigaccha E::a(P { x: 1 }); } }
             karyam mukhyam() -> purnanka { mana e = mk(); pratigaccha 0; }"#);
-        // Une méthode n'est pas promue.
-        err(
-            r#"rupam P { x: purnanka }
+        // Une méthode est promue comme une fonction (même `FnKind::Normal`).
+        ok(r#"rupam P { x: purnanka }
             sadhayati P { karyam s() -> vakyam { kshetram { pratigaccha "a" + "b"; } } }
-            karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
-            &[ESC],
-        );
+            karyam mukhyam() -> purnanka { pratigaccha 0; }"#);
         // Une श्रेणी de वाक्यम् retournée par une fonction est désormais promue récursivement.
         ok(
             r#"karyam mk() -> shreni[vakyam] { kshetram { pratigaccha ["a" + "b"]; } }

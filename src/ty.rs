@@ -337,7 +337,7 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             Type::Satyam => Some(1),
             Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Some(8),
             Type::Slice(_) => Some(16),
-            Type::FixedArray(elem, k) => size(elem, custom, visiting)?.checked_mul(*k),
+            Type::FixedArray(elem, k) => Some(size(elem, custom, visiting)?.saturating_mul(*k)),
             Type::Custom(name) => {
                 if !visiting.iter().any(|n| n == name)
                     && let Some(fields) = custom(name)
@@ -346,8 +346,13 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
                     let mut offset = 0u64;
                     for (_, fty) in fields {
                         let fsize = size(fty, custom, visiting)?;
-                        let falign = size(fty, custom, visiting)?.clamp(1, 8);
-                        offset = offset.div_ceil(falign) * falign + fsize;
+                        let falign = fsize.clamp(1, 8);
+                        // Saturation : un débordement devient « trop grand »
+                        // au lieu de contourner silencieusement la borne.
+                        offset = offset
+                            .div_ceil(falign)
+                            .saturating_mul(falign)
+                            .saturating_add(fsize);
                     }
                     visiting.pop();
                     Some(offset)
@@ -635,5 +640,25 @@ mod tests {
         assert_eq!(layout_field_offset(mixte_fields, "a", empty), Ok(0));
         assert_eq!(layout_field_offset(mixte_fields, "b", empty), Ok(8));
         assert!(layout_field_offset(bindu_fields, "z", empty).is_err());
+    }
+
+    #[test]
+    fn test_check_inline_size_saturates() {
+        let empty: &CustomResolver<'_> = &|_| None;
+
+        // 8 octets × 2^62 dépasse u64 : la taille sature et le type est
+        // refusé au lieu de contourner la borne par un `checked_mul` nul.
+        let huge = Type::FixedArray(Box::new(Type::Int(IntKind::I64)), 1 << 62);
+        assert!(check_inline_size(&huge, empty).is_err());
+
+        // Une structure contenant ce tableau fixe est refusée aussi.
+        let fields = [("a".to_string(), huge)];
+        let fields: &[(String, Type)] = &fields;
+        let resolver: &CustomResolver<'_> = &|name| (name == "Grand").then_some(fields);
+        assert!(check_inline_size(&Type::Custom("Grand".to_string()), resolver).is_err());
+
+        // Un tableau raisonnable reste accepté.
+        let petit = Type::FixedArray(Box::new(Type::Int(IntKind::I64)), 4);
+        assert!(check_inline_size(&petit, empty).is_ok());
     }
 }

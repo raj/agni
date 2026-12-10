@@ -1,0 +1,46 @@
+// Promotion d'une जाति dont le payload est une tranche `u8[:]` (étape 13).
+// Le descripteur `{ pointeur, longueur }` vit sur la Data Stack : il doit être
+// recopié au retour, sinon la première allocation suivante l'écrase.
+jati Texte { Contenu(u8[:]) }
+jati Emballe { Liste(shreni[purnanka]) }
+
+karyam creer_texte(flag: satyam) -> Texte {
+    yadi (flag) {
+        pratigaccha Texte::Contenu("abcdef") ;
+    }
+    pratigaccha Texte::Contenu("xy") ;
+}
+
+karyam creer_emballe() -> Emballe {
+    kshetram {
+        mana a: shreni[purnanka] = [1, 2, 3] ;
+        pratigaccha Emballe::Liste(a) ;
+    }
+}
+
+// Alloue abondamment sur la pile commune après les retours : un descripteur
+// non promu serait écrasé ici.
+karyam ecraser() -> purnanka {
+    parivartya total = 0 ;
+    parivartya i = 0 ;
+    yavat (i < 8) {
+        mana t: vakyam = "0123456789" + "abcdefghij" ;
+        total = total + t.dairghyam() ;
+        i = i + 1 ;
+    }
+    pratigaccha total ;
+}
+
+karyam mukhyam() -> purnanka {
+    mana v = creer_texte(satyam) ;
+    mana e = creer_emballe() ;
+    mana n = ecraser() ;
+    pariksha v {
+        Texte::Contenu(s) => mudraya("texte=%ld debut=%ld\n", s.dairghyam(), s[0] as purnanka),
+    }
+    pariksha e {
+        Emballe::Liste(a) => mudraya("liste=%ld\n", a.dairghyam()),
+    }
+    mudraya("n=%ld\n", n) ;
+    pratigaccha 0 ;
+}

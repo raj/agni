@@ -1,0 +1,4 @@
+// 8 octets × 2^62 déborde u64 : la taille doit saturer et être refusée,
+// pas contourner la borne via un `checked_mul` qui rend `None`.
+karyam trop_grand(x: i64[4611686018427387904]) -> purnanka { pratigaccha 0 ; }
+karyam mukhyam() -> purnanka { pratigaccha 0 ; }

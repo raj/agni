@@ -833,7 +833,7 @@ p.darshaya() ;</code></pre>
 4 │         bahya = [1, 2, 3] ;<br>
   │         ^^^^^^^^^^^^^^^^^^^</pre>
 
-<p>Les scalaires, les littéraux de chaînes (constantes globales) et les résultats d'appels non fraîches ne sont jamais concernés. Seule limite&nbsp;: une valeur contenant une <strong>vue locale</strong> (<code>T&amp;</code> ou <code>T[:]</code> vers un stockage local) ou retournée par une méthode (<code>साधयति</code>) ne peut pas quitter un <code>क्षेत्र</code>.</p>
+<p>Les scalaires, les littéraux de chaînes (constantes globales) et les résultats d'appels non fraîches ne sont jamais concernés. Une méthode (<code>साधयति</code>) est promue comme une fonction. Seule limite&nbsp;: une valeur contenant une <strong>vue locale</strong> (<code>T&amp;</code> ou <code>T[:]</code> vers un stockage local) ne peut pas quitter un <code>क्षेत्र</code>.</p>
 
 <hr>
 

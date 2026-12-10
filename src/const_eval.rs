@@ -281,7 +281,10 @@ fn eval(
                     kind: *kind,
                     text: format!("-{text}"),
                 }),
-                (UnOp::BitNot, ConstValue::Int(x, k)) => Ok(ConstValue::Int(!x, *k)),
+                (UnOp::BitNot, ConstValue::Int(x, k)) => {
+                    // `~` est défini à la largeur du type : ~0u8 vaut 255.
+                    Ok(ConstValue::Int(wrap(!x, *k), *k))
+                }
                 (UnOp::Not, ConstValue::Bool(b)) => Ok(ConstValue::Bool(!b)),
                 (op, other) => Err(format!(
                     "l'opérateur unaire {:?} ne s'applique pas à un '{}'",
@@ -541,14 +544,20 @@ fn convert(v: ConstValue, target: &Type, checked: bool) -> Result<ConstValue, St
                 return Err(lossy(&format!("{} n'est pas un entier", text)));
             }
             let x = value.trunc();
-            if x < k.min() as f64 || x > k.max() as f64 {
+            // `k.max() as f64` arrondit au-dessus de la borne exacte pour
+            // i64/u64 (2^63, 2^64) : comparer en f64 laisserait passer
+            // `9223372036854775808.0 as i64`. On ramène d'abord la valeur
+            // dans i128 (le cast `as` sature au-delà, ce qui échouera à
+            // `fits`) puis on teste l'appartenance exacte au type.
+            let xi = x as i128;
+            if !k.fits(xi) {
                 return Err(format!(
                     "{} est hors limites pour le type '{}'",
                     text,
                     k.name()
                 ));
             }
-            ConstValue::Int(x as i128, *k)
+            ConstValue::Int(xi, *k)
         }
         (
             ConstValue::Float {
@@ -681,6 +690,15 @@ mod tests {
             )),
             int(100, IntKind::U8)
         );
+        // Le complément binaire est défini à la largeur du type.
+        assert_eq!(
+            last(&format!("nityam X: u8 = 0 ; nityam Y = ~X ; {MAIN}")),
+            int(255, IntKind::U8)
+        );
+        assert_eq!(
+            last(&format!("nityam X: i8 = 0 ; nityam Y = ~X ; {MAIN}")),
+            int(-1, IntKind::I8)
+        );
     }
 
     #[test]
@@ -778,6 +796,14 @@ mod tests {
             ("nityam X = \"texte\" ;", "chaîne"),
             ("nityam A = B ; nityam B = A ;", "cycle"),
             ("nityam X = 2.5 as purnanka ;", "perd"),
+            (
+                "nityam X = 9223372036854775808.0 as purnanka ;",
+                "hors limites",
+            ),
+            (
+                "nityam X = 18446744073709551616.0 as! u64 ;",
+                "hors limites",
+            ),
             (
                 "nityam X = 0 - 9223372036854775807 - 1 - 1 ;",
                 "débordement",

@@ -1,0 +1,22 @@
+// Une méthode est promue comme une fonction au retour d'un क्षेत्र
+// (elle est émise comme une fonction `FnKind::Normal`).
+rupam Boite { etiquette: vakyam }
+sadhayati Boite {
+    karyam construit() -> vakyam {
+        kshetram {
+            pratigaccha "bo" + "ite" ;
+        }
+    }
+    karyam compose() -> Boite {
+        kshetram {
+            pratigaccha Boite { etiquette: "in" + "ner" } ;
+        }
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana b = Boite { etiquette: "x" } ;
+    mudraya("%s\n", b.construit()) ;
+    mana c = b.compose() ;
+    mudraya("%s\n", c.etiquette) ;
+    pratigaccha 0 ;
+}
