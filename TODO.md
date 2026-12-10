@@ -119,6 +119,7 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 ### P3 — écosystème et long terme
 
 - **Unicode** : normalisation NFC / NFD, ligatures et consonnes conjointes (Phase 1).
+- **Multi-écritures** : jeux de mots-clés configurables au-delà du Devanāgarī et du latin (tamoul, bengali, arabe, créole mauricien…), le langage célébrant la diversité des langues (Phase 1).
 - **Sérialisation** : enums variables `Jati..`, champs `u8[varint]` inline, `validate` et le `--debug` associé (Phases 2 et 3).
 - **Avancé** : références relatives `T&<u32>`, `root struct`, alignement contrôlé, `case fn`, types d'index + `checkfree` + élimination des vérifications de bornes, `return … from`, `recursive fn`, code mort (Phase 2).
 - **Backend** : `export fn` et `--shared`, implémentation du JIT (Phase 5).
@@ -159,6 +160,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
 - [ ] `[P3]` **Gestion avancée de l'Unicode** :
   - [ ] `[P3]` Normalisation Unicode NFC / NFD (pour éviter qu'une lettre avec accent ou matra combiné ne soit vue comme un token différent selon l'éditeur).
   - [ ] `[P3]` Support complet des ligatures et des consonnes conjointes sanskrites dans les identifiants.
+- [ ] `[P3]` **Mots-clés multi-écritures** : rendre la table des mots-clés du lexer extensible (un fichier de correspondance par langue) pour accueillir d'autres écritures et langues (tamoul, bengali, arabe, créole mauricien…) à côté du Devanāgarī et du latin ; tous les jeux produisent les mêmes tokens. Signal fort d'ouverture culturelle, et bon sujet pour attirer des contributeurs.
 - [x] **Grammaire & Parsing de base** :
   - [x] Support complet des fonctions multi-arguments typées (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
   - [x] Structures / Enregistrements (`संरचना` / `sanrachana` ou `रूपम्` / `rupam`).
@@ -401,6 +403,11 @@ Faire connaître Agni. Cette phase ne dépend d'aucun chantier du langage : elle
   - [ ] `[P1 ⚡]` Ranger `PLAN_P0.md` et `PLAN_P1.md` dans `docs/` pour alléger la racine.
   - [ ] `[P1 ⚡]` Guide de saisie : comment taper le Devanāgarī (claviers InScript / phonétique) et rappel que toute la syntaxe existe en translittération latine.
   - [ ] `[P1 ⚡]` FAQ préparée pour la question inévitable « est-ce seulement des mots-clés traduits ? » : ce que le sanskrit apporte (danda, chiffres, choix des noms, pistes morphologiques) et ce qui relève de la conception (modèle Goose, Data Stacks, concurrence structurée).
+- [ ] `[P0]` **Positionnement culturel explicite** (éviter toute lecture identitaire ou nationaliste du projet) :
+  - [ ] `[P0]` Phrase de positionnement en tête du README (anglais et français) : Agni rend hommage au sanskrit comme **patrimoine linguistique** et à **Pāṇini** comme pionnier des grammaires formelles ; il ne prétend pas que le sanskrit soit supérieur à d'autres langues.
+  - [ ] `[P0]` Entrée de FAQ qui désamorce le mythe « le sanskrit est la langue idéale pour les ordinateurs » (l'histoire de la NASA) : le choix est culturel et esthétique, pas une revendication technique.
+  - [ ] `[P1 ⚡]` Remplacer l'emoji 🕉️ (symbole religieux) devant « Bilingue Devanāgarī / Latin » dans le README par un emoji neutre (🔤 ou 📜). Le 🔥 d'Agni reste : c'est l'étymologie du nom.
+  - [ ] `[P1 ⚡]` Présenter Pāṇini sous l'angle de l'histoire des sciences : grammaire générative, notation souvent comparée à la BNF.
 - [ ] `[P2]` **Réduire la friction d'essai** :
   - [ ] `[P2]` Image Docker `agni` contenant `agnic`, `llc`, `gcc` et `std/` (`docker run … agnic run prog.ag`).
   - [ ] `[P2]` Publier l'extension [`editors/vscode-agni`](editors/vscode-agni) sur le VS Code Marketplace et Open VSX (créer l'éditeur `agni-lang`).
