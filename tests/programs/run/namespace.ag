@@ -10,6 +10,10 @@ karyam mukhyam() -> purnanka {
     mana c: reseau::Pixel = reseau::px() ;
     mana d = image::Couleur::vert ;
     mudraya("%ld %ld %ld %ld %ld\n", a.z, b.x + b.y, c.v as purnanka, image::lire(), reseau::lire()) ;
-    mudraya("%ld %ld %ld\n", lire(), ::commun(), image::fait(b, d)) ;
+    // Un nom nu : l'espace courant d'abord (`lire`, `commun` sont ceux d'ici).
+    mudraya("%ld %ld %ld\n", lire(), commun(), image::fait(b, d)) ;
+    // `::ns::nom` : depuis la racine, puis l'espace `ns`. Une constante d'un
+    // autre espace se désigne de la même façon qu'une fonction ou un type.
+    mudraya("%ld %ld\n", ::image::lire(), image::MAX) ;
     pratigaccha 0 ;
 }

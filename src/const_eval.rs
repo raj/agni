@@ -107,18 +107,20 @@ fn value_of(
     let failure: RefCell<Option<String>> = RefCell::new(None);
     let ns = &c.namespace;
     let consts = |name: &str| -> Option<ConstValue> {
-        // `::ns::nom` (déjà qualifié) ne doit pas voir l'espace courant
-        // prépendé par `qname` ; `::nom` simple suit la résolution normale.
-        let is_global = name.starts_with("::");
-        let name = explicit_global(name);
-        let qualified = qname(ns.as_deref(), name);
-        let keys = if is_global && name.contains("::") {
-            // `::ns::nom` : chercher en global seulement.
-            vec![name.to_string()]
+        // `::nom`, ou un nom déjà qualifié (`ns::nom`, pris tel quel depuis la
+        // racine) : l'espace global seulement. Sinon l'espace de la constante
+        // courante, puis l'espace global.
+        let global = explicit_global(name);
+        let current_ns = if name.starts_with("::") || global.contains("::") {
+            None
         } else {
-            vec![qualified, name.to_string()]
+            Some(qname(ns.as_deref(), global))
         };
-        for k in keys {
+        for k in current_ns
+            .as_deref()
+            .into_iter()
+            .chain(std::iter::once(global))
+        {
             if let Some((_, v)) = done.borrow().iter().find(|(dk, _)| *dk == k) {
                 return Some(v.clone());
             }

@@ -1,0 +1,13 @@
+// E2E : `::nom` désigne l'espace global, et lui seul — même quand l'espace
+// courant déclare un homonyme. Les noms sont résolus une seule fois, sur le
+// programme complet : un fichier importé trouve par `::nom` une déclaration
+// de l'importeura.
+nityam MAX = 1 ;
+rupam Point { g: purnanka }
+karyam lire() -> purnanka { pratigaccha 1 ; }
+aayaata "ns_lib/ombre.ag" ;
+karyam mukhyam() -> purnanka {
+    mudraya("%ld %ld\n", MAX, lire()) ;
+    ombre::probe() ;
+    pratigaccha 0 ;
+}

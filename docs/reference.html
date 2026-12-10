@@ -912,6 +912,10 @@ p.darshaya() ;</code></pre>
 
 <p>Il n'y a <strong>aucun repli sur le répertoire courant</strong>&nbsp;: un programme compile de la même façon quel que soit l'endroit d'où l'on lance <code>agnic</code>.</p>
 
+<p>Un fichier peut déclarer un <strong>espace de noms</strong> en tête (<code>namespace image ;</code> / <code>नामस्थानम्</code>)&nbsp;: ses déclarations y sont rangées, et un autre fichier les désigne qualifiées (<code>image::Pixel</code>, <code>image::lire()</code>, <code>image::MAX</code>). Dans un tel fichier, un nom nu désigne l'espace courant, puis l'espace global&nbsp;; un nom précédé de <code>::</code> (<code>::Point</code>, <code>::lire()</code>, <code>::MAX</code>) désigne <strong>l'espace global et lui seul</strong>, même si l'espace courant déclare un homonyme.</p>
+
+<p>Les noms sont résolus <strong>une seule fois</strong>, sur le programme complet (imports compris)&nbsp;: un fichier importé peut ainsi désigner par <code>::nom</code> une déclaration globale de l'importeura.</p>
+
 <p>La bibliothèque standard <strong>Mūla</strong> (मूल) regroupe mathématiques, chaînes, système et E/S fichiers. Chaque fonction existe en devanāgarī et en alias latin&nbsp;:</p>
 
 <table>
@@ -1083,6 +1087,7 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <tr><td><code>स्वीकुरु</code></td><td><code>svikuru</code></td><td>—</td><td>Réception de canal</td></tr>
 <tr><td><code>समर्पण</code></td><td><code>samarpana</code></td><td>—</td><td>Céder la main</td></tr>
 <tr><td><code>आयात</code></td><td><code>aayaata</code></td><td><code>import</code></td><td>Import de module</td></tr>
+<tr><td><code>नामस्थानम्</code></td><td><code>namespace</code></td><td>—</td><td>Déclaration d'espace de noms (en tête de fichier)</td></tr>
 <tr><td><code>_</code></td><td><code>_</code></td><td>—</td><td>Joker d'un bras de परीक्ष</td></tr>
 <tr><td><code>। ॥</code></td><td><code>;</code></td><td>—</td><td>Fin d'instruction (danda)</td></tr>
 </tbody>

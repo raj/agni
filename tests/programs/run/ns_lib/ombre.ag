@@ -1,0 +1,13 @@
+namespace ombre ;
+nityam MAX = 2 ;
+rupam Point { c: purnanka }
+karyam lire() -> purnanka { pratigaccha 2 ; }
+// `::Point` : le Point de l'espace global, pas celui d'ici.
+karyam point_global() -> ::Point { pratigaccha ::Point { g: 5 } ; }
+karyam point_local() -> Point { pratigaccha Point { c: 6 } ; }
+karyam probe() -> purnanka {
+    mana pg = point_global() ;
+    mana pl = point_local() ;
+    mudraya("%ld %ld %ld %ld %ld %ld\n", ::lire(), lire(), ::MAX, MAX, pg.g, pl.c) ;
+    pratigaccha 0 ;
+}

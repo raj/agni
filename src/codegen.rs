@@ -4138,14 +4138,19 @@ impl CodeGen {
             ExprKind::Variable(name) => {
                 // Constante globale `नित्यम्` / `const` : sa valeur est
                 // substituée. Résolue dans l'espace courant, puis global
-                // (`::nom`), comme au typage.
+                // (`::nom`, ou `ns::nom` déjà qualifié : global seulement),
+                // comme au typage.
                 let global = explicit_global(name);
-                let qualified = qname(self.current_namespace.as_deref(), global);
-                if let Some((value, ty)) = self
-                    .const_values
-                    .get(&qualified)
-                    .or_else(|| self.const_values.get(global))
-                {
+                let qualified = if name.starts_with("::") || global.contains("::") {
+                    None
+                } else {
+                    Some(qname(self.current_namespace.as_deref(), global))
+                };
+                let found = qualified
+                    .as_deref()
+                    .and_then(|k| self.const_values.get(k))
+                    .or_else(|| self.const_values.get(global));
+                if let Some((value, ty)) = found {
                     return Ok((value.clone(), ty.clone()));
                 }
                 let (addr, var_ty) = locals

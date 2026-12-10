@@ -3427,10 +3427,10 @@ impl TypeChecker {
             ExprKind::Variable(name) => {
                 // Constante globale `नित्यम्` / `const` : résolue dans
                 // l'espace courant, puis dans l'espace global. (`::nom` force
-                // l'espace global ; une constante masque une variable locale.)
+                // l'espace global ; un nom déjà qualifié `ns::nom` y est pris
+                // tel quel ; une constante masque une variable locale.)
                 let global = explicit_global(name);
-                let cty = if name.starts_with("::") && global.contains("::") {
-                    // `::ns::nom` : déjà qualifié, chercher en global seulement.
+                let cty = if name.starts_with("::") || global.contains("::") {
                     self.consts.get(global)
                 } else {
                     let qualified = qname(self.current_namespace.as_deref(), global);
@@ -3940,7 +3940,7 @@ impl TypeChecker {
                 Ok((ty, prov))
             }
             ExprKind::Call { func, args, .. } => {
-                if let Some((b, canonical)) = lookup_builtin(func) {
+                if let Some((b, canonical)) = lookup_builtin(explicit_global(func)) {
                     return self.check_builtin_call(b, func, canonical, args, env, cx);
                 }
                 // Le nom est qualifié par la résolution (`ns::f`, ou `f` dans
@@ -4748,8 +4748,8 @@ mod tests {
         let mut lexer = Lexer::new(code);
         let tokens = lexer.tokenize()?;
         let mut parser = Parser::new(tokens);
-        let mut program = parser.parse_program()?;
-        crate::resolve::resolve_program(&mut program)?;
+        // `parse_program` résout déjà les noms : rien à re-résoudre ici.
+        let program = parser.parse_program()?;
         let typechecker = TypeChecker::new();
         typechecker.check(&program)
     }
@@ -7914,13 +7914,69 @@ mod tests {
 
     #[test]
     fn test_qualification_double_colon_global() {
-        // `::nom` suit la résolution normale (espace courant, puis global).
+        // `::nom` désigne l'espace global, et lui seul — même quand l'espace
+        // courant déclare un homonyme. Ici tout est déclaré dans l'espace
+        // courant : `::nom` ne trouve rien. (Le cas où la cible globale existe
+        // est couvert par la fixture namespace_global.)
         ok(r#"
+        namespace client ;
+        karyam commun() -> purnanka { pratigaccha 42 ; }
+        karyam main() -> purnanka {
+            mana x = commun() ;
+            pratigaccha x ;
+        }
+        "#);
+        err(
+            r#"
         namespace client ;
         karyam commun() -> purnanka { pratigaccha 42 ; }
         karyam main() -> purnanka {
             mana x = ::commun() ;
             pratigaccha x ;
+        }
+        "#,
+            &["Fonction non déclarée : '::commun'"],
+        );
+        err(
+            r#"
+        namespace client ;
+        nityam MAX = 2 ;
+        karyam main() -> purnanka {
+            mana m = ::MAX ;
+            pratigaccha 0 ;
+        }
+        "#,
+            &["Variable non déclarée : '::MAX'"],
+        );
+        err(
+            r#"
+        namespace client ;
+        rupam Point { c: purnanka }
+        karyam main() -> purnanka {
+            mana p: ::Point = Point { c: 1 } ;
+            pratigaccha 0 ;
+        }
+        "#,
+            &["type inconnu 'Point'"],
+        );
+        err(
+            r#"
+        namespace client ;
+        jati Couleur { rouge, vert }
+        karyam main() -> purnanka {
+            mana c = ::Couleur::rouge ;
+            pratigaccha 0 ;
+        }
+        "#,
+            &["जाति (enum) inconnue '::Couleur'"],
+        );
+        // Les fonctions intégrées vivent dans l'espace global.
+        ok(r#"
+        namespace client ;
+        karyam main() -> purnanka {
+            mana n = ::anka_patha("12") ;
+            mudraya("%ld\n", n) ;
+            pratigaccha 0 ;
         }
         "#);
     }

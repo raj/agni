@@ -263,7 +263,21 @@ impl Parser {
             .map_or(Span::NONE, |t| t.span)
     }
 
+    /// Analyse un fichier (et ses imports) puis résout ses noms.
     pub fn parse_program(&mut self) -> Result<Program, Diag> {
+        let mut program = self.parse_program_unresolved()?;
+        // Les noms sont résolus (alias développés, espaces de noms qualifiés)
+        // avant que le typeur ou le codegen ne voient le programme.
+        crate::resolve::resolve_program(&mut program)?;
+        Ok(program)
+    }
+
+    /// Analyse un fichier et ses imports, sans résoudre les noms. C'est la
+    /// forme utilisée pour un fichier importé : résolu isolément, il ne
+    /// connaîtrait pas les déclarations de l'importeura et `::nom` n'y
+    /// trouverait pas sa cible. Tout le programme est résolu d'un seul bloc
+    /// par [`Self::parse_program`].
+    pub fn parse_program_unresolved(&mut self) -> Result<Program, Diag> {
         let mut structs = Vec::new();
         let mut enums = Vec::new();
         let mut traits = Vec::new();
@@ -352,7 +366,7 @@ impl Parser {
             }
         }
 
-        let mut program = Program {
+        let program = Program {
             namespace: self.current_namespace.clone(),
             structs,
             enums,
@@ -362,9 +376,6 @@ impl Parser {
             consts,
             type_aliases,
         };
-        // Les noms sont résolus (alias développés, espaces de noms qualifiés)
-        // avant que le typeur ou le codegen ne voient le programme.
-        crate::resolve::resolve_program(&mut program)?;
         Ok(program)
     }
 
@@ -552,7 +563,9 @@ impl Parser {
             current_namespace: None,
             pending_tok: None,
         };
-        let imported_prog = sub_parser.parse_program()?;
+        // Seulement analysé : les noms sont résolus plus tard, sur le
+        // programme complet (imports compris).
+        let imported_prog = sub_parser.parse_program_unresolved()?;
 
         structs.extend(imported_prog.structs);
         enums.extend(imported_prog.enums);

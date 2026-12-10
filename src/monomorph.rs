@@ -2340,7 +2340,7 @@ impl Mono {
         expected: Option<&Type>,
         env: &mut LocalEnv,
     ) -> Result<Type, LowerErr> {
-        if let Some((b, canonical)) = lookup_builtin(func) {
+        if let Some((b, canonical)) = lookup_builtin(explicit_global(func)) {
             if !type_args.is_empty() {
                 return Err(LowerErr::Diag(Diag::error(format!(
                     "Erreur de typage : la fonction intégrée '{}' n'accepte pas de paramètres de type",
@@ -2884,11 +2884,10 @@ mod tests {
     fn parse_and_resolve(src: &str) -> Result<Program, String> {
         crate::diag::reset();
         let tokens = Lexer::new(src).tokenize().map_err(|d| d.to_string())?;
-        let mut prog = Parser::new(tokens)
+        // `parse_program` résout déjà les noms — une seule fois.
+        Parser::new(tokens)
             .parse_program()
-            .map_err(|d| d.to_string())?;
-        crate::resolve::resolve_program(&mut prog).map_err(|d| d.to_string())?;
-        Ok(prog)
+            .map_err(|d| d.to_string())
     }
 
     fn mono_ok(src: &str) -> Program {

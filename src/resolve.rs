@@ -11,15 +11,21 @@
 //!    descente récursive du typeur ou du codegen.
 //! 2. **Espaces de noms** : un nom simple devient `ns::nom` quand la
 //!    déclaration visée est dans l'espace du code qui l'écrit. Sinon il reste
-//!    tel quel (espace global, ou inconnu — le typeur le signalera).
-//! 3. **`a::b(…)`** : le parseur ne peut pas savoir si `a` est une जाति ou
-//!    un espace de noms. Une जाति `a` suivie d'exactement une valeur donne
-//!    une variante ; sinon `b` est cherchée comme la fonction `a::b`.
+//!    tel quel (espace global, ou inconnu — le typeur le signalera). Un nom
+//!    déjà qualifié (`ns::nom`) est pris tel quel, depuis la racine. Un nom
+//!    précédé de `::` (`::nom`, `::ns::nom`) désigne l'espace global et lui
+//!    seul : il garde sa marque s'il n'y est pas trouvé, pour qu'une
+//!    résolution ultérieure ne le requalifie pas dans l'espace courant.
+//! 3. **`a::b(…)`** : le parseur ne peut pas savoir si `a` est une जाति, un
+//!    espace de noms ou une constante. Une जाति `a` suivie d'exactement une
+//!    valeur donne une variante ; `a::b` est sinon cherchée comme la fonction
+//!    `a::b`, puis comme la constante `a::b`.
 //!
-//! Les noms de variables ne sont PAS touchés : une constante globale
+//! Les noms de variables locales ne sont PAS touchés : une constante globale
 //! (`नित्यम्`) et une variable locale partagent la même syntaxe, et seule
-//! l'une ou l'autre existe selon la portée. Le typeur et le codegen les
-//! résolvent à l'usage (espace courant, puis global).
+//! l'une ou l'autre existe selon la portée. Le typeur, l'évaluateur de
+//! constantes et le codegen les résolvent à l'usage (espace courant, puis
+//! global ; `::nom` : espace global seulement).
 
 use crate::ast::*;
 use crate::diag::{Diag, Err};
@@ -51,6 +57,14 @@ pub fn fn_key(f: &Function) -> String {
 }
 
 /// Résout les alias et qualifie les noms d'un programme analysé, en place.
+///
+/// À appliquer une seule fois, au programme complet (imports fusionnés) —
+/// c'est ce que fait [`crate::parser::Parser::parse_program`]. Un nom résolu
+/// vers l'espace global depuis un espace nommé (`::Point` → `Point`) y perd
+/// sa marque : un second passage le chercherait dans l'espace courant. Un
+/// fichier importé n'est donc pas résolu isolément, seulement analysé
+/// ([`crate::parser::Parser::parse_program_unresolved`]) ; résolu seul, il ne
+/// connaîtrait pas les déclarations globales de l'importeura.
 pub fn resolve_program(program: &mut Program) -> Result<(), Diag> {
     // Une erreur ici ne dépend d'aucun jeton : pas de position à montrer.
     crate::diag::set_current(crate::diag::Span::NONE);
@@ -119,6 +133,9 @@ struct Names {
     structs: HashSet<String>,
     enums: HashSet<String>,
     functions: HashSet<String>,
+    /// Constantes, par nom qualifié : une référence `ns::CONST` se présente
+    /// comme une variante de जाति et doit être reconnue ici.
+    consts: HashSet<String>,
     aliases: HashMap<String, TypeAlias>,
 }
 
@@ -136,6 +153,11 @@ impl Names {
                 .map(|e| qname(e.namespace.as_deref(), &e.name))
                 .collect(),
             functions: program.functions.iter().map(fn_key).collect(),
+            consts: program
+                .consts
+                .iter()
+                .map(|c| qname(c.namespace.as_deref(), &c.name))
+                .collect(),
             aliases: program
                 .type_aliases
                 .iter()
@@ -160,20 +182,13 @@ impl Names {
         has(name).then(|| name.to_string())
     }
 
-    fn structure(&self, ns: &Option<String>, name: &str) -> Option<String> {
-        self.local(ns, name, |n| self.structs.contains(n))
-    }
-
-    fn enum_name(&self, ns: &Option<String>, name: &str) -> Option<String> {
-        self.local(ns, name, |n| self.enums.contains(n))
-    }
-
-    fn function(&self, ns: &Option<String>, name: &str) -> Option<String> {
-        self.local(ns, name, |n| self.functions.contains(n))
-    }
-
-    fn alias(&self, ns: &Option<String>, name: &str) -> Option<String> {
-        self.local(ns, name, |n| self.aliases.contains_key(n))
+    /// Nom de `name` une fois résolu ; `name` lui-même s'il ne désigne aucune
+    /// déclaration (le typeur le signalera). La marque `::` d'un nom global
+    /// non trouvé est conservée : une résolution ultérieure ne doit pas le
+    /// requalifier dans l'espace courant.
+    fn qualified(&self, ns: &Option<String>, name: &str, has: impl Fn(&str) -> bool) -> String {
+        self.local(ns, name, has)
+            .unwrap_or_else(|| name.to_string())
     }
 
     /// Type `ty` écrit dans l'espace `ns`, alias développés et noms de types
@@ -191,7 +206,7 @@ impl Names {
                 if !name.contains("::") && tp.iter().any(|p| p == name) {
                     return Ok(Type::TypeParam(name.clone()));
                 }
-                let key = self.alias(ns, name);
+                let key = self.local(ns, name, |n| self.aliases.contains_key(n));
                 match key {
                     Some(key) => {
                         if path.contains(&key) {
@@ -210,11 +225,9 @@ impl Names {
                     }
                     // Un type personnalisé peut être une रूपम् ou une जाति :
                     // les deux se qualifient de la même façon.
-                    None => Type::Custom(
-                        self.structure(ns, name)
-                            .or_else(|| self.enum_name(ns, name))
-                            .unwrap_or_else(|| explicit_global(name).to_string()),
-                    ),
+                    None => Type::Custom(self.qualified(ns, name, |n| {
+                        self.structs.contains(n) || self.enums.contains(n)
+                    })),
                 }
             }
             Type::Generic { name, args } => {
@@ -228,16 +241,15 @@ impl Names {
                         args: resolved_args,
                     });
                 }
-                if let Some(key) = self.alias(ns, name) {
+                if let Some(key) = self.local(ns, name, |n| self.aliases.contains_key(n)) {
                     return Err(format!(
                         "Erreur de typage : l'alias de type '{}' n'est pas générique",
                         key
                     ));
                 }
-                let resolved_name = self
-                    .structure(ns, name)
-                    .or_else(|| self.enum_name(ns, name))
-                    .unwrap_or_else(|| explicit_global(name).to_string());
+                let resolved_name = self.qualified(ns, name, |n| {
+                    self.structs.contains(n) || self.enums.contains(n)
+                });
                 Type::Generic {
                     name: resolved_name,
                     args: resolved_args,
@@ -466,9 +478,7 @@ impl Names {
                 type_args,
                 fields,
             } => {
-                let name = self
-                    .structure(ns, &name)
-                    .unwrap_or_else(|| explicit_global(&name).to_string());
+                let name = self.qualified(ns, &name, |n| self.structs.contains(n));
                 let type_args = self.type_args(type_args, ns, tp)?;
                 let mut out = Vec::with_capacity(fields.len());
                 for (f, e) in fields {
@@ -512,17 +522,39 @@ impl Names {
             } => {
                 // `a::b(…)` sans exactement une valeur : `a` ne peut pas
                 // être une जाति (une variante à valeur s'écrit `a::b(valeur)`).
-                let func = explicit_global(&func).to_string();
-                if let Some((a, _)) = func.split_once("::")
-                    && self.enum_name(ns, a).is_some()
+                let bare = explicit_global(&func).to_string();
+                let global_only = func.starts_with("::");
+                if let Some((a, _)) = bare.split_once("::")
+                    && self
+                        .local(
+                            ns,
+                            &if global_only {
+                                format!("::{a}")
+                            } else {
+                                a.to_string()
+                            },
+                            |n| self.enums.contains(n),
+                        )
+                        .is_some()
                 {
                     return Err(format!(
                         "Erreur : '{}' est une variante de la जाति '{}', pas une fonction ; une variante qui transporte une valeur s'écrit `{}(valeur)`, les autres s'écrivent sans parenthèses",
-                        func, a, func
+                        bare, a, bare
                     ));
                 }
+                // `::f(…)` ne cherche que dans l'espace global. Les fonctions
+                // intégrées y vivent : `::mudraya` leur revient.
+                let resolved = self.qualified(ns, &func, |n| self.functions.contains(n));
+                let func = if global_only
+                    && resolved.starts_with("::")
+                    && crate::typechecker::lookup_builtin(&bare).is_some()
+                {
+                    bare
+                } else {
+                    resolved
+                };
                 E::Call {
-                    func: self.function(ns, &func).unwrap_or(func),
+                    func,
                     type_args: self.type_args(type_args, ns, tp)?,
                     args: self.exprs(args, ns, tp)?,
                 }
@@ -535,8 +567,12 @@ impl Names {
             } => {
                 let payload = payload.map(|p| self.expr(*p, ns, tp)).transpose()?;
                 let type_args = self.type_args(type_args, ns, tp)?;
-                let enum_name = explicit_global(&enum_name).to_string();
-                match self.enum_name(ns, &enum_name) {
+                // Le nom porte encore sa marque `::` : `local` n'en tient
+                // compte que là (un nom simple, il le cherche dans l'espace
+                // courant puis dans l'espace global).
+                let bare = explicit_global(&enum_name).to_string();
+                let qualified = format!("{}::{}", bare, variant);
+                match self.local(ns, &enum_name, |n| self.enums.contains(n)) {
                     Some(key) => E::EnumVariant {
                         enum_name: key,
                         type_args,
@@ -547,16 +583,24 @@ impl Names {
                     // d'une fonction `a::b` à un argument.
                     None if type_args.is_empty()
                         && payload.is_some()
-                        && self
-                            .functions
-                            .contains(&format!("{}::{}", enum_name, variant)) =>
+                        && self.functions.contains(&qualified) =>
                     {
                         E::Call {
-                            func: format!("{}::{}", enum_name, variant),
+                            func: qualified,
                             type_args: Vec::new(),
                             args: payload.into_iter().collect(),
                         }
                     }
+                    // `a::b` : pas une variante — une constante de l'espace
+                    // `a`. Déjà qualifiée, elle est prise telle quelle.
+                    None if type_args.is_empty()
+                        && payload.is_none()
+                        && self.consts.contains(&qualified) =>
+                    {
+                        E::Variable(qualified)
+                    }
+                    // Ni जाति, ni fonction, ni constante connue : le nom garde
+                    // sa marque `::` pour un message fidèle au source.
                     None => E::EnumVariant {
                         enum_name,
                         type_args,
@@ -654,7 +698,8 @@ impl Names {
             } => {
                 // Un nom connu est qualifié ; un nom inconnu reste tel quel
                 // (le typeur le signale).
-                let enum_name = enum_name.map(|n| self.enum_name(ns, &n).unwrap_or(n));
+                let enum_name =
+                    enum_name.map(|n| self.qualified(ns, &n, |x| self.enums.contains(x)));
                 let type_args = self.type_args(type_args, ns, tp)?;
                 Pattern::Variant {
                     enum_name,
@@ -672,5 +717,201 @@ impl Names {
             }
             Pattern::Wildcard | Pattern::Int(_) | Pattern::IntRange { .. } => p,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    /// Programme analysé mais non résolu (comme un fichier importé).
+    fn parse_unresolved(src: &str) -> Program {
+        let tokens = Lexer::new(src).tokenize().expect("lexique");
+        Parser::new(tokens)
+            .parse_program_unresolved()
+            .expect("analyse")
+    }
+
+    /// Fusionne `other` dans `program`, comme le fait l'import.
+    fn merge(program: &mut Program, other: Program) {
+        program.structs.extend(other.structs);
+        program.enums.extend(other.enums);
+        program.traits.extend(other.traits);
+        program.impls.extend(other.impls);
+        program.functions.extend(other.functions);
+        program.consts.extend(other.consts);
+        program.type_aliases.extend(other.type_aliases);
+    }
+
+    fn function<'a>(program: &'a Program, ns: &str, name: &str) -> &'a Function {
+        program
+            .functions
+            .iter()
+            .find(|f| f.name == name && f.namespace.as_deref() == Some(ns))
+            .unwrap_or_else(|| panic!("fonction {ns}::{name}"))
+    }
+
+    /// Expressions rendues (`pratigaccha e ;`) par une fonction, dans l'ordre.
+    fn returned(f: &Function) -> Vec<&ExprKind> {
+        f.body
+            .iter()
+            .filter_map(|s| match s.kind() {
+                StatementKind::Return(Some(e)) => Some(e.kind()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Expressions d'initialisation (`mana x = e ;`) d'une fonction.
+    fn inits(f: &Function) -> Vec<&ExprKind> {
+        f.body
+            .iter()
+            .filter_map(|s| match s.kind() {
+                StatementKind::VarDecl { init, .. } => Some(init.kind()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const GLOBAL: &str = r#"
+        rupam Point { g: purnanka }
+        nityam MAX = 1 ;
+        karyam lire() -> purnanka { pratigaccha 1 ; }
+        karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+    "#;
+    const IMAGE: &str = r#"
+        namespace image ;
+        nityam MAX = 10 ;
+    "#;
+    const OMBRE: &str = r#"
+        namespace ombre ;
+        rupam Point { c: purnanka }
+        nityam MAX = 2 ;
+        karyam lire() -> purnanka { pratigaccha 2 ; }
+        karyam param_global(p: ::Point) -> purnanka { pratigaccha 0 ; }
+        karyam param_local(p: Point) -> purnanka { pratigaccha 0 ; }
+        karyam appel_global() -> purnanka { pratigaccha ::lire() ; }
+        karyam appel_local() -> purnanka { pratigaccha lire() ; }
+        karyam constante() -> purnanka {
+            mana a = ::MAX ; mana b = MAX ; mana c = ::image::MAX ; mana d = image::MAX ;
+            pratigaccha 0 ;
+        }
+    "#;
+
+    #[test]
+    fn global_marker_targets_the_global_namespace_only() {
+        // Trois fichiers fusionnés, résolus une seule fois : le fichier
+        // importé connaît les déclarations globales de l'importeura.
+        let mut program = parse_unresolved(GLOBAL);
+        merge(&mut program, parse_unresolved(IMAGE));
+        merge(&mut program, parse_unresolved(OMBRE));
+        resolve_program(&mut program).expect("résolution");
+
+        // Types : `::Point` est le Point global, `Point` celui de l'espace courant.
+        assert_eq!(
+            function(&program, "ombre", "param_global").params[0].ty,
+            Type::Custom("Point".into())
+        );
+        assert_eq!(
+            function(&program, "ombre", "param_local").params[0].ty,
+            Type::Custom("ombre::Point".into())
+        );
+        // Fonctions.
+        for (name, expected) in [("appel_global", "lire"), ("appel_local", "ombre::lire")] {
+            let [ExprKind::Call { func, .. }] = returned(function(&program, "ombre", name))[..]
+            else {
+                panic!("{name} : attendu un appel");
+            };
+            assert_eq!(func, expected, "{name}");
+        }
+        // Constantes : `::nom` garde sa marque (le typeur, l'évaluateur de
+        // constantes et le codegen ne le cherchent alors qu'en global) ;
+        // `ns::CONST` devient une référence à la constante qualifiée.
+        let expected = [
+            ExprKind::Variable("::MAX".into()),
+            ExprKind::Variable("MAX".into()),
+            ExprKind::Variable("image::MAX".into()),
+            ExprKind::Variable("image::MAX".into()),
+        ];
+        let got = inits(function(&program, "ombre", "constante"));
+        let expected: Vec<&ExprKind> = expected.iter().collect();
+        assert_eq!(got.as_slice(), expected.as_slice());
+    }
+
+    #[test]
+    fn unknown_global_name_keeps_its_marker() {
+        // `::Inconnu` ne retombe pas sur un homonyme de l'espace courant, et
+        // garde sa marque pour que l'erreur cite le nom écrit.
+        let mut program = parse_unresolved(
+            r#"
+            namespace ombre ;
+            rupam Point { c: purnanka }
+            karyam f(p: ::Inconnu) -> purnanka { pratigaccha 0 ; }
+            karyam g() -> purnanka { mana x = ::Point { c: 1 } ; pratigaccha 0 ; }
+            karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+            "#,
+        );
+        resolve_program(&mut program).expect("résolution");
+        assert_eq!(
+            program.functions[0].params[0].ty,
+            Type::Custom("::Inconnu".into()),
+            "un type global introuvable garde sa marque"
+        );
+        let [ExprKind::StructInit { name, .. }] = inits(&program.functions[1])[..] else {
+            panic!("attendu une instanciation");
+        };
+        assert_eq!(name, "::Point");
+    }
+
+    #[test]
+    fn qualified_constant_is_recognized_before_an_enum_variant() {
+        // `image::MAX` : ni जाति ni fonction — une constante. `Choix::Plein(x)`
+        // reste une variante, `outil::f(x)` un appel qualifié.
+        let mut program = parse_unresolved(
+            r#"
+            jati Choix { Plein(purnanka), Vide }
+            karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+            "#,
+        );
+        merge(
+            &mut program,
+            parse_unresolved(
+                r#"
+                namespace outil ;
+                nityam MAX = 10 ;
+                karyam f(x: purnanka) -> purnanka { pratigaccha x ; }
+                "#,
+            ),
+        );
+        merge(
+            &mut program,
+            parse_unresolved(
+                r#"
+                namespace client ;
+                karyam probe() -> purnanka {
+                    mana a = Choix::Vide ; mana b = Choix::Plein(1) ;
+                    mana c = outil::f(2) ; mana d = outil::MAX ;
+                    pratigaccha 0 ;
+                }
+                "#,
+            ),
+        );
+        resolve_program(&mut program).expect("résolution");
+        let got = inits(function(&program, "client", "probe"));
+        let kinds = |k: &ExprKind| format!("{k:?}");
+        assert!(
+            matches!(got[0], ExprKind::EnumVariant { enum_name, variant, .. } if enum_name == "Choix" && variant == "Vide")
+        );
+        assert!(
+            matches!(got[1], ExprKind::EnumVariant { enum_name, variant, payload: Some(_) , .. } if enum_name == "Choix" && variant == "Plein")
+        );
+        assert!(matches!(got[2], ExprKind::Call { func, .. } if func == "outil::f"));
+        assert!(
+            matches!(got[3], ExprKind::Variable(v) if v == "outil::MAX"),
+            "{}",
+            kinds(got[3])
+        );
     }
 }
