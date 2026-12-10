@@ -1,0 +1,26 @@
+// E2E : un littéral de tableau dont les éléments sont des agrégats (tranche,
+// tableau fixe). Leur « valeur » est un pointeur vers leur stockage : l'élément
+// doit être recopié dans le tableau, pas stocké comme un scalaire (IR invalide
+// pour llc). Sans type de contexte, le premier élément donne le type.
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20, 30] ;
+    mana b: shreni[purnanka] = [40, 50] ;
+    // Sans annotation : tranches d'entiers, puis tranches d'octets.
+    mana v = [a[..], b[0..1]] ;
+    mana t: vakyam = "abc" ;
+    mana u: vakyam = "de" ;
+    mana q = [t[..], u[..]] ;
+    // Sans annotation : tableaux fixes.
+    mana g: i32[2] = [4, 5] ;
+    mana h: i32[2] = [6, 7] ;
+    mana w = [g, h] ;
+    // Avec annotation.
+    mana v2: shreni[purnanka[:]] = [b[..], a[1..2]] ;
+    mana w2: shreni[i32[2]] = [h, g] ;
+    mudraya("%ld %ld %ld %ld %ld %ld\n", v[0].dairghyam(), v[1].dairghyam(), q[0].dairghyam(), q[1].dairghyam(), w[0][0] as purnanka, w[1][1] as purnanka) ;
+    mudraya("%ld %ld %ld %ld\n", v2[0].dairghyam(), v2[1].dairghyam(), w2[0][1] as purnanka, w2[1][0] as purnanka) ;
+    // La tranche rangée reste une vue : écrire au travers modifie le tableau.
+    v[1][0] = 99 ;
+    mudraya("%ld\n", b[0]) ;
+    pratigaccha 0 ;
+}

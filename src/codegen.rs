@@ -1960,16 +1960,24 @@ impl CodeGen {
     fn ty_holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Shreni(_) => true,
-            // Une tranche rangée dans un créneau (payload de जाति) est un
-            // pointeur vers un descripteur `{ pointeur, longueur }` alloué sur
-            // la Data Stack : il doit être recopié comme un agrégat.
-            Type::Slice(_) => true,
+            // Une tranche en elle-même n'exige rien : sa valeur se recopie
+            // telle quelle, et le typeur refuse qu'elle vise un stockage
+            // local. Seul un payload de जाति en demande la promotion.
             Type::FixedArray(e, k) => *k > 0 && self.ty_holds_ds_rec(e, visiting),
             Type::Tuple(ts) => ts.iter().any(|t| self.ty_holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
                 if let Some(e) = self.enum_map.get(name) {
+                    // Un payload rangé par pointeur dans le créneau vit sur la
+                    // Data Stack et doit être recopié au retour : une tranche
+                    // (descripteur `{ pointeur, longueur }`) comme une रूपम् /
+                    // जाति, un tableau fixe ou un n-uplet.
                     return e.variants.iter().any(|v| match &v.payload_ty {
-                        Some(Type::Custom(_) | Type::FixedArray(_, _) | Type::Tuple(_)) => true,
+                        Some(
+                            Type::Custom(_)
+                            | Type::FixedArray(_, _)
+                            | Type::Slice(_)
+                            | Type::Tuple(_),
+                        ) => true,
                         Some(t) => self.ty_holds_ds_rec(t, visiting),
                         None => false,
                     });
@@ -2210,7 +2218,7 @@ impl CodeGen {
             if let Some(p_ty) = &v.payload_ty
                 && (matches!(
                     p_ty,
-                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Tuple(_)
+                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) | Type::Tuple(_)
                 ) || self.ty_holds_ds(p_ty))
             {
                 arms.push((v_idx, p_ty.clone(), self.new_label("prom.earm")));
@@ -7761,6 +7769,67 @@ mod tests {
         assert!(
             ir.contains("getelementptr inbounds { i64*, i64 }"),
             "champs de tranche :\n{ir}"
+        );
+    }
+
+    #[test]
+    fn test_slice_return_is_not_promoted() {
+        // Une fonction `-> T[:]` n'a rien à promouvoir : sa valeur se recopie
+        // telle quelle. Elle ne doit pas passer par la machinery de promotion
+        // (niveau d'entrée, `agni_promote_begin` / `_finish`, helper vide).
+        let ir = generate_ir(
+            r#"
+        karyam milieu(a: shreni[purnanka]) -> purnanka[:] { pratigaccha a[1..3] ; }
+        karyam mukhyam() -> purnanka {
+            mana a: shreni[purnanka] = [10, 20, 30] ;
+            mana s = milieu(a) ;
+            pratigaccha s.dairghyam() ;
+        }
+        "#,
+            false,
+        );
+        // (Les `declare` du runtime sont toujours émis : on regarde les appels.)
+        assert!(
+            !ir.contains("call i64 @agni_promote_begin("),
+            "promotion inutile pour `-> T[:]` :\n{ir}"
+        );
+        assert!(
+            !ir.contains("call void @agni_promote_finish("),
+            "promotion inutile pour `-> T[:]` :\n{ir}"
+        );
+        assert!(
+            !ir.contains("define internal void @agni_promote."),
+            "helper de promotion inutile :\n{ir}"
+        );
+    }
+
+    #[test]
+    fn test_enum_slice_payload_is_promoted() {
+        // Une जाति dont un payload est une tranche, retournée d'un क्षेत्र :
+        // le descripteur `{ pointeur, longueur }` vit sur la Data Stack et
+        // doit être recopié (16 octets), sinon il pend après le retour.
+        let ir = generate_ir(
+            r#"
+        jati Texte { Contenu(u8[:]) }
+        karyam creer() -> Texte { kshetram { pratigaccha Texte::Contenu("abcdef") ; } }
+        karyam mukhyam() -> purnanka {
+            mana v = creer() ;
+            pariksha v {
+                Texte::Contenu(s) => mudraya("%ld\n", s.dairghyam()) ,
+            }
+            pratigaccha 0 ;
+        }
+        "#,
+            false,
+        );
+        assert!(
+            ir.contains("define internal void @agni_promote."),
+            "helper de promotion de la जाति :\n{ir}"
+        );
+        assert!(
+            ir.contains("@agni_promote_clone_blob(i8* ")
+                && ir.contains("i64 16, i64 %arg.entry_top)"),
+            "recopie du descripteur de tranche :\n{ir}"
         );
     }
 

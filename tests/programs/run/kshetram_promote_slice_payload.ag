@@ -1,14 +1,23 @@
-// Promotion d'une जाति dont le payload est une tranche `u8[:]` (étape 13).
-// Le descripteur `{ pointeur, longueur }` vit sur la Data Stack : il doit être
-// recopié au retour, sinon la première allocation suivante l'écrase.
+// Promotion d'une जाति dont un payload est une tranche `u8[:]` (étape 13).
+// Le descripteur `{ pointeur, longueur }` du payload vit sur la Data Stack du
+// क्षेत्र : il doit être recopié au retour, sinon la première allocation
+// suivante l'écrase (plantage). La जाति doit donc être retournée depuis un
+// क्षेत्र pour exercer la promotion.
 jati Texte { Contenu(u8[:]) }
 jati Emballe { Liste(shreni[purnanka]) }
+rupam Boite { e: Texte, k: purnanka }
 
-karyam creer_texte(flag: satyam) -> Texte {
-    yadi (flag) {
+karyam creer_texte() -> Texte {
+    kshetram {
         pratigaccha Texte::Contenu("abcdef") ;
     }
-    pratigaccha Texte::Contenu("xy") ;
+}
+
+// Payload tranche niché dans une रूपम् : même promotion, récursivement.
+karyam creer_boite() -> Boite {
+    kshetram {
+        pratigaccha Boite { e: Texte::Contenu("ghijkl"), k: 1 } ;
+    }
 }
 
 karyam creer_emballe() -> Emballe {
@@ -32,14 +41,18 @@ karyam ecraser() -> purnanka {
 }
 
 karyam mukhyam() -> purnanka {
-    mana v = creer_texte(satyam) ;
+    mana v = creer_texte() ;
     mana e = creer_emballe() ;
+    mana b = creer_boite() ;
     mana n = ecraser() ;
     pariksha v {
         Texte::Contenu(s) => mudraya("texte=%ld debut=%ld\n", s.dairghyam(), s[0] as purnanka),
     }
     pariksha e {
         Emballe::Liste(a) => mudraya("liste=%ld\n", a.dairghyam()),
+    }
+    pariksha b.e {
+        Texte::Contenu(s) => mudraya("boite=%ld %ld %ld\n", s.dairghyam(), s[0] as purnanka, b.k),
     }
     mudraya("n=%ld\n", n) ;
     pratigaccha 0 ;

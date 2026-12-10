@@ -1,0 +1,29 @@
+// E2E : fermeture de génériques collée au `=`. Le jeton `>>=` doit être
+// dédoublé en `>` `>` `=`, comme `>>` et `>=` l'étaient déjà — sans casser
+// l'assignation composée `x >>= n` ni la comparaison `a < b`.
+jati Choix<T> { Plein(T), Vide }
+rupam Boite<T> { contenu: T }
+karyam mukhyam() -> purnanka {
+    // Deux fermetures collées au `=` : le jeton `>>=`.
+    mana b: Boite<Choix<purnanka>>= Boite<Choix<purnanka>> { contenu: Choix<purnanka>::Plein(15) };
+    mana c: Choix<Boite<purnanka>>= Choix<Boite<purnanka>>::Plein(Boite<purnanka> { contenu: 21 });
+    // Trois fermetures collées au `=` : `>>` puis `>=`.
+    mana e: Boite<Choix<Boite<purnanka>>>= Boite<Choix<Boite<purnanka>>> { contenu: c };
+    // Une seule fermeture collée au `=`.
+    mana d: Boite<purnanka>= Boite<purnanka> { contenu: 34 };
+    // L'assignation composée `>>=` reste un opérateur.
+    parivartya x = 40 ;
+    x >>= 2 ;
+    mana a = 3 ;
+    mana n = 4 ;
+    mana ok = (a < n) ;
+    pariksha e.contenu {
+        Choix::Plein(bo) => mudraya("%ld %ld %d %ld\n", bo.contenu, x, ok, d.contenu) ,
+        Choix::Vide => mudraya("vide\n") ,
+    }
+    pariksha b.contenu {
+        Choix::Plein(v) => mudraya("%ld\n", v) ,
+        Choix::Vide => mudraya("vide\n") ,
+    }
+    pratigaccha 0 ;
+}
