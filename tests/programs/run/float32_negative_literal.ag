@@ -1,0 +1,14 @@
+// E2E : le signe d'un littéral flottant négatif doit survivre en `f32`.
+// La constante `f32` est relue depuis le texte du littéral à l'émission :
+// un texte « sans signe » faisait de -2.25 la valeur +2.25.
+nityam D: f32 = -1.5 ;
+karyam neg(x: f32) -> f32 { pratigaccha -x ; }
+karyam mukhyam() -> purnanka {
+    mana a: f32 = -2.25 ;
+    mana b: f32 = (-0.5 * 4.0) as f32 ;
+    mana c: f32 = neg(1.5) ;
+    mana d = -2.25 ;
+    mana e: f32 = -0.0 ;
+    mudraya("%f %f %f %f %f %f\n", a as dashamsha, b, c, d, D as dashamsha, e) ;
+    pratigaccha 0 ;
+}

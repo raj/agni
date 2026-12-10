@@ -7589,7 +7589,8 @@ mod tests {
             mana w: f64 = h ;
             mana k: f32 = w as f32 ;
             mana q: f32 = 3.0 ;
-            mudraya("%f %f %f\n", h * 2.0, w, q) ;
+            mana n: f32 = -2.25 ;
+            mudraya("%f %f %f %f\n", h * 2.0, w, q, n) ;
         }
         karyam mukhyam() -> purnanka { f() ; pratigaccha 0 ; }
         "#;
@@ -7604,6 +7605,12 @@ mod tests {
         assert!(
             ir.contains("store float 0x4008000000000000"),
             "3.0 en float :\n{ir}"
+        );
+        // Le signe d'un littéral négatif survit : la constante est relue depuis
+        // le texte du littéral, qui doit porter le signe.
+        assert!(
+            ir.contains("store float 0xC002000000000000"),
+            "-2.25 en float :\n{ir}"
         );
         assert!(ir.contains("fmul float"), "arithmétique en float :\n{ir}");
         assert!(ir.contains("fpext float"), "f32 vers f64 :\n{ir}");

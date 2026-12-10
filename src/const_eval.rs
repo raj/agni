@@ -714,21 +714,43 @@ mod tests {
     }
 
     #[test]
-    fn float_negation_no_double_minus() {
-        // -(-1.5) doit donner 1.5.
-        let v = last(&format!(
-            "nityam A: dashamsha = -1.5 ; nityam B = -A ; {MAIN}"
-        ));
-        match v {
-            ConstValue::Float { value, text, .. } => {
-                assert_eq!(value, 1.5);
-                assert_ne!(
-                    text, "--1.5",
-                    "texte du float négaté ne doit pas avoir de double '-'"
-                );
+    fn float_negation_text_follows_the_value() {
+        // Le texte d'un flottant est réémis tel quel pour `f32` : il doit
+        // toujours représenter la valeur. `-1.5` est replié par le parseur
+        // avec son signe, et chaque négation le bascule.
+        let values = eval(&format!(
+            "nityam A: dashamsha = -1.5 ; nityam B = -A ; nityam C = -B ; {MAIN}"
+        ))
+        .unwrap();
+        let seen: Vec<(f64, String)> = values
+            .iter()
+            .map(|(_, v)| match v {
+                ConstValue::Float { value, text, .. } => (*value, text.clone()),
+                other => panic!("attendu un flottant, trouvé {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                (-1.5, "-1.5".into()),
+                (1.5, "1.5".into()),
+                (-1.5, "-1.5".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn negative_float_literal_keeps_its_sign_in_f32() {
+        // La valeur d'une constante `f32` est relue depuis le texte du
+        // littéral : un littéral négatif doit rester négatif.
+        assert_eq!(
+            last(&format!("nityam K: f32 = -1.5 ; {MAIN}")),
+            ConstValue::Float {
+                value: -1.5,
+                kind: FloatKind::F32,
+                text: "-1.5".into()
             }
-            other => panic!("attendu un flottant, trouvé {other:?}"),
-        }
+        );
     }
 
     #[test]

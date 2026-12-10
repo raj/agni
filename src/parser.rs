@@ -2088,7 +2088,13 @@ impl Parser {
                     ExprKind::Number(n) if n != i64::MIN => ExprKind::Number(-n),
                     ExprKind::FloatLit { value, text } => ExprKind::FloatLit {
                         value: -value,
-                        text,
+                        // Le signe fait partie du texte : la valeur d'un
+                        // littéral destiné à `f32` est relue depuis lui à
+                        // l'émission (un texte « sans signe » la perdrait).
+                        text: text
+                            .strip_prefix('-')
+                            .map_or_else(|| format!("-{text}"), |s| s.to_string())
+                            .into(),
                     },
                     other => ExprKind::Unary {
                         op: UnOp::Neg,
@@ -2728,7 +2734,8 @@ mod tests {
         prog.functions.into_iter().next().unwrap().body
     }
 
-    /// Littéral flottant parsé : valeur, et texte du source (sans signe).
+    /// Littéral flottant parsé : valeur, et texte du source. Le signe d'un
+    /// littéral négatif replié (`-1.5`) fait partie du texte.
     fn float(value: f64, text: &str) -> Expr {
         ExprKind::FloatLit {
             value,
@@ -2897,7 +2904,8 @@ mod tests {
     #[test]
     fn test_exponent_literal_in_expression() {
         assert_eq!(expr("1e5"), float(100000.0, "1e5"));
-        assert_eq!(expr("-2.5e-1"), float(-0.25, "2.5e-1"));
+        // Le signe est replié dans la valeur ET dans le texte.
+        assert_eq!(expr("-2.5e-1"), float(-0.25, "-2.5e-1"));
         assert!(expr_err("1.0e").contains("exposant sans chiffres"));
     }
 
@@ -3196,7 +3204,9 @@ mod tests {
         );
         assert_eq!(expr("-१०"), ExprKind::Number(-10));
         assert_eq!(expr("-(5)"), ExprKind::Number(-5));
-        assert_eq!(expr("-1.5"), float(-1.5, "1.5"));
+        assert_eq!(expr("-1.5"), float(-1.5, "-1.5"));
+        // Une double négation ne laisse pas de « -- » dans le texte.
+        assert_eq!(expr("- -1.5"), float(1.5, "1.5"));
         assert_eq!(expr("- -3"), ExprKind::Number(3));
         assert_eq!(
             expr("1 - -3"),
