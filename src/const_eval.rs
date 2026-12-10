@@ -1,0 +1,782 @@
+//! Évaluation des expressions constantes des `नित्यम्` / `const`.
+//!
+//! Une constante est évaluée ici, une seule fois, avec les règles de typage
+//! du langage ([`crate::ty`]) : le typeur en tire le type, le codegen la
+//! valeur LLVM — les deux lisent le même résultat.
+//!
+//! Les opérations sont vérifiées. Une constante qui déborde, divise par zéro
+//! ou perd une conversion vérifiée (`as`) est refusée à la compilation : rien
+//! de tel ne peut dépendre d'une entrée, c'est une faute de programmation.
+
+use crate::ast::{BinOp, ConstDef, Expr, ExprKind, Program, Type, UnOp};
+use crate::diag::Diag;
+use crate::resolve::{explicit_global, qname};
+use crate::ty::{self, FloatKind, IntKind};
+use std::cell::RefCell;
+
+/// Valeur d'une expression constante, avec son type.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConstValue {
+    /// Entier : valeur en complément à deux sur la largeur de son type.
+    Int(i128, IntKind),
+    /// Flottant : valeur, type, et texte d'émission (le littéral d'origine
+    /// quand il y en a un, pour écrire un `f32` sans double arrondi).
+    Float {
+        value: f64,
+        kind: FloatKind,
+        text: String,
+    },
+    Bool(bool),
+}
+
+impl ConstValue {
+    /// Type de la constante.
+    pub fn ty(&self) -> Type {
+        match self {
+            ConstValue::Int(_, k) => Type::Int(*k),
+            ConstValue::Float { kind, .. } => Type::Float(*kind),
+            ConstValue::Bool(_) => Type::Satyam,
+        }
+    }
+}
+
+/// Les types du programme, tels qu'une constante les interroge
+/// (`मात्रा` / `विस्थापनम्`).
+pub struct ConstTypes<'a> {
+    /// Champs d'une रूपम् par nom qualifié, dans l'ordre du layout.
+    pub struct_fields: &'a crate::ty::CustomResolver<'a>,
+    /// Noms qualifiés des जाति.
+    pub is_enum: &'a dyn Fn(&str) -> bool,
+}
+
+/// Évalue les constantes du programme, dans l'ordre de déclaration : nom
+/// qualifié → valeur. Une constante peut en citer une autre, de son espace ou
+/// de l'espace global, déclarée avant ou après elle ; un cycle est refusé.
+pub fn eval_program_consts(
+    program: &Program,
+    types: &ConstTypes<'_>,
+) -> Result<Vec<(String, ConstValue)>, Diag> {
+    let done = RefCell::new(Vec::with_capacity(program.consts.len()));
+    for c in &program.consts {
+        value_of(program, c, &done, &RefCell::new(Vec::new()), types)?;
+    }
+    // Rendues dans l'ordre de déclaration (une constante citée est évaluée
+    // avant celle qui la cite).
+    let cached = done.into_inner();
+    Ok(program
+        .consts
+        .iter()
+        .map(|c| {
+            let key = qname(c.namespace.as_deref(), &c.name);
+            let value = cached
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.clone())
+                .expect("constante évaluée");
+            (key, value)
+        })
+        .collect())
+}
+
+/// Valeur de la constante `c` : depuis le cache si déjà calculée, sinon
+/// évaluée (et mise en cache). `path` est la chaîne des constantes en cours
+/// d'évaluation.
+fn value_of(
+    program: &Program,
+    c: &ConstDef,
+    done: &RefCell<Vec<(String, ConstValue)>>,
+    path: &RefCell<Vec<String>>,
+    types: &ConstTypes<'_>,
+) -> Result<ConstValue, Diag> {
+    let key = qname(c.namespace.as_deref(), &c.name);
+    if let Some((_, v)) = done.borrow().iter().find(|(k, _)| *k == key) {
+        return Ok(v.clone());
+    }
+    if path.borrow().contains(&key) {
+        path.borrow_mut().push(key);
+        return Err(Diag::error(format!(
+            "Erreur de typage : cycle de constantes détecté ({}) : une constante ne peut pas se définir par elle-même",
+            path.borrow().join(" -> ")
+        )));
+    }
+    path.borrow_mut().push(key.clone());
+
+    // Une constante en cite une autre : évaluée à la demande, dans l'espace
+    // de la constante courante puis dans l'espace global. L'échec d'une
+    // constante citée est la cause première : il est restitué tel quel.
+    let failure: RefCell<Option<String>> = RefCell::new(None);
+    let ns = &c.namespace;
+    let consts = |name: &str| -> Option<ConstValue> {
+        let name = explicit_global(name);
+        let qualified = qname(ns.as_deref(), name);
+        for k in [qualified, name.to_string()] {
+            if let Some((_, v)) = done.borrow().iter().find(|(dk, _)| *dk == k) {
+                return Some(v.clone());
+            }
+            if let Some(other) = program
+                .consts
+                .iter()
+                .find(|o| qname(o.namespace.as_deref(), &o.name) == k)
+            {
+                return match value_of(program, other, done, path, types) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        *failure.borrow_mut() = Some(e.message);
+                        None
+                    }
+                };
+            }
+        }
+        None
+    };
+
+    let _span = crate::diag::enter(c.value.span);
+    let value = eval(&c.value, &consts, types).and_then(|v| match &c.ty {
+        Some(t) => coerce(v, t, &c.value),
+        None => Ok(v),
+    });
+    path.borrow_mut().pop();
+    let value = match value {
+        Ok(v) => v,
+        Err(message) => {
+            return Err(match failure.into_inner() {
+                // L'erreur d'une constante citée est la cause première.
+                Some(cause) => Diag::error(cause),
+                None => Diag::error(format!(
+                    "Erreur de typage de la constante '{}' : {message}",
+                    c.name
+                )),
+            });
+        }
+    };
+    done.borrow_mut().push((key, value.clone()));
+    Ok(value)
+}
+
+/// Ramène une valeur au type annoté `target` : mêmes règles qu'une
+/// initialisation de variable (littéral qui s'adapte, élargissement implicite).
+pub fn coerce(v: ConstValue, target: &Type, expr: &Expr) -> Result<ConstValue, String> {
+    let literal = ty::int_const(expr).is_some() || ty::is_float_literal(expr);
+    let mismatch = || {
+        format!(
+            "déclarée comme '{}', mais initialisée avec une valeur de type '{}'",
+            target,
+            v.ty()
+        )
+    };
+    match (target, &v) {
+        (Type::Int(k), ConstValue::Int(x, vk)) => {
+            if vk == k {
+                return Ok(v);
+            }
+            if !k.fits(*x) {
+                return Err(format!(
+                    "Littéral {} hors limites pour le type '{}' ({})",
+                    x,
+                    k.name(),
+                    k.range()
+                ));
+            }
+            // Un littéral prend le type demandé ; sinon il faut un
+            // élargissement implicite.
+            if !literal && !ty::is_implicit(&Type::Int(*vk), target) {
+                return Err(mismatch());
+            }
+            Ok(ConstValue::Int(*x, *k))
+        }
+        (Type::Float(_), ConstValue::Float { .. }) | (Type::Float(_), ConstValue::Int(..))
+            if literal || ty::is_implicit(&v.ty(), target) =>
+        {
+            convert(v, target, true)
+        }
+        (Type::Satyam, ConstValue::Bool(_)) => Ok(v),
+        _ => Err(mismatch()),
+    }
+}
+
+/// `value` (avec son texte) au type flottant `f`.
+fn float(value: f64, text: String, f: FloatKind) -> ConstValue {
+    ConstValue::Float {
+        // En `f32`, la valeur est celle du texte lu en simple précision.
+        value: if f == FloatKind::F32 {
+            f64::from(text.parse::<f32>().unwrap_or(value as f32))
+        } else {
+            value
+        },
+        kind: f,
+        text,
+    }
+}
+
+/// Évalue une expression constante. `consts` rend la valeur d'une autre
+/// constante citée par son nom.
+fn eval(
+    expr: &Expr,
+    consts: &dyn Fn(&str) -> Option<ConstValue>,
+    types: &ConstTypes<'_>,
+) -> Result<ConstValue, String> {
+    let layout = |name: &str| (types.struct_fields)(name);
+    match expr.kind() {
+        ExprKind::Number(v) => Ok(ConstValue::Int(i128::from(*v), IntKind::I64)),
+        ExprKind::BigInt(v) => Ok(ConstValue::Int(i128::from(*v), IntKind::U64)),
+        ExprKind::FloatLit { value, text } => Ok(ConstValue::Float {
+            value: *value,
+            kind: FloatKind::F64,
+            text: text.to_string(),
+        }),
+        ExprKind::BoolLit(b) => Ok(ConstValue::Bool(*b)),
+        ExprKind::Variable(name) => consts(name)
+            .ok_or_else(|| format!("'{}' n'est pas une autre constante ({NOT_CONST})", name)),
+        ExprKind::SizeOf { ty } => {
+            check_known(ty, types)?;
+            let (size, _) = ty::layout_size_and_align(ty, &layout)?;
+            Ok(ConstValue::Int(size.into(), IntKind::I64))
+        }
+        ExprKind::OffsetOf { struct_name, field } => {
+            let fields = (types.struct_fields)(struct_name).ok_or_else(|| {
+                format!("विस्थापनम् (offsetof) : structure inconnue '{}'", struct_name)
+            })?;
+            let offset = ty::layout_field_offset(fields, field, &layout).map_err(|_| {
+                format!(
+                    "विस्थापनम् (offsetof) : champ inconnu '{}' sur la structure '{}'",
+                    field, struct_name
+                )
+            })?;
+            Ok(ConstValue::Int(offset.into(), IntKind::I64))
+        }
+        ExprKind::Cast { expr, ty, checked } => {
+            let v = eval(expr, consts, types)?;
+            if !matches!(ty, Type::Int(_) | Type::Float(_) | Type::Satyam) {
+                return Err(format!(
+                    "un cast `as` de constante s'applique à un nombre, trouvé '{}'",
+                    ty
+                ));
+            }
+            convert(v, ty, *checked)
+        }
+        ExprKind::Unary { op, expr } => {
+            let v = eval(expr, consts, types)?;
+            match (op, &v) {
+                (UnOp::Neg, ConstValue::Int(x, k)) => {
+                    if !k.fits(-x) {
+                        return Err(format!(
+                            "débordement : -{} n'est pas représentable dans le type '{}'",
+                            x,
+                            k.name()
+                        ));
+                    }
+                    Ok(ConstValue::Int(-x, *k))
+                }
+                (UnOp::Neg, ConstValue::Float { value, kind, text }) => Ok(ConstValue::Float {
+                    value: -value,
+                    kind: *kind,
+                    text: format!("-{text}"),
+                }),
+                (UnOp::BitNot, ConstValue::Int(x, k)) => Ok(ConstValue::Int(!x, *k)),
+                (UnOp::Not, ConstValue::Bool(b)) => Ok(ConstValue::Bool(!b)),
+                (op, other) => Err(format!(
+                    "l'opérateur unaire {:?} ne s'applique pas à un '{}'",
+                    op,
+                    other.ty()
+                )),
+            }
+        }
+        ExprKind::Binary { op, left, right } => {
+            if matches!(op, BinOp::RefEq | BinOp::RefNe) {
+                return Err("les références n'existent pas dans une constante".to_string());
+            }
+            let l = eval(left, consts, types)?;
+            let r = eval(right, consts, types)?;
+            if let (ConstValue::Bool(a), ConstValue::Bool(b)) = (&l, &r) {
+                return match op {
+                    BinOp::And => Ok(ConstValue::Bool(*a && *b)),
+                    BinOp::Or => Ok(ConstValue::Bool(*a || *b)),
+                    BinOp::Eq => Ok(ConstValue::Bool(a == b)),
+                    BinOp::Ne => Ok(ConstValue::Bool(a != b)),
+                    other => Err(format!(
+                        "l'opérateur {:?} ne s'applique pas à deux booléens",
+                        other
+                    )),
+                };
+            }
+            if !l.ty().is_numeric() || !r.ty().is_numeric() {
+                return Err(format!(
+                    "l'opérateur {:?} s'applique à deux nombres, trouvé '{}' et '{}'",
+                    op,
+                    l.ty(),
+                    r.ty()
+                ));
+            }
+            // Type commun : mêmes règles qu'à l'exécution (littéral qui
+            // s'adapte, élargissement d'un seul côté).
+            match ty::common_type(*op, &(l.ty(), left), &(r.ty(), right))? {
+                Type::Int(k) => int_op(*op, as_int(&l), as_int(&r), k),
+                Type::Float(f) => float_op(*op, as_float(&l), as_float(&r), f),
+                other => Err(format!(
+                    "'{}' et '{}' n'ont pas de type commun : {}",
+                    l.ty(),
+                    r.ty(),
+                    other
+                )),
+            }
+        }
+        other => Err(format!("{} ({NOT_CONST})", kind_label(other))),
+    }
+}
+
+const NOT_CONST: &str = "expression constante attendue : littéral, arithmétique entre constantes, cast, autre constante, मात्रा / sizeof ou विस्थापनम् / offsetof";
+
+/// Ce qu'est une expression qui n'a pas sa place dans une constante.
+fn kind_label(kind: &ExprKind) -> &'static str {
+    use ExprKind as E;
+    match kind {
+        E::StringLit(_) => "une chaîne n'est pas une valeur de constante",
+        E::ArrayLit(_) => "un tableau n'est pas une valeur de constante",
+        E::StructInit { .. } => "une रूपम् n'est pas une valeur de constante",
+        E::EnumVariant { .. } => "une variante de जाति n'est pas une valeur de constante",
+        E::Call { .. } => "un appel de fonction n'est pas une expression constante",
+        E::MethodCall { .. } => "un appel de méthode n'est pas une expression constante",
+        E::Idam => "'इदम्' n'existe pas dans une constante",
+        E::RefOf(_) | E::FieldAccess { .. } | E::IndexAccess { .. } => {
+            "un emplacement n'est pas une expression constante"
+        }
+        E::Await(_) | E::ChanRecv(_) | E::Range { .. } | E::TupleLit(_) => {
+            "expression non constante"
+        }
+        E::Block { .. } | E::If { .. } | E::Match { .. } => {
+            "un bloc n'est pas une expression constante"
+        }
+        E::Number(_)
+        | E::BigInt(_)
+        | E::FloatLit { .. }
+        | E::BoolLit(_)
+        | E::Variable(_)
+        | E::Unary { .. }
+        | E::Cast { .. }
+        | E::Binary { .. }
+        | E::SizeOf { .. }
+        | E::OffsetOf { .. } => "expression non constante",
+    }
+}
+
+fn as_int(v: &ConstValue) -> i128 {
+    match v {
+        ConstValue::Int(x, _) => *x,
+        ConstValue::Bool(b) => i128::from(*b),
+        ConstValue::Float { .. } => unreachable!("opérande entier"),
+    }
+}
+
+fn as_float(v: &ConstValue) -> f64 {
+    match v {
+        ConstValue::Int(x, _) => *x as f64,
+        ConstValue::Float { value, .. } => *value,
+        ConstValue::Bool(_) => unreachable!("opérande flottant"),
+    }
+}
+
+/// Opération sur deux entiers, au type commun `k`.
+fn int_op(op: BinOp, a: i128, b: i128, k: IntKind) -> Result<ConstValue, String> {
+    let overflow = |symbol: &str| {
+        format!(
+            "débordement : {} {} {} n'est pas représentable dans le type '{}'",
+            a,
+            symbol,
+            b,
+            k.name()
+        )
+    };
+    // Le résultat doit tenir dans le type commun.
+    let fits = |v: i128, symbol: &str| -> Result<ConstValue, String> {
+        if k.fits(v) {
+            Ok(ConstValue::Int(v, k))
+        } else {
+            Err(overflow(symbol))
+        }
+    };
+    match op {
+        BinOp::Add => fits(a.checked_add(b).ok_or_else(|| overflow("+"))?, "+"),
+        BinOp::Sub => fits(a.checked_sub(b).ok_or_else(|| overflow("-"))?, "-"),
+        BinOp::Mul => fits(a.checked_mul(b).ok_or_else(|| overflow("*"))?, "*"),
+        BinOp::Div => {
+            if b == 0 {
+                return Err("division par zéro".to_string());
+            }
+            let v = a.checked_div(b).ok_or_else(|| overflow("/"))?;
+            fits(v, "/")
+        }
+        BinOp::Mod => {
+            if b == 0 {
+                return Err("modulo par zéro".to_string());
+            }
+            let v = a.checked_rem(b).ok_or_else(|| overflow("%"))?;
+            fits(v, "%")
+        }
+        BinOp::Shl | BinOp::Shr => {
+            // À l'exécution le compteur est masqué (`cnt & largeur-1`) : un
+            // décalage au-delà de la largeur est une faute, pas un arrondi.
+            let bits = i128::from(k.bits());
+            if b < 0 || b >= bits {
+                return Err(format!(
+                    "compte de décalage {} hors limites pour le type '{}' (0 à {})",
+                    b,
+                    k.name(),
+                    bits - 1
+                ));
+            }
+            if op == BinOp::Shl {
+                fits(a << b, "<<")
+            } else {
+                fits(a >> b, ">>")
+            }
+        }
+        BinOp::BitAnd => fits(a & b, "&"),
+        BinOp::BitOr => fits(a | b, "|"),
+        BinOp::BitXor => fits(a ^ b, "^"),
+        BinOp::Eq => Ok(ConstValue::Bool(a == b)),
+        BinOp::Ne => Ok(ConstValue::Bool(a != b)),
+        // Les valeurs non signées sont positives : la comparaison signée
+        // donne le même résultat.
+        BinOp::Lt => Ok(ConstValue::Bool(a < b)),
+        BinOp::Le => Ok(ConstValue::Bool(a <= b)),
+        BinOp::Gt => Ok(ConstValue::Bool(a > b)),
+        BinOp::Ge => Ok(ConstValue::Bool(a >= b)),
+        BinOp::And | BinOp::Or | BinOp::RefEq | BinOp::RefNe => Err(format!(
+            "l'opérateur {:?} ne s'applique pas à deux entiers",
+            op
+        )),
+    }
+}
+
+/// Opération sur deux flottants, au type commun `f`.
+fn float_op(op: BinOp, a: f64, b: f64, f: FloatKind) -> Result<ConstValue, String> {
+    let compare = match op {
+        BinOp::Eq => Some(a == b),
+        BinOp::Ne => Some(a != b),
+        BinOp::Lt => Some(a < b),
+        BinOp::Le => Some(a <= b),
+        BinOp::Gt => Some(a > b),
+        BinOp::Ge => Some(a >= b),
+        _ => None,
+    };
+    if let Some(b) = compare {
+        return Ok(ConstValue::Bool(b));
+    }
+    let value = match op {
+        BinOp::Add => a + b,
+        BinOp::Sub => a - b,
+        BinOp::Mul => a * b,
+        BinOp::Div => {
+            if b == 0.0 {
+                return Err("division par zéro".to_string());
+            }
+            a / b
+        }
+        BinOp::Mod => {
+            return Err("l'opérateur modulo '%' n'est pas supporté sur les flottants".to_string());
+        }
+        other => {
+            return Err(format!(
+                "l'opérateur {:?} ne s'applique pas à des flottants",
+                other
+            ));
+        }
+    };
+    if !value.is_finite() {
+        return Err(format!(
+            "débordement : le résultat ({value}) n'est pas fini"
+        ));
+    }
+    // Le texte d'un résultat calculé : représentation la plus courte qui
+    // retrouve exactement la valeur.
+    Ok(float(value, format!("{value:?}"), f))
+}
+
+/// Conversion explicite. `checked` : `as` refuse une perte ; `as!` tronque.
+fn convert(v: ConstValue, target: &Type, checked: bool) -> Result<ConstValue, String> {
+    let lossy = |what: &str| {
+        format!(
+            "la conversion vérifiée `as` perd des informations ({what}) ; utilisez `as!` pour tronquer"
+        )
+    };
+    Ok(match (&v, target) {
+        (ConstValue::Int(x, _), Type::Int(k)) => {
+            if k.fits(*x) {
+                ConstValue::Int(*x, *k)
+            } else if checked {
+                return Err(lossy(&format!("{} ne tient pas dans '{}'", x, k.name())));
+            } else {
+                ConstValue::Int(wrap(*x, *k), *k)
+            }
+        }
+        (ConstValue::Int(x, _), Type::Float(f)) => {
+            let value = if *f == FloatKind::F32 {
+                f64::from(*x as f32)
+            } else {
+                *x as f64
+            };
+            if checked && value as i128 != *x {
+                return Err(lossy(&format!(
+                    "{} n'est pas représentable exactement en '{}'",
+                    x,
+                    f.name()
+                )));
+            }
+            float(value, x.to_string(), *f)
+        }
+        (ConstValue::Float { value, text, .. }, Type::Int(k)) => {
+            if !value.is_finite() {
+                return Err(format!("'{}' n'est pas un nombre fini", text));
+            }
+            if checked && value.fract() != 0.0 {
+                return Err(lossy(&format!("{} n'est pas un entier", text)));
+            }
+            let x = value.trunc();
+            if x < k.min() as f64 || x > k.max() as f64 {
+                return Err(format!(
+                    "{} est hors limites pour le type '{}'",
+                    text,
+                    k.name()
+                ));
+            }
+            ConstValue::Int(x as i128, *k)
+        }
+        (
+            ConstValue::Float {
+                value, text, kind, ..
+            },
+            Type::Float(f),
+        ) => {
+            if *kind == *f {
+                return Ok(v);
+            }
+            if checked && *f == FloatKind::F32 && f64::from(*value as f32) != *value {
+                return Err(lossy(&format!(
+                    "{} n'est pas représentable exactement en f32",
+                    text
+                )));
+            }
+            float(*value, text.clone(), *f)
+        }
+        (ConstValue::Bool(_), Type::Satyam) => v,
+        _ => {
+            return Err(format!(
+                "pas de conversion de '{}' vers '{}'",
+                v.ty(),
+                target
+            ));
+        }
+    })
+}
+
+/// Réduit `x` au type `k` modulo sa largeur (troncature `as!`).
+fn wrap(x: i128, k: IntKind) -> i128 {
+    let bits = k.bits();
+    let mask = (1i128 << bits) - 1;
+    let u = x & mask;
+    if k.is_signed() && (u >> (bits - 1)) & 1 == 1 {
+        u - (1i128 << bits)
+    } else {
+        u
+    }
+}
+
+/// Vérifie qu'un type ne cite aucune रूपम् / जाति inconnue.
+fn check_known(ty: &Type, types: &ConstTypes<'_>) -> Result<(), String> {
+    match ty {
+        Type::Custom(name) => {
+            if (types.struct_fields)(name).is_some() || (types.is_enum)(name) {
+                Ok(())
+            } else {
+                Err(format!("मात्रा (sizeof) : type inconnu '{}'", name))
+            }
+        }
+        Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => check_known(e, types),
+        Type::Ref { pointee, .. } => check_known(pointee, types),
+        Type::Tuple(ts) => ts.iter().try_for_each(|t| check_known(t, types)),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAIN: &str = "karyam mukhyam() -> purnanka { pratigaccha 0 ; }";
+
+    fn eval(src: &str) -> Result<Vec<(String, ConstValue)>, Diag> {
+        let tokens = crate::lexer::Lexer::new(src).tokenize().unwrap();
+        let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+        let fields = |_: &str| -> Option<&[(String, Type)]> { None };
+        let enums = |_: &str| false;
+        eval_program_consts(
+            &program,
+            &ConstTypes {
+                struct_fields: &fields,
+                is_enum: &enums,
+            },
+        )
+    }
+
+    /// Valeur de la dernière constante de `src`.
+    fn last(src: &str) -> ConstValue {
+        eval(src)
+            .expect("constantes valides")
+            .pop()
+            .expect("une constante")
+            .1
+    }
+
+    fn err(src: &str) -> String {
+        eval(src).expect_err("constante refusée").message
+    }
+
+    fn int(v: i128, k: IntKind) -> ConstValue {
+        ConstValue::Int(v, k)
+    }
+
+    #[test]
+    fn arithmetic_follows_the_operand_types() {
+        let src = format!(
+            "nityam A = 10 / 2 ; nityam B = (0 - 9) / 2 ; nityam C = (0 - 8) >> 1 ; \
+             nityam D = 0 - 8 ; nityam E = ~0 ; nityam F = 1 << 4 ; nityam G = 7 % 3 ; \
+             nityam H = 6 & 3 ; nityam I = 6 | 3 ; nityam J = 6 ^ 3 ; {MAIN}"
+        );
+        assert_eq!(
+            eval(&src).unwrap(),
+            vec![
+                ("A".into(), int(5, IntKind::I64)),
+                ("B".into(), int(-4, IntKind::I64)),
+                ("C".into(), int(-4, IntKind::I64)),
+                ("D".into(), int(-8, IntKind::I64)),
+                ("E".into(), int(-1, IntKind::I64)),
+                ("F".into(), int(16, IntKind::I64)),
+                ("G".into(), int(1, IntKind::I64)),
+                ("H".into(), int(2, IntKind::I64)),
+                ("I".into(), int(7, IntKind::I64)),
+                ("J".into(), int(5, IntKind::I64)),
+            ]
+        );
+        // Un décalage à droite est logique sur un non signé.
+        assert_eq!(
+            last(&format!(
+                "nityam X: u8 = 200 as! u8 ; nityam Y = X >> 1 ; {MAIN}"
+            )),
+            int(100, IntKind::U8)
+        );
+    }
+
+    #[test]
+    fn comparisons_yield_booleans() {
+        assert_eq!(
+            last(&format!("nityam B = 1 < 2 ; {MAIN}")),
+            ConstValue::Bool(true)
+        );
+        assert_eq!(
+            last(&format!("nityam B = (1 == 1) && mithya ; {MAIN}")),
+            ConstValue::Bool(false)
+        );
+        assert_eq!(
+            last(&format!("nityam B = !satyam ; {MAIN}")),
+            ConstValue::Bool(false)
+        );
+        // Un non signé est comparé sans signe.
+        assert_eq!(
+            last(&format!("nityam X: u8 = 200 ; nityam B = X > 100 ; {MAIN}")),
+            ConstValue::Bool(true)
+        );
+    }
+
+    #[test]
+    fn floats_keep_their_kind() {
+        assert_eq!(
+            last(&format!("nityam X = 1.5 + 2.5 ; {MAIN}")),
+            ConstValue::Float {
+                value: 4.0,
+                kind: FloatKind::F64,
+                text: "4.0".into()
+            }
+        );
+        assert_eq!(
+            last(&format!("nityam X = 7.0 / 2.0 ; {MAIN}")),
+            ConstValue::Float {
+                value: 3.5,
+                kind: FloatKind::F64,
+                text: "3.5".into()
+            }
+        );
+        assert_eq!(
+            last(&format!("nityam X: f32 = 1.5 ; {MAIN}")),
+            ConstValue::Float {
+                value: 1.5,
+                kind: FloatKind::F32,
+                text: "1.5".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_annotation_controls_the_value() {
+        // Un littéral prend le type annoté.
+        assert_eq!(
+            last(&format!("nityam K: u8 = 5 ; {MAIN}")),
+            int(5, IntKind::U8)
+        );
+        assert_eq!(
+            last(&format!("nityam K: dashamsha = 3 ; {MAIN}")),
+            ConstValue::Float {
+                value: 3.0,
+                kind: FloatKind::F64,
+                text: "3".into()
+            }
+        );
+        assert!(err(&format!("nityam K: u8 = 300 ; {MAIN}")).contains("hors limites"));
+        assert!(err(&format!("nityam K: u8 = 250 + 10 ; {MAIN}")).contains("hors limites"));
+        assert!(err(&format!("nityam K: purnanka = 1.5 ; {MAIN}")).contains("déclarée comme"));
+        assert!(err(&format!("nityam K: u8 = 2.5 ; {MAIN}")).contains("déclarée comme"));
+        // `as` vérifié refuse une perte, `as!` tronque.
+        assert!(err(&format!("nityam K = 300 as u8 ; {MAIN}")).contains("perd"));
+        assert_eq!(
+            last(&format!("nityam K = 300 as! u8 ; {MAIN}")),
+            int(44, IntKind::U8)
+        );
+        assert_eq!(
+            last(&format!("nityam K = 2.0 as purnanka ; {MAIN}")),
+            int(2, IntKind::I64)
+        );
+    }
+
+    #[test]
+    fn faults_are_rejected() {
+        for (src, needle) in [
+            ("nityam X = 1 / 0 ;", "division par zéro"),
+            ("nityam X = 5 % 0 ;", "modulo par zéro"),
+            ("nityam X = 1.0 / 0.0 ;", "division par zéro"),
+            (
+                "nityam X: u8 = 200 as! u8 ; nityam Y: u8 = X + 100 ;",
+                "débordement",
+            ),
+            ("nityam X = 1 << 70 ;", "compte de décalage"),
+            ("nityam X = inconnu ;", "expression constante"),
+            ("nityam X = \"texte\" ;", "chaîne"),
+            ("nityam A = B ; nityam B = A ;", "cycle"),
+            ("nityam X = 2.5 as purnanka ;", "perd"),
+            (
+                "nityam X = 0 - 9223372036854775807 - 1 - 1 ;",
+                "débordement",
+            ),
+        ] {
+            let message = err(&format!("{src} {MAIN}"));
+            assert!(message.contains(needle), "{src} : {message}");
+        }
+    }
+
+    #[test]
+    fn a_const_may_quote_another() {
+        let src = format!("nityam BASE = 10 ; nityam DERIVE = BASE * 2 + 1 ; {MAIN}");
+        assert_eq!(eval(&src).unwrap()[1].1, int(21, IntKind::I64));
+        // Quel que soit l'ordre de déclaration.
+        let src = format!("nityam DERIVE = BASE + 1 ; nityam BASE = 10 ; {MAIN}");
+        assert_eq!(eval(&src).unwrap()[0].1, int(11, IntKind::I64));
+    }
+}

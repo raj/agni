@@ -1,5 +1,7 @@
 use crate::ast::*;
+use crate::const_eval::{self, ConstTypes};
 use crate::diag::{Diag, Err, Span};
+use crate::resolve::{explicit_global, fn_key, qname};
 use crate::ty::{FloatKind, IntKind};
 use std::collections::{HashMap, HashSet};
 
@@ -99,9 +101,24 @@ pub struct FunctionSignature {
 
 #[derive(Debug, Clone)]
 pub struct StructTypeInfo {
-    pub fields: HashMap<String, Type>,
-    /// Ordre de déclaration des champs (messages d'erreur déterministes).
-    pub order: Vec<String>,
+    /// Champs dans l'ordre de la déclaration (nom, type) : c'est aussi celui
+    /// du layout en mémoire (`मात्रा`, `विस्थापनम्`).
+    pub fields: Vec<(String, Type)>,
+}
+
+impl StructTypeInfo {
+    /// Type du champ `name`.
+    pub fn get(&self, name: &str) -> Option<&Type> {
+        self.fields
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, ty)| ty)
+    }
+
+    /// Les champs, pour le calcul de layout d'un type qui les embarque.
+    pub fn as_slice(&self) -> &[(String, Type)] {
+        &self.fields
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -583,15 +600,6 @@ enum TypePos {
     Element,
 }
 
-/// Construit le nom qualifié d'une déclaration : `ns::nom` si un espace de
-/// noms est défini, `nom` seul pour l'espace global.
-fn qname(ns: &Option<String>, name: &str) -> String {
-    match ns {
-        Some(ns) => format!("{}::{}", ns, name),
-        None => name.to_string(),
-    }
-}
-
 pub struct TypeChecker {
     /// Espace de noms du fichier en cours de vérification (corps de
     /// fonction), utilisé pour la résolution des noms non qualifiés.
@@ -603,8 +611,6 @@ pub struct TypeChecker {
     methods: HashMap<(String, String), MethodTypeInfo>,
     /// Constantes globales `नित्यम्` / `const` : nom → type (déduit ou annoté).
     consts: HashMap<String, Type>,
-    /// Alias de types `प्रकार` / `type` : nom → type visé (résolu, sans cycle).
-    type_aliases: HashMap<String, Type>,
     /// Résumés interprocéduraux (fraîcheur / fuite), indexés par fonction
     /// ou par (structure, méthode).
     summaries: HashMap<Callee, Summary>,
@@ -614,13 +620,6 @@ impl Default for TypeChecker {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// État d'une visite d'alias de type, pour la détection de cycles.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    Visiting,
-    Visited,
 }
 
 impl TypeChecker {
@@ -633,7 +632,6 @@ impl TypeChecker {
             traits: HashMap::new(),
             methods: HashMap::new(),
             consts: HashMap::new(),
-            type_aliases: HashMap::new(),
             summaries: HashMap::new(),
         }
     }
@@ -644,9 +642,9 @@ impl TypeChecker {
         self.check_recursive_structs(program)?;
         self.register_traits(program)?;
         self.register_methods(program)?;
+        self.validate_type_aliases(program)?;
         self.register_functions(program)?;
         self.register_consts(program)?;
-        self.register_type_aliases(program)?;
         self.check_bodies_fixpoint(program)?;
         self.check_return_paths(program)?;
         Ok(())
@@ -658,30 +656,28 @@ impl TypeChecker {
 
     fn register_types(&mut self, program: &Program) -> Result<(), Diag> {
         for s in &program.structs {
-            let key = qname(&s.namespace, &s.name);
+            let key = qname(s.namespace.as_deref(), &s.name);
             if self.structs.contains_key(&key) {
                 return Err(format!(
                     "Erreur de typage : la structure '{}' est déclarée plusieurs fois dans le même espace de noms",
                     s.name
                 ));
             }
-            let mut fields = HashMap::new();
-            let mut order = Vec::new();
+            let mut fields: Vec<(String, Type)> = Vec::with_capacity(s.fields.len());
             for f in &s.fields {
-                if fields.contains_key(&f.name) {
+                if fields.iter().any(|(n, _)| *n == f.name) {
                     return Err(format!(
                         "Erreur de typage : champ en double '{}' dans la structure '{}'",
                         f.name, s.name
                     ));
                 }
-                fields.insert(f.name.clone(), f.ty.clone());
-                order.push(f.name.clone());
+                fields.push((f.name.clone(), f.ty.clone()));
             }
-            self.structs.insert(key, StructTypeInfo { fields, order });
+            self.structs.insert(key, StructTypeInfo { fields });
         }
 
         for e in &program.enums {
-            let key = qname(&e.namespace, &e.name);
+            let key = qname(e.namespace.as_deref(), &e.name);
             if self.enums.contains_key(&key) || self.structs.contains_key(&key) {
                 return Err(format!(
                     "Erreur de typage : le type '{}' est déclaré plusieurs fois",
@@ -706,14 +702,12 @@ impl TypeChecker {
     /// personnalisés connus, 'शून्यम्' uniquement en retour, 'प्रतिज्ञा'
     /// uniquement en variable locale.
     fn validate_type(&self, ty: &Type, pos: TypePos, ctx: &str) -> Result<(), Diag> {
-        // Résout les alias de types `प्रकार` / `type` avant validation.
-        let ty = self.resolve_type(ty);
         let where_ = if pos == TypePos::Element {
             format!("un élément de श्रेणी ({})", ctx)
         } else {
             ctx.to_string()
         };
-        match &ty {
+        match ty {
             Type::Shunyam => {
                 if pos == TypePos::Return {
                     Ok(())
@@ -735,14 +729,10 @@ impl TypeChecker {
                 }
             }
             Type::Custom(name) => {
-                // Résolution : espace courant, puis espace global.
-                let qualified = qname(&self.current_namespace, name);
-                let global = qname(&None, name);
-                if self.structs.contains_key(&qualified)
-                    || self.enums.contains_key(&qualified)
-                    || self.structs.contains_key(&global)
-                    || self.enums.contains_key(&global)
-                {
+                // Les noms de types sont qualifiés par la résolution
+                // (`image::Pixel`) ; `::nom` désigne l'espace global.
+                let name = explicit_global(name);
+                if self.structs.contains_key(name) || self.enums.contains_key(name) {
                     Ok(())
                 } else {
                     Err(format!(
@@ -752,10 +742,22 @@ impl TypeChecker {
                 }
             }
             Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
-            Type::FixedArray(elem, _) => self.validate_type(elem, TypePos::Element, ctx),
+            Type::FixedArray(elem, _) => {
+                self.validate_type(elem, TypePos::Element, ctx)?;
+                // Un tableau fixe est alloué en ligne : refuser les tailles
+                // déraisonnables avant que `llc` n'explose en mémoire.
+                let struct_fields =
+                    |name: &str| self.structs.get(name).map(StructTypeInfo::as_slice);
+                if let std::result::Result::Err(e) =
+                    crate::ty::check_inline_size(ty, &struct_fields)
+                {
+                    return Err(format!("Erreur de typage : {} pour {}", e, where_));
+                }
+                Ok(())
+            }
             Type::Slice(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::Ref { pointee, .. } => {
-                if matches!(self.resolve_type(pointee), Type::Ref { .. }) {
+                if matches!(pointee.as_ref(), Type::Ref { .. }) {
                     return Err(format!(
                         "Erreur de typage : référence de référence non supportée pour {} (les `T&&` n'existent pas)",
                         where_
@@ -852,8 +854,8 @@ impl TypeChecker {
             state.insert(name.to_string(), 1);
             path.push(name.to_string());
             if let Some(info) = tc.structs.get(name) {
-                for f in &info.order {
-                    if let Some(Type::Custom(child)) = info.fields.get(f)
+                for (_, ty) in &info.fields {
+                    if let Type::Custom(child) = ty
                         && tc.structs.contains_key(child)
                     {
                         visit(tc, child, state, path)?;
@@ -867,7 +869,12 @@ impl TypeChecker {
         let mut state = HashMap::new();
         for s in &program.structs {
             let mut path = Vec::new();
-            visit(self, &s.name, &mut state, &mut path)?;
+            visit(
+                self,
+                &qname(s.namespace.as_deref(), &s.name),
+                &mut state,
+                &mut path,
+            )?;
         }
         Ok(())
     }
@@ -892,7 +899,7 @@ impl TypeChecker {
 
     fn register_traits(&mut self, program: &Program) -> Result<(), Diag> {
         for t in &program.traits {
-            let key = qname(&t.namespace, &t.name);
+            let key = qname(t.namespace.as_deref(), &t.name);
             if self.traits.contains_key(&key) {
                 return Err(format!(
                     "Erreur de typage : le धर्म (trait) '{}' est déclaré plusieurs fois dans le même espace de noms",
@@ -922,7 +929,7 @@ impl TypeChecker {
 
     fn register_methods(&mut self, program: &Program) -> Result<(), Diag> {
         for impl_block in &program.impls {
-            let s_key = qname(&impl_block.namespace, &impl_block.struct_name);
+            let s_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
             if !self.structs.contains_key(&s_key) {
                 return Err(format!(
                     "Erreur de typage : implémentation pour une structure inexistante '{}'",
@@ -959,8 +966,8 @@ impl TypeChecker {
             // Conformité au धर्म (trait) : exactement ses méthodes, avec les
             // mêmes signatures.
             if let Some(t_name) = &impl_block.trait_name {
-                let t_key = qname(&impl_block.namespace, t_name);
-                let t_global = qname(&None, t_name);
+                let t_key = qname(impl_block.namespace.as_deref(), t_name);
+                let t_global = qname(None, t_name);
                 let trait_def = self
                     .traits
                     .get(&t_key)
@@ -1016,12 +1023,7 @@ impl TypeChecker {
 
     fn register_functions(&mut self, program: &Program) -> Result<(), Diag> {
         for func in &program.functions {
-            // `मुख्यम्` / `main` est toujours dans l'espace global.
-            let key = if func.name == "main" {
-                qname(&None, &func.name)
-            } else {
-                qname(&func.namespace, &func.name)
-            };
+            let key = fn_key(func);
             if self.functions.contains_key(&key) {
                 return Err(format!(
                     "Erreur de typage : la fonction '{}' est déclarée plusieurs fois dans le même espace de noms",
@@ -1050,18 +1052,10 @@ impl TypeChecker {
             );
         }
 
-        let main_key = qname(&None, "main");
         let main = program
             .functions
             .iter()
-            .find(|f| {
-                let k = if f.name == "main" {
-                    qname(&None, &f.name)
-                } else {
-                    qname(&f.namespace, &f.name)
-                };
-                k == main_key
-            })
+            .find(|f| fn_key(f) == "main")
             .ok_or_else(|| {
                 "Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme"
                     .to_string()
@@ -1085,198 +1079,62 @@ impl TypeChecker {
     // Corps : point fixe des résumés interprocéduraux
     // ---------------------------------------------------------------------
 
-    /// Enregistre les constantes globales `नित्यम्` / `const` : déduit (ou
-    /// valide) leur type, s'assure que la valeur est une expression constante
-    /// et interdit les homonymes.
+    /// Enregistre les constantes globales `नित्यम्` / `const` : évaluées une
+    /// seule fois (valeur et type, voir `const_eval`), homonymes refusés dans
+    /// un même espace de noms.
     fn register_consts(&mut self, program: &Program) -> Result<(), Diag> {
+        let mut seen: HashSet<String> = HashSet::new();
         for c in &program.consts {
-            let key = qname(&c.namespace, &c.name);
-            if self.consts.contains_key(&key) {
+            let key = qname(c.namespace.as_deref(), &c.name);
+            if !seen.insert(key) {
                 return Err(format!(
                     "Erreur de typage : la constante '{}' est déclarée plusieurs fois dans le même espace de noms",
                     c.name
                 ));
             }
-            let ty = match &c.ty {
-                Some(t) => {
-                    self.validate_type(t, TypePos::Var, &format!("la constante '{}'", c.name))?;
-                    t.clone()
-                }
-                None => self.infer_const_type(&c.name, &c.value)?,
-            };
-            self.validate_const_expr(&c.value)?;
-            self.consts.insert(key, ty);
+        }
+        let struct_fields = |name: &str| self.structs.get(name).map(StructTypeInfo::as_slice);
+        let is_enum = |name: &str| self.enums.contains_key(name);
+        let values = const_eval::eval_program_consts(
+            program,
+            &ConstTypes {
+                struct_fields: &struct_fields,
+                is_enum: &is_enum,
+            },
+        )?;
+        for (key, value) in values {
+            self.consts.insert(key, value.ty());
         }
         Ok(())
     }
 
-    /// Infère le type d'une expression constante sans annotation.
-    fn infer_const_type(&self, const_name: &str, e: &Expr) -> Result<Type, Diag> {
-        match e.kind() {
-            ExprKind::Number(_) => Ok(Type::Int(IntKind::I64)),
-            ExprKind::BigInt(_) => Ok(Type::Int(IntKind::U64)),
-            ExprKind::FloatLit { .. } => Ok(Type::Float(FloatKind::F64)),
-            ExprKind::BoolLit(_) => Ok(Type::Satyam),
-            ExprKind::Unary {
-                op: UnOp::Neg,
-                expr,
-            } => self.infer_const_type(const_name, expr),
-            ExprKind::Binary { op, left, right } => {
-                let lt = self.infer_const_type(const_name, left)?;
-                let rt = self.infer_const_type(const_name, right)?;
-                crate::ty::common_type(*op, &(lt.clone(), left), &(rt.clone(), right)).map_err(
-                    |m| {
-                        Diag::error(format!(
-                            "Erreur de typage de la constante '{}' : {m}",
-                            const_name
-                        ))
-                    },
-                )
-            }
-            ExprKind::Cast { ty, .. } => Ok(ty.clone()),
-            ExprKind::SizeOf { .. } | ExprKind::OffsetOf { .. } => Ok(Type::Int(IntKind::I64)),
-            other => Err(format!(
-                "Erreur de typage : la valeur de la constante '{}' n'est pas une expression constante (littéral, arithmétique, cast, मात्रा / sizeof ou विस्थापनम् / offsetof), trouvé {:?}",
-                const_name, other
-            )),
-        }
-    }
-
-    /// Vérifie qu'une expression ne contient que des sous-expressions
-    /// constantes (aucun appel de fonction, aucune variable, aucun intervalle
-    /// typé par lui-même).
-    fn validate_const_expr(&self, e: &Expr) -> Result<(), Diag> {
-        match e.kind() {
-            ExprKind::Number(_)
-            | ExprKind::BigInt(_)
-            | ExprKind::FloatLit { .. }
-            | ExprKind::BoolLit(_)
-            | ExprKind::SizeOf { .. }
-            | ExprKind::OffsetOf { .. } => Ok(()),
-            ExprKind::Unary { expr, .. } => self.validate_const_expr(expr),
-            ExprKind::Binary { left, right, .. } => {
-                self.validate_const_expr(left)?;
-                self.validate_const_expr(right)
-            }
-            ExprKind::Cast { expr, .. } => self.validate_const_expr(expr),
-            ExprKind::Variable(name) => Err(format!(
-                "Erreur de typage : la constante ne peut pas référencer la variable '{}'",
-                name
-            )),
-            other => Err(format!(
-                "Erreur de typage : la valeur de la constante n'est pas une expression constante, trouvé {:?}",
-                other
-            )),
-        }
-    }
-
-    /// Enregistre les alias de types `प्रकार` / `type` : détecte les cycles et
-    /// valide chaque type visé.
-    fn register_type_aliases(&mut self, program: &Program) -> Result<(), Diag> {
-        // Détection des cycles par DFS sur le graphe d'alias.
-        let mut state: HashMap<String, State> = HashMap::new();
+    /// Valide les alias de types `प्रकार` / `type`. Ils sont déjà développés
+    /// dans l'AST (voir `crate::resolve`) : il reste à refuser, dans un même
+    /// espace de noms, les homonymes et un nom qui masquerait une रूपम् /
+    /// जाति déclarée, puis à vérifier que le type visé existe.
+    fn validate_type_aliases(&self, program: &Program) -> Result<(), Diag> {
+        let mut seen: HashSet<String> = HashSet::new();
         for a in &program.type_aliases {
-            let key = qname(&a.namespace, &a.name);
-            if self.type_aliases.contains_key(&key) {
+            let key = qname(a.namespace.as_deref(), &a.name);
+            if self.structs.contains_key(&key) || self.enums.contains_key(&key) {
+                return Err(format!(
+                    "Erreur de typage : l'alias de type '{}' est déjà le nom d'une रूपम् / जाति dans le même espace de noms",
+                    a.name
+                ));
+            }
+            if !seen.insert(key) {
                 return Err(format!(
                     "Erreur de typage : l'alias de type '{}' est déclaré plusieurs fois dans le même espace de noms",
                     a.name
                 ));
             }
-            self.visit_alias(program, &key, &mut state)?;
-        }
-        // Résolution effective : chaque alias pointe vers son type final.
-        for a in &program.type_aliases {
-            let key = qname(&a.namespace, &a.name);
-            let resolved = self.resolve_type_raw(program, &a.ty)?;
-            self.type_aliases.insert(key, resolved);
+            self.validate_type(
+                &a.ty,
+                TypePos::Var,
+                &format!("l'alias de type '{}'", a.name),
+            )?;
         }
         Ok(())
-    }
-
-    /// Visite un alias pour détecter les cycles (`प्रकार A = B, प्रकार B = A`).
-    /// `key` est le nom qualifié de l'alias courant.
-    fn visit_alias(
-        &self,
-        program: &Program,
-        key: &str,
-        state: &mut HashMap<String, State>,
-    ) -> Result<(), Diag> {
-        match state.get(key) {
-            Some(State::Visiting) => {
-                return Err(format!(
-                    "Erreur de typage : cycle d'alias de types détecté en partant de '{}'",
-                    key
-                ));
-            }
-            Some(State::Visited) => return Ok(()),
-            None => {}
-        }
-        // Trouve l'alias par sa clé qualifiée.
-        let (ns, name) = match key.rsplit_once("::") {
-            Some((ns, name)) => (Some(ns), name),
-            None => (None, key),
-        };
-        let alias = program
-            .type_aliases
-            .iter()
-            .find(|a| a.namespace.as_deref() == ns && a.name == name)
-            .ok_or_else(|| format!("type inconnu '{}'", key))?;
-        state.insert(key.to_string(), State::Visiting);
-        if let Type::Custom(inner) = &alias.ty {
-            // L'alias visé est résolu dans l'espace de l'alias courant.
-            let target_key = qname(&alias.namespace, inner);
-            self.visit_alias(program, &target_key, state)?;
-        }
-        state.insert(key.to_string(), State::Visited);
-        Ok(())
-    }
-
-    /// Résout un type en remplaçant récursivement les alias de types par le
-    /// type qu'ils désignent. Les cycles ont déjà été rejetés.
-    fn resolve_type(&self, ty: &Type) -> Type {
-        match ty {
-            Type::Custom(name) => match self.type_aliases.get(name) {
-                Some(resolved) => self.resolve_type(resolved),
-                None => ty.clone(),
-            },
-            Type::Shreni(elem) => Type::Shreni(Box::new(self.resolve_type(elem))),
-            Type::FixedArray(elem, k) => Type::FixedArray(Box::new(self.resolve_type(elem)), *k),
-            Type::Ref { pointee, is_const } => Type::Ref {
-                pointee: Box::new(self.resolve_type(pointee)),
-                is_const: *is_const,
-            },
-            Type::Slice(elem) => Type::Slice(Box::new(self.resolve_type(elem))),
-            other => other.clone(),
-        }
-    }
-
-    /// Résolution à partir d'un `Type` du programme (avant insertion dans la
-    /// table des alias résolus).
-    fn resolve_type_raw(&self, program: &Program, ty: &Type) -> Result<Type, Diag> {
-        match ty {
-            Type::Custom(name) => {
-                let alias = program
-                    .type_aliases
-                    .iter()
-                    .find(|a| a.name.as_str() == name)
-                    .ok_or_else(|| format!("type inconnu '{}'", name))?;
-                self.resolve_type_raw(program, &alias.ty)
-            }
-            Type::Shreni(elem) => Ok(Type::Shreni(Box::new(
-                self.resolve_type_raw(program, elem)?,
-            ))),
-            Type::FixedArray(elem, k) => Ok(Type::FixedArray(
-                Box::new(self.resolve_type_raw(program, elem)?),
-                *k,
-            )),
-            Type::Ref { pointee, is_const } => Ok(Type::Ref {
-                pointee: Box::new(self.resolve_type_raw(program, pointee)?),
-                is_const: *is_const,
-            }),
-            Type::Slice(elem) => Ok(Type::Slice(Box::new(self.resolve_type_raw(program, elem)?))),
-            _ => Ok(ty.clone()),
-        }
     }
 
     /// Construit l'erreur « variable non déclarée », avec une suggestion
@@ -1481,7 +1339,7 @@ impl TypeChecker {
                     if !visiting.insert(name.clone()) {
                         return false;
                     }
-                    let res = s.fields.values().any(|f| self.holds_ds_rec(f, visiting));
+                    let res = s.fields.iter().any(|(_, f)| self.holds_ds_rec(f, visiting));
                     visiting.remove(name);
                     return res;
                 }
@@ -1581,6 +1439,54 @@ impl TypeChecker {
 
     fn mask(&self, ty: &Type, prov: Prov) -> Prov {
         if self.holds_ds(ty) { prov } else { Prov::NONE }
+    }
+
+    /// Vérifie `expr` là où `expected` est attendu. Un littéral de tableau
+    /// prend le type d'élément du contexte — `mana a: shreni[u8] = [1, 2]`
+    /// n'est pas un `shreni[purnanka]` converti après coup — et ses éléments
+    /// sont vérifiés un à un.
+    fn check_expr_as(
+        &self,
+        expr: &Expr,
+        expected: &Type,
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), Diag> {
+        let elem_ty = match expected {
+            Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => &**e,
+            _ => return self.check_expr(expr, env, cx),
+        };
+        let ExprKind::ArrayLit(elements) = expr.kind() else {
+            return self.check_expr(expr, env, cx);
+        };
+        if let Type::FixedArray(_, k) = expected
+            && elements.len() as u64 != *k
+        {
+            return Err(format!(
+                "Incohérence de type : un tableau fixe de {} éléments attend {} valeurs, {} trouvées",
+                k,
+                k,
+                elements.len()
+            ));
+        }
+        let level = env.level;
+        let mut prov = Prov::fresh(level);
+        for (i, e) in elements.iter().enumerate() {
+            let (actual, p) = self.check_expr_as(e, elem_ty, env, cx)?;
+            if !Self::compatible(elem_ty, e, &actual) {
+                return Err(Self::mismatch(
+                    elem_ty,
+                    e,
+                    format!(
+                        "Incohérence de type dans le tableau à l'élément {} : attendu '{}', trouvé '{}'",
+                        i, elem_ty, actual
+                    ),
+                ));
+            }
+            prov = prov.join(self.mask(elem_ty, p).inner());
+        }
+        prov.top = level;
+        Ok((expected.clone(), prov))
     }
 
     // ---------------------------------------------------------------------
@@ -1709,7 +1615,7 @@ impl TypeChecker {
     ) -> Result<bool, Diag> {
         let (ty, p) = self.check_expr(array, env, cx)?;
         let ty = match &ty {
-            Type::Ref { pointee, .. } => self.resolve_type(pointee),
+            Type::Ref { pointee, .. } => (**pointee).clone(),
             t => t.clone(),
         };
         if matches!(ty, Type::FixedArray(_, _)) {
@@ -1873,7 +1779,7 @@ impl TypeChecker {
         let (cond_ty, _) = self.check_expr(cond, env, cx)?;
         // Accès transparent : une référence vers le désigné.
         let cond_ty = match &cond_ty {
-            Type::Ref { pointee, .. } => self.resolve_type(pointee),
+            Type::Ref { pointee, .. } => (**pointee).clone(),
             t => t.clone(),
         };
         if cond_ty != Type::Satyam && !cond_ty.is_numeric() {
@@ -1895,7 +1801,10 @@ impl TypeChecker {
                 init,
                 mutable,
             } => {
-                let (init_ty, init_prov) = self.check_expr(init, env, cx)?;
+                let (init_ty, init_prov) = match ty {
+                    Some(t) => self.check_expr_as(init, t, env, cx)?,
+                    None => self.check_expr(init, env, cx)?,
+                };
                 if let Type::Tuple(types) = &init_ty {
                     return Err(format!(
                         "Erreur de typage : l'appel rend {} valeurs ; déstructurez-le avec `mana a, b = ...` (ou `_` pour ignorer une valeur)",
@@ -1909,7 +1818,7 @@ impl TypeChecker {
                     ));
                 }
                 let var_ty = if let Some(declared_ty) = ty {
-                    let resolved = self.resolve_type(declared_ty);
+                    let resolved = declared_ty.clone();
                     self.validate_type(
                         &resolved,
                         TypePos::Var,
@@ -2021,8 +1930,8 @@ impl TypeChecker {
                     is_const: _,
                 } = &info.ty
                 {
-                    let pointee = self.resolve_type(pointee);
-                    let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                    let pointee = (**pointee).clone();
+                    let (expr_ty, expr_prov) = self.check_expr_as(expr, &pointee, env, cx)?;
                     if !Self::compatible(&pointee, expr, &expr_ty) {
                         return Err(Self::mismatch(
                             &pointee,
@@ -2059,7 +1968,7 @@ impl TypeChecker {
                         name
                     ));
                 }
-                let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                let (expr_ty, expr_prov) = self.check_expr_as(expr, &info.ty, env, cx)?;
                 if !Self::compatible(&info.ty, expr, &expr_ty) {
                     return Err(Self::mismatch(
                         &info.ty,
@@ -2166,7 +2075,7 @@ impl TypeChecker {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let (obj_ty, const_ref) = match &obj_ty {
-                    Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+                    Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
                     t => (t.clone(), false),
                 };
                 if const_ref {
@@ -2184,13 +2093,9 @@ impl TypeChecker {
                         ));
                     }
                 };
-                let f_ty = self.structs[&s_name]
-                    .fields
-                    .get(field)
-                    .cloned()
-                    .ok_or_else(|| {
-                        format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
-                    })?;
+                let f_ty = self.structs[&s_name].get(field).cloned().ok_or_else(|| {
+                    format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
+                })?;
                 let root = Self::place_root(object);
                 self.check_not_captured(&root, env, "modification de champ")?;
                 // `b.r = v` avec `r : T&` écrit AU TRAVERS de la référence
@@ -2203,11 +2108,11 @@ impl TypeChecker {
                                 field
                             ));
                         }
-                        (true, self.resolve_type(pointee))
+                        (true, (**pointee).clone())
                     }
                     t => (false, t.clone()),
                 };
-                let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                let (expr_ty, expr_prov) = self.check_expr_as(expr, &target_ty, env, cx)?;
                 if !Self::compatible(&target_ty, expr, &expr_ty) {
                     return Err(Self::mismatch(
                         &target_ty,
@@ -2267,7 +2172,7 @@ impl TypeChecker {
                 // Accès transparent au travers d'une référence (étape 9) ;
                 // écriture interdite au travers d'une référence constante.
                 let (arr_ty, const_ref) = match &arr_ty {
-                    Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+                    Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
                     t => (t.clone(), false),
                 };
                 if const_ref {
@@ -2298,11 +2203,11 @@ impl TypeChecker {
                                     .to_string(),
                             );
                         }
-                        (true, self.resolve_type(pointee))
+                        (true, (**pointee).clone())
                     }
                     t => (false, t.clone()),
                 };
-                let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                let (expr_ty, expr_prov) = self.check_expr_as(expr, &target_ty, env, cx)?;
                 if !Self::compatible(&target_ty, expr, &expr_ty) {
                     return Err(Self::mismatch(
                         &target_ty,
@@ -2373,7 +2278,7 @@ impl TypeChecker {
                                 name
                             ));
                         }
-                        self.resolve_type(pointee)
+                        (**pointee).clone()
                     }
                     t => t.clone(),
                 };
@@ -2433,7 +2338,7 @@ impl TypeChecker {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
                 // Accès transparent : `rp.x op= e` avec `rp : Pt&`.
                 let (obj_ty, const_obj) = match &obj_ty {
-                    Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+                    Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
                     t => (t.clone(), false),
                 };
                 if const_obj {
@@ -2444,7 +2349,7 @@ impl TypeChecker {
                 }
                 let f_ty = match &obj_ty {
                     Type::Custom(n) if self.structs.contains_key(n) => {
-                        self.structs[n].fields.get(field).cloned().ok_or_else(|| {
+                        self.structs[n].get(field).cloned().ok_or_else(|| {
                             format!("Champ inconnu '{}' sur la structure '{}'", field, n)
                         })?
                     }
@@ -2464,7 +2369,7 @@ impl TypeChecker {
                                 field
                             ));
                         }
-                        (true, self.resolve_type(pointee))
+                        (true, (**pointee).clone())
                     }
                     t => (false, t.clone()),
                 };
@@ -2539,7 +2444,7 @@ impl TypeChecker {
                     ));
                 }
                 let (arr_ty, const_ref) = match &arr_ty {
-                    Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+                    Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
                     t => (t.clone(), false),
                 };
                 if const_ref {
@@ -2568,7 +2473,7 @@ impl TypeChecker {
                                     .to_string(),
                             );
                         }
-                        (true, self.resolve_type(&pointee))
+                        (true, *pointee)
                     }
                     t => (false, t),
                 };
@@ -2682,7 +2587,7 @@ impl TypeChecker {
                         let (ty, prov) = self.check_expr(iter, env, cx)?;
                         // Accès transparent : `prati x anu r` parcourt le désigné.
                         let ty = match &ty {
-                            Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                            Type::Ref { pointee, .. } => (**pointee).clone(),
                             t => t.clone(),
                         };
                         match ty {
@@ -2876,7 +2781,7 @@ impl TypeChecker {
                 ));
             }
             for (item, expected) in items.iter().zip(elem_tys.iter()) {
-                let (actual, prov) = self.check_expr(item, env, cx)?;
+                let (actual, prov) = self.check_expr_as(item, expected, env, cx)?;
                 if actual == Type::Shunyam {
                     return Err(format!(
                         "Erreur de typage : une valeur de retour de '{}' ne peut pas être de type 'शून्यम्'",
@@ -2894,11 +2799,7 @@ impl TypeChecker {
                     ));
                 }
                 let v = self.mask(expected, prov);
-                if matches!(
-                    self.resolve_type(expected),
-                    Type::Ref { .. } | Type::Slice(_)
-                ) && v.hi >= 1
-                {
+                if matches!(expected, Type::Ref { .. } | Type::Slice(_)) && v.hi >= 1 {
                     return Err(
                         "Incohérence d'échappement : référence/tranche vers un stockage local rendue dans un retour multiple — elle ne survivrait pas au retour"
                             .to_string(),
@@ -2919,7 +2820,7 @@ impl TypeChecker {
             ));
         }
         let (actual_ty, prov) = match expr_opt {
-            Some(e) => self.check_expr(e, env, cx)?,
+            Some(e) => self.check_expr_as(e, &cx.ret_type.clone(), env, cx)?,
             None => (Type::Shunyam, Prov::NONE),
         };
         if expr_opt.is_some() && actual_ty == Type::Shunyam {
@@ -2972,11 +2873,7 @@ impl TypeChecker {
                 // LOCAL à la fonction serait pendante chez l'appelant —
                 // refusée (racine niveau >= 1). Les vues vers l'appelant
                 // (paramètres, idam, niveau 0) restent admises.
-                if (matches!(
-                    self.resolve_type(&ret_type),
-                    Type::Ref { .. } | Type::Slice(_)
-                ) && v.hi >= 1)
-                {
+                if (matches!(&ret_type, Type::Ref { .. } | Type::Slice(_)) && v.hi >= 1) {
                     let root_name = expr_opt.and_then(|e| match e.kind() {
                         ExprKind::RefOf(inner) => Self::place_root(inner),
                         _ => None,
@@ -3027,21 +2924,21 @@ impl TypeChecker {
     /// Le type contient-il une vue (référence ou tranche), directement ou
     /// dans un composite (champ, payload, élément) ?
     fn ty_contains_view(&self, ty: &Type) -> bool {
-        match self.resolve_type(ty) {
+        match ty {
             Type::Ref { .. } | Type::Slice(_) => true,
-            Type::Shreni(e) | Type::FixedArray(e, _) => self.ty_contains_view(&e),
+            Type::Shreni(e) | Type::FixedArray(e, _) => self.ty_contains_view(e),
             Type::Tuple(ts) => ts.iter().any(|t| self.ty_contains_view(t)),
             Type::Custom(name) => {
                 // Un champ/payload de type vue répond vrai sans qu'on
                 // descende : pas de récursion infinie sur les types.
-                if let Some(e) = self.enums.get(&name) {
+                if let Some(e) = self.enums.get(name.as_str()) {
                     e.variants.iter().any(|v| {
                         v.payload_ty
                             .as_ref()
                             .is_some_and(|t| self.ty_contains_view(t))
                     })
-                } else if let Some(s) = self.structs.get(&name) {
-                    s.fields.values().any(|f| self.ty_contains_view(f))
+                } else if let Some(s) = self.structs.get(name.as_str()) {
+                    s.fields.iter().any(|(_, f)| self.ty_contains_view(f))
                 } else {
                     false
                 }
@@ -3065,8 +2962,8 @@ impl TypeChecker {
         if !v.dies {
             return Ok(());
         }
-        let copied = match self.resolve_type(ty) {
-            Type::Shreni(elem) => shreni_promoted && (v.hi == 0 || !self.ty_contains_view(&elem)),
+        let copied = match ty {
+            Type::Shreni(elem) => shreni_promoted && (v.hi == 0 || !self.ty_contains_view(elem)),
             _ => false,
         };
         if copied {
@@ -3401,6 +3298,28 @@ impl TypeChecker {
     // Expressions : (type, provenance)
     // ---------------------------------------------------------------------
 
+    /// `मात्रा` / `sizeof` s'applique à un type qui a une taille : ni
+    /// 'शून्यम्', ni un retour multiple, ni un type personnalisé inconnu —
+    /// y compris imbriqué (`श्रेणी[inconnu]`).
+    fn check_size_of(&self, ty: &Type) -> Result<(), Diag> {
+        match ty {
+            Type::Shunyam => Err("मात्रा (sizeof) : 'शून्यम्' n'a pas de taille".to_string()),
+            Type::Tuple(_) => {
+                Err("मात्रा (sizeof) : un retour multiple n'a pas de taille".to_string())
+            }
+            Type::Custom(name)
+                if !self.structs.contains_key(name) && !self.enums.contains_key(name) =>
+            {
+                Err(format!("मात्रा (sizeof) : type inconnu '{}'", name))
+            }
+            Type::Shreni(elem)
+            | Type::Slice(elem)
+            | Type::FixedArray(elem, _)
+            | Type::Ref { pointee: elem, .. } => self.check_size_of(elem),
+            _ => Ok(()),
+        }
+    }
+
     fn check_expr(&self, expr: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<(Type, Prov), Diag> {
         // Les erreurs levées ici désignent cette expression.
         let _span = crate::diag::enter(expr.span);
@@ -3413,7 +3332,7 @@ impl TypeChecker {
             ExprKind::BigInt(_) => Ok((Type::Int(IntKind::U64), Prov::NONE)),
             ExprKind::FloatLit { .. } => Ok((Type::Float(FloatKind::F64), Prov::NONE)),
             ExprKind::Cast { expr, ty, .. } => {
-                let ty = self.resolve_type(ty);
+                let ty = ty.clone();
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
                 if !inner_ty.is_numeric() {
                     return Err(format!(
@@ -3443,34 +3362,17 @@ impl TypeChecker {
             // `मात्रा(T)` / `sizeof(T)` et `विस्थापनम्(T, champ)` / `offsetof(T, champ)`
             // sont des constantes de compilation de type `पूर्णाङ्कः`.
             ExprKind::SizeOf { ty } => {
-                match ty {
-                    Type::Shunyam => {
-                        return Err("मात्रा (sizeof) : 'शून्यम्' n'a pas de taille".to_string());
-                    }
-                    Type::Tuple(_) => {
-                        return Err(
-                            "मात्रा (sizeof) : un retour multiple n'a pas de taille".to_string(),
-                        );
-                    }
-                    Type::Custom(name)
-                        if !self.structs.contains_key(name) && !self.enums.contains_key(name) => {
-                            return Err(format!(
-                                "मात्रा (sizeof) : type inconnu '{}'",
-                                name
-                            ));
-                        }
-                    _ => {}
-                }
+                self.check_size_of(ty)?;
                 Ok((Type::Int(IntKind::I64), Prov::NONE))
             }
             ExprKind::OffsetOf { struct_name, field } => {
-                let info = self.structs.get(struct_name).ok_or_else(|| {
+                let info = self.structs.get(explicit_global(struct_name)).ok_or_else(|| {
                     format!(
                         "विस्थापनम् (offsetof) : structure inconnue '{}'",
                         struct_name
                     )
                 })?;
-                if !info.fields.contains_key(field) {
+                if info.get(field).is_none() {
                     return Err(format!(
                         "विस्थापनम् (offsetof) : champ inconnu '{}' sur la structure '{}'",
                         field, struct_name
@@ -3480,13 +3382,14 @@ impl TypeChecker {
             }
             ExprKind::Variable(name) => {
                 // Constante globale `नित्यम्` / `const` : résolue dans
-                // l'espace courant, puis dans l'espace global.
-                let qualified = qname(&self.current_namespace, name);
-                let global = qname(&None, name);
+                // l'espace courant, puis dans l'espace global. (`::nom` force
+                // l'espace global ; une constante masque une variable locale.)
+                let global = explicit_global(name);
+                let qualified = qname(self.current_namespace.as_deref(), global);
                 let cty = self
                     .consts
                     .get(&qualified)
-                    .or_else(|| self.consts.get(&global));
+                    .or_else(|| self.consts.get(global));
                 if let Some(cty) = cty {
                     return Ok((cty.clone(), Prov::NONE));
                 }
@@ -3509,10 +3412,9 @@ impl TypeChecker {
                 Ok((info.ty.clone(), self.mask(&info.ty, Prov::EXTERN)))
             }
             ExprKind::StructInit { name, fields } => {
-                let qualified = qname(&self.current_namespace, name);
-                let global = qname(&None, name);
-                let s_info = self.structs.get(&qualified).or_else(|| self.structs.get(&global)).ok_or_else(|| {
-                    if self.enums.contains_key(&qualified) || self.enums.contains_key(&global) {
+                let key = explicit_global(name);
+                let s_info = self.structs.get(key).ok_or_else(|| {
+                    if self.enums.contains_key(key) {
                         format!("'{}' est une जाति, pas une रूपम् : instanciez une variante avec '{}::...'", name, name)
                     } else {
                         format!("Structure non déclarée : '{}'", name)
@@ -3521,7 +3423,7 @@ impl TypeChecker {
                 let mut prov = Prov::NONE;
                 let mut seen = HashSet::new();
                 for (f_name, f_expr) in fields {
-                    let expected_ty = s_info.fields.get(f_name).ok_or_else(|| {
+                    let expected_ty = s_info.get(f_name).ok_or_else(|| {
                         format!("Champ inconnu '{}' pour la structure '{}'", f_name, name)
                     })?;
                     if !seen.insert(f_name.as_str()) {
@@ -3530,7 +3432,8 @@ impl TypeChecker {
                             f_name, name
                         ));
                     }
-                    let (actual_ty, f_prov) = self.check_expr(f_expr, env, cx)?;
+                    let (actual_ty, f_prov) =
+                        self.check_expr_as(f_expr, expected_ty, env, cx)?;
                     if !Self::compatible(expected_ty, f_expr, &actual_ty) {
                         return Err(Self::mismatch(
                             expected_ty,
@@ -3544,10 +3447,10 @@ impl TypeChecker {
                     prov = prov.join(self.mask(expected_ty, f_prov).inner());
                 }
                 let missing: Vec<String> = s_info
-                    .order
+                    .fields
                     .iter()
-                    .filter(|f| !seen.contains(f.as_str()))
-                    .map(|f| format!("'{}'", f))
+                    .filter(|(f, _)| !seen.contains(f.as_str()))
+                    .map(|(f, _)| format!("'{}'", f))
                     .collect();
                 if !missing.is_empty() {
                     return Err(format!(
@@ -3564,19 +3467,17 @@ impl TypeChecker {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let obj_ty = match &obj_ty {
-                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
                     t => t.clone(),
                 };
                 match &obj_ty {
                     Type::Custom(s_name) => {
-                        let qualified = qname(&self.current_namespace, s_name);
-                        let global = qname(&None, s_name);
-                        let s_info = self.structs.get(&qualified).or_else(|| self.structs.get(&global)).ok_or_else(|| {
-                            format!("Structure non déclarée : '{}'", s_name)
-                        })?;
+                        let s_info = self
+                            .structs
+                            .get(explicit_global(s_name))
+                            .ok_or_else(|| format!("Structure non déclarée : '{}'", s_name))?;
                         let f_ty =
                             s_info
-                                .fields
                                 .get(field)
                                 .cloned()
                                 .ok_or_else(|| {
@@ -3649,7 +3550,7 @@ impl TypeChecker {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let arr_ty = match &arr_ty {
-                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
                     t => t.clone(),
                 };
                 // Tranche (étape 10) : index = intervalle `a..b` / `..b` / `a..` / `..`.
@@ -3720,7 +3621,7 @@ impl TypeChecker {
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let inner_ty = match &inner_ty {
-                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
                     t => t.clone(),
                 };
                 match op {
@@ -3890,7 +3791,6 @@ impl TypeChecker {
                     }
                 }
                 let (pointee_ty, pointee_prov) = self.check_expr(inner, env, cx)?;
-                let pointee_ty = self.resolve_type(&pointee_ty);
                 // `&b.r` avec `r : T&` (auto-déréférencement) : la référence du
                 // champ elle-même, pas une référence de référence.
                 if matches!(pointee_ty, Type::Ref { .. }) {
@@ -3942,7 +3842,7 @@ impl TypeChecker {
                             Type::Ref {
                                 pointee: b, ..
                             },
-                        ) => self.resolve_type(a) == self.resolve_type(b),
+                        ) => a == b,
                         _ => false,
                     };
                     if !same_pointee {
@@ -3958,11 +3858,11 @@ impl TypeChecker {
                 // Accès transparent au travers de références (étape 9) : les
                 // opérandes sont déréférencés un niveau pour le typage.
                 let left_ty = match &left_ty {
-                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
                     t => t.clone(),
                 };
                 let right_ty = match &right_ty {
-                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
                     t => t.clone(),
                 };
                 // Étape 11 : la famille `u8` — `+` construit un `u8[>..]`,
@@ -3994,17 +3894,11 @@ impl TypeChecker {
                 if let Some((b, canonical)) = lookup_builtin(func) {
                     return self.check_builtin_call(b, func, canonical, args, env, cx);
                 }
-                // Résolution de la fonction : si déjà qualifié (contient '::'),
-                // utilisé tel quel ; sinon espace courant, puis global.
-                let (qualified, global) = if func.contains("::") {
-                    (func.clone(), func.clone())
-                } else {
-                    (qname(&self.current_namespace, func), qname(&None, func))
-                };
+                // Le nom est qualifié par la résolution (`ns::f`, ou `f` dans
+                // l'espace global).
                 let sig = self
                     .functions
-                    .get(&qualified)
-                    .or_else(|| self.functions.get(&global))
+                    .get(explicit_global(func))
                     .ok_or_else(|| format!("Fonction non déclarée : '{}'", func))?;
                 if args.len() != sig.param_types.len() {
                     return Err(format!(
@@ -4016,7 +3910,7 @@ impl TypeChecker {
                 }
                 let mut ds_args = Vec::new();
                 for (i, (arg, expected_ty)) in args.iter().zip(&sig.param_types).enumerate() {
-                    let (actual_ty, p) = self.check_expr(arg, env, cx)?;
+                    let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
                     if !Self::compatible(expected_ty, arg, &actual_ty) {
                         return Err(Self::mismatch(
                             expected_ty,
@@ -4061,7 +3955,7 @@ impl TypeChecker {
                 let mut prov = Prov::NONE;
                 match (&v.payload_ty, payload) {
                     (Some(expected), Some(actual_expr)) => {
-                        let (actual, p) = self.check_expr(actual_expr, env, cx)?;
+                        let (actual, p) = self.check_expr_as(actual_expr, expected, env, cx)?;
                         if !Self::compatible(expected, actual_expr, &actual) {
                             return Err(Self::mismatch(
                                 expected,
@@ -4257,7 +4151,7 @@ impl TypeChecker {
         // est le désigné ; une référence constante n'admet que les lectures
         // (len) — pas de méthode (toutes mutent `idam` en Agni), pas de push.
         let (obj_ty, const_ref) = match &obj_ty {
-            Type::Ref { pointee, is_const } => (self.resolve_type(pointee), *is_const),
+            Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
             t => (t.clone(), false),
         };
         if const_ref && !is_len_method(method) {
@@ -4444,7 +4338,7 @@ impl TypeChecker {
                 }
                 let mut ds_args = Vec::new();
                 for (i, (arg, expected_ty)) in args.iter().zip(&m_info.param_types).enumerate() {
-                    let (actual_ty, p) = self.check_expr(arg, env, cx)?;
+                    let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
                     if !Self::compatible(expected_ty, arg, &actual_ty) {
                         return Err(Self::mismatch(
                             expected_ty,
@@ -4548,14 +4442,14 @@ impl TypeChecker {
                 ParamSpec::Numeric => t.is_numeric(),
                 ParamSpec::AnyShreni => {
                     let dt = match &t {
-                        Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                        Type::Ref { pointee, .. } => (**pointee).clone(),
                         t => t.clone(),
                     };
                     matches!(dt, Type::Shreni(_) | Type::FixedArray(_, _))
                 }
                 ParamSpec::Utf8Family => {
                     let dt = match &t {
-                        Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                        Type::Ref { pointee, .. } => (**pointee).clone(),
                         t => t.clone(),
                     };
                     crate::ty::is_u8_family(&dt)
@@ -4632,7 +4526,7 @@ impl TypeChecker {
             let (t, _) = self.check_expr(arg, env, cx)?;
             // Accès transparent : une référence est vue comme son désigné.
             let t = match &t {
-                Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                Type::Ref { pointee, .. } => (**pointee).clone(),
                 t => t.clone(),
             };
             let ok = match class {
@@ -4640,7 +4534,7 @@ impl TypeChecker {
                 FmtClass::Float => t.is_float(),
                 FmtClass::Str => {
                     let dt = match &t {
-                        Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                        Type::Ref { pointee, .. } => (**pointee).clone(),
                         t => t.clone(),
                     };
                     crate::ty::is_u8_family(&dt)

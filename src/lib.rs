@@ -12,13 +12,19 @@
 //!
 //! - [`frontend_str`] : lexage, parse et typage d'un source déjà lu ;
 //! - [`compile_to_ir`] : le module LLVM IR complet, entièrement en mémoire.
+//!
+//! Entre le parseur et le typeur, [`resolve`] développe les alias de types et
+//! qualifie les noms selon leur espace de noms : le typeur et le codegen ne
+//! re-résolvent rien.
 
 pub mod ast;
 pub mod codegen;
 pub mod compiler;
+pub mod const_eval;
 pub mod diag;
 pub mod lexer;
 pub mod parser;
+pub mod resolve;
 pub mod token;
 pub mod ty;
 pub mod typechecker;

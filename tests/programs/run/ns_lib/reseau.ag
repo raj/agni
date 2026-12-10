@@ -1,0 +1,4 @@
+namespace reseau ;
+rupam Pixel { v: u8 }
+karyam lire() -> purnanka { pratigaccha 2 ; }
+karyam px() -> Pixel { pratigaccha Pixel { v: 7 } ; }

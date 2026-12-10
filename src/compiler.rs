@@ -736,7 +736,6 @@ fn llc_from_rustc_sysroot() -> Option<PathBuf> {
     )
 }
 
-/// Extrait le triple hôte de la sortie de `rustc -vV` (ligne `host: ...`).
 /// Outils dont `agnic` dépend, pour `agnic toolchain` : le rapport, et `true`
 /// quand `llc` et `gcc` sont tous les deux là.
 pub fn toolchain_report() -> (String, bool) {
@@ -806,6 +805,7 @@ fn first_output_line(cmd: &Path, arg: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Extrait le triple hôte de la sortie de `rustc -vV` (ligne `host: ...`).
 fn parse_rustc_host(vv: &str) -> Option<&str> {
     vv.lines()
         .find_map(|l| l.trim().strip_prefix("host:"))

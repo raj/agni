@@ -313,6 +313,55 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
     }
 }
 
+/// Taille maximale d'un objet alloué en ligne (tableau fixe, structure) :
+/// au-delà, le type LLVM agrégat devient déraisonnable pour `llc`.
+pub const MAX_INLINE_TYPE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Refuse un type dont la taille en ligne dépasserait
+/// [`MAX_INLINE_TYPE_BYTES`]. Les structures récursives (refusées par
+/// ailleurs) sont ignorées pour ne pas boucler.
+pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), String> {
+    fn size(ty: &Type, custom: &CustomResolver<'_>, visiting: &mut Vec<String>) -> Option<u64> {
+        match ty {
+            Type::Int(k) => Some(k.bits() as u64 / 8),
+            Type::Float(FloatKind::F32) => Some(4),
+            Type::Float(FloatKind::F64) => Some(8),
+            Type::Satyam => Some(1),
+            Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Some(8),
+            Type::Slice(_) => Some(16),
+            Type::FixedArray(elem, k) => size(elem, custom, visiting)?.checked_mul(*k),
+            Type::Custom(name) => {
+                if !visiting.iter().any(|n| n == name)
+                    && let Some(fields) = custom(name)
+                {
+                    visiting.push(name.clone());
+                    let mut offset = 0u64;
+                    for (_, fty) in fields {
+                        let fsize = size(fty, custom, visiting)?;
+                        let falign = size(fty, custom, visiting)?.clamp(1, 8);
+                        offset = offset.div_ceil(falign) * falign + fsize;
+                    }
+                    visiting.pop();
+                    Some(offset)
+                } else {
+                    // जाति (16 octets) ou cycle en cours : pas de conclusion.
+                    Some(16)
+                }
+            }
+            Type::Shunyam | Type::Tuple(_) => None,
+        }
+    }
+    if let Some(bytes) = size(ty, custom, &mut Vec::new())
+        && bytes > MAX_INLINE_TYPE_BYTES
+    {
+        return Err(format!(
+            "type trop grand pour être alloué en ligne : {} octets (maximum {})",
+            bytes, MAX_INLINE_TYPE_BYTES
+        ));
+    }
+    Ok(())
+}
+
 /// Agencement d'une structure (रूपम्) : taille totale et alignement.
 /// `fields` est la liste ordonnée des champs (nom, type).
 pub fn layout_struct(
@@ -545,7 +594,7 @@ mod tests {
             Ok((8, 8))
         );
 
-        //シャून्यम् et Tuple n'ont pas de taille.
+        // शून्यम् et Tuple n'ont pas de taille.
         assert!(layout_size_and_align(&Type::Shunyam, empty).is_err());
         assert!(layout_size_and_align(&Type::Tuple(vec![]), empty).is_err());
 

@@ -1,0 +1,20 @@
+rupam S { xs: shreni[u8], ys: i32[2] }
+karyam fait() -> shreni[i32] { pratigaccha [1, 2, 3] ; }
+karyam total(xs: shreni[u8]) -> purnanka {
+    parivartya t: purnanka = 0 ;
+    parivartya i: purnanka = 0 ;
+    yavat (i < xs.dairghyam()) {
+        t = t + xs[i] as purnanka ;
+        i = i + 1 ;
+    }
+    pratigaccha t ;
+}
+karyam mukhyam() -> purnanka {
+    mana s: S = S { xs: [10, 20], ys: [3, 4] } ;
+    mana f = fait() ;
+    mana g: i32[2] = [5, 6] ;
+    mana h: shreni[u8] = [1, 2, 3] ;
+    mudraya("%ld %ld %ld %ld %ld\n", total(s.xs), s.ys[0] as purnanka, f[1] as purnanka, g[1] as purnanka, h[2] as purnanka) ;
+    mudraya("%ld %ld\n", total([4, 5]), total([])) ;
+    pratigaccha 0 ;
+}

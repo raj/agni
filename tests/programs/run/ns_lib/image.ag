@@ -1,0 +1,6 @@
+namespace image ;
+rupam Pixel { x: purnanka, y: purnanka }
+jati Couleur { rouge, vert }
+nityam MAX = 10 ;
+karyam lire() -> purnanka { pratigaccha 1 ; }
+karyam fait(p: Pixel, c: Couleur) -> purnanka { pratigaccha p.x + MAX ; }

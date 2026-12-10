@@ -1,0 +1,15 @@
+namespace client ;
+karyam commun() -> purnanka { pratigaccha 100 ; }
+aayaata "ns_lib/image.ag" ;
+aayaata "ns_lib/reseau.ag" ;
+rupam Pixel { z: purnanka }
+karyam lire() -> purnanka { pratigaccha 3 ; }
+karyam mukhyam() -> purnanka {
+    mana a: Pixel = Pixel { z: 4 } ;
+    mana b: image::Pixel = image::Pixel { x: 5, y: 6 } ;
+    mana c: reseau::Pixel = reseau::px() ;
+    mana d = image::Couleur::vert ;
+    mudraya("%ld %ld %ld %ld %ld\n", a.z, b.x + b.y, c.v as purnanka, image::lire(), reseau::lire()) ;
+    mudraya("%ld %ld %ld\n", lire(), ::commun(), image::fait(b, d)) ;
+    pratigaccha 0 ;
+}

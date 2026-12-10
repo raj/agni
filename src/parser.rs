@@ -203,6 +203,8 @@ impl Parser {
                         &mut traits,
                         &mut impls,
                         &mut functions,
+                        &mut consts,
+                        &mut type_aliases,
                     )?;
                 }
                 TokenKind::Dharma => {
@@ -248,7 +250,7 @@ impl Parser {
             }
         }
 
-        Ok(Program {
+        let mut program = Program {
             namespace: self.current_namespace.clone(),
             structs,
             enums,
@@ -257,7 +259,11 @@ impl Parser {
             functions,
             consts,
             type_aliases,
-        })
+        };
+        // Les noms sont résolus (alias développés, espaces de noms qualifiés)
+        // avant que le typeur ou le codegen ne voient le programme.
+        crate::resolve::resolve_program(&mut program)?;
+        Ok(program)
     }
 
     /// `प्रकार Nom = T;` / `type Nom = T;` : alias de type.
@@ -371,6 +377,9 @@ impl Parser {
         })
     }
 
+    /// `आयात "fichier.ag" ;` : le fichier importé est analysé et TOUTES ses
+    /// déclarations sont ajoutées à celles du fichier courant.
+    #[allow(clippy::too_many_arguments)]
     fn parse_import(
         &mut self,
         structs: &mut Vec<StructDef>,
@@ -378,6 +387,8 @@ impl Parser {
         traits: &mut Vec<TraitDef>,
         impls: &mut Vec<ImplBlock>,
         functions: &mut Vec<Function>,
+        consts: &mut Vec<ConstDef>,
+        type_aliases: &mut Vec<TypeAlias>,
     ) -> Result<(), Diag> {
         self.advance(); // consume 'aayaata'
         let path_tok = self.advance().clone();
@@ -443,6 +454,8 @@ impl Parser {
         traits.extend(imported_prog.traits);
         impls.extend(imported_prog.impls);
         functions.extend(imported_prog.functions);
+        consts.extend(imported_prog.consts);
+        type_aliases.extend(imported_prog.type_aliases);
 
         Ok(())
     }
@@ -797,6 +810,9 @@ impl Parser {
     }
 
     fn parse_primary_type(&mut self) -> Result<Type, Diag> {
+        // `::Nom` : type de l'espace global, désigné explicitement. La marque
+        // est conservée pour les noms personnalisés (résolus plus tard).
+        let global = self.match_token(&TokenKind::DoubleColon);
         let tok = self.advance().clone();
         match tok.kind {
             TokenKind::Nadi => Ok(Type::Nadi),
@@ -851,6 +867,7 @@ impl Parser {
                 // `i8`…`u64` et `f32` : sinon, un nom de रूपम् / जाति,
                 // éventuellement qualifié d'un espace de noms (`image::Pixel`).
                 other => {
+                    let prefix = if global { "::" } else { "" };
                     if self.match_token(&TokenKind::DoubleColon) {
                         let second_tok = self.advance().clone();
                         let second = match second_tok.kind {
@@ -862,12 +879,15 @@ impl Parser {
                                 ));
                             }
                         };
-                        Ok(Type::Custom(format!("{}::{}", other, second)))
+                        Ok(Type::Custom(format!("{}{}::{}", prefix, other, second)))
                     } else {
-                        Ok(IntKind::from_name(other)
+                        match IntKind::from_name(other)
                             .map(Type::Int)
                             .or_else(|| FloatKind::from_name(other).map(Type::Float))
-                            .unwrap_or_else(|| Type::Custom(other.to_string())))
+                        {
+                            Some(ty) => Ok(ty),
+                            None => Ok(Type::Custom(format!("{}{}", prefix, other))),
+                        }
                     }
                 }
             },
@@ -908,6 +928,16 @@ impl Parser {
             }
             TokenKind::Yavat => self.parse_while(),
             TokenKind::Prati => self.parse_for(),
+            // Bloc nu `{ … }` en instruction : sa valeur est ignorée, le `;`
+            // est facultatif — sauf s'il est la valeur d'un bloc en expression.
+            TokenKind::LBrace => {
+                let expr = self.parse_block_expression("attendu '{'")?;
+                let had_semicolon = self.match_token(&TokenKind::Semicolon);
+                if allow_value && !had_semicolon && self.check(&TokenKind::RBrace) {
+                    self.last_stmt_was_value = true;
+                }
+                Ok(StatementKind::Expr(expr))
+            }
             TokenKind::Pratigaccha => self.parse_return(),
             TokenKind::Asamakalika => self.parse_async(),
             TokenKind::Preshaya => self.parse_chan_send(),
@@ -1094,7 +1124,22 @@ impl Parser {
                     ));
                 }
             };
-            (Some(first_name), v_name)
+            // `a::b::v` : espace de noms `a`, जाति `b`, variante `v`.
+            if self.match_token(&TokenKind::DoubleColon) {
+                let e_tok = self.advance().clone();
+                let variant = match token_to_name(&e_tok) {
+                    Some(n) => n,
+                    None => {
+                        return Err(format!(
+                            "Nom de variante attendu après '::', trouvé {}",
+                            e_tok.kind
+                        ));
+                    }
+                };
+                (Some(format!("{}::{}", first_name, v_name)), variant)
+            } else {
+                (Some(first_name), v_name)
+            }
         } else {
             (None, first_name)
         };
@@ -2015,78 +2060,16 @@ impl Parser {
                 )?;
                 Ok(ExprKind::OffsetOf { struct_name, field })
             }
-            TokenKind::Ident(name) => {
-                if self.match_token(&TokenKind::DoubleColon) {
-                    let v_tok = self.advance().clone();
-                    let v_name = match token_to_name(&v_tok) {
-                        Some(n) => n,
-                        None => {
-                            return Err(format!(
-                                "Nom de variante attendu après '::', trouvé {}",
-                                v_tok.kind
-                            ));
-                        }
-                    };
-                    let payload = if self.match_token(&TokenKind::LParen) {
-                        let p = self.parse_expr(0)?;
-                        self.expect(
-                            &TokenKind::RParen,
-                            "attendu ')' après la valeur de variante",
-                        )?;
-                        Some(Box::new(p))
-                    } else {
-                        None
-                    };
-                    Ok(ExprKind::EnumVariant {
-                        enum_name: name,
-                        variant: v_name,
-                        payload,
-                    })
-                } else if self.match_token(&TokenKind::LParen) {
-                    let mut args = Vec::new();
-                    if !self.check(&TokenKind::RParen) {
-                        loop {
-                            args.push(self.parse_expr(0)?);
-                            if !self.match_token(&TokenKind::Comma) {
-                                break;
-                            }
-                        }
-                    }
-                    self.expect(&TokenKind::RParen, "attendu ')' après les arguments")?;
-                    Ok(ExprKind::Call { func: name, args })
-                } else if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
-                    self.advance(); // consume '{'
-                    let mut fields = Vec::new();
-                    if !self.check(&TokenKind::RBrace) {
-                        loop {
-                            let f_tok = self.advance().clone();
-                            let f_name = match f_tok.kind {
-                                TokenKind::Ident(n) => n,
-                                other => {
-                                    return Err(format!(
-                                        "Nom de champ attendu, trouvé {} à {}:{}",
-                                        other, f_tok.line, f_tok.col
-                                    ));
-                                }
-                            };
-                            self.expect(&TokenKind::Colon, "attendu ':' après le nom de champ")?;
-                            let f_expr = self.parse_expr(0)?;
-                            fields.push((f_name, f_expr));
-                            if !self.match_token(&TokenKind::Comma) {
-                                self.match_token(&TokenKind::Semicolon);
-                                if self.check(&TokenKind::RBrace) {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    self.expect(
-                        &TokenKind::RBrace,
-                        "attendu '}' fermant l'instanciation de structure",
-                    )?;
-                    Ok(ExprKind::StructInit { name, fields })
-                } else {
-                    Ok(ExprKind::Variable(name))
+            TokenKind::Ident(name) => self.parse_name_tail(name, false),
+            // `::nom` : déclaration de l'espace global, désignée explicitement.
+            TokenKind::DoubleColon => {
+                let tok = self.advance().clone();
+                match tok.kind {
+                    TokenKind::Ident(name) => self.parse_name_tail(name, true),
+                    other => Err(format!(
+                        "Nom attendu après '::' (espace global), trouvé {} à {}:{}",
+                        other, tok.line, tok.col
+                    )),
                 }
             }
             TokenKind::LParen => {
@@ -2099,6 +2082,146 @@ impl Parser {
                 other, tok.line, tok.col
             )),
         }
+    }
+
+    /// Suite d'un nom en expression : `nom`, `nom::suite`, un appel `nom(…)`
+    /// ou une instanciation `Nom { … }`.
+    ///
+    /// `a::b(…)` est syntaxiquement ambigu : variante d'une जाति `a`, ou
+    /// fonction `b` de l'espace de noms `a`. Le parseur tranche sur la forme
+    /// — une variante qui transporte une valeur a exactement une expression
+    /// entre parenthèses — et reconnaît un appel à un argument dans
+    /// [`crate::resolve`], qui connaît les déclarations.
+    ///
+    /// `global` : le nom est précédé de `::` et désigne l'espace global ; il
+    /// garde cette marque (les noms d'expressions sont résolus plus tard).
+    fn parse_name_tail(&mut self, name: String, global: bool) -> Result<ExprKind, Diag> {
+        let name = if global { format!("::{}", name) } else { name };
+        if self.match_token(&TokenKind::DoubleColon) {
+            let v_tok = self.advance().clone();
+            let second = match token_to_name(&v_tok) {
+                Some(n) => n,
+                None => {
+                    return Err(format!(
+                        "Nom de variante attendu après '::', trouvé {} à {}:{}",
+                        v_tok.kind, v_tok.line, v_tok.col
+                    ));
+                }
+            };
+            let qualified = format!("{}::{}", name, second);
+            // `a::b::v` : espace de noms `a`, जाति `b`, variante `v`.
+            if self.match_token(&TokenKind::DoubleColon) {
+                let e_tok = self.advance().clone();
+                let variant = match token_to_name(&e_tok) {
+                    Some(n) => n,
+                    None => {
+                        return Err(format!(
+                            "Nom de variante attendu après '::', trouvé {} à {}:{}",
+                            e_tok.kind, e_tok.line, e_tok.col
+                        ));
+                    }
+                };
+                let payload = if self.match_token(&TokenKind::LParen) {
+                    let mut args = self.parse_call_args()?;
+                    if args.len() != 1 {
+                        return Err(format!(
+                            "Une variante de जाति transporte exactement une valeur, {} reçues à {}:{}",
+                            args.len(),
+                            e_tok.line,
+                            e_tok.col
+                        ));
+                    }
+                    Some(Box::new(args.pop().expect("une valeur")))
+                } else {
+                    None
+                };
+                return Ok(ExprKind::EnumVariant {
+                    enum_name: qualified,
+                    variant,
+                    payload,
+                });
+            }
+            if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
+                return self.parse_struct_init(qualified);
+            }
+            if self.match_token(&TokenKind::LParen) {
+                let mut args = self.parse_call_args()?;
+                return if args.len() == 1 {
+                    Ok(ExprKind::EnumVariant {
+                        enum_name: name,
+                        variant: second,
+                        payload: Some(Box::new(args.pop().expect("un argument"))),
+                    })
+                } else {
+                    Ok(ExprKind::Call {
+                        func: qualified,
+                        args,
+                    })
+                };
+            }
+            return Ok(ExprKind::EnumVariant {
+                enum_name: name,
+                variant: second,
+                payload: None,
+            });
+        }
+        if self.match_token(&TokenKind::LParen) {
+            let args = self.parse_call_args()?;
+            return Ok(ExprKind::Call { func: name, args });
+        }
+        if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
+            return self.parse_struct_init(name);
+        }
+        Ok(ExprKind::Variable(name))
+    }
+
+    /// Liste d'arguments `( a, b, … )`, éventuellement vide.
+    fn parse_call_args(&mut self) -> Result<Vec<Expr>, Diag> {
+        let mut args = Vec::new();
+        if !self.check(&TokenKind::RParen) {
+            loop {
+                args.push(self.parse_expr(0)?);
+                if !self.match_token(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        self.expect(&TokenKind::RParen, "attendu ')' après les arguments")?;
+        Ok(args)
+    }
+
+    /// `Nom { champ: valeur, … }`, le `{` étant déjà consommé par l'appelant.
+    fn parse_struct_init(&mut self, name: String) -> Result<ExprKind, Diag> {
+        self.advance(); // consume '{'
+        let mut fields = Vec::new();
+        if !self.check(&TokenKind::RBrace) {
+            loop {
+                let f_tok = self.advance().clone();
+                let f_name = match f_tok.kind {
+                    TokenKind::Ident(n) => n,
+                    other => {
+                        return Err(format!(
+                            "Nom de champ attendu, trouvé {} à {}:{}",
+                            other, f_tok.line, f_tok.col
+                        ));
+                    }
+                };
+                self.expect(&TokenKind::Colon, "attendu ':' après le nom de champ")?;
+                let f_expr = self.parse_expr(0)?;
+                fields.push((f_name, f_expr));
+                if !self.match_token(&TokenKind::Comma) {
+                    self.match_token(&TokenKind::Semicolon);
+                    if self.check(&TokenKind::RBrace) {
+                        break;
+                    }
+                }
+            }
+        }
+        self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' fermant l'instanciation de structure",
+        )?;
+        Ok(ExprKind::StructInit { name, fields })
     }
 
     fn looks_like_struct_init(&self) -> bool {

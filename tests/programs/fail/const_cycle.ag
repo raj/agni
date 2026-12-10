@@ -1,0 +1,3 @@
+nityam A = B + 1 ;
+nityam B = A ;
+karyam mukhyam() -> purnanka { pratigaccha 0 ; }

@@ -301,20 +301,8 @@ void* agni_stack_alloc_id(int64_t id, uint64_t bytes) {
     return agni_stack_alloc_on(agni_stack_get(id), bytes);
 }
 
-uint64_t agni_stack_save_id(int64_t id) {
-    return agni_stack_save_on(agni_stack_get(id));
-}
-
-void agni_stack_restore_id(int64_t id, uint64_t mark) {
-    agni_stack_restore_on(agni_stack_get(id), mark, id == AGNI_STACK_COMMON_ID);
-}
-
 uint64_t agni_stack_top_id(int64_t id) {
     return agni_stack_get(id)->top;
-}
-
-char* agni_stack_base_id(int64_t id) {
-    return agni_stack_get(id)->base;
 }
 
 // Ramène le sommet à une marque sauvegardée (sortie de portée d'une variable
@@ -681,10 +669,22 @@ int64_t* agni_array_push_id(int64_t id, int64_t* arr, uint64_t elem_size) {
         || (uint64_t)(len + 1) > (UINT64_MAX - 8) / elem_size) {
         agni_panic("योजय (push) : taille de श्रेणी invalide");
     }
-    uint64_t arr_off = (uint64_t)((char*)arr - st->base);
+    char* arr_start = (char*)arr;
+    if (arr_start < st->base || arr_start >= st->base + st->cap) {
+        int64_t* res = agni_array_new(len + 1, elem_size);
+        memcpy(res + 1, arr + 1, (size_t)len * elem_size);
+        return res;
+    }
+    uint64_t arr_off = (uint64_t)(arr_start - st->base);
     uint64_t arr_end = arr_off + 8 + (uint64_t)len * elem_size;
     if (arr_end != st->top) {
-        agni_panic("योजय (push) : pile de la variable désynchronisée (invariant interne)");
+        // Le tableau vit ailleurs que sur la pile propre de la variable :
+        // une réaffectation à travers une référence (`a.yojaya` sur `T&`)
+        // a pu le remplacer. Recopie sur la pile commune : l'invariant de
+        // la pile propre n'est pas réparable ici, mais la valeur reste juste.
+        int64_t* res = agni_array_new(len + 1, elem_size);
+        memcpy(res + 1, arr + 1, (size_t)len * elem_size);
+        return res;
     }
     if (elem_size > st->cap - st->top) {
         agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");

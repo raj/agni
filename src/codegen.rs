@@ -1,5 +1,7 @@
 use crate::ast::*;
+use crate::const_eval::{self, ConstTypes, ConstValue};
 use crate::diag::{Diag, Err};
+use crate::resolve::{explicit_global, fn_key, qname};
 use crate::ty::{FloatKind, IntKind};
 use crate::typechecker::{flatten_pattern, pattern_label};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -151,8 +153,6 @@ pub struct CodeGen {
     ctx: FnCtx,
     /// Constantes globales `नित्यम्` / `const` évaluées : nom → (constante LLVM, type).
     const_values: HashMap<String, (String, Type)>,
-    /// Alias de types `प्रकार` / `type` résolus : nom → type visé.
-    type_aliases: HashMap<String, Type>,
     /// Espace de noms de la fonction en cours de generation, utilise pour
     /// resoudre les appels de fonctions non qualifies.
     current_namespace: Option<String>,
@@ -174,7 +174,6 @@ impl CodeGen {
             aux_functions: String::new(),
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
             const_values: HashMap::new(),
-            type_aliases: HashMap::new(),
             current_namespace: None,
         }
     }
@@ -200,7 +199,9 @@ impl CodeGen {
     }
 
     pub fn generate(mut self, program: &Program) -> Result<String, Diag> {
-        // 1. Enregistrer toutes les structures et enums
+        // 1. Enregistrer toutes les structures et enums. Les clés sont les noms
+        //    qualifiés (`image::Pixel`) : ce sont eux que portent les types de
+        //    l'AST résolu, et les noms LLVM en dérivent.
         for s in &program.structs {
             let mut fields = Vec::new();
             let mut field_indices = HashMap::new();
@@ -208,10 +209,11 @@ impl CodeGen {
                 fields.push((f.name.clone(), f.ty.clone()));
                 field_indices.insert(f.name.clone(), idx);
             }
+            let key = qname(s.namespace.as_deref(), &s.name);
             self.struct_map.insert(
-                s.name.clone(),
+                key.clone(),
                 StructInfo {
-                    _name: s.name.clone(),
+                    _name: key,
                     fields,
                     field_indices,
                 },
@@ -219,20 +221,18 @@ impl CodeGen {
         }
 
         for e in &program.enums {
-            self.enum_map.insert(e.name.clone(), e.clone());
+            self.enum_map
+                .insert(qname(e.namespace.as_deref(), &e.name), e.clone());
         }
 
         // 2. Enregistrer toutes les méthodes des blocs d'implémentation
         for impl_block in &program.impls {
+            let struct_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
             for method in &impl_block.methods {
                 self.method_map.insert(
-                    (impl_block.struct_name.clone(), method.name.clone()),
+                    (struct_key.clone(), method.name.clone()),
                     MethodInfo {
-                        mangled_name: method_symbol(
-                            impl_block.namespace.as_deref(),
-                            &impl_block.struct_name,
-                            &method.name,
-                        ),
+                        mangled_name: method_symbol(&struct_key, &method.name),
                         return_type: method.return_type.clone(),
                         params: method.params.clone(),
                     },
@@ -243,7 +243,7 @@ impl CodeGen {
         // 3. Collecte des signatures de toutes les fonctions globales
         for function in &program.functions {
             self.fn_sigs.insert(
-                function.name.clone(),
+                fn_key(function),
                 FnSig {
                     params: function.params.iter().map(|p| p.ty.clone()).collect(),
                     return_type: function.return_type.clone(),
@@ -254,29 +254,27 @@ impl CodeGen {
         let mut fn_output = String::new();
 
         // Constantes globales `नित्यम्` / `const` : évaluées à la compilation
-        // et disponibles pour la génération des corps de fonctions.
-        let mut globals = String::new();
-        for c in &program.consts {
-            let (value, ty) = self.eval_const(&c.value)?;
-            let ty_str = self.llvm_type(&ty);
-            globals.push_str(&format!(
-                "@agni_c.{} = constant {} {}\n",
-                mangle(&c.name),
-                ty_str,
-                value
-            ));
-            self.const_values.insert(c.name.clone(), (value, ty));
-        }
-
-        // Alias de types `प्रकार` / `type` : résolus pour la génération.
-        for a in &program.type_aliases {
-            self.type_aliases.insert(a.name.clone(), a.ty.clone());
+        // — même évaluation que le typeur — et substituées à l'usage.
+        let struct_fields =
+            |name: &str| self.struct_map.get(name).map(|info| info.fields.as_slice());
+        let is_enum = |name: &str| self.enum_map.contains_key(name);
+        for (key, value) in const_eval::eval_program_consts(
+            program,
+            &ConstTypes {
+                struct_fields: &struct_fields,
+                is_enum: &is_enum,
+            },
+        )? {
+            self.const_values
+                .insert(key, (Self::const_llvm(&value), value.ty()));
         }
 
         // 4. Générer toutes les méthodes
         for impl_block in &program.impls {
+            self.current_namespace = impl_block.namespace.clone();
+            let struct_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
             for method in &impl_block.methods {
-                let text = self.generate_method(&impl_block.struct_name, method)?;
+                let text = self.generate_method(&struct_key, method)?;
                 fn_output.push_str(&text);
             }
         }
@@ -314,7 +312,7 @@ impl CodeGen {
             let field_tys: Vec<String> = s.fields.iter().map(|f| self.llvm_type(&f.ty)).collect();
             full_ll.push_str(&format!(
                 "{} = type {{ {} }}\n",
-                struct_type_name(None, &s.name),
+                struct_type_name(&qname(s.namespace.as_deref(), &s.name)),
                 field_tys.join(", ")
             ));
         }
@@ -326,7 +324,7 @@ impl CodeGen {
         for e in &program.enums {
             full_ll.push_str(&format!(
                 "{} = type {{ i64, i64 }}\n",
-                enum_type_name(None, &e.name)
+                enum_type_name(&qname(e.namespace.as_deref(), &e.name))
             ));
         }
         if !program.enums.is_empty() {
@@ -363,16 +361,15 @@ impl CodeGen {
     /// Type LLVM nommé d'une रूपम् (`%struct.X`) ou d'une जाति (`%enum.X`).
     fn custom_ty(&self, name: &str) -> String {
         if self.is_enum(name) {
-            enum_type_name(None, name)
+            enum_type_name(name)
         } else {
-            struct_type_name(None, name)
+            struct_type_name(name)
         }
     }
 
     /// Type LLVM d'une VALEUR Agni (variables, champs, retours).
     fn llvm_type(&self, ty: &Type) -> String {
-        let ty = self.resolve_type(ty);
-        match &ty {
+        match ty {
             Type::Int(k) => k.llvm().to_string(),
             Type::Float(f) => f.llvm().to_string(),
             Type::Satyam => "i1".to_string(),
@@ -412,8 +409,7 @@ impl CodeGen {
 
     /// Valeur nulle bien typée (retour par défaut d'une fonction non-void).
     fn default_value(&self, ty: &Type) -> &'static str {
-        let ty = self.resolve_type(ty);
-        match &ty {
+        match ty {
             Type::Int(_) | Type::Satyam => "0",
             Type::Float(_) => "0.0",
             Type::Shreni(_) | Type::Nadi | Type::Pratijna | Type::Ref { .. } => "null",
@@ -424,58 +420,32 @@ impl CodeGen {
         }
     }
 
-    /// Taille (en octets) et alignement naturel (en octets) d'un type, pour
-    /// `मात्रा` (sizeof) et `विस्थापनम्` (offsetof). Suit l'agencement naturel
-    /// de LLVM (N9) : chaque champ est aligné sur son propre alignement, la
-    /// taille de l'agrégat est arrondie à l'alignement maximal de ses champs.
-    fn layout_size_and_align(&self, ty: &Type) -> Result<(u64, u64), Diag> {
-        let ty = self.resolve_type(ty);
-        match &ty {
-            Type::Int(k) => {
-                let n = k.bits() as u64 / 8;
-                Ok((n, n))
-            }
-            Type::Float(f) => match f {
-                FloatKind::F32 => Ok((4, 4)),
-                FloatKind::F64 => Ok((8, 8)),
-            },
-            Type::Satyam => Ok((1, 1)),
-            Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Ok((8, 8)),
+    /// Vérifie qu'un type ne cite aucun type personnalisé inconnu (le layout
+    /// d'une जाति est fixe, celui d'un type inconnu n'existe pas).
+    fn check_layout_known(&self, ty: &Type) -> Result<(), Diag> {
+        match ty {
             Type::Custom(name) => {
-                if let Some(info) = self.struct_map.get(name) {
-                    self.layout_struct(info)
-                } else if self.enum_map.contains_key(name) {
-                    // Une जाति est `{ i64 tag, i64 payload }`.
-                    Ok((16, 8))
+                if self.struct_map.contains_key(name) || self.enum_map.contains_key(name) {
+                    Ok(())
                 } else {
                     Err(format!("type inconnu '{}' pour 'मात्रा' / 'विस्थापनम्'", name))
                 }
             }
-            Type::Slice(_) => Ok((16, 8)),
-            Type::FixedArray(elem, k) => {
-                let (es, ea) = self.layout_size_and_align(elem)?;
-                match es.checked_mul(*k) {
-                    Some(n) => Ok((n, ea)),
-                    None => Err(Diag::error("taille de tableau fixe débordante")),
-                }
-            }
-            Type::Shunyam => Err("'शून्यम्' n'a pas de taille".to_string()),
-            Type::Tuple(_) => Err("un retour multiple n'a pas de taille".to_string()),
+            Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => self.check_layout_known(e),
+            Type::Ref { pointee, .. } => self.check_layout_known(pointee),
+            Type::Tuple(ts) => ts.iter().try_for_each(|t| self.check_layout_known(t)),
+            _ => Ok(()),
         }
     }
 
-    /// Agencement d'une structure (रूपम्) : taille totale et alignement.
-    fn layout_struct(&self, info: &StructInfo) -> Result<(u64, u64), Diag> {
-        let mut offset = 0u64;
-        let mut max_align = 1u64;
-        for (_, fty) in &info.fields {
-            let (fsize, falign) = self.layout_size_and_align(fty)?;
-            offset = offset.div_ceil(falign) * falign;
-            max_align = max_align.max(falign);
-            offset += fsize;
-        }
-        let size = offset.div_ceil(max_align) * max_align;
-        Ok((size, max_align))
+    /// Taille (en octets) et alignement naturel (en octets) d'un type, pour
+    /// `मात्रा` (sizeof) et `विस्थापनम्` (offsetof). Même calcul que le
+    /// typeur et l'évaluation des constantes : [`crate::ty`].
+    fn layout_size_and_align(&self, ty: &Type) -> Result<(u64, u64), Diag> {
+        self.check_layout_known(ty)?;
+        // Champs d'une रूपम् par nom qualifié ; une जाति n'en a pas.
+        let resolver = |name: &str| self.struct_map.get(name).map(|info| info.fields.as_slice());
+        crate::ty::layout_size_and_align(ty, &resolver).map_err(Diag::from)
     }
 
     /// Décalage en octets d'un champ dans une structure.
@@ -484,114 +454,19 @@ impl CodeGen {
             .struct_map
             .get(struct_name)
             .ok_or_else(|| format!("structure inconnue '{}'", struct_name))?;
-        if !info.fields.iter().any(|(n, _)| n == field) {
-            return Err(format!("champ inconnu '{}' sur '{}'", field, struct_name));
-        }
-        let mut offset = 0u64;
-        for (fname, ft) in &info.fields {
-            let (fsize, ftalign) = self.layout_size_and_align(ft)?;
-            if fname == field {
-                return Ok(offset.div_ceil(ftalign) * ftalign);
-            }
-            offset = offset.div_ceil(ftalign) * ftalign;
-            offset += fsize;
-        }
-        unreachable!("le champ a déjà été vérifié")
+        let resolver = |name: &str| self.struct_map.get(name).map(|info| info.fields.as_slice());
+        crate::ty::layout_field_offset(&info.fields, field, &resolver).map_err(Diag::from)
     }
 
-    /// Résout un type en remplaçant récursivement les alias de types `प्रकार`
-    /// par le type qu'ils désignent (les cycles ont été rejetés par le typeur).
-    fn resolve_type(&self, ty: &Type) -> Type {
-        match ty {
-            Type::Custom(name) => match self.type_aliases.get(name) {
-                Some(resolved) => self.resolve_type(resolved),
-                None => ty.clone(),
+    /// Constante LLVM (texte) d'une valeur de `नित्यम्` / `const`.
+    fn const_llvm(value: &ConstValue) -> String {
+        match value {
+            ConstValue::Int(v, _) => v.to_string(),
+            ConstValue::Bool(b) => if *b { "1" } else { "0" }.to_string(),
+            ConstValue::Float { value, kind, text } => match kind {
+                FloatKind::F64 => format_llvm_float(*value),
+                FloatKind::F32 => llvm_float32_constant(*value, text),
             },
-            Type::Shreni(elem) => Type::Shreni(Box::new(self.resolve_type(elem))),
-            _ => ty.clone(),
-        }
-    }
-
-    /// Évalue une expression constante en une paire (constante LLVM, type).
-    /// Seuls les littéraux, l'arithmétique entre constantes, le signe unaire,
-    /// le cast, मात्रा / sizeof et विस्थापनम् / offsetof sont acceptés.
-    fn eval_const(&self, e: &Expr) -> Result<(String, Type), Diag> {
-        match e.kind() {
-            ExprKind::Number(v) => Ok((v.to_string(), Type::Int(IntKind::I64))),
-            ExprKind::BigInt(v) => Ok((v.to_string(), Type::Int(IntKind::U64))),
-            ExprKind::FloatLit { value, .. } => {
-                Ok((format_llvm_float(*value), Type::Float(FloatKind::F64)))
-            }
-            ExprKind::BoolLit(b) => Ok((if *b { "1" } else { "0" }.to_string(), Type::Satyam)),
-            ExprKind::Unary {
-                op: UnOp::Neg,
-                expr,
-            } => {
-                let (v, t) = self.eval_const(expr)?;
-                match t {
-                    Type::Int(k) => Ok((format!("-{}", v), Type::Int(k))),
-                    Type::Float(f) => Ok((format!("-{}", v), Type::Float(f))),
-                    other => Err(format!(
-                        "opérande unaire de constante non numérique : {other}"
-                    )),
-                }
-            }
-            ExprKind::Binary { op, left, right } => {
-                let (lv, lt) = self.eval_const(left)?;
-                let (rv, rt) = self.eval_const(right)?;
-                if lt != rt {
-                    return Err(Diag::error(format!(
-                        "Erreur de typage de la constante : les opérandes de '{:?}' ont des types différents ('{}' et '{}')",
-                        op, lt, rt
-                    )));
-                }
-                let common = crate::ty::common_type(*op, &(lt.clone(), left), &(rt.clone(), right))
-                    .map_err(|m| Diag::error(format!("constante : {m}")))?;
-                if common != lt {
-                    return Err(Diag::error(format!(
-                        "Erreur de typage de la constante : le type commun '{common}' diffère des opérandes '{lt}'",
-                    )));
-                }
-                let ty_str = self.llvm_type(&lt);
-                let instr = match op {
-                    BinOp::Add => "add",
-                    BinOp::Sub => "sub",
-                    BinOp::Mul => "mul",
-                    BinOp::Div => "div",
-                    BinOp::Mod => "rem",
-                    BinOp::Eq => "icmp eq",
-                    BinOp::Ne => "icmp ne",
-                    BinOp::Lt => "icmp slt",
-                    BinOp::Le => "icmp sle",
-                    BinOp::Gt => "icmp sgt",
-                    BinOp::Ge => "icmp sge",
-                    BinOp::Or | BinOp::BitOr => "or",
-                    BinOp::And | BinOp::BitAnd => "and",
-                    BinOp::BitXor => "xor",
-                    BinOp::Shl => "shl",
-                    BinOp::Shr => "lshr",
-                    // Jamais en constante (pointeurs) : bras mort.
-                    BinOp::RefEq => "icmp eq",
-                    BinOp::RefNe => "icmp ne",
-                };
-                Ok((format!("{} {} {}, {}", instr, ty_str, lv, rv), lt))
-            }
-            ExprKind::Cast { expr, ty, .. } => {
-                let (v, _) = self.eval_const(expr)?;
-                Ok((v, ty.clone()))
-            }
-            ExprKind::SizeOf { ty } => {
-                let (size, _) = self.layout_size_and_align(ty)?;
-                Ok((size.to_string(), Type::Int(IntKind::I64)))
-            }
-            ExprKind::OffsetOf { struct_name, field } => {
-                let offset = self.layout_field_offset(struct_name, field)?;
-                Ok((offset.to_string(), Type::Int(IntKind::I64)))
-            }
-            other => Err(Diag::error(format!(
-                "expression non constante : {:?}",
-                other
-            ))),
         }
     }
 
@@ -946,10 +821,10 @@ impl CodeGen {
             return None;
         };
         let val_elem = match val_ty {
-            Type::Slice(e) | Type::FixedArray(e, _) => self.resolve_type(e),
+            Type::Slice(e) | Type::FixedArray(e, _) => (**e).clone(),
             _ => return None,
         };
-        if self.resolve_type(te) != val_elem {
+        if **te != val_elem {
             return None;
         }
         let (data, len) = self.u8_family_parts(&val, val_ty, out);
@@ -965,6 +840,113 @@ impl CodeGen {
         Some(Ok(r))
     }
 
+    /// Génère un littéral de tableau. `expected_elem` est le type d'élément
+    /// imposé par le contexte (`mana a: shreni[u8] = [1, 2, 3]`) ; sans lui,
+    /// le premier élément donne le type. Tous les éléments sont convertis
+    /// vers ce type.
+    fn generate_array_literal(
+        &mut self,
+        elements: &[Expr],
+        expected_elem: Option<&Type>,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let u8_ty = Type::Int(IntKind::U8);
+        if elements.is_empty() {
+            let elem_ty = expected_elem.cloned().unwrap_or(Type::Int(IntKind::I64));
+            let (elem_size, _) = self.layout_size_and_align(&elem_ty)?;
+            let arr_reg = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call i64* @agni_array_new(i64 0, i64 {})\n",
+                arr_reg, elem_size
+            ));
+            return Ok((arr_reg, Type::Shreni(Box::new(elem_ty))));
+        }
+        // Le premier élément donne le type faute de contexte ; il n'est
+        // évalué qu'une fois (son expression peut avoir des effets de bord).
+        let (first, raw_elem_ty) = match expected_elem {
+            Some(t) => (None, t.clone()),
+            None => {
+                let (v, t) = self.generate_expr(&elements[0], locals, out)?;
+                (Some((v, t.clone())), t)
+            }
+        };
+        // Étape 11 : un tableau de littéraux de chaîne est un tableau de
+        // chaînes — les tranches sont converties en tableaux.
+        let str_elems = raw_elem_ty == Type::Shreni(Box::new(u8_ty.clone()))
+            || (expected_elem.is_none() && raw_elem_ty == Type::Slice(Box::new(u8_ty.clone())));
+        let stored_ty = if str_elems {
+            Type::Shreni(Box::new(u8_ty))
+        } else {
+            raw_elem_ty.clone()
+        };
+        let (elem_size, _elem_align) = self.layout_size_and_align(&stored_ty)?;
+        let elem_ty_str = self.llvm_type(&stored_ty);
+        let elem_align = llvm_align(&stored_ty);
+
+        let arr_reg = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64* @agni_array_new(i64 {}, i64 {})\n",
+            arr_reg,
+            elements.len(),
+            elem_size
+        ));
+        // Premier élément : après l'en-tête i64 de longueur (8 octets).
+        let arr_bytes = self.new_reg();
+        out.push_str(&format!(
+            "  {} = bitcast i64* {} to i8*\n",
+            arr_bytes, arr_reg
+        ));
+        let first_ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds i8, i8* {}, i64 8\n",
+            first_ptr, arr_bytes
+        ));
+        let arr_typed = self.new_reg();
+        out.push_str(&format!(
+            "  {} = bitcast i8* {} to {}*\n",
+            arr_typed, first_ptr, elem_ty_str
+        ));
+        for (i, elem) in elements.iter().enumerate() {
+            let (val, val_ty) = match &first {
+                Some((v, t)) if i == 0 => (v.clone(), t.clone()),
+                _ => self.generate_expr(elem, locals, out)?,
+            };
+            let val = if str_elems {
+                let (v, vt) = self.deref_if_ref(val, &val_ty, out);
+                match &vt {
+                    Type::Shreni(_) => v,
+                    _ => {
+                        let (data, len) = self.u8_family_parts(&v, &vt, out);
+                        let r = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = call i64* @agni_array_from_bytes(i8* {}, i64 {}, i64 1)\n",
+                            r, data, len
+                        ));
+                        r
+                    }
+                }
+            } else {
+                self.coerce(val, elem, &val_ty, &stored_ty, out)?
+            };
+            let ptr = self.new_reg();
+            out.push_str(&format!(
+                "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
+                ptr, elem_ty_str, elem_ty_str, arr_typed, i
+            ));
+            if matches!(&stored_ty, Type::Custom(_)) {
+                // Copie de la valeur रूपम् / जाति vers l'emplacement du tableau.
+                self.emit_copy(&elem_ty_str, &val, &ptr, out);
+            } else {
+                out.push_str(&format!(
+                    "  store {} {}, {}* {}, align {}\n",
+                    elem_ty_str, val, elem_ty_str, ptr, elem_align
+                ));
+            }
+        }
+        Ok((arr_reg, Type::Shreni(Box::new(stored_ty))))
+    }
+
     /// Génère une expression pour une cible de type connu : un littéral
     /// tableau destiné à un `T[k]` est matérialisé en ligne ; sinon,
     /// génération habituelle + coercition vers la cible.
@@ -975,12 +957,27 @@ impl CodeGen {
         locals: &Locals,
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
-        let target = self.resolve_type(target);
-        if let Type::FixedArray(elem_ty, k) = &target
-            && let ExprKind::ArrayLit(elements) = expr.kind()
-        {
-            let ptr = self.generate_fixed_literal(elements, elem_ty, *k, locals, out)?;
-            return Ok((ptr, target));
+        let target = target.clone();
+        if let ExprKind::ArrayLit(elements) = expr.kind() {
+            match &target {
+                Type::FixedArray(elem_ty, k) => {
+                    let ptr = self.generate_fixed_literal(elements, elem_ty, *k, locals, out)?;
+                    return Ok((ptr, target));
+                }
+                // `shreni[u8] = [1, 2, 3]` : les éléments prennent le type
+                // attendu au lieu de celui, plus large, du premier littéral.
+                Type::Shreni(elem_ty) => {
+                    let (val, _) =
+                        self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
+                    return Ok((val, target));
+                }
+                Type::Slice(elem_ty) => {
+                    let (val, ty) =
+                        self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
+                    return self.generate_slice_creation(val, ty, None, None, false, locals, out);
+                }
+                _ => {}
+            }
         }
         let (val, val_ty) = self.generate_expr(expr, locals, out)?;
         // Accès transparent (étape 9) : sauf cible référence, déréférencer.
@@ -992,9 +989,7 @@ impl CodeGen {
         // Conversions tranche ↔ tableau (étapes 10-11), même type d'élément.
         let fam_elem = |t: &Type| -> Option<Type> {
             match t {
-                Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => {
-                    Some(self.resolve_type(e))
-                }
+                Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => Some((**e).clone()),
                 _ => None,
             }
         };
@@ -1153,10 +1148,9 @@ impl CodeGen {
         dst: &str,
         out: &mut String,
     ) -> Result<(), Diag> {
-        let ty = self.resolve_type(ty);
-        match &ty {
+        match ty {
             Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) => {
-                let ty_str = self.llvm_type(&ty);
+                let ty_str = self.llvm_type(ty);
                 self.emit_copy(&ty_str, val, dst, out);
             }
             Type::Shunyam => {
@@ -1169,14 +1163,14 @@ impl CodeGen {
                 );
             }
             _ => {
-                let ty_str = self.llvm_type(&ty);
+                let ty_str = self.llvm_type(ty);
                 out.push_str(&format!(
                     "  store {} {}, {}* {}, align {}\n",
                     ty_str,
                     val,
                     ty_str,
                     dst,
-                    llvm_align(&ty)
+                    llvm_align(ty)
                 ));
             }
         }
@@ -1186,8 +1180,7 @@ impl CodeGen {
     /// Lit la valeur d'une variable. Pour une रूपम् / जाति (et un tableau
     /// fixe), la « valeur » est le pointeur vers son stockage (aucune copie).
     fn load_value(&mut self, ty: &Type, addr: &str, out: &mut String) -> String {
-        let ty = self.resolve_type(ty);
-        match &ty {
+        match ty {
             Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) => addr.to_string(),
             Type::Tuple(_) => {
                 unreachable!(
@@ -1195,7 +1188,7 @@ impl CodeGen {
                 )
             }
             _ => {
-                let ty_str = self.llvm_type(&ty);
+                let ty_str = self.llvm_type(ty);
                 let r = self.new_reg();
                 out.push_str(&format!(
                     "  {} = load {}, {}* {}, align {}\n",
@@ -1203,7 +1196,7 @@ impl CodeGen {
                     ty_str,
                     ty_str,
                     addr,
-                    llvm_align(&ty)
+                    llvm_align(ty)
                 ));
                 r
             }
@@ -1349,8 +1342,7 @@ impl CodeGen {
     /// désigné depuis le pointeur `val` (sauf रूपम् / tableau fixe, dont la
     /// « valeur » est déjà le pointeur vers le stockage). Sinon, inchangé.
     fn deref_if_ref(&mut self, val: String, ty: &Type, out: &mut String) -> (String, Type) {
-        let ty = self.resolve_type(ty);
-        match &ty {
+        match ty {
             Type::Ref { pointee, .. } => {
                 let pointee = (**pointee).clone();
                 match &pointee {
@@ -1370,7 +1362,7 @@ impl CodeGen {
                     }
                 }
             }
-            _ => (val, ty),
+            _ => (val, ty.clone()),
         }
     }
 
@@ -1489,7 +1481,7 @@ impl CodeGen {
             .get(field)
             .ok_or_else(|| format!("Champ inconnu '{}' sur structure '{}'", field, struct_name))?;
         let f_ty = info.fields[idx].1.clone();
-        let st = struct_type_name(None, struct_name);
+        let st = struct_type_name(struct_name);
         let r = self.new_reg();
         out.push_str(&format!(
             "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
@@ -1725,19 +1717,20 @@ impl CodeGen {
             .collect()
     }
 
-    fn generate_method(&mut self, struct_name: &str, f: &Function) -> Result<String, Diag> {
+    /// Méthode d'une रूपम् désignée par son nom qualifié `struct_key`.
+    fn generate_method(&mut self, struct_key: &str, f: &Function) -> Result<String, Diag> {
         // Premier paramètre : pointeur sur l'instance de l'appelant (इदम् / idam),
         // NON copié (mutations visibles, comme `&mut self`).
-        let self_ty = self.custom_ty(struct_name);
+        let self_ty = self.custom_ty(struct_key);
         let mut params = vec![format!("{}* %arg.idam", self_ty)];
         params.extend(self.param_list(&f.params));
         let signature = format!(
             "define {} @{}({})",
             self.llvm_type(&f.return_type),
-            method_symbol(None, struct_name, &f.name),
+            method_symbol(struct_key, &f.name),
             params.join(", ")
         );
-        let self_type = Type::Custom(struct_name.to_string());
+        let self_type = Type::Custom(struct_key.to_string());
         self.emit_function(
             signature,
             FnKind::Normal,
@@ -1767,7 +1760,7 @@ impl CodeGen {
                 format!(
                     "define {} @{}({})",
                     self.llvm_type(&f.return_type),
-                    function_symbol(f.namespace.as_deref(), &f.name),
+                    function_symbol(&fn_key(f)),
                     self.param_list(&f.params).join(", ")
                 ),
                 FnKind::Normal,
@@ -1919,7 +1912,7 @@ impl CodeGen {
                 mutable: _,
             } => {
                 // Variable croissante annotée (étape 8) : pile propre dédiée.
-                if let Some(declared) = ty.as_ref().map(|t| self.resolve_type(t))
+                if let Some(declared) = ty.as_ref()
                     && let Type::Shreni(elem_ty) = &declared
                 {
                     let elem_ty = (**elem_ty).clone();
@@ -1936,26 +1929,26 @@ impl CodeGen {
                         .0
                     } else {
                         let (src, _) =
-                            self.generate_expr_for_target(init, &declared, locals, out)?;
+                            self.generate_expr_for_target(init, declared, locals, out)?;
                         self.growable_copy_to_own(&src, &elem_ty, stack_id, &saved_slot, out)?
                     };
-                    let slot = self.alloca(&declared);
+                    let slot = self.alloca(declared);
                     out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", arr, slot));
                     self.ctx.growables.push((stack_id, saved_slot.clone()));
                     self.ctx
                         .growable_slots
                         .insert(slot.clone(), (stack_id, saved_slot));
-                    locals.insert(name.clone(), (slot, declared));
+                    locals.insert(name.clone(), (slot, declared.clone()));
                     return Ok(false);
                 }
                 let (val, init_ty) = match ty {
                     Some(declared) => {
-                        let declared = self.resolve_type(declared);
+                        let declared = declared.clone();
                         self.generate_expr_for_target(init, &declared, locals, out)?
                     }
                     None => self.generate_expr(init, locals, out)?,
                 };
-                let var_ty = self.resolve_type(&ty.clone().unwrap_or_else(|| init_ty.clone()));
+                let var_ty = ty.clone().unwrap_or_else(|| init_ty.clone());
                 if var_ty == Type::Shunyam {
                     return Err(format!(
                         "La variable '{}' ne peut pas recevoir une valeur 'शून्यम्' (shunyam / vide)",
@@ -2069,7 +2062,7 @@ impl CodeGen {
                             name
                         ));
                     }
-                    let pointee_ty = self.resolve_type(pointee);
+                    let pointee_ty = (**pointee).clone();
                     let (val, _) = self.generate_expr_for_target(expr, &pointee_ty, locals, out)?;
                     let ref_ptr = self.load_value(&var_ty, &slot, out);
                     self.store_value(&pointee_ty, &val, &ref_ptr, out)?;
@@ -2107,7 +2100,7 @@ impl CodeGen {
                 let (dst, dst_ty) = match &f_ty {
                     Type::Ref { pointee, .. } => {
                         let r = self.load_value(&f_ty, &f_ptr, out);
-                        (r, self.resolve_type(pointee))
+                        (r, (**pointee).clone())
                     }
                     _ => (f_ptr.clone(), f_ty.clone()),
                 };
@@ -2302,7 +2295,7 @@ impl CodeGen {
                 // Élément de type référence : `a[i] = v` écrit AU TRAVERS.
                 let through_ref = matches!(elem_ty, Type::Ref { .. });
                 let store_ty = match &elem_ty {
-                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
                     t => t.clone(),
                 };
                 let (val, _) = self.generate_expr_for_target(expr, &store_ty, locals, out)?;
@@ -2341,7 +2334,7 @@ impl CodeGen {
                             name
                         ));
                     }
-                    let pointee_ty = self.resolve_type(pointee);
+                    let pointee_ty = (**pointee).clone();
                     let ref_ptr = self.load_value(&var_ty, &slot, out);
                     let (cur, _) = self.deref_if_ref(ref_ptr.clone(), &var_ty, out);
                     self.assign_op_store(&ref_ptr, &pointee_ty, *op, &cur, expr, locals, out)?;
@@ -2363,7 +2356,7 @@ impl CodeGen {
                 let (slot, ty) = match &f_ty {
                     Type::Ref { pointee, .. } => {
                         let r = self.load_value(&f_ty, &f_ptr, out);
-                        (r, self.resolve_type(pointee))
+                        (r, (**pointee).clone())
                     }
                     _ => (f_ptr.clone(), f_ty.clone()),
                 };
@@ -2399,7 +2392,7 @@ impl CodeGen {
                     _ => None,
                 };
                 let op_ty = match &elem_ty {
-                    Type::Ref { pointee, .. } => self.resolve_type(pointee),
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
                     t => t.clone(),
                 };
                 let elem_ty_str = self.llvm_type(&op_ty);
@@ -2603,7 +2596,7 @@ impl CodeGen {
         match scrut_ty.clone() {
             Type::Custom(enum_name) if self.is_enum(&enum_name) => {
                 let enum_def = self.enum_map[&enum_name].clone();
-                let enum_ty_str = enum_type_name(None, &enum_name);
+                let enum_ty_str = enum_type_name(&enum_name);
                 let tag_ptr = self.new_reg();
                 out.push_str(&format!(
                     "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
@@ -3703,8 +3696,16 @@ impl CodeGen {
                 Ok((slot, slice_ty))
             }
             ExprKind::Variable(name) => {
-                // Constante globale `नित्यम्` / `const` : sa valeur est substituée.
-                if let Some((value, ty)) = self.const_values.get(name) {
+                // Constante globale `नित्यम्` / `const` : sa valeur est
+                // substituée. Résolue dans l'espace courant, puis global
+                // (`::nom`), comme au typage.
+                let global = explicit_global(name);
+                let qualified = qname(self.current_namespace.as_deref(), global);
+                if let Some((value, ty)) = self
+                    .const_values
+                    .get(&qualified)
+                    .or_else(|| self.const_values.get(global))
+                {
                     return Ok((value.clone(), ty.clone()));
                 }
                 let (addr, var_ty) = locals
@@ -3962,96 +3963,7 @@ impl CodeGen {
             }
             ExprKind::Call { func, args } => self.generate_call(func, args, locals, out),
             ExprKind::ArrayLit(elements) => {
-                if elements.is_empty() {
-                    // Tableau vide : type par défaut i64, taille 0.
-                    let arr_reg = self.new_reg();
-                    out.push_str(&format!(
-                        "  {} = call i64* @agni_array_new(i64 0, i64 8)\n",
-                        arr_reg
-                    ));
-                    return Ok((
-                        arr_reg,
-                        Type::Shreni(Box::new(Type::Int(IntKind::I64))),
-                    ));
-                }
-                // Le type et la taille des éléments sont déduits du premier élément,
-                // évalué une seule fois (son expression peut avoir des effets de bord).
-                let (first_val, elem_ty) = self.generate_expr(&elements[0], locals, out)?;
-                // Étape 11 : un tableau de littéraux de chaîne est un tableau
-                // de chaînes — les éléments tranches sont convertis en tableaux.
-                let u8_ty = Type::Int(IntKind::U8);
-                let str_elems = elem_ty == Type::Slice(Box::new(u8_ty.clone()));
-                let stored_ty = if str_elems {
-                    Type::Shreni(Box::new(u8_ty))
-                } else {
-                    elem_ty.clone()
-                };
-                let (elem_size, _elem_align) = self.layout_size_and_align(&stored_ty)?;
-                let elem_ty_str = self.llvm_type(&stored_ty);
-                let elem_align = llvm_align(&stored_ty);
-
-                let arr_reg = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = call i64* @agni_array_new(i64 {}, i64 {})\n",
-                    arr_reg,
-                    elements.len(),
-                    elem_size
-                ));
-                // Premier élément : après l'en-tête i64 de longueur (8 octets).
-                let arr_bytes = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = bitcast i64* {} to i8*\n",
-                    arr_bytes, arr_reg
-                ));
-                let first = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = getelementptr inbounds i8, i8* {}, i64 8\n",
-                    first, arr_bytes
-                ));
-                let arr_typed = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = bitcast i8* {} to {}*\n",
-                    arr_typed, first, elem_ty_str
-                ));
-                for (i, elem) in elements.iter().enumerate() {
-                    let (val, val_ty) = if i == 0 {
-                        (first_val.clone(), elem_ty.clone())
-                    } else {
-                        self.generate_expr(elem, locals, out)?
-                    };
-                    let val = if str_elems {
-                        let (v, vt) = self.deref_if_ref(val, &val_ty, out);
-                        match &vt {
-                            Type::Shreni(_) => v,
-                            _ => {
-                                let (data, len) = self.u8_family_parts(&v, &vt, out);
-                                let r = self.new_reg();
-                                out.push_str(&format!(
-                                    "  {} = call i64* @agni_array_from_bytes(i8* {}, i64 {}, i64 1)\n",
-                                    r, data, len
-                                ));
-                                r
-                            }
-                        }
-                    } else {
-                        self.coerce(val, elem, &val_ty, &elem_ty, out)?
-                    };
-                    let ptr = self.new_reg();
-                    out.push_str(&format!(
-                        "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
-                        ptr, elem_ty_str, elem_ty_str, arr_typed, i
-                    ));
-                    if matches!(&stored_ty, Type::Custom(_)) {
-                        // Copie de la valeur रूपम् / जाति vers l'emplacement du tableau.
-                        self.emit_copy(&elem_ty_str, &val, &ptr, out);
-                    } else {
-                        out.push_str(&format!(
-                            "  store {} {}, {}* {}, align {}\n",
-                            elem_ty_str, val, elem_ty_str, ptr, elem_align
-                        ));
-                    }
-                }
-                Ok((arr_reg, Type::Shreni(Box::new(stored_ty))))
+                self.generate_array_literal(elements, None, locals, out)
             }
             ExprKind::IndexAccess { array, index } => {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
@@ -4534,9 +4446,7 @@ impl CodeGen {
         let both_arrays = matches!(ty, Type::Shreni(_)) && matches!(target, Type::Shreni(_));
         // Références vers le même désigné : seul le `const` diffère, même LLVM.
         let same_ref_pointee = match (ty, target) {
-            (Type::Ref { pointee: a, .. }, Type::Ref { pointee: b, .. }) => {
-                self.resolve_type(a) == self.resolve_type(b)
-            }
+            (Type::Ref { pointee: a, .. }, Type::Ref { pointee: b, .. }) => a == b,
             _ => false,
         };
         if ty == target || both_arrays || same_ref_pointee {
@@ -5035,27 +4945,16 @@ impl CodeGen {
             _ => {
                 // Resolve an eventual qualified call (ns::func). Otherwise use
                 // the current namespace, then the global namespace.
-                let current_ns = self.current_namespace.clone();
-                let (call_ns, call_name) = if func.contains("::") {
-                    match func.rsplit_once("::") {
-                        Some((ns, name)) => (Some(ns), name),
-                        None => (None, func),
-                    }
-                } else {
-                    (current_ns.as_deref(), func)
-                };
+                // Le nom est qualifié par la résolution (`ns::f`, ou `f` dans
+                // l'espace global) ; `::f` (global explicite) est ramené à `f`.
+                let func = crate::resolve::explicit_global(func);
                 let sig = self
                     .fn_sigs
-                    .get(call_name)
+                    .get(func)
                     .cloned()
                     .ok_or_else(|| format!("Fonction inconnue : '{}'", func))?;
                 let arg_parts = self.generate_args(args, &sig.params, locals, out)?;
-                Ok(self.emit_call(
-                    &function_symbol(call_ns, call_name),
-                    &sig.return_type,
-                    &arg_parts,
-                    out,
-                ))
+                Ok(self.emit_call(&function_symbol(func), &sig.return_type, &arg_parts, out))
             }
         }
     }
@@ -5242,27 +5141,81 @@ fn is_len_method(m: &str) -> bool {
 fn contains_async(stmts: &[Statement]) -> bool {
     stmts.iter().any(|s| match s.kind() {
         StatementKind::Async { .. } => true,
-        StatementKind::Scope(b)
-        | StatementKind::While { body: b, .. }
-        | StatementKind::For { body: b, .. } => contains_async(b),
+        StatementKind::Scope(body) => contains_async(body),
+        StatementKind::VarDecl { init, .. }
+        | StatementKind::TupleDecl { init, .. }
+        | StatementKind::Assign { expr: init, .. }
+        | StatementKind::RefAssign { expr: init, .. }
+        | StatementKind::AssignOp { expr: init, .. }
+        | StatementKind::ChanSend { expr: init, .. } => expr_contains_async(init),
+        StatementKind::FieldAssign { object, expr, .. }
+        | StatementKind::FieldAssignOp { object, expr, .. } => {
+            expr_contains_async(object) || expr_contains_async(expr)
+        }
+        StatementKind::IndexAssign { array, index, expr }
+        | StatementKind::IndexAssignOp {
+            array, index, expr, ..
+        } => expr_contains_async(array) || expr_contains_async(index) || expr_contains_async(expr),
+        StatementKind::For { iter, body, .. } => expr_contains_async(iter) || contains_async(body),
+        StatementKind::While { cond, body } => expr_contains_async(cond) || contains_async(body),
+        StatementKind::Return(Some(e)) => expr_contains_async(e),
+        StatementKind::Assert { cond, .. } => expr_contains_async(cond),
         StatementKind::Expr(e) => expr_contains_async(e),
-        _ => false,
+        StatementKind::Break | StatementKind::Continue | StatementKind::Return(None) => false,
     })
 }
 
 fn expr_contains_async(e: &Expr) -> bool {
     match e.kind() {
+        ExprKind::Number(_)
+        | ExprKind::BigInt(_)
+        | ExprKind::FloatLit { .. }
+        | ExprKind::StringLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Variable(_)
+        | ExprKind::Idam
+        | ExprKind::SizeOf { .. }
+        | ExprKind::OffsetOf { .. } => false,
+        ExprKind::Cast { expr, .. }
+        | ExprKind::Unary { expr, .. }
+        | ExprKind::RefOf(expr)
+        | ExprKind::Await(expr)
+        | ExprKind::ChanRecv(expr)
+        | ExprKind::FieldAccess { object: expr, .. } => expr_contains_async(expr),
+        ExprKind::StructInit { fields, .. } => fields.iter().any(|(_, e)| expr_contains_async(e)),
+        ExprKind::MethodCall { object, args, .. } => {
+            expr_contains_async(object) || args.iter().any(expr_contains_async)
+        }
+        ExprKind::ArrayLit(items) | ExprKind::TupleLit(items) => {
+            items.iter().any(expr_contains_async)
+        }
+        ExprKind::IndexAccess { array, index } => {
+            expr_contains_async(array) || expr_contains_async(index)
+        }
+        ExprKind::Binary { left, right, .. } => {
+            expr_contains_async(left) || expr_contains_async(right)
+        }
+        ExprKind::Call { args, .. } => args.iter().any(expr_contains_async),
+        ExprKind::EnumVariant { payload, .. } => {
+            payload.as_deref().is_some_and(expr_contains_async)
+        }
         ExprKind::Block { stmts, .. } => contains_async(stmts),
         ExprKind::If {
+            cond,
             then_branch,
             else_branch,
-            ..
         } => {
-            expr_contains_async(then_branch)
+            expr_contains_async(cond)
+                || expr_contains_async(then_branch)
                 || else_branch.as_deref().is_some_and(expr_contains_async)
         }
-        ExprKind::Match { arms, .. } => arms.iter().any(|a| expr_contains_async(&a.body)),
-        _ => false,
+        ExprKind::Match { expr, arms } => {
+            expr_contains_async(expr) || arms.iter().any(|a| expr_contains_async(&a.body))
+        }
+        ExprKind::Range { start, end, .. } => {
+            start.as_deref().is_some_and(expr_contains_async)
+                || end.as_deref().is_some_and(expr_contains_async)
+        }
     }
 }
 
@@ -5461,45 +5414,35 @@ pub fn mangle(s: &str) -> String {
     res
 }
 
-/// Symbole d'une fonction globale (`main` reste `main`). Si un espace de
-/// noms est donné, le symbole est préfixé (`agni_f.<ns>.<nom>`).
-pub fn function_symbol(ns: Option<&str>, name: &str) -> String {
+/// Symbole d'une fonction désignée par son nom résolu : `nom` dans l'espace
+/// global, `ns::nom` dans un espace de noms (`main` reste `main`).
+pub fn function_symbol(name: &str) -> String {
     if name == "main" {
-        "main".to_string()
-    } else {
-        match ns {
-            Some(ns) => format!("agni_f.{}.{}", mangle(ns), mangle(name)),
-            None => format!("agni_f.{}", mangle(name)),
-        }
+        return "main".to_string();
+    }
+    match name.split_once("::") {
+        Some((ns, name)) => format!("agni_f.{}.{}", mangle(ns), mangle(name)),
+        None => format!("agni_f.{}", mangle(name)),
     }
 }
 
-/// Symbole d'une méthode `struct.méthode`, préfixé par l'espace de noms
-/// de la structure si présent.
-pub fn method_symbol(ns: Option<&str>, struct_name: &str, method: &str) -> String {
-    match ns {
-        Some(ns) => format!(
-            "agni_m.{}.{}.{}",
-            mangle(ns),
-            mangle(struct_name),
-            mangle(method)
-        ),
+/// Symbole d'une méthode d'une रूपम् désignée par son nom résolu :
+/// `agni_m.[<espace>.]<structure>.<méthode>`.
+pub fn method_symbol(struct_name: &str, method: &str) -> String {
+    match struct_name.split_once("::") {
+        Some((ns, s)) => format!("agni_m.{}.{}.{}", mangle(ns), mangle(s), mangle(method)),
         None => format!("agni_m.{}.{}", mangle(struct_name), mangle(method)),
     }
 }
 
-fn struct_type_name(ns: Option<&str>, name: &str) -> String {
-    match ns {
-        Some(ns) => format!("%struct.{}.{}", mangle(ns), mangle(name)),
-        None => format!("%struct.{}", mangle(name)),
-    }
+/// Deux espaces de noms peuvent déclarer une रूपम् du même nom : le type
+/// LLVM porte le nom qualifié.
+fn struct_type_name(name: &str) -> String {
+    format!("%struct.{}", mangle(name))
 }
 
-fn enum_type_name(ns: Option<&str>, name: &str) -> String {
-    match ns {
-        Some(ns) => format!("%enum.{}.{}", mangle(ns), mangle(name)),
-        None => format!("%enum.{}", mangle(name)),
-    }
+fn enum_type_name(name: &str) -> String {
+    format!("%enum.{}", mangle(name))
 }
 #[cfg(test)]
 mod tests {
@@ -6803,7 +6746,7 @@ mod tests {
         assert_eq!(mangle("a_b"), "a_5F_b");
         assert_eq!(mangle("क"), "_915_");
         assert_ne!(mangle("xक"), mangle("x_u915_"));
-        assert_eq!(function_symbol(None, "main"), "main");
+        assert_eq!(function_symbol("main"), "main");
         let code = r#"
         rupam P { x: purnanka }
         P sadhayati { karyam m() -> purnanka { pratigaccha 1; } }
