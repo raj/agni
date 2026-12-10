@@ -107,9 +107,18 @@ fn value_of(
     let failure: RefCell<Option<String>> = RefCell::new(None);
     let ns = &c.namespace;
     let consts = |name: &str| -> Option<ConstValue> {
+        // `::ns::nom` (déjà qualifié) ne doit pas voir l'espace courant
+        // prépendé par `qname` ; `::nom` simple suit la résolution normale.
+        let is_global = name.starts_with("::");
         let name = explicit_global(name);
         let qualified = qname(ns.as_deref(), name);
-        for k in [qualified, name.to_string()] {
+        let keys = if is_global && name.contains("::") {
+            // `::ns::nom` : chercher en global seulement.
+            vec![name.to_string()]
+        } else {
+            vec![qualified, name.to_string()]
+        };
+        for k in keys {
             if let Some((_, v)) = done.borrow().iter().find(|(dk, _)| *dk == k) {
                 return Some(v.clone());
             }
@@ -279,7 +288,10 @@ fn eval(
                 (UnOp::Neg, ConstValue::Float { value, kind, text }) => Ok(ConstValue::Float {
                     value: -value,
                     kind: *kind,
-                    text: format!("-{text}"),
+                    // `-(–1.5)` doit donner `1.5`, pas `––1.5`.
+                    text: text
+                        .strip_prefix('-')
+                        .map_or_else(|| format!("-{text}"), |s| s.to_string()),
                 }),
                 (UnOp::BitNot, ConstValue::Int(x, k)) => {
                     // `~` est défini à la largeur du type : ~0u8 vaut 255.
@@ -699,6 +711,24 @@ mod tests {
             last(&format!("nityam X: i8 = 0 ; nityam Y = ~X ; {MAIN}")),
             int(-1, IntKind::I8)
         );
+    }
+
+    #[test]
+    fn float_negation_no_double_minus() {
+        // -(-1.5) doit donner 1.5.
+        let v = last(&format!(
+            "nityam A: dashamsha = -1.5 ; nityam B = -A ; {MAIN}"
+        ));
+        match v {
+            ConstValue::Float { value, text, .. } => {
+                assert_eq!(value, 1.5);
+                assert_ne!(
+                    text, "--1.5",
+                    "texte du float négaté ne doit pas avoir de double '-'"
+                );
+            }
+            other => panic!("attendu un flottant, trouvé {other:?}"),
+        }
     }
 
     #[test]

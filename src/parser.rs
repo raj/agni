@@ -197,7 +197,7 @@ impl Parser {
     fn check_gt(&self) -> bool {
         matches!(
             self.peek_kind(),
-            TokenKind::Greater | TokenKind::Shr | TokenKind::GreaterEqual
+            TokenKind::Greater | TokenKind::Shr | TokenKind::GreaterEqual | TokenKind::ShrEqual
         )
     }
 
@@ -224,6 +224,16 @@ impl Parser {
                 self.advance();
                 self.pending_tok = Some(Token {
                     kind: TokenKind::Equal,
+                    line: tok.line,
+                    col: tok.col + 1,
+                    span: tok.span,
+                });
+                Ok(())
+            }
+            TokenKind::ShrEqual => {
+                self.advance();
+                self.pending_tok = Some(Token {
+                    kind: TokenKind::GreaterEqual,
                     line: tok.line,
                     col: tok.col + 1,
                     span: tok.span,
@@ -3815,5 +3825,25 @@ mod tests {
             err_mut.contains("'='") || err_mut.contains("Equal"),
             "err_mut={err_mut}"
         );
+    }
+
+    #[test]
+    fn test_gt_splitting_shr_equal() {
+        // `>>=` (ShrEqual) doit être découpé en `>` (consommé) + `>=`
+        // (remis en attente) par `expect_gt`.
+        let tokens = crate::lexer::Lexer::new(">>=")
+            .tokenize()
+            .expect("lexer ok pour >>=");
+        assert_eq!(tokens[0].kind, TokenKind::ShrEqual);
+        let mut p = Parser::new(tokens);
+        assert_eq!(p.peek_kind(), &TokenKind::ShrEqual);
+        assert!(p.expect_gt("attendu '>'").is_ok());
+        assert_eq!(p.peek_kind(), &TokenKind::GreaterEqual);
+        // `check_gt` doit aussi reconnaître `ShrEqual`.
+        let tokens2 = crate::lexer::Lexer::new(">>=")
+            .tokenize()
+            .expect("lexer ok pour >>=");
+        let p2 = Parser::new(tokens2);
+        assert!(p2.check_gt());
     }
 }

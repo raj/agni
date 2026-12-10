@@ -3429,11 +3429,15 @@ impl TypeChecker {
                 // l'espace courant, puis dans l'espace global. (`::nom` force
                 // l'espace global ; une constante masque une variable locale.)
                 let global = explicit_global(name);
-                let qualified = qname(self.current_namespace.as_deref(), global);
-                let cty = self
-                    .consts
-                    .get(&qualified)
-                    .or_else(|| self.consts.get(global));
+                let cty = if name.starts_with("::") && global.contains("::") {
+                    // `::ns::nom` : déjà qualifié, chercher en global seulement.
+                    self.consts.get(global)
+                } else {
+                    let qualified = qname(self.current_namespace.as_deref(), global);
+                    self.consts
+                        .get(&qualified)
+                        .or_else(|| self.consts.get(global))
+                };
                 if let Some(cty) = cty {
                     return Ok((cty.clone(), Prov::NONE));
                 }
@@ -4744,7 +4748,8 @@ mod tests {
         let mut lexer = Lexer::new(code);
         let tokens = lexer.tokenize()?;
         let mut parser = Parser::new(tokens);
-        let program = parser.parse_program()?;
+        let mut program = parser.parse_program()?;
+        crate::resolve::resolve_program(&mut program)?;
         let typechecker = TypeChecker::new();
         typechecker.check(&program)
     }
@@ -7859,5 +7864,18 @@ mod tests {
             "#,
             &["n'est pas implémentée"],
         );
+    }
+
+    #[test]
+    fn test_qualification_double_colon_global() {
+        // `::nom` suit la résolution normale (espace courant, puis global).
+        ok(r#"
+        namespace client ;
+        karyam commun() -> purnanka { pratigaccha 42 ; }
+        karyam main() -> purnanka {
+            mana x = ::commun() ;
+            pratigaccha x ;
+        }
+        "#);
     }
 }

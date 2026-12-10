@@ -2128,7 +2128,7 @@ impl Mono {
                     Ok(actual_ty) => {
                         let is_lit = is_untyped_literal(fexpr);
                         *fexpr = probe;
-                        self.unify_type(&f_pat, &actual_ty, is_lit, &mut bindings);
+                        self.unify_type(&f_pat, &actual_ty, is_lit, &mut bindings)?;
                     }
                     Err(LowerErr::NeedsType(d)) if ty_has_generic(&f_pat) => {
                         deferred.push((i, d));
@@ -2146,7 +2146,7 @@ impl Mono {
                         .map(Type::TypeParam)
                         .collect(),
                 };
-                self.unify_type(&pat, exp, false, &mut bindings);
+                self.unify_type(&pat, exp, false, &mut bindings)?;
             }
             let mut resolved = Vec::with_capacity(template.type_params.len());
             for tp in &template.type_params {
@@ -2265,7 +2265,7 @@ impl Mono {
                         Ok(actual) => {
                             let is_lit = is_untyped_literal(p);
                             **p = probe;
-                            self.unify_type(v_pat, &actual, is_lit, &mut bindings);
+                            self.unify_type(v_pat, &actual, is_lit, &mut bindings)?;
                         }
                         Err(LowerErr::NeedsType(_)) => deferred_payload = true,
                         Err(e) => return Err(e),
@@ -2284,7 +2284,7 @@ impl Mono {
                         .map(Type::TypeParam)
                         .collect(),
                 };
-                self.unify_type(&pat, exp, false, &mut bindings);
+                self.unify_type(&pat, exp, false, &mut bindings)?;
             }
             let mut resolved = Vec::with_capacity(template.type_params.len());
             for tp in &template.type_params {
@@ -2613,14 +2613,14 @@ impl Mono {
                 let concrete_p = self.instantiate_type(&partial, &HashMap::new())?;
                 let actual = self.lower_expr(a, Some(&concrete_p), env)?;
                 let is_lit = is_untyped_literal(a);
-                self.unify_type(&p.ty, &actual, is_lit, &mut bindings);
+                self.unify_type(&p.ty, &actual, is_lit, &mut bindings)?;
             } else {
                 let mut probe = a.clone();
                 match self.lower_expr(&mut probe, None, env) {
                     Ok(actual) => {
                         let is_lit = is_untyped_literal(a);
                         *a = probe;
-                        self.unify_type(&p.ty, &actual, is_lit, &mut bindings);
+                        self.unify_type(&p.ty, &actual, is_lit, &mut bindings)?;
                     }
                     Err(LowerErr::NeedsType(d)) => {
                         deferred.push((i, d));
@@ -2631,7 +2631,7 @@ impl Mono {
         }
 
         if let Some(exp) = expected {
-            self.unify_type(return_type, exp, false, &mut bindings);
+            self.unify_type(return_type, exp, false, &mut bindings)?;
         }
 
         let mut out = Vec::with_capacity(type_params.len());
@@ -2700,7 +2700,7 @@ impl Mono {
         actual: &Type,
         is_lit: bool,
         bindings: &mut HashMap<String, (Type, bool)>,
-    ) {
+    ) -> Result<(), LowerErr> {
         if let Type::TypeParam(tp) = pattern {
             match bindings.get(tp) {
                 None => {
@@ -2709,31 +2709,36 @@ impl Mono {
                 Some((_, true)) if !is_lit => {
                     bindings.insert(tp.clone(), (actual.clone(), false));
                 }
+                Some((bound, _)) if bound != actual => {
+                    return Err(LowerErr::Diag(Diag::error(format!(
+                        "Erreur de typage : le paramètre de type '{tp}' est déjà lié à '{bound}', incompatible avec '{actual}'"
+                    ))));
+                }
                 _ => {}
             }
-            return;
+            return Ok(());
         }
         // Déréférencement transparent quand le motif n'attend pas une référence.
         if !matches!(pattern, Type::Ref { .. })
             && let Type::Ref { pointee, .. } = actual
         {
-            self.unify_type(pattern, pointee, is_lit, bindings);
-            return;
+            self.unify_type(pattern, pointee, is_lit, bindings)?;
+            return Ok(());
         }
         match (pattern, actual) {
             (Type::Shreni(p), Type::Shreni(a) | Type::Slice(a) | Type::FixedArray(a, _))
             | (Type::Slice(p), Type::Slice(a) | Type::Shreni(a) | Type::FixedArray(a, _)) => {
-                self.unify_type(p, a, is_lit, bindings)
+                self.unify_type(p, a, is_lit, bindings)?;
             }
             (Type::FixedArray(p, k1), Type::FixedArray(a, k2)) if k1 == k2 => {
-                self.unify_type(p, a, is_lit, bindings)
+                self.unify_type(p, a, is_lit, bindings)?;
             }
             (Type::Ref { pointee: p, .. }, Type::Ref { pointee: a, .. }) => {
-                self.unify_type(p, a, is_lit, bindings)
+                self.unify_type(p, a, is_lit, bindings)?;
             }
             (Type::Tuple(ps), Type::Tuple(as_)) if ps.len() == as_.len() => {
                 for (p, a) in ps.iter().zip(as_.iter()) {
-                    self.unify_type(p, a, is_lit, bindings);
+                    self.unify_type(p, a, is_lit, bindings)?;
                 }
             }
             (
@@ -2747,7 +2752,7 @@ impl Mono {
                 },
             ) if explicit_global(pn) == explicit_global(an) && pargs.len() == aargs.len() => {
                 for (p, a) in pargs.iter().zip(aargs.iter()) {
-                    self.unify_type(p, a, is_lit, bindings);
+                    self.unify_type(p, a, is_lit, bindings)?;
                 }
             }
             (
@@ -2763,12 +2768,13 @@ impl Mono {
                     && pargs.len() == orig_args.len()
                 {
                     for (p, a) in pargs.iter().zip(orig_args.iter()) {
-                        self.unify_type(p, a, is_lit, bindings);
+                        self.unify_type(p, a, is_lit, bindings)?;
                     }
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn struct_field_ty(&self, obj_ty: &Type, field: &str) -> Option<Type> {
@@ -3045,6 +3051,24 @@ mod tests {
         assert!(
             gen_main.contains("ne peut pas être générique"),
             "gen_main={gen_main}"
+        );
+
+        // Conflit d'inférence : `T` ne peut pas être à la fois `purnanka` et `u8`
+        // quand aucun des deux arguments n'est un littéral non typé.
+        let conflict = mono_err(
+            r#"
+            karyam foo<T>(x: T, y: T) -> purnanka { pratigaccha 0; }
+            karyam mukhyam() -> purnanka {
+                mana a = 5 as purnanka;
+                mana b = 10 as u8;
+                pratigaccha foo(a, b);
+                pratigaccha 0;
+            }
+            "#,
+        );
+        assert!(
+            conflict.contains("déjà lié") || conflict.contains("incompatible"),
+            "conflict={conflict}"
         );
     }
 }
