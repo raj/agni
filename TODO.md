@@ -1,6 +1,6 @@
 # 🔥 Feuille de route vers la production : Agni (अग्नि)
 
-Ce document répertorie l'ensemble des chantiers nécessaires pour faire évoluer **Agni** (`agnic` v0.1.0) vers un langage de programmation **robuste, sûr, performant et prêt pour la production**, à parité technique et ergonomique avec le langage [**Goose**](https://aardappel.github.io/goose/) (créé par Wouter van Oortmerssen).
+Ce document répertorie l'ensemble des chantiers nécessaires pour faire évoluer **Agni** (`agnic` v0.2.0) vers un langage de programmation **robuste, sûr, performant et prêt pour la production**, à parité technique et ergonomique avec le langage [**Goose**](https://aardappel.github.io/goose/) (créé par Wouter van Oortmerssen).
 
 ---
 
@@ -15,6 +15,8 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 8. [Phase 6 : Bibliothèque Standard (*Mūla* / मूल)](#phase-6--bibliothèque-standard-mūla--मूल)
 9. [Phase 7 : Outillage Développeur (DX)](#phase-7--outillage-développeur-dx)
 10. [Phase 8 : Qualité, Fuzzing, Benchmarks & CI/CD](#phase-8--qualité-fuzzing-benchmarks--cicd)
+11. [Phase 9 : Lancement public & Communauté](#phase-9--lancement-public--communauté)
+12. [Phase 10 : Auto-hébergement (`agnic` écrit en Agni)](#phase-10--auto-hébergement-agnic-écrit-en-agni)
 
 ---
 
@@ -134,6 +136,10 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 4. ✔ Ruptures de syntaxe (P1, tâches 1 à 3), tableaux `T[k]` / `T[>..]`, références, tranches et chaînes `u8`. Restent la disposition plate, puis les génériques.
 5. P2, en commençant par la sûreté des références et `extern fn`.
 6. P3 seulement une fois le modèle mémoire stabilisé.
+
+**En parallèle, indépendamment du langage :** le lancement public (Phase 9) n'attend aucune de ces étapes. Ses prérequis (licence, README anglais, binaires, doc en ligne) se font en quelques jours, et un langage à la v0.2 peut se montrer dès qu'on l'installe en une commande.
+
+**Ensuite :** l'auto-hébergement (Phase 10) commence après les génériques, `Option` / `Result` et `dictionary`, une fois la syntaxe figée. Le portage du lexer peut démarrer plus tôt, comme preuve de concept et détecteur de manques.
 
 ---
 
@@ -375,3 +381,71 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 - [ ] `[P2/P3]` **Documentation officielle (« The Agni Book »)** :
   - [ ] `[P2]` Tutoriel pas à pas pour les débutants (dans l'esprit du *Tutorial* Goose).
   - [ ] `[P3]` Spécification formelle de la grammaire, des classes de taille, des règles de racines/rétrécissement et du modèle mémoire.
+
+---
+
+## Phase 9 : Lancement public & Communauté
+
+Faire connaître Agni. Cette phase ne dépend d'aucun chantier du langage : elle peut avancer en parallèle de P1 et P2. Les tags y gardent leur sens (`[P0]` = bloque le lancement, `[P1 ⚡]` = rapide, `[P3]` = après une première traction).
+
+- [ ] `[P0]` **Prérequis avant de rendre le dépôt public** :
+  - [ ] `[P0]` Ajouter un fichier `LICENSE` (MIT et/ou Apache-2.0, comme l'écosystème Rust) et le champ `license` dans `Cargo.toml`. Sans licence, le code n'est légalement pas réutilisable et beaucoup de développeurs passent leur chemin.
+  - [ ] `[P0]` README principal en **anglais** (`README.md`), version française déplacée dans `README.fr.md` avec un lien croisé en tête des deux fichiers.
+  - [ ] `[P0]` Réorganiser le README : une phrase d'accroche, puis **`namaste.ag` tout en haut**, Devanāgarī et latin côte à côte avec la sortie du programme, puis l'installation. Les « règles essentielles » passent dans `docs/reference.html`.
+  - [ ] `[P0]` Installation en une commande : binaires précompilés Linux (puis macOS et Windows) via GitHub Releases, par exemple avec `cargo-dist`. *(rejoint « Publication automatique des releases », Phase 8)* Documenter clairement la dépendance à `llc` + `gcc`, ou les embarquer dans l'archive.
+  - [ ] `[P0]` Passer le dépôt en public.
+- [ ] `[P1 ⚡]` **Vitrine du dépôt** :
+  - [ ] `[P1 ⚡]` Héberger `docs/reference.html` sur **GitHub Pages** et mettre le lien dans la description du dépôt.
+  - [ ] `[P1 ⚡]` Description et *topics* GitHub : `programming-language`, `compiler`, `llvm`, `rust`, `sanskrit`, `devanagari`.
+  - [ ] `[P1 ⚡]` `CONTRIBUTING.md` (build, tests, conventions de commit, bilinguisme des exemples) et quelques issues étiquetées `good first issue` (fonctions `vakya`, exemples, `math`).
+  - [ ] `[P1 ⚡]` Ranger `PLAN_P0.md` et `PLAN_P1.md` dans `docs/` pour alléger la racine.
+  - [ ] `[P1 ⚡]` Guide de saisie : comment taper le Devanāgarī (claviers InScript / phonétique) et rappel que toute la syntaxe existe en translittération latine.
+  - [ ] `[P1 ⚡]` FAQ préparée pour la question inévitable « est-ce seulement des mots-clés traduits ? » : ce que le sanskrit apporte (danda, chiffres, choix des noms, pistes morphologiques) et ce qui relève de la conception (modèle Goose, Data Stacks, concurrence structurée).
+- [ ] `[P2]` **Réduire la friction d'essai** :
+  - [ ] `[P2]` Image Docker `agni` contenant `agnic`, `llc`, `gcc` et `std/` (`docker run … agnic run prog.ag`).
+  - [ ] `[P2]` Publier l'extension [`editors/vscode-agni`](editors/vscode-agni) sur le VS Code Marketplace et Open VSX (créer l'éditeur `agni-lang`).
+  - [ ] `[P2]` Grammaire **Tree-sitter** (coloration dans Neovim, Helix, Zed, et sur GitHub via linguist plus tard).
+  - [ ] `[P3]` **Terrain de jeu en ligne** (*playground*) : serveur de compilation isolé (`agnic` + `llc` + `gcc` en bac à sable), ou exécution dans le navigateur si un backend WebAssembly voit le jour.
+- [ ] `[P1]` **Lancement** :
+  - [ ] `[P1]` Article de fond (blog, dev.to) : pourquoi Agni, Pāṇini et la grammaire comme système formel, le compilateur natif, le LSP écrit en Agni.
+  - [ ] `[P1]` « Show HN: Agni – a natively compiled programming language in Sanskrit » sur Hacker News, et le même jour un post orienté conception sur r/ProgrammingLanguages.
+  - [ ] `[P1]` Diffusion ciblée : r/sanskrit, r/developersIndia, communautés tech indiennes, enseignants et départements de sanskrit (Samskrita Bharati), communauté locale à Maurice.
+  - [ ] `[P2]` Courte vidéo démo (écrire et compiler un programme en 60 secondes).
+- [ ] `[P2/P3]` **Faire vivre le projet** :
+  - [ ] `[P2]` Releases régulières avec `CHANGELOG.md` ; chaque version est une occasion d'annonce.
+  - [ ] `[P2]` GitHub Discussions (puis Discord si la communauté grandit).
+  - [ ] `[P2]` Ajouter Agni sur Rosetta Code (quelques tâches classiques en Devanāgarī et en latin).
+  - [ ] `[P3]` Proposer un exposé : meetup local, puis FOSDEM, PyCon India ou une conférence de langages.
+
+---
+
+## Phase 10 : Auto-hébergement (`agnic` écrit en Agni)
+
+Réécrire le compilateur (environ 23 000 lignes de Rust : `typechecker.rs` et `codegen.rs` en font les deux tiers) en Agni, et qu'il se compile lui-même. Point favorable : `codegen.rs` produit l'IR LLVM **sous forme de texte** et ne lie aucune bibliothèque LLVM. Un compilateur en Agni n'a donc qu'à écrire des chaînes dans un `.ll`, puis à appeler `llc` et `gcc` comme aujourd'hui.
+
+- [ ] `[P3]` **Prérequis du langage** (renvois vers les phases concernées) :
+  - [x] Chaînes sur `u8` et tranches `T[:]` (lexer octet par octet sans recopie). *(P1, tâches 7 et 8)*
+  - [ ] Généricité `<T>` et `जाति<T>` (`Option` / `Result`) pour les listes de tokens et de nœuds et la propagation des erreurs. *(P1, tâche 9)*
+  - [ ] Disposition plate et promotion des `रूपम्` / `जाति` au retour d'un `क्षेत्र` (nœuds d'AST rendus par les fonctions du parser). *(P1, tâches 4 et 10)*
+  - [ ] `dictionary<K, V>` à clés `u8[:]` (tables de symboles, de types, d'espaces de noms). *(Phase 6, P2)*
+  - [ ] `format()` / builders `u8[>..]` pour construire l'IR texte efficacement. *(Phase 6, P2)*
+  - [ ] `os` : arguments, fichiers, et lancement de `llc` / `gcc` (sous-processus, ou `extern fn` vers `posix_spawn`). *(Phases 5 et 6)*
+  - [ ] Syntaxe considérée comme figée : chaque rupture coûtera alors une migration de tout le compilateur.
+- [ ] `[P3]` **Conception** :
+  - [ ] AST et types en **arène** : nœuds stockés dans des `T[>..]` et désignés par des indices `u32`, ce qui évite les références récursives et colle au modèle par valeur d'Agni.
+  - [ ] Diagnostics : reprendre le format de `codespan-reporting` (extrait, `^^^`, annotation secondaire) pour que les messages restent identiques d'un compilateur à l'autre.
+  - [ ] Organisation : nouveau dossier `agnic/` (ou `selfhost/`) avec un module par passe : `lexer`, `parser`, `typechecker`, `codegen`, `driver`.
+- [ ] `[P3]` **Portage incrémental, passe par passe** (chaque passe validée contre la version Rust avant de passer à la suivante) :
+  - [ ] **Lexer** : test d'équivalence qui compare le flux de tokens (type, texte, position) des deux lexers sur tous les fichiers de `examples/`, `std/`, `lsp/` et `tests/programs/`. *(peut démarrer dès maintenant comme preuve de concept et révélateur de manques)*
+  - [ ] **Parser** : sortie d'un AST sérialisé (texte) comparé à celui du parser Rust, plus les erreurs de `tests/programs/fail/`.
+  - [ ] **Typechecker** : mêmes verdicts et mêmes messages sur `tests/programs/run/` et `fail/`.
+  - [ ] **Codegen** : programmes de `tests/programs/` compilés par les deux compilateurs avec des sorties identiques en `-O0` et `-O2`.
+  - [ ] Faire tourner le harnais `tests/e2e.rs` sur les deux compilateurs (variable d'environnement `AGNIC=…`).
+- [ ] `[P3]` **Amorçage (*bootstrap*)** :
+  - [ ] Stage 0 : `agnic` Rust compile `agnic.ag` → stage 1.
+  - [ ] Stage 1 se compile lui-même → stage 2, puis stage 2 → stage 3 ; exiger que stage 2 et stage 3 produisent un `.ll` identique (point fixe).
+  - [ ] Job CI dédié qui vérifie le point fixe à chaque commit.
+  - [ ] Décider du sort du compilateur Rust : le geler comme stage 0 officiel, ou versionner une graine (IR `.ll` ou C généré) pour amorcer sans Rust.
+- [ ] `[P3]` **Après l'auto-hébergement** :
+  - [ ] Brancher le LSP ([`lsp/mukhyam.ag`](lsp/mukhyam.ag)) directement sur le lexer, le parser et le typechecker en Agni, sans passer par une crate Rust. *(rejoint « Serveur LSP complet », Phase 7)*
+  - [ ] Annonce publique « Agni compiles itself », second temps fort après le lancement (Phase 9).
