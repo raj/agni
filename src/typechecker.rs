@@ -7867,6 +7867,52 @@ mod tests {
     }
 
     #[test]
+    fn test_generics_inference_and_implicit_conversions() {
+        // Une valeur générique s'élargit implicitement comme n'importe quelle
+        // valeur : annotation, argument, retour, et `वाक्यम्` depuis une tranche.
+        ok(r#"
+            rupam Boite<T> { contenu: T }
+            sadhayati Boite<T> {
+                karyam avec<U>(u: U) -> T { pratigaccha idam.contenu; }
+            }
+            karyam id<T>(x: T) -> T { pratigaccha x; }
+            karyam affiche(n: purnanka) -> purnanka { pratigaccha n; }
+            karyam paire<T>(x: T, y: T) -> purnanka { pratigaccha x as purnanka + y as purnanka; }
+            karyam mukhyam() -> purnanka {
+                mana a: purnanka = id(5 as u8);
+                mana s: vakyam = id("hi");
+                mana d: dashamsha = id(1.5 as f32);
+                mana n = affiche(id(5 as u8));
+                mana b = Boite { contenu: 5 as u8 };
+                mana a32 = 1 as u32;
+                mudraya("%ld %s %f %ld %ld %ld\n", a, s, d, n, b.avec(1), paire(a32, 2 as u16));
+                pratigaccha 0;
+            }
+            "#);
+        // Le résultat d'un appel générique s'élargit au retour d'une fonction.
+        ok(r#"
+            karyam id<T>(x: T) -> T { pratigaccha x; }
+            karyam f() -> purnanka { pratigaccha id(5 as u8); }
+            karyam mukhyam() -> purnanka { pratigaccha 0; }
+            "#);
+
+        // Un vrai conflit, lui, est refusé — sur l'argument fautif, avec le
+        // type réellement déduit.
+        err(
+            r#"
+            karyam foo<T>(x: T, y: T) -> purnanka { pratigaccha 0; }
+            karyam mukhyam() -> purnanka {
+                mana a = 5 as u8;
+                mana b = 10 as purnanka;
+                pratigaccha foo(a, b);
+                pratigaccha 0;
+            }
+            "#,
+            &["Incohérence de type pour l'argument 2", "foo<u8>"],
+        );
+    }
+
+    #[test]
     fn test_qualification_double_colon_global() {
         // `::nom` suit la résolution normale (espace courant, puis global).
         ok(r#"

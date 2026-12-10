@@ -1,0 +1,24 @@
+// E2E : l'inférence des arguments de type ne doit pas rejeter un appel dont le
+// résultat — ou un argument — s'élargit implicitement vers le type attendu.
+// Le type attendu n'est qu'une indication ; seul le typeur juge les conflits.
+rupam Boite<T> { contenu: T }
+sadhayati Boite<T> {
+    karyam avec<U>(u: U) -> T { pratigaccha idam.contenu; }
+}
+karyam id<T>(x: T) -> T { pratigaccha x; }
+karyam affiche(n: purnanka) -> purnanka { pratigaccha n; }
+karyam paire<T>(x: T, y: T) -> purnanka { pratigaccha x as purnanka + y as purnanka; }
+karyam au_retour() -> purnanka { pratigaccha id(5 as u8); }
+karyam methode() -> purnanka {
+    mana b = Boite { contenu: 5 as u8 };
+    pratigaccha b.avec(1);
+}
+karyam mukhyam() -> purnanka {
+    mana a: purnanka = id(5 as u8);
+    mana s: vakyam = id("hi");
+    mana d: dashamsha = id(1.5 as f32);
+    mana n = affiche(id(5 as u8));
+    mana a32 = 1 as u32;
+    mudraya("%ld %s %f %ld %ld %ld %ld\n", a, s, d, n, au_retour(), methode(), paire(a32, 2 as u16));
+    pratigaccha 0;
+}
