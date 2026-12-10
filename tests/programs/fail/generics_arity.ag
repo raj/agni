@@ -1,0 +1,6 @@
+rupam Box<T> { v: T }
+
+karyam mukhyam() -> purnanka {
+    mana b: Box<purnanka, vakya> = Box { v: 1 };
+    pratigaccha 0;
+}

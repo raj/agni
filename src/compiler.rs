@@ -190,15 +190,17 @@ pub fn frontend_str(source: &str, name: &str, base_dir: Option<PathBuf>) -> Resu
     let tokens = Lexer::named(name, source).tokenize()?;
 
     // 2. Analyse syntaxique
-    let ast = match base_dir {
+    let mut ast = match base_dir {
         Some(dir) => Parser::with_base_dir(tokens, dir).parse_program()?,
         None => Parser::new(tokens).parse_program()?,
     };
 
-    // 3. Vérification sémantique & typage statique. Plus de jeton « en cours » :
-    //    une erreur hors de toute instruction n'a pas de position à montrer.
+    // 3. Monomorphisation + vérification sémantique & typage statique.
     diag::set_current(Span::NONE);
-    TypeChecker::new().check(&ast)?;
+    if crate::monomorph::has_generics(&ast) {
+        ast = crate::monomorph::monomorphize(&ast)?;
+    }
+    TypeChecker::new().check_concrete(&ast)?;
 
     Ok(ast)
 }

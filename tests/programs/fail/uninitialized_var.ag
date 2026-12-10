@@ -1,0 +1,5 @@
+// Étape 13 : toute variable doit être initialisée à sa déclaration (`=`).
+karyam mukhyam() -> purnanka {
+    mana x: purnanka ;
+    pratigaccha 0 ;
+}

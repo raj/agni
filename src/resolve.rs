@@ -58,48 +58,56 @@ pub fn resolve_program(program: &mut Program) -> Result<(), Diag> {
     // Chaque déclaration est résolue dans son propre espace.
     for s in &mut program.structs {
         for f in &mut s.fields {
-            f.ty = names.type_of(&f.ty, &s.namespace)?;
+            f.ty = names.type_of(&f.ty, &s.namespace, &s.type_params)?;
         }
     }
     for e in &mut program.enums {
         for v in &mut e.variants {
             if let Some(ty) = &mut v.payload_ty {
-                *ty = names.type_of(ty, &e.namespace)?;
+                *ty = names.type_of(ty, &e.namespace, &e.type_params)?;
             }
         }
     }
     for t in &mut program.traits {
         for m in &mut t.methods {
-            names.signature(&mut m.params, &mut m.return_type, &t.namespace)?;
+            names.signature(&mut m.params, &mut m.return_type, &t.namespace, &[])?;
         }
     }
     for impl_block in &mut program.impls {
         for method in &mut impl_block.methods {
+            let mut tp = impl_block.type_params.clone();
+            tp.extend(method.type_params.iter().cloned());
             names.signature(
                 &mut method.params,
                 &mut method.return_type,
                 &impl_block.namespace,
+                &tp,
             )?;
-            names.block(&mut method.body, &impl_block.namespace)?;
+            names.block(&mut method.body, &impl_block.namespace, &tp)?;
         }
     }
     for f in &mut program.functions {
-        names.signature(&mut f.params, &mut f.return_type, &f.namespace)?;
-        names.block(&mut f.body, &f.namespace)?;
+        names.signature(
+            &mut f.params,
+            &mut f.return_type,
+            &f.namespace,
+            &f.type_params,
+        )?;
+        names.block(&mut f.body, &f.namespace, &f.type_params)?;
     }
     for c in &mut program.consts {
         let ns = c.namespace.clone();
         if let Some(ty) = &mut c.ty {
-            *ty = names.type_of(ty, &ns)?;
+            *ty = names.type_of(ty, &ns, &[])?;
         }
         let value = std::mem::replace(&mut c.value, ExprKind::Idam.into());
-        c.value = names.expr(value, &ns)?;
+        c.value = names.expr(value, &ns, &[])?;
     }
     // Les alias visent des types déjà développés : chaque cible devient sa
     // forme finale, et l'AST ne contient plus aucun nom d'alias.
     for a in &mut program.type_aliases {
         let mut path = vec![qname(a.namespace.as_deref(), &a.name)];
-        a.ty = names.expand(&a.ty, &a.namespace, &mut path)?;
+        a.ty = names.expand(&a.ty, &a.namespace, &[], &mut path)?;
     }
     Ok(())
 }
@@ -171,9 +179,18 @@ impl Names {
     /// Type `ty` écrit dans l'espace `ns`, alias développés et noms de types
     /// personnalisés qualifiés. `path` est la chaîne des alias en cours de
     /// développement (détection de cycle).
-    fn expand(&self, ty: &Type, ns: &Option<String>, path: &mut Vec<String>) -> Result<Type, Diag> {
+    fn expand(
+        &self,
+        ty: &Type,
+        ns: &Option<String>,
+        tp: &[String],
+        path: &mut Vec<String>,
+    ) -> Result<Type, Diag> {
         Ok(match ty {
             Type::Custom(name) => {
+                if !name.contains("::") && tp.iter().any(|p| p == name) {
+                    return Ok(Type::TypeParam(name.clone()));
+                }
                 let key = self.alias(ns, name);
                 match key {
                     Some(key) => {
@@ -187,7 +204,7 @@ impl Names {
                         }
                         path.push(key.clone());
                         let TypeAlias { ty, namespace, .. } = &self.aliases[&key];
-                        let expanded = self.expand(ty, namespace, path)?;
+                        let expanded = self.expand(ty, namespace, &[], path)?;
                         path.pop();
                         expanded
                     }
@@ -200,19 +217,45 @@ impl Names {
                     ),
                 }
             }
-            Type::Shreni(elem) => Type::Shreni(Box::new(self.expand(elem, ns, path)?)),
+            Type::Generic { name, args } => {
+                let mut resolved_args = Vec::with_capacity(args.len());
+                for a in args {
+                    resolved_args.push(self.expand(a, ns, tp, path)?);
+                }
+                if !name.contains("::") && tp.iter().any(|p| p == name) {
+                    return Ok(Type::Generic {
+                        name: name.clone(),
+                        args: resolved_args,
+                    });
+                }
+                if let Some(key) = self.alias(ns, name) {
+                    return Err(format!(
+                        "Erreur de typage : l'alias de type '{}' n'est pas générique",
+                        key
+                    ));
+                }
+                let resolved_name = self
+                    .structure(ns, name)
+                    .or_else(|| self.enum_name(ns, name))
+                    .unwrap_or_else(|| explicit_global(name).to_string());
+                Type::Generic {
+                    name: resolved_name,
+                    args: resolved_args,
+                }
+            }
+            Type::Shreni(elem) => Type::Shreni(Box::new(self.expand(elem, ns, tp, path)?)),
             Type::FixedArray(elem, k) => {
-                Type::FixedArray(Box::new(self.expand(elem, ns, path)?), *k)
+                Type::FixedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
             }
             Type::Ref { pointee, is_const } => Type::Ref {
-                pointee: Box::new(self.expand(pointee, ns, path)?),
+                pointee: Box::new(self.expand(pointee, ns, tp, path)?),
                 is_const: *is_const,
             },
-            Type::Slice(elem) => Type::Slice(Box::new(self.expand(elem, ns, path)?)),
+            Type::Slice(elem) => Type::Slice(Box::new(self.expand(elem, ns, tp, path)?)),
             Type::Tuple(types) => {
                 let mut out = Vec::with_capacity(types.len());
                 for t in types {
-                    out.push(self.expand(t, ns, path)?);
+                    out.push(self.expand(t, ns, tp, path)?);
                 }
                 Type::Tuple(out)
             }
@@ -220,8 +263,17 @@ impl Names {
         })
     }
 
-    fn type_of(&self, ty: &Type, ns: &Option<String>) -> Result<Type, Diag> {
-        self.expand(ty, ns, &mut Vec::new())
+    fn type_of(&self, ty: &Type, ns: &Option<String>, tp: &[String]) -> Result<Type, Diag> {
+        self.expand(ty, ns, tp, &mut Vec::new())
+    }
+
+    fn type_args(
+        &self,
+        args: Vec<Type>,
+        ns: &Option<String>,
+        tp: &[String],
+    ) -> Result<Vec<Type>, Diag> {
+        args.into_iter().map(|t| self.type_of(&t, ns, tp)).collect()
     }
 
     fn signature(
@@ -229,23 +281,34 @@ impl Names {
         params: &mut [Param],
         return_type: &mut Type,
         ns: &Option<String>,
+        tp: &[String],
     ) -> Result<(), Diag> {
         for p in params {
-            p.ty = self.type_of(&p.ty, ns)?;
+            p.ty = self.type_of(&p.ty, ns, tp)?;
         }
-        *return_type = self.type_of(return_type, ns)?;
+        *return_type = self.type_of(return_type, ns, tp)?;
         Ok(())
     }
 
-    fn block(&self, stmts: &mut Vec<Statement>, ns: &Option<String>) -> Result<(), Diag> {
+    fn block(
+        &self,
+        stmts: &mut Vec<Statement>,
+        ns: &Option<String>,
+        tp: &[String],
+    ) -> Result<(), Diag> {
         for s in stmts {
             let kind = std::mem::replace(&mut s.kind, StatementKind::Break);
-            s.kind = self.statement(kind, ns)?;
+            s.kind = self.statement(kind, ns, tp)?;
         }
         Ok(())
     }
 
-    fn statement(&self, kind: StatementKind, ns: &Option<String>) -> Result<StatementKind, Diag> {
+    fn statement(
+        &self,
+        kind: StatementKind,
+        ns: &Option<String>,
+        tp: &[String],
+    ) -> Result<StatementKind, Diag> {
         use StatementKind as S;
         Ok(match kind {
             S::VarDecl {
@@ -255,13 +318,13 @@ impl Names {
                 mutable,
             } => {
                 let ty = match ty {
-                    Some(t) => Some(self.type_of(&t, ns)?),
+                    Some(t) => Some(self.type_of(&t, ns, tp)?),
                     None => None,
                 };
                 S::VarDecl {
                     name,
                     ty,
-                    init: self.expr(init, ns)?,
+                    init: self.expr(init, ns, tp)?,
                     mutable,
                 }
             }
@@ -271,30 +334,30 @@ impl Names {
                 mutable,
             } => S::TupleDecl {
                 names,
-                init: self.expr(init, ns)?,
+                init: self.expr(init, ns, tp)?,
                 mutable,
             },
             S::Assign { name, expr } => S::Assign {
                 name,
-                expr: self.expr(expr, ns)?,
+                expr: self.expr(expr, ns, tp)?,
             },
             S::RefAssign { name, expr } => S::RefAssign {
                 name,
-                expr: self.expr(expr, ns)?,
+                expr: self.expr(expr, ns, tp)?,
             },
             S::AssignOp { name, op, expr } => S::AssignOp {
                 name,
                 op,
-                expr: self.expr(expr, ns)?,
+                expr: self.expr(expr, ns, tp)?,
             },
             S::FieldAssign {
                 object,
                 field,
                 expr,
             } => S::FieldAssign {
-                object: self.expr(object, ns)?,
+                object: self.expr(object, ns, tp)?,
                 field,
-                expr: self.expr(expr, ns)?,
+                expr: self.expr(expr, ns, tp)?,
             },
             S::FieldAssignOp {
                 object,
@@ -302,15 +365,15 @@ impl Names {
                 op,
                 expr,
             } => S::FieldAssignOp {
-                object: self.expr(object, ns)?,
+                object: self.expr(object, ns, tp)?,
                 field,
                 op,
-                expr: self.expr(expr, ns)?,
+                expr: self.expr(expr, ns, tp)?,
             },
             S::IndexAssign { array, index, expr } => S::IndexAssign {
-                array: self.expr(array, ns)?,
-                index: self.expr(index, ns)?,
-                expr: self.expr(expr, ns)?,
+                array: self.expr(array, ns, tp)?,
+                index: self.expr(index, ns, tp)?,
+                expr: self.expr(expr, ns, tp)?,
             },
             S::IndexAssignOp {
                 array,
@@ -318,57 +381,67 @@ impl Names {
                 op,
                 expr,
             } => S::IndexAssignOp {
-                array: self.expr(array, ns)?,
-                index: self.expr(index, ns)?,
+                array: self.expr(array, ns, tp)?,
+                index: self.expr(index, ns, tp)?,
                 op,
-                expr: self.expr(expr, ns)?,
+                expr: self.expr(expr, ns, tp)?,
             },
-            S::Scope(body) => S::Scope(self.stmts(body, ns)?),
+            S::Scope(body) => S::Scope(self.stmts(body, ns, tp)?),
             S::For { var, iter, body } => S::For {
                 var,
-                iter: self.expr(iter, ns)?,
-                body: self.stmts(body, ns)?,
+                iter: self.expr(iter, ns, tp)?,
+                body: self.stmts(body, ns, tp)?,
             },
             S::Async { task_var, body } => S::Async {
                 task_var,
-                body: self.stmts(body, ns)?,
+                body: self.stmts(body, ns, tp)?,
             },
             S::ChanSend { channel, expr } => S::ChanSend {
-                channel: self.expr(channel, ns)?,
-                expr: self.expr(expr, ns)?,
+                channel: self.expr(channel, ns, tp)?,
+                expr: self.expr(expr, ns, tp)?,
             },
             S::While { cond, body } => S::While {
-                cond: self.expr(cond, ns)?,
-                body: self.stmts(body, ns)?,
+                cond: self.expr(cond, ns, tp)?,
+                body: self.stmts(body, ns, tp)?,
             },
-            S::Return(e) => S::Return(e.map(|e| self.expr(e, ns)).transpose()?),
+            S::Return(e) => S::Return(e.map(|e| self.expr(e, ns, tp)).transpose()?),
             S::Assert { cond, line, col } => S::Assert {
-                cond: self.expr(cond, ns)?,
+                cond: self.expr(cond, ns, tp)?,
                 line,
                 col,
             },
-            S::Expr(e) => S::Expr(self.expr(e, ns)?),
+            S::Expr(e) => S::Expr(self.expr(e, ns, tp)?),
             S::Break | S::Continue => kind,
         })
     }
 
-    fn stmts(&self, stmts: Vec<Statement>, ns: &Option<String>) -> Result<Vec<Statement>, Diag> {
+    fn stmts(
+        &self,
+        stmts: Vec<Statement>,
+        ns: &Option<String>,
+        tp: &[String],
+    ) -> Result<Vec<Statement>, Diag> {
         let mut out = Vec::with_capacity(stmts.len());
         for mut s in stmts {
             let kind = std::mem::replace(&mut s.kind, StatementKind::Break);
-            s.kind = self.statement(kind, ns)?;
+            s.kind = self.statement(kind, ns, tp)?;
             out.push(s);
         }
         Ok(out)
     }
 
-    fn expr(&self, e: Expr, ns: &Option<String>) -> Result<Expr, Diag> {
+    fn expr(&self, e: Expr, ns: &Option<String>, tp: &[String]) -> Result<Expr, Diag> {
         let span = e.span;
-        let kind = self.expr_kind(e.kind, ns)?;
+        let kind = self.expr_kind(e.kind, ns, tp)?;
         Ok(Expr::new(kind, span))
     }
 
-    fn expr_kind(&self, kind: ExprKind, ns: &Option<String>) -> Result<ExprKind, Diag> {
+    fn expr_kind(
+        &self,
+        kind: ExprKind,
+        ns: &Option<String>,
+        tp: &[String],
+    ) -> Result<ExprKind, Diag> {
         use ExprKind as E;
         Ok(match kind {
             E::Number(_)
@@ -379,49 +452,64 @@ impl Names {
             | E::Variable(_)
             | E::Idam => kind,
             E::Cast { expr, ty, checked } => E::Cast {
-                expr: Box::new(self.expr(*expr, ns)?),
-                ty: self.type_of(&ty, ns)?,
+                expr: Box::new(self.expr(*expr, ns, tp)?),
+                ty: self.type_of(&ty, ns, tp)?,
                 checked,
             },
             E::Unary { op, expr } => E::Unary {
                 op,
-                expr: Box::new(self.expr(*expr, ns)?),
+                expr: Box::new(self.expr(*expr, ns, tp)?),
             },
-            E::RefOf(inner) => E::RefOf(Box::new(self.expr(*inner, ns)?)),
-            E::StructInit { name, fields } => {
+            E::RefOf(inner) => E::RefOf(Box::new(self.expr(*inner, ns, tp)?)),
+            E::StructInit {
+                name,
+                type_args,
+                fields,
+            } => {
                 let name = self
                     .structure(ns, &name)
                     .unwrap_or_else(|| explicit_global(&name).to_string());
+                let type_args = self.type_args(type_args, ns, tp)?;
                 let mut out = Vec::with_capacity(fields.len());
                 for (f, e) in fields {
-                    out.push((f, self.expr(e, ns)?));
+                    out.push((f, self.expr(e, ns, tp)?));
                 }
-                E::StructInit { name, fields: out }
+                E::StructInit {
+                    name,
+                    type_args,
+                    fields: out,
+                }
             }
             E::FieldAccess { object, field } => E::FieldAccess {
-                object: Box::new(self.expr(*object, ns)?),
+                object: Box::new(self.expr(*object, ns, tp)?),
                 field,
             },
             E::MethodCall {
                 object,
                 method,
+                type_args,
                 args,
             } => E::MethodCall {
-                object: Box::new(self.expr(*object, ns)?),
+                object: Box::new(self.expr(*object, ns, tp)?),
                 method,
-                args: self.exprs(args, ns)?,
+                type_args: self.type_args(type_args, ns, tp)?,
+                args: self.exprs(args, ns, tp)?,
             },
-            E::ArrayLit(elements) => E::ArrayLit(self.exprs(elements, ns)?),
+            E::ArrayLit(elements) => E::ArrayLit(self.exprs(elements, ns, tp)?),
             E::IndexAccess { array, index } => E::IndexAccess {
-                array: Box::new(self.expr(*array, ns)?),
-                index: Box::new(self.expr(*index, ns)?),
+                array: Box::new(self.expr(*array, ns, tp)?),
+                index: Box::new(self.expr(*index, ns, tp)?),
             },
             E::Binary { op, left, right } => E::Binary {
                 op,
-                left: Box::new(self.expr(*left, ns)?),
-                right: Box::new(self.expr(*right, ns)?),
+                left: Box::new(self.expr(*left, ns, tp)?),
+                right: Box::new(self.expr(*right, ns, tp)?),
             },
-            E::Call { func, args } => {
+            E::Call {
+                func,
+                type_args,
+                args,
+            } => {
                 // `a::b(…)` sans exactement une valeur : `a` ne peut pas
                 // être une जाति (une variante à valeur s'écrit `a::b(valeur)`).
                 let func = explicit_global(&func).to_string();
@@ -435,45 +523,52 @@ impl Names {
                 }
                 E::Call {
                     func: self.function(ns, &func).unwrap_or(func),
-                    args: self.exprs(args, ns)?,
+                    type_args: self.type_args(type_args, ns, tp)?,
+                    args: self.exprs(args, ns, tp)?,
                 }
             }
             E::EnumVariant {
                 enum_name,
+                type_args,
                 variant,
                 payload,
             } => {
-                let payload = payload.map(|p| self.expr(*p, ns)).transpose()?;
+                let payload = payload.map(|p| self.expr(*p, ns, tp)).transpose()?;
+                let type_args = self.type_args(type_args, ns, tp)?;
                 let enum_name = explicit_global(&enum_name).to_string();
                 match self.enum_name(ns, &enum_name) {
                     Some(key) => E::EnumVariant {
                         enum_name: key,
+                        type_args,
                         variant,
                         payload: payload.map(Box::new),
                     },
                     // `a::b(x)` : pas une जाति connue — un appel qualifié
                     // d'une fonction `a::b` à un argument.
-                    None if payload.is_some()
+                    None if type_args.is_empty()
+                        && payload.is_some()
                         && self
                             .functions
                             .contains(&format!("{}::{}", enum_name, variant)) =>
                     {
                         E::Call {
                             func: format!("{}::{}", enum_name, variant),
+                            type_args: Vec::new(),
                             args: payload.into_iter().collect(),
                         }
                     }
                     None => E::EnumVariant {
                         enum_name,
+                        type_args,
                         variant,
                         payload: payload.map(Box::new),
                     },
                 }
             }
-            E::Await(inner) => E::Await(Box::new(self.expr(*inner, ns)?)),
-            E::ChanRecv(inner) => E::ChanRecv(Box::new(self.expr(*inner, ns)?)),
+            E::Await(inner) => E::Await(Box::new(self.expr(*inner, ns, tp)?)),
+            E::ChanRecv(inner) => E::ChanRecv(Box::new(self.expr(*inner, ns, tp)?)),
             E::Block { stmts, has_value } => E::Block {
-                stmts: self.stmts(stmts, ns)?,
+                stmts: self.stmts(stmts, ns, tp)?,
                 has_value,
             },
             E::If {
@@ -481,22 +576,22 @@ impl Names {
                 then_branch,
                 else_branch,
             } => E::If {
-                cond: Box::new(self.expr(*cond, ns)?),
-                then_branch: Box::new(self.expr(*then_branch, ns)?),
+                cond: Box::new(self.expr(*cond, ns, tp)?),
+                then_branch: Box::new(self.expr(*then_branch, ns, tp)?),
                 else_branch: else_branch
-                    .map(|b| self.expr(*b, ns))
+                    .map(|b| self.expr(*b, ns, tp))
                     .transpose()?
                     .map(Box::new),
             },
             E::Match { expr, arms } => {
                 let mut out = Vec::with_capacity(arms.len());
                 for mut arm in arms {
-                    arm.pattern = self.pattern(arm.pattern, ns)?;
-                    arm.body = Box::new(self.expr(*arm.body, ns)?);
+                    arm.pattern = self.pattern(arm.pattern, ns, tp)?;
+                    arm.body = Box::new(self.expr(*arm.body, ns, tp)?);
                     out.push(arm);
                 }
                 E::Match {
-                    expr: Box::new(self.expr(*expr, ns)?),
+                    expr: Box::new(self.expr(*expr, ns, tp)?),
                     arms: out,
                 }
             }
@@ -505,53 +600,65 @@ impl Names {
                 end,
                 inclusive,
             } => E::Range {
-                start: start.map(|e| self.expr(*e, ns)).transpose()?.map(Box::new),
-                end: end.map(|e| self.expr(*e, ns)).transpose()?.map(Box::new),
+                start: start
+                    .map(|e| self.expr(*e, ns, tp))
+                    .transpose()?
+                    .map(Box::new),
+                end: end
+                    .map(|e| self.expr(*e, ns, tp))
+                    .transpose()?
+                    .map(Box::new),
                 inclusive,
             },
-            E::TupleLit(items) => E::TupleLit(self.exprs(items, ns)?),
+            E::TupleLit(items) => E::TupleLit(self.exprs(items, ns, tp)?),
             E::SizeOf { ty } => E::SizeOf {
-                ty: self.type_of(&ty, ns)?,
+                ty: self.type_of(&ty, ns, tp)?,
             },
-            E::OffsetOf { struct_name, field } => {
+            E::OffsetOf { ty, field } => {
                 // Un alias de structure vaut pour la structure visée.
-                let struct_name = match self.type_of(&Type::Custom(struct_name), ns)? {
-                    Type::Custom(key) => key,
+                let ty = self.type_of(&ty, ns, tp)?;
+                match &ty {
+                    Type::Custom(_) | Type::Generic { .. } | Type::TypeParam(_) => {}
                     _ => {
                         return Err(
                             "Erreur de typage : 'विस्थापनम्' (visthapanam / offsetof) attend une structure, pas un alias de type simple"
                                 .to_string(),
                         );
                     }
-                };
-                E::OffsetOf {
-                    struct_name: self.structure(ns, &struct_name).unwrap_or(struct_name),
-                    field,
                 }
+                E::OffsetOf { ty, field }
             }
         })
     }
 
-    fn exprs(&self, exprs: Vec<Expr>, ns: &Option<String>) -> Result<Vec<Expr>, Diag> {
+    fn exprs(
+        &self,
+        exprs: Vec<Expr>,
+        ns: &Option<String>,
+        tp: &[String],
+    ) -> Result<Vec<Expr>, Diag> {
         let mut out = Vec::with_capacity(exprs.len());
         for e in exprs {
-            out.push(self.expr(e, ns)?);
+            out.push(self.expr(e, ns, tp)?);
         }
         Ok(out)
     }
 
-    fn pattern(&self, p: Pattern, ns: &Option<String>) -> Result<Pattern, Diag> {
+    fn pattern(&self, p: Pattern, ns: &Option<String>, tp: &[String]) -> Result<Pattern, Diag> {
         Ok(match p {
             Pattern::Variant {
                 enum_name,
+                type_args,
                 variant,
                 bind_var,
             } => {
                 // Un nom connu est qualifié ; un nom inconnu reste tel quel
                 // (le typeur le signale).
                 let enum_name = enum_name.map(|n| self.enum_name(ns, &n).unwrap_or(n));
+                let type_args = self.type_args(type_args, ns, tp)?;
                 Pattern::Variant {
                     enum_name,
+                    type_args,
                     variant,
                     bind_var,
                 }
@@ -559,7 +666,7 @@ impl Names {
             Pattern::Or(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for p in items {
-                    out.push(self.pattern(p, ns)?);
+                    out.push(self.pattern(p, ns, tp)?);
                 }
                 Pattern::Or(out)
             }

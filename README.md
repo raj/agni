@@ -18,13 +18,15 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 - 🧵 **Concurrence structurée** : Tâches `असमकालिक` jointes automatiquement en fin de portée, poignées typées `प्रतिज्ञा` / `pratijna`, canaux typés `नाडी` / `nadi`.
 - 🧭 **Diagnostics** : chaque erreur donne le fichier, la ligne et la colonne, un extrait du code souligné et, quand deux endroits sont en cause, une annotation secondaire (type de chaque opérande, « déclarée ici »).
 - 🔢 **Entiers dimensionnés** : `i8`…`u64` et `f32`, arithmétique à la largeur du type, conversions explicites `as` (vérifiée en `--debug`) et `as!` (troncature).
+- 🧩 **Généricité** : Fonctions, méthodes, `रूपम्<T>`, `जाति<T>` et `साधयति` génériques, paramètres polymorphes non typés, monomorphisation statique sans coût, et types standards `Option<T>` / `Result<T, E>` (voir [`examples/vikalpa_latin.ag`](examples/vikalpa_latin.ag)).
 - 🛡️ **Sûreté** : Division par zéro → panic Agni explicite (même en mode optimisé), formats de `मुद्रय` vérifiés à la compilation, analyse d'échappement statique de la pile de données.
 
 ---
 
 ## 📐 Règles essentielles
 
-- **Paramètres typés obligatoirement** avec `:` (fonctions, méthodes, signatures de `धर्म`) : `कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`. Le type de retour suit `->` ; `->` est refusé pour un paramètre ou une variable (`मान x: purnanka = 1 ;`).
+- **Paramètres et polymorphisme** : les signatures de `धर्म` exigent `nom: type`. Dans les fonctions (`कार्यम्`) et méthodes (`साधयति`), `nom: type` fixe le type et un paramètre sans `:` est automatiquement polymorphe (`karyam eq(a, b) -> satyam`). Le type de retour suit `->` ; `->` est refusé pour un paramètre ou une variable (`मान x: purnanka = 1 ;`).
+- **Généricité** : `<T>` sur fonctions, `रूपम्<T>`, `जाति<T>`, `साधयति Type<T>` ; inférence des arguments de type et détection de spécialisation infinie ; `std/mula.ag` fournit `Option<T>` et `Result<T, E>`.
 - **Retours multiples** : `-> T1, T2` puis `मान a, b = f() ;` (ou `_` pour ignorer une valeur). Les types viennent de la signature ; les valeurs rendues se limitent aux scalaires, `रूपम्` et `जाति` (N6).
 - **Constantes globales** : `नित्यम्` / `const N = expr ;` (valeur constante évaluée à la compilation, type déductible).
 - **Alias de type** : `प्रकार` / `type N = T ;` (résolution récursive, cycles détectés).

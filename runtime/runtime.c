@@ -728,6 +728,77 @@ int64_t* agni_array_promote(int64_t* arr, uint64_t elem_size, uint64_t entry_top
     return (int64_t*)agni_promote_bytes(arr, bytes, entry_top, marks0);
 }
 
+// Promotion récursive en deux phases (étape 13) : pour toute valeur contenant
+// des pointeurs vers la Data Stack (रूपम्, जाति, श्रेणी imbriquées, tableaux fixes).
+// Phase 1 (`agni_promote_begin` .. clones ..) recopie les sous-allocations vivantes
+// dans la zone de transit `[stage_base, common->top)`.
+// Phase 2 (`agni_promote_finish`) déplace `[stage_base, common->top)` vers
+// `(entry_top + 7) & ~7` ; les pointeurs stockés dans la valeur ou ses enfants ont
+// déjà été décalés de `- (stage_base - dest_top)`.
+uint64_t agni_promote_begin(uint64_t entry_top, int64_t marks0) {
+    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
+    if (entry_top > common->top) {
+        agni_panic("Promotion au retour : niveau d'entrée de pile invalide");
+    }
+    agni_truncate_marks(marks0);
+    uint64_t padding = (8 - (common->top & 7)) & 7;
+    if (padding > common->cap - common->top) {
+        agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
+    }
+    common->top += padding;
+    return common->top;
+}
+
+int64_t* agni_promote_clone_array(int64_t* arr, uint64_t elem_size, uint64_t entry_top) {
+    if (!arr) {
+        agni_panic("Promotion d'une श्रेणी nulle au retour (Null pointer)");
+    }
+    if (elem_size == 0 || arr[0] < 0
+        || (uint64_t)arr[0] > (UINT64_MAX - 8) / elem_size) {
+        agni_panic("Promotion d'une श्रेणी de taille invalide");
+    }
+    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
+    const char* v = (const char*)arr;
+    if (v >= common->base && v < common->base + entry_top) {
+        return arr;
+    }
+    uint64_t bytes = 8 + (uint64_t)arr[0] * elem_size;
+    char* res = (char*)agni_stack_alloc(bytes);
+    memcpy(res, arr, bytes);
+    return (int64_t*)res;
+}
+
+void* agni_promote_clone_blob(const void* ptr, uint64_t bytes, uint64_t entry_top) {
+    if (!ptr || bytes == 0) {
+        return (void*)ptr;
+    }
+    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
+    const char* v = (const char*)ptr;
+    if (v >= common->base && v < common->base + entry_top) {
+        return (void*)ptr;
+    }
+    void* res = agni_stack_alloc(bytes);
+    memcpy(res, ptr, bytes);
+    return res;
+}
+
+void agni_promote_finish(uint64_t entry_top, uint64_t stage_base) {
+    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
+    if (stage_base < entry_top || stage_base > common->top) {
+        agni_panic("Promotion au retour : plage temporaire invalide");
+    }
+    uint64_t copied = common->top - stage_base;
+    if (copied == 0) {
+        common->top = entry_top;
+        return;
+    }
+    uint64_t dest_top = (entry_top + 7) & ~7ULL;
+    if (stage_base > dest_top) {
+        memmove(common->base + dest_top, common->base + stage_base, copied);
+    }
+    common->top = dest_top + copied;
+}
+
 // =========================================================================
 // Concurrence Structurée (Phase 4 - Tâches, Coroutines & Canaux नाडी)
 //

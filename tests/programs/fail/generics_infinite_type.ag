@@ -1,0 +1,7 @@
+rupam Wrap<T> { x: T }
+rupam Bad<T> { inner: Wrap<Bad<Wrap<T>>> }
+
+karyam mukhyam() -> purnanka {
+    mana b = Bad<purnanka> { inner: Wrap { x: 0 } };
+    pratigaccha 0;
+}

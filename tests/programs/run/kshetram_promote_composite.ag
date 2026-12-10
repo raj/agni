@@ -1,0 +1,102 @@
+// Étape 13 : promotion au retour d'un क्षेत्र d'une रूपम्, d'une जाति, et d'une श्रेणी imbriquée.
+आयात "std/mula.ag" ;
+
+rupam Personne { nom: vakyam, nums: shreni[purnanka] }
+rupam Point { x: purnanka, y: purnanka }
+
+jati Wrapper {
+    Pt(Point),
+    Pers(Personne),
+    Vide
+}
+
+karyam make_personne() -> Personne {
+    kshetram {
+        mana s: vakyam = "ag" + "ni!" ;
+        mana arr: shreni[purnanka] = [] ;
+        arr.yojaya(10) ;
+        arr.yojaya(20) ;
+        kshetram {
+            mana s2: vakyam = s + "-ok" ;
+            pratigaccha Personne { nom: s2, nums: arr } ;
+        }
+    }
+}
+
+karyam make_enum_pt(ok: satyam) -> Wrapper {
+    kshetram {
+        yadi (ok) {
+            pratigaccha Wrapper::Pt(Point { x: 7, y: 8 }) ;
+        }
+        pratigaccha Wrapper::Pers(Personne { nom: "sec" + "ond", nums: [99] }) ;
+    }
+}
+
+karyam make_nested_arrays() -> shreni[vakyam] {
+    kshetram {
+        mana a = "un" + "!" ;
+        mana b = "de" + "ux" ;
+        pratigaccha [a, b] ;
+    }
+}
+
+karyam make_option_from_scope(flag: satyam) -> Result<Personne, vakyam> {
+    kshetram {
+        yadi (flag) {
+            pratigaccha Result<Personne, vakyam>::सफलम्(Personne {
+                nom: "suc" + "ces",
+                nums: [3, 4, 5]
+            }) ;
+        }
+        pratigaccha Result<Personne, vakyam>::दोषः("err" + ":42") ;
+    }
+}
+
+karyam ecraser_pile() -> purnanka {
+    kshetram {
+        parivartya junk: shreni[purnanka] = [] ;
+        parivartya i = 0 ;
+        yavat (i < 64) {
+            junk.yojaya(i * 111) ;
+            i = i + 1 ;
+        }
+        pratigaccha junk[63] ;
+    }
+}
+
+karyam mukhyam() -> purnanka {
+    // Pile volontairement désalignée mod 8 sur common stack avant les appels.
+    parivartya octets: shreni[u8] = [1 as u8, 2, 3] ;
+
+    mana p = make_personne() ;
+    mana w1 = make_enum_pt(satyam) ;
+    mana w2 = make_enum_pt(mithya) ;
+    mana arr = make_nested_arrays() ;
+    mana r_ok = make_option_from_scope(satyam) ;
+    mana r_err = make_option_from_scope(mithya) ;
+
+    // Allouer abondamment sur la Data Stack après les retours : si un
+    // pointeur résidait encore au-dessus du sommet, il serait écrasé ici.
+    mana scratch = ecraser_pile() ;
+    octets.yojaya(4 as u8) ;
+
+    mudraya("p=%s len=%ld sum=%ld scratch=%ld\n",
+        p.nom, p.nums.dairghyam(), p.nums[0] + p.nums[1], scratch) ;
+
+    pariksha w1 {
+        Wrapper::Pt(pt) => { mudraya("w1=%ld,%ld\n", pt.x, pt.y) ; },
+        _ => { mudraya("w1=err\n") ; },
+    }
+    pariksha w2 {
+        Wrapper::Pers(ps) => { mudraya("w2=%s,%ld\n", ps.nom, ps.nums[0]) ; },
+        _ => { mudraya("w2=err\n") ; },
+    }
+    mudraya("arr=%s,%s octets=%ld\n", arr[0], arr[1], octets[3] as purnanka) ;
+
+    pariksha r_ok {
+        Result::सफलम्(ps) => { mudraya("rok=%s,%ld\n", ps.nom, ps.nums[2]) ; },
+        Result::दोषः(_) => { mudraya("rok=err\n") ; },
+    }
+    mudraya("rerr=%s\n", r_err.unwrap_err_or("none")) ;
+    pratigaccha 0 ;
+}

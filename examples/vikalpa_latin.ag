@@ -1,0 +1,40 @@
+// vikalpa_latin.ag - Généricité (<T>), Option<T> et Result<T, E>
+aayaata "std/mula.ag" ;
+
+rupam Peti<T> { mulyam: T }
+
+sadhayati Peti<T> {
+    karyam patha() -> T { pratigaccha idam.mulyam ; }
+}
+
+// Paramètres non typés polymorphes (Décision N10)
+karyam tulanam(a, b) -> satyam {
+    pratigaccha a == b ;
+}
+
+karyam surakshit_vibhagah(amshah: purnanka, harah: purnanka) -> Result<purnanka, vakyam> {
+    yadi (harah == 0) {
+        pratigaccha result_err<purnanka, vakyam>("division par zero") ;
+    }
+    pratigaccha result_ok<purnanka, vakyam>(amshah / harah) ;
+}
+
+karyam mukhyam() -> purnanka {
+    mudraya("=== Généricité en Agni ===\n") ;
+
+    mana p = Peti { mulyam: 42 } ;
+    mudraya("Peti: %ld\n", p.patha()) ;
+
+    mudraya("tulanam(42, 42) = %ld\n", tulanam(42, 42)) ;
+    mudraya("tulanam(\"agni\", \"agni\") = %ld\n", tulanam("agni", "agni")) ;
+
+    mana a = option_some(99) ;
+    mana b = option_none<purnanka>() ;
+    mudraya("Option: a=%ld, b=%ld\n", a.unwrap_or(0), b.unwrap_or(-1)) ;
+
+    mana r1 = surakshit_vibhagah(84, 2) ;
+    mana r2 = surakshit_vibhagah(10, 0) ;
+    mudraya("Result ok=%ld, err=%s\n", r1.unwrap_or(0), r2.unwrap_err_or("inconnu")) ;
+
+    pratigaccha 0 ;
+}

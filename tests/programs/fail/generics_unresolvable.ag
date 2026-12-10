@@ -1,0 +1,6 @@
+आयात "std/mula.ag" ;
+
+karyam mukhyam() -> purnanka {
+    mana o = option_none();
+    pratigaccha 0;
+}

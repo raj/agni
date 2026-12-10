@@ -23,6 +23,7 @@ pub mod compiler;
 pub mod const_eval;
 pub mod diag;
 pub mod lexer;
+pub mod monomorph;
 pub mod parser;
 pub mod resolve;
 pub mod token;

@@ -1,0 +1,8 @@
+// Les signatures de dharma exigent toujours des paramètres explicitement typés.
+dharma D {
+    karyam m(k) -> purnanka;
+}
+
+karyam mukhyam() -> purnanka {
+    pratigaccha 0;
+}

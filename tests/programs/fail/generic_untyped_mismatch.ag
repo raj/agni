@@ -1,0 +1,8 @@
+// Appel avec un mauvais type vers un paramètre polymorphe retourné en purnanka.
+karyam f(x) -> purnanka {
+    pratigaccha x;
+}
+
+karyam mukhyam() -> purnanka {
+    pratigaccha f("abc");
+}

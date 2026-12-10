@@ -1,0 +1,7 @@
+namespace maths ;
+
+rupam Paire<A, B> { premier: A, second: B }
+
+karyam combiner<T>(x: T, y: T) -> Paire<T, T> {
+    pratigaccha Paire<T, T> { premier: x, second: y };
+}

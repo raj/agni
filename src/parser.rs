@@ -18,6 +18,42 @@ fn token_to_name(tok: &Token) -> Option<String> {
     }
 }
 
+fn is_reserved_type_name(s: &str) -> bool {
+    matches!(
+        s,
+        "purnanka"
+            | "ankah"
+            | "int"
+            | "dashamsha"
+            | "dashamshah"
+            | "float"
+            | "double"
+            | "satyam"
+            | "bool"
+            | "boolean"
+            | "vakyam"
+            | "string"
+            | "str"
+            | "shunyam"
+            | "void"
+            | "pratijna"
+            | "प्रतिज्ञा"
+            | "task"
+            | "shreni"
+            | "const"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "u8"
+            | "u16"
+            | "u32"
+            | "u64"
+            | "f32"
+            | "f64"
+    )
+}
+
 /// Répertoire de la bibliothèque standard (मूल / mūla) : variable
 /// d'environnement `AGNI_STD_DIR`, sinon le dossier `std/` du dépôt.
 pub fn std_dir() -> PathBuf {
@@ -70,6 +106,9 @@ pub struct Parser {
     /// Espace de noms du fichier courant (`None` = espace global), lu en tête
     /// de fichier depuis `namespace` / `नामस्थानम्`.
     current_namespace: Option<String>,
+    /// Jeton synthétique dédoublé (ex. `>>` ou `>=` en fermeture d'arguments de
+    /// type `<...>`), consommé avant `tokens[pos]`.
+    pending_tok: Option<Token>,
 }
 
 impl Parser {
@@ -84,6 +123,7 @@ impl Parser {
             loop_depth: 0,
             last_stmt_was_value: false,
             current_namespace: None,
+            pending_tok: None,
         }
     }
 
@@ -97,13 +137,17 @@ impl Parser {
             loop_depth: 0,
             last_stmt_was_value: false,
             current_namespace: None,
+            pending_tok: None,
         }
     }
 
     /// Jeton courant. C'est aussi la portion de source « en cours » : une
     /// erreur levée juste après le signale.
     fn peek(&self) -> &Token {
-        let tok = &self.tokens[self.pos.min(self.tokens.len() - 1)];
+        let tok = match &self.pending_tok {
+            Some(t) => t,
+            None => &self.tokens[self.pos.min(self.tokens.len() - 1)],
+        };
         set_current(tok.span);
         tok
     }
@@ -113,6 +157,10 @@ impl Parser {
     }
 
     fn advance(&mut self) -> Token {
+        if let Some(tok) = self.pending_tok.take() {
+            set_current(tok.span);
+            return tok;
+        }
         let tok = self.peek().clone();
         if self.pos < self.tokens.len() {
             self.pos += 1;
@@ -146,9 +194,55 @@ impl Parser {
         }
     }
 
+    fn check_gt(&self) -> bool {
+        matches!(
+            self.peek_kind(),
+            TokenKind::Greater | TokenKind::Shr | TokenKind::GreaterEqual
+        )
+    }
+
+    /// Consomme une fermeture `>` d'arguments ou de paramètres de type, en
+    /// dédoublant `>>` (`Shr`) et `>=` (`GreaterEqual`) sans modifier `tokens`.
+    fn expect_gt(&mut self, msg: &str) -> Result<(), Diag> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::Greater => {
+                self.advance();
+                Ok(())
+            }
+            TokenKind::Shr => {
+                self.advance();
+                self.pending_tok = Some(Token {
+                    kind: TokenKind::Greater,
+                    line: tok.line,
+                    col: tok.col + 1,
+                    span: tok.span,
+                });
+                Ok(())
+            }
+            TokenKind::GreaterEqual => {
+                self.advance();
+                self.pending_tok = Some(Token {
+                    kind: TokenKind::Equal,
+                    line: tok.line,
+                    col: tok.col + 1,
+                    span: tok.span,
+                });
+                Ok(())
+            }
+            _ => Err(format!(
+                "Erreur de syntaxe à {}:{} : attendu '>', trouvé {} ({})",
+                tok.line, tok.col, tok.kind, msg
+            )),
+        }
+    }
+
     /// Portée du jeton courant.
     fn peek_span(&self) -> Span {
-        self.tokens.get(self.pos).map_or(Span::NONE, |t| t.span)
+        match &self.pending_tok {
+            Some(t) => t.span,
+            None => self.tokens.get(self.pos).map_or(Span::NONE, |t| t.span),
+        }
     }
 
     /// Portée du dernier jeton consommé.
@@ -223,9 +317,7 @@ impl Parser {
                     impls.push(self.parse_impl()?);
                 }
                 TokenKind::Ident(_) => {
-                    if self.pos + 1 < self.tokens.len()
-                        && self.tokens[self.pos + 1].kind == TokenKind::Sadhayati
-                    {
+                    if self.looks_like_impl_after_ident() {
                         impls.push(self.parse_impl()?);
                     } else {
                         return Err(format!(
@@ -337,6 +429,7 @@ impl Parser {
             TokenKind::Ident(n) => n,
             other => return Err(format!("Nom de जाति (enum) attendu, trouvé {}", other)),
         };
+        let type_params = self.parse_optional_type_params()?;
         self.expect(&TokenKind::LBrace, "attendu '{' après le nom de जाति")?;
         let mut variants = Vec::new();
         if !self.check(&TokenKind::RBrace) {
@@ -372,6 +465,7 @@ impl Parser {
         self.match_token(&TokenKind::Semicolon);
         Ok(EnumDef {
             name,
+            type_params,
             variants,
             namespace: self.current_namespace.clone(),
         })
@@ -446,6 +540,7 @@ impl Parser {
             loop_depth: 0,
             last_stmt_was_value: false,
             current_namespace: None,
+            pending_tok: None,
         };
         let imported_prog = sub_parser.parse_program()?;
 
@@ -473,6 +568,7 @@ impl Parser {
                 ));
             }
         };
+        let type_params = self.parse_optional_type_params()?;
 
         self.expect(&TokenKind::LBrace, "attendu '{' après le nom de structure")?;
         let mut fields = Vec::new();
@@ -501,6 +597,7 @@ impl Parser {
 
         Ok(StructDef {
             name,
+            type_params,
             fields,
             namespace: self.current_namespace.clone(),
         })
@@ -539,7 +636,8 @@ impl Parser {
             };
 
             self.expect(&TokenKind::LParen, "attendu '(' après le nom de méthode")?;
-            let params = self.parse_params()?;
+            let mut dummy_tp = Vec::new();
+            let params = self.parse_params(false, &mut dummy_tp)?;
             self.expect(&TokenKind::RParen, "attendu ')' après les paramètres")?;
 
             let mut return_type = Type::Shunyam;
@@ -568,8 +666,38 @@ impl Parser {
         })
     }
 
+    fn looks_like_impl_after_ident(&self) -> bool {
+        let mut i = self.pos + 1;
+        if i >= self.tokens.len() {
+            return false;
+        }
+        if self.tokens[i].kind == TokenKind::Sadhayati {
+            return true;
+        }
+        if self.tokens[i].kind != TokenKind::Less {
+            return false;
+        }
+        let mut depth = 1usize;
+        i += 1;
+        while i < self.tokens.len() && depth > 0 {
+            match self.tokens[i].kind {
+                TokenKind::Less => depth += 1,
+                TokenKind::Greater => depth -= 1,
+                TokenKind::Shr => depth = depth.saturating_sub(2),
+                TokenKind::Ident(_) | TokenKind::Comma => {}
+                _ => return false,
+            }
+            i += 1;
+        }
+        depth == 0
+            && self
+                .tokens
+                .get(i)
+                .is_some_and(|t| t.kind == TokenKind::Sadhayati)
+    }
+
     fn parse_impl(&mut self) -> Result<ImplBlock, Diag> {
-        let (struct_name, trait_name) = if self.check(&TokenKind::Sadhayati) {
+        let (struct_name, type_params, trait_name) = if self.check(&TokenKind::Sadhayati) {
             self.advance(); // consume 'sadhayati'
             let s_tok = self.advance().clone();
             let s_name = match s_tok.kind {
@@ -581,15 +709,16 @@ impl Parser {
                     ));
                 }
             };
+            let tp = self.parse_optional_type_params()?;
             let mut t_name = None;
             if let TokenKind::Ident(_) = self.peek_kind()
                 && let TokenKind::Ident(n) = self.advance().kind
             {
                 t_name = Some(n);
             }
-            (s_name, t_name)
+            (s_name, tp, t_name)
         } else {
-            // StructName sadhayati TraitName
+            // StructName[<T>] sadhayati [TraitName]
             let s_tok = self.advance().clone();
             let s_name = match s_tok.kind {
                 TokenKind::Ident(n) => n,
@@ -600,6 +729,7 @@ impl Parser {
                     ));
                 }
             };
+            let tp = self.parse_optional_type_params()?;
             self.expect(&TokenKind::Sadhayati, "attendu 'साधयति' ou 'sadhayati'")?;
             let mut t_name = None;
             if let TokenKind::Ident(_) = self.peek_kind()
@@ -607,7 +737,7 @@ impl Parser {
             {
                 t_name = Some(n);
             }
-            (s_name, t_name)
+            (s_name, tp, t_name)
         };
 
         self.expect(
@@ -627,6 +757,7 @@ impl Parser {
 
         Ok(ImplBlock {
             struct_name,
+            type_params,
             trait_name,
             methods,
             namespace: self.current_namespace.clone(),
@@ -649,8 +780,10 @@ impl Parser {
             }
         };
 
+        let mut type_params = self.parse_optional_type_params()?;
+
         self.expect(&TokenKind::LParen, "attendu '(' après le nom de fonction")?;
-        let params = self.parse_params()?;
+        let params = self.parse_params(true, &mut type_params)?;
         self.expect(&TokenKind::RParen, "attendu ')' après les paramètres")?;
 
         let mut return_type = Type::Shunyam;
@@ -673,6 +806,7 @@ impl Parser {
 
         Ok(Function {
             name,
+            type_params,
             params,
             return_type,
             body,
@@ -680,10 +814,103 @@ impl Parser {
         })
     }
 
+    /// Liste optionnelle de paramètres de type `<T, U>` sur une déclaration.
+    fn parse_optional_type_params(&mut self) -> Result<Vec<String>, Diag> {
+        if !self.match_token(&TokenKind::Less) {
+            return Ok(Vec::new());
+        }
+        let mut params = Vec::new();
+        if self.check_gt() {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur de syntaxe à {}:{} : la liste des paramètres de type '<...>' ne peut pas être vide",
+                tok.line, tok.col
+            ));
+        }
+        loop {
+            let tok = self.advance().clone();
+            let name = match tok.kind {
+                TokenKind::Ident(n) => {
+                    if is_reserved_type_name(&n) {
+                        return Err(format!(
+                            "Erreur de syntaxe à {}:{} : '{}' est un nom de type réservé, pas un paramètre de type",
+                            tok.line, tok.col, n
+                        ));
+                    }
+                    n
+                }
+                other => {
+                    return Err(format!(
+                        "Erreur de syntaxe à {}:{} : nom de paramètre de type attendu après '<', trouvé {}",
+                        tok.line, tok.col, other
+                    ));
+                }
+            };
+            if params.contains(&name) {
+                return Err(format!(
+                    "Erreur de syntaxe à {}:{} : paramètre de type en double '{}'",
+                    tok.line, tok.col, name
+                ));
+            }
+            params.push(name);
+            if !self.match_token(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect_gt("attendu '>' après les paramètres de type")?;
+        Ok(params)
+    }
+
+    /// Liste d'arguments de type `<T1, T2>` (le `<` d'ouverture a déjà été consommé).
+    fn parse_type_args(&mut self) -> Result<Vec<Type>, Diag> {
+        if self.check_gt() {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur de syntaxe à {}:{} : la liste des arguments de type '<...>' ne peut pas être vide",
+                tok.line, tok.col
+            ));
+        }
+        let mut args = Vec::new();
+        loop {
+            args.push(self.parse_type()?);
+            if !self.match_token(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect_gt("attendu '>' après les arguments de type")?;
+        Ok(args)
+    }
+
+    /// Tente de lire `<T1, T2>` suivi immédiatement de `(`, `::` ou `{` (init
+    /// de structure) en expression. Revient en arrière sinon (`a < b`).
+    fn try_parse_generic_args(&mut self) -> Option<Vec<Type>> {
+        if !self.check(&TokenKind::Less) {
+            return None;
+        }
+        let saved_pos = self.pos;
+        let saved_pending = self.pending_tok.clone();
+        self.advance(); // consume '<'
+        if let Ok(args) = self.parse_type_args()
+            && (self.check(&TokenKind::LParen)
+                || self.check(&TokenKind::DoubleColon)
+                || (self.check(&TokenKind::LBrace) && self.looks_like_struct_init()))
+        {
+            return Some(args);
+        }
+        self.pos = saved_pos;
+        self.pending_tok = saved_pending;
+        None
+    }
+
     /// Liste de paramètres (sans les parenthèses) d'une fonction, d'une méthode
-    /// ou d'une signature de धर्म : chaque paramètre DOIT être annoté avec
-    /// `nom: type` — pas de type par défaut, et `->` est réservé au type de retour.
-    fn parse_params(&mut self) -> Result<Vec<Param>, Diag> {
+    /// ou d'une signature de धर्म. Dans une fonction / méthode (`allow_untyped`),
+    /// un paramètre sans `: type` devient un paramètre polymorphe (N10) ; dans
+    /// un धर्म, `: type` reste obligatoire. `->` est réservé au type de retour.
+    fn parse_params(
+        &mut self,
+        allow_untyped: bool,
+        auto_type_params: &mut Vec<String>,
+    ) -> Result<Vec<Param>, Diag> {
         let mut params = Vec::new();
         if self.check(&TokenKind::RParen) {
             return Ok(params);
@@ -701,9 +928,10 @@ impl Parser {
             };
 
             let sep = self.peek().clone();
-            match sep.kind {
+            let ty = match sep.kind {
                 TokenKind::Colon => {
                     self.advance();
+                    self.parse_type()?
                 }
                 TokenKind::Arrow => {
                     return Err(format!(
@@ -711,14 +939,25 @@ impl Parser {
                         sep.line, sep.col, p_name, p_name
                     ));
                 }
+                TokenKind::Comma | TokenKind::RParen if allow_untyped => {
+                    let mut idx = auto_type_params.len();
+                    let syn = loop {
+                        let cand = format!("$T{}", idx);
+                        if !auto_type_params.contains(&cand) {
+                            break cand;
+                        }
+                        idx += 1;
+                    };
+                    auto_type_params.push(syn.clone());
+                    Type::TypeParam(syn)
+                }
                 _ => {
                     return Err(format!(
                         "Erreur de syntaxe à {}:{} : type obligatoire pour le paramètre '{}' (ex. '{}: पूर्णाङ्कः' / '{}: purnanka')",
                         p_tok.line, p_tok.col, p_name, p_name, p_name
                     ));
                 }
-            }
-            let ty = self.parse_type()?;
+            };
             params.push(Param { name: p_name, ty });
 
             if !self.match_token(&TokenKind::Comma) {
@@ -868,7 +1107,7 @@ impl Parser {
                 // éventuellement qualifié d'un espace de noms (`image::Pixel`).
                 other => {
                     let prefix = if global { "::" } else { "" };
-                    if self.match_token(&TokenKind::DoubleColon) {
+                    let full_name = if self.match_token(&TokenKind::DoubleColon) {
                         let second_tok = self.advance().clone();
                         let second = match second_tok.kind {
                             TokenKind::Ident(n) => n,
@@ -879,15 +1118,32 @@ impl Parser {
                                 ));
                             }
                         };
-                        Ok(Type::Custom(format!("{}{}::{}", prefix, other, second)))
+                        format!("{}{}::{}", prefix, other, second)
                     } else {
                         match IntKind::from_name(other)
                             .map(Type::Int)
                             .or_else(|| FloatKind::from_name(other).map(Type::Float))
                         {
-                            Some(ty) => Ok(ty),
-                            None => Ok(Type::Custom(format!("{}{}", prefix, other))),
+                            Some(ty) => {
+                                if self.check(&TokenKind::Less) {
+                                    return Err(format!(
+                                        "Le type primitif '{}' n'est pas générique",
+                                        other
+                                    ));
+                                }
+                                return Ok(ty);
+                            }
+                            None => format!("{}{}", prefix, other),
                         }
+                    };
+                    if self.match_token(&TokenKind::Less) {
+                        let args = self.parse_type_args()?;
+                        Ok(Type::Generic {
+                            name: full_name,
+                            args,
+                        })
+                    } else {
+                        Ok(Type::Custom(full_name))
                     }
                 }
             },
@@ -1113,7 +1369,24 @@ impl Parser {
             }
         };
 
-        let (enum_name, variant) = if self.match_token(&TokenKind::DoubleColon) {
+        let (enum_name, type_args, variant) = if self.match_token(&TokenKind::Less) {
+            let type_args = self.parse_type_args()?;
+            self.expect(
+                &TokenKind::DoubleColon,
+                "attendu '::' après '<...>' dans le motif",
+            )?;
+            let e_tok = self.advance().clone();
+            let variant = match token_to_name(&e_tok) {
+                Some(n) => n,
+                None => {
+                    return Err(format!(
+                        "Nom de variante attendu après '::', trouvé {}",
+                        e_tok.kind
+                    ));
+                }
+            };
+            (Some(first_name), type_args, variant)
+        } else if self.match_token(&TokenKind::DoubleColon) {
             let v_tok = self.advance().clone();
             let v_name = match token_to_name(&v_tok) {
                 Some(n) => n,
@@ -1124,8 +1397,12 @@ impl Parser {
                     ));
                 }
             };
-            // `a::b::v` : espace de noms `a`, जाति `b`, variante `v`.
-            if self.match_token(&TokenKind::DoubleColon) {
+            if self.match_token(&TokenKind::Less) {
+                let type_args = self.parse_type_args()?;
+                self.expect(
+                    &TokenKind::DoubleColon,
+                    "attendu '::' après '<...>' dans le motif",
+                )?;
                 let e_tok = self.advance().clone();
                 let variant = match token_to_name(&e_tok) {
                     Some(n) => n,
@@ -1136,12 +1413,33 @@ impl Parser {
                         ));
                     }
                 };
-                (Some(format!("{}::{}", first_name, v_name)), variant)
+                (
+                    Some(format!("{}::{}", first_name, v_name)),
+                    type_args,
+                    variant,
+                )
+            } else if self.match_token(&TokenKind::DoubleColon) {
+                // `a::b::v` : espace de noms `a`, जाति `b`, variante `v`.
+                let e_tok = self.advance().clone();
+                let variant = match token_to_name(&e_tok) {
+                    Some(n) => n,
+                    None => {
+                        return Err(format!(
+                            "Nom de variante attendu après '::', trouvé {}",
+                            e_tok.kind
+                        ));
+                    }
+                };
+                (
+                    Some(format!("{}::{}", first_name, v_name)),
+                    Vec::new(),
+                    variant,
+                )
             } else {
-                (Some(first_name), v_name)
+                (Some(first_name), Vec::new(), v_name)
             }
         } else {
-            (None, first_name)
+            (None, Vec::new(), first_name)
         };
 
         let mut bind_var = None;
@@ -1149,6 +1447,7 @@ impl Parser {
             let b_tok = self.advance().clone();
             let b_name = match b_tok.kind {
                 TokenKind::Ident(n) => n,
+                TokenKind::Underscore => "_".to_string(),
                 other => {
                     return Err(format!(
                         "Nom de variable attendu pour lier la valeur, trouvé {}",
@@ -1162,6 +1461,7 @@ impl Parser {
 
         Ok(Pattern::Variant {
             enum_name,
+            type_args,
             variant,
             bind_var,
         })
@@ -1842,6 +2142,7 @@ impl Parser {
                     }
                 };
 
+                let type_args = self.try_parse_method_generic_args().unwrap_or_default();
                 if self.match_token(&TokenKind::LParen) {
                     let mut args = Vec::new();
                     if !self.check(&TokenKind::RParen) {
@@ -1861,6 +2162,7 @@ impl Parser {
                         ExprKind::MethodCall {
                             object: Box::new(expr),
                             method: member_name,
+                            type_args,
                             args,
                         },
                         span,
@@ -1986,6 +2288,7 @@ impl Parser {
                 )?;
                 Ok(ExprKind::Call {
                     func: "mudraya".to_string(),
+                    type_args: Vec::new(),
                     args,
                 })
             }
@@ -2010,6 +2313,7 @@ impl Parser {
                 }
                 Ok(ExprKind::Call {
                     func: "samarpana".to_string(),
+                    type_args: Vec::new(),
                     args: Vec::new(),
                 })
             }
@@ -2031,15 +2335,15 @@ impl Parser {
                     "attendu '(' après 'विस्थापनम्' (visthapanam / offsetof)",
                 )?;
                 let ty = self.parse_type()?;
-                let struct_name = match ty {
-                    Type::Custom(name) => name,
-                    other => {
-                        return Err(format!(
-                            "Erreur de syntaxe : 'विस्थापनम्' (visthapanam / offsetof) attend une structure en premier argument, trouvé '{}'",
-                            other
-                        ));
-                    }
-                };
+                if !matches!(
+                    ty,
+                    Type::Custom(_) | Type::Generic { .. } | Type::TypeParam(_)
+                ) {
+                    return Err(format!(
+                        "Erreur de syntaxe : 'विस्थापनम्' (visthapanam / offsetof) attend une structure en premier argument, trouvé '{}'",
+                        ty
+                    ));
+                }
                 self.expect(
                     &TokenKind::Comma,
                     "attendu ',' après le type dans 'विस्थापनम्' (visthapanam / offsetof)",
@@ -2058,7 +2362,7 @@ impl Parser {
                     &TokenKind::RParen,
                     "attendu ')' après le champ dans 'विस्थापनम्' (visthapanam / offsetof)",
                 )?;
-                Ok(ExprKind::OffsetOf { struct_name, field })
+                Ok(ExprKind::OffsetOf { ty, field })
             }
             TokenKind::Ident(name) => self.parse_name_tail(name, false),
             // `::nom` : déclaration de l'espace global, désignée explicitement.
@@ -2095,6 +2399,60 @@ impl Parser {
     ///
     /// `global` : le nom est précédé de `::` et désigne l'espace global ; il
     /// garde cette marque (les noms d'expressions sont résolus plus tard).
+    fn try_parse_method_generic_args(&mut self) -> Option<Vec<Type>> {
+        if !self.check(&TokenKind::Less) {
+            return None;
+        }
+        let saved_pos = self.pos;
+        let saved_pending = self.pending_tok.clone();
+        self.advance(); // consume '<'
+        if let Ok(args) = self.parse_type_args()
+            && self.check(&TokenKind::LParen)
+        {
+            return Some(args);
+        }
+        self.pos = saved_pos;
+        self.pending_tok = saved_pending;
+        None
+    }
+
+    fn parse_variant_tail(
+        &mut self,
+        enum_name: String,
+        type_args: Vec<Type>,
+    ) -> Result<ExprKind, Diag> {
+        let e_tok = self.advance().clone();
+        let variant = match token_to_name(&e_tok) {
+            Some(n) => n,
+            None => {
+                return Err(format!(
+                    "Nom de variante attendu après '::', trouvé {} à {}:{}",
+                    e_tok.kind, e_tok.line, e_tok.col
+                ));
+            }
+        };
+        let payload = if self.match_token(&TokenKind::LParen) {
+            let mut args = self.parse_call_args()?;
+            if args.len() != 1 {
+                return Err(format!(
+                    "Une variante de जाति transporte exactement une valeur, {} reçues à {}:{}",
+                    args.len(),
+                    e_tok.line,
+                    e_tok.col
+                ));
+            }
+            Some(Box::new(args.pop().expect("une valeur")))
+        } else {
+            None
+        };
+        Ok(ExprKind::EnumVariant {
+            enum_name,
+            type_args,
+            variant,
+            payload,
+        })
+    }
+
     fn parse_name_tail(&mut self, name: String, global: bool) -> Result<ExprKind, Diag> {
         let name = if global { format!("::{}", name) } else { name };
         if self.match_token(&TokenKind::DoubleColon) {
@@ -2111,66 +2469,77 @@ impl Parser {
             let qualified = format!("{}::{}", name, second);
             // `a::b::v` : espace de noms `a`, जाति `b`, variante `v`.
             if self.match_token(&TokenKind::DoubleColon) {
-                let e_tok = self.advance().clone();
-                let variant = match token_to_name(&e_tok) {
-                    Some(n) => n,
-                    None => {
-                        return Err(format!(
-                            "Nom de variante attendu après '::', trouvé {} à {}:{}",
-                            e_tok.kind, e_tok.line, e_tok.col
-                        ));
-                    }
-                };
-                let payload = if self.match_token(&TokenKind::LParen) {
-                    let mut args = self.parse_call_args()?;
-                    if args.len() != 1 {
-                        return Err(format!(
-                            "Une variante de जाति transporte exactement une valeur, {} reçues à {}:{}",
-                            args.len(),
-                            e_tok.line,
-                            e_tok.col
-                        ));
-                    }
-                    Some(Box::new(args.pop().expect("une valeur")))
-                } else {
-                    None
-                };
-                return Ok(ExprKind::EnumVariant {
-                    enum_name: qualified,
-                    variant,
-                    payload,
-                });
+                return self.parse_variant_tail(qualified, Vec::new());
+            }
+            if let Some(type_args) = self.try_parse_generic_args() {
+                if self.match_token(&TokenKind::DoubleColon) {
+                    return self.parse_variant_tail(qualified, type_args);
+                }
+                if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
+                    return self.parse_struct_init(qualified, type_args);
+                }
+                if self.match_token(&TokenKind::LParen) {
+                    let args = self.parse_call_args()?;
+                    return Ok(ExprKind::Call {
+                        func: qualified,
+                        type_args,
+                        args,
+                    });
+                }
             }
             if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
-                return self.parse_struct_init(qualified);
+                return self.parse_struct_init(qualified, Vec::new());
             }
             if self.match_token(&TokenKind::LParen) {
                 let mut args = self.parse_call_args()?;
                 return if args.len() == 1 {
                     Ok(ExprKind::EnumVariant {
                         enum_name: name,
+                        type_args: Vec::new(),
                         variant: second,
                         payload: Some(Box::new(args.pop().expect("un argument"))),
                     })
                 } else {
                     Ok(ExprKind::Call {
                         func: qualified,
+                        type_args: Vec::new(),
                         args,
                     })
                 };
             }
             return Ok(ExprKind::EnumVariant {
                 enum_name: name,
+                type_args: Vec::new(),
                 variant: second,
                 payload: None,
             });
         }
+        if let Some(type_args) = self.try_parse_generic_args() {
+            if self.match_token(&TokenKind::DoubleColon) {
+                return self.parse_variant_tail(name, type_args);
+            }
+            if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
+                return self.parse_struct_init(name, type_args);
+            }
+            if self.match_token(&TokenKind::LParen) {
+                let args = self.parse_call_args()?;
+                return Ok(ExprKind::Call {
+                    func: name,
+                    type_args,
+                    args,
+                });
+            }
+        }
         if self.match_token(&TokenKind::LParen) {
             let args = self.parse_call_args()?;
-            return Ok(ExprKind::Call { func: name, args });
+            return Ok(ExprKind::Call {
+                func: name,
+                type_args: Vec::new(),
+                args,
+            });
         }
         if self.check(&TokenKind::LBrace) && self.looks_like_struct_init() {
-            return self.parse_struct_init(name);
+            return self.parse_struct_init(name, Vec::new());
         }
         Ok(ExprKind::Variable(name))
     }
@@ -2191,7 +2560,7 @@ impl Parser {
     }
 
     /// `Nom { champ: valeur, … }`, le `{` étant déjà consommé par l'appelant.
-    fn parse_struct_init(&mut self, name: String) -> Result<ExprKind, Diag> {
+    fn parse_struct_init(&mut self, name: String, type_args: Vec<Type>) -> Result<ExprKind, Diag> {
         self.advance(); // consume '{'
         let mut fields = Vec::new();
         if !self.check(&TokenKind::RBrace) {
@@ -2221,7 +2590,11 @@ impl Parser {
             &TokenKind::RBrace,
             "attendu '}' fermant l'instanciation de structure",
         )?;
-        Ok(ExprKind::StructInit { name, fields })
+        Ok(ExprKind::StructInit {
+            name,
+            type_args,
+            fields,
+        })
     }
 
     fn looks_like_struct_init(&self) -> bool {
@@ -2409,7 +2782,7 @@ mod tests {
             }
         );
         assert!(
-            matches!(body[1].kind(), StatementKind::Expr(e) if matches!(e.kind(), ExprKind::Call { func, args } if func == "mudraya" && args.len() == 2))
+            matches!(body[1].kind(), StatementKind::Expr(e) if matches!(e.kind(), ExprKind::Call { func, args, .. } if func == "mudraya" && args.len() == 2))
         );
         assert_eq!(body[2], StatementKind::Return(Some(var("क"))));
     }
@@ -2561,20 +2934,27 @@ mod tests {
         ));
     }
 
-    // --- 6. Types obligatoires des paramètres ---
+    // --- 6. Types des paramètres : obligatoires dans धर्म, polymorphes sinon ---
 
     #[test]
-    fn test_param_type_is_mandatory() {
-        let e = parse_err("karyam f(x) -> purnanka { pratigaccha x; }");
-        assert!(e.contains("type obligatoire") && e.contains("'x'"), "{}", e);
-        let e = parse_err("karyam f(a: purnanka, b) -> purnanka { pratigaccha a; }");
-        assert!(e.contains("type obligatoire") && e.contains("'b'"), "{}", e);
-        // Méthode d'un bloc साधयति
-        let e = parse_err(
+    fn test_param_type_is_mandatory_in_dharma_and_polymorphic_in_fn() {
+        let prog = parse_ok("karyam f(x) -> purnanka { pratigaccha x; }");
+        assert_eq!(prog.functions[0].type_params, vec!["$T0"]);
+        assert_eq!(
+            prog.functions[0].params[0].ty,
+            Type::TypeParam("$T0".to_string())
+        );
+        let prog2 = parse_ok("karyam f(a: purnanka, b) -> purnanka { pratigaccha a; }");
+        assert_eq!(prog2.functions[0].type_params, vec!["$T0"]);
+        assert_eq!(
+            prog2.functions[0].params[1].ty,
+            Type::TypeParam("$T0".to_string())
+        );
+        let prog3 = parse_ok(
             "rupam S { v: purnanka } sadhayati S { karyam m(k) -> purnanka { pratigaccha k; } }",
         );
-        assert!(e.contains("type obligatoire"), "{}", e);
-        // Signature de धर्म
+        assert_eq!(prog3.impls[0].methods[0].type_params, vec!["$T0"]);
+        // Signature de धर्म : type toujours obligatoire
         let e = parse_err("dharma D { karyam m(k) -> purnanka; }");
         assert!(e.contains("type obligatoire"), "{}", e);
     }
@@ -3203,7 +3583,8 @@ mod tests {
                     StatementKind::Expr(Expr::new(
                         ExprKind::Call {
                             func: "mudraya".to_string(),
-                            args: vec![ExprKind::StringLit("%ld".to_string()).into(), var("x"),],
+                            type_args: Vec::new(),
+                            args: vec![ExprKind::StringLit("%ld".to_string()).into(), var("x")],
                         },
                         Span::NONE,
                     )),
@@ -3270,6 +3651,7 @@ mod tests {
                     MatchArm {
                         pattern: Pattern::Variant {
                             enum_name: Some("r".to_string()),
+                            type_args: Vec::new(),
                             variant: "a".to_string(),
                             bind_var: Some("x".to_string()),
                         },
@@ -3288,11 +3670,13 @@ mod tests {
                         pattern: Pattern::Or(vec![
                             Pattern::Variant {
                                 enum_name: None,
+                                type_args: Vec::new(),
                                 variant: "b".to_string(),
                                 bind_var: None,
                             },
                             Pattern::Variant {
                                 enum_name: None,
+                                type_args: Vec::new(),
                                 variant: "c".to_string(),
                                 bind_var: None,
                             },
@@ -3364,5 +3748,72 @@ mod tests {
         assert_eq!(expr("!a && b"), bin(BinOp::And, not("a"), var("b")));
         assert_eq!(expr("!f(x)"), not("f(x)"));
         assert_eq!(expr("!!a"), not("!a"));
+    }
+
+    #[test]
+    fn test_generics_parsing_and_gt_splitting() {
+        let src = r#"
+        rupam Box<T> { val: T }
+        jati Maybe<T> { Just(T), Nothing }
+        sadhayati Box<T> {
+            karyam get() -> T { pratigaccha idam.val; }
+            karyam pair<U>(u: U) -> purnanka { pratigaccha matra(Box<Option_like<T>>); }
+        }
+        rupam Option_like<T> { inner: T }
+        karyam id<T>(x: T) -> T { pratigaccha x; }
+        karyam poly(a, b: purnanka) -> purnanka { pratigaccha b; }
+        karyam mukhyam() -> purnanka {
+            mana b: Box<Maybe<purnanka>> = Box<Maybe<purnanka>> { val: Maybe<purnanka>::Just(42) };
+            mana off = visthapanam(Box<purnanka>, val);
+            mana c = id<purnanka>(1);
+            mana d = poly((1 < 2) && ((8 >> 1) > 0), off);
+            pratigaccha b.get().pair<purnanka>(c) + d;
+        }
+        "#;
+        let tokens = crate::lexer::Lexer::new(src).tokenize().unwrap();
+        let prog = Parser::new(tokens).parse_program().unwrap();
+        assert_eq!(prog.structs[0].type_params, vec!["T"]);
+        assert_eq!(prog.enums[0].type_params, vec!["T"]);
+        assert_eq!(prog.impls[0].type_params, vec!["T"]);
+        assert_eq!(prog.functions[0].type_params, vec!["T"]);
+        // Paramètre non typé synthétisé en $T0, sans écraser les paramètres typés.
+        assert_eq!(prog.functions[1].type_params, vec!["$T0"]);
+        assert_eq!(
+            prog.functions[1].params[0].ty,
+            Type::TypeParam("$T0".to_string())
+        );
+        assert_eq!(prog.functions[1].params[1].ty, Type::Int(IntKind::I64));
+        // `>>` découpé dans `Box<Maybe<purnanka>>` sans casser `8 >> 1`.
+        assert!(matches!(
+            prog.functions[2].body[0].kind,
+            StatementKind::VarDecl {
+                ty: Some(Type::Generic { .. }),
+                ..
+            }
+        ));
+        // `dharma` exige toujours des types explicites sur ses paramètres.
+        let dharma_err = parse_err("dharma D { karyam f(x) -> purnanka; }");
+        assert!(
+            dharma_err.contains("type obligatoire"),
+            "dharma_err={dharma_err}"
+        );
+    }
+
+    #[test]
+    fn test_uninitialized_variable_rejected() {
+        // Épingle la règle d'initialisation obligatoire (étape 13) : toute
+        // variable (`mana` ou `parivartya`) exige `=` lors de sa déclaration.
+        let err_mana =
+            parse_err("karyam mukhyam() -> purnanka { mana x: purnanka ; pratigaccha 0 ; }");
+        assert!(
+            err_mana.contains("'='") || err_mana.contains("Equal"),
+            "err_mana={err_mana}"
+        );
+        let err_mut =
+            parse_err("karyam mukhyam() -> purnanka { parivartya y: vakyam ; pratigaccha 0 ; }");
+        assert!(
+            err_mut.contains("'='") || err_mut.contains("Equal"),
+            "err_mut={err_mut}"
+        );
     }
 }

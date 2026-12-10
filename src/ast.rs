@@ -11,8 +11,17 @@ pub enum Type {
     Satyam, // सत्यम् / bool
     // `वाक्यम्` / `vakyam` n'est plus un type à part (étape 11) : alias de
     // `श्रेणी[u8]` — voir le parseur.
-    Shunyam,           // शून्यम् / Void
-    Custom(String),    // Nom de structure (ex: "बिन्दु" / "bindu")
+    Shunyam,        // शून्यम् / Void
+    Custom(String), // Nom de structure (ex: "बिन्दु" / "bindu")
+    /// Paramètre de type générique (`T` dans `karyam f<T>(x: T)`).
+    /// Résolu avant monomorphisation ; absent après.
+    TypeParam(String),
+    /// Type générique appliqué (`Option<i64>`, `Box<T>`).
+    /// Remplacé par `Type::Custom(nom_spécialisé)` à la monomorphisation.
+    Generic {
+        name: String,
+        args: Vec<Type>,
+    },
     Shreni(Box<Type>), // श्रेणी[T] ≡ T[>..] : tableau croissant (pile propre, étape 8)
     /// Tableau fixe `T[k]` : `k` éléments en ligne (étape 8).
     FixedArray(Box<Type>, u64),
@@ -42,6 +51,7 @@ pub struct StructField {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDef {
     pub name: String,
+    pub type_params: Vec<String>,
     pub fields: Vec<StructField>,
     /// Espace de noms de la déclaration (`None` = espace global).
     pub namespace: Option<String>,
@@ -56,6 +66,7 @@ pub struct EnumVariant {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDef {
     pub name: String,
+    pub type_params: Vec<String>,
     pub variants: Vec<EnumVariant>,
     pub namespace: Option<String>,
 }
@@ -77,6 +88,7 @@ pub struct TraitDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImplBlock {
     pub struct_name: String,
+    pub type_params: Vec<String>,
     pub trait_name: Option<String>,
     pub methods: Vec<Function>,
     pub namespace: Option<String>,
@@ -101,7 +113,16 @@ impl std::fmt::Display for Type {
             Type::Float(FloatKind::F32) => write!(f, "f32 (flottant 32 bits)"),
             Type::Satyam => write!(f, "सत्यम् (satyam / booléen)"),
             Type::Shunyam => write!(f, "शून्यम् (shunyam / vide)"),
-            Type::Custom(name) => write!(f, "{}", name),
+            Type::Custom(name) | Type::TypeParam(name) => write!(f, "{}", name),
+            Type::Generic { name, args } => write!(
+                f,
+                "{}<{}>",
+                name,
+                args.iter()
+                    .map(|t| t.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
             Type::FixedArray(elem, k) => write!(f, "{}[{}]", elem, k),
             Type::Ref { pointee, is_const } => {
@@ -193,6 +214,7 @@ pub enum ExprKind {
     Idam,
     StructInit {
         name: String,
+        type_args: Vec<Type>,
         fields: Vec<(String, Expr)>,
     },
     FieldAccess {
@@ -202,6 +224,7 @@ pub enum ExprKind {
     MethodCall {
         object: Box<Expr>,
         method: String,
+        type_args: Vec<Type>,
         args: Vec<Expr>,
     },
     ArrayLit(Vec<Expr>),
@@ -216,10 +239,12 @@ pub enum ExprKind {
     },
     Call {
         func: String,
+        type_args: Vec<Type>,
         args: Vec<Expr>,
     },
     EnumVariant {
         enum_name: String,
+        type_args: Vec<Type>,
         variant: String,
         payload: Option<Box<Expr>>,
     },
@@ -265,7 +290,7 @@ pub enum ExprKind {
     /// champ `champ` dans la structure `T`, constante de compilation.
     /// Résultat `पूर्णाङ्कः`.
     OffsetOf {
-        struct_name: String,
+        ty: Type,
         field: String,
     },
 }
@@ -365,6 +390,7 @@ pub enum Pattern {
     /// avec liaison éventuelle du payload `(x)`.
     Variant {
         enum_name: Option<String>,
+        type_args: Vec<Type>,
         variant: String,
         bind_var: Option<String>,
     },
@@ -493,6 +519,7 @@ pub struct Param {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     pub name: String,
+    pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub return_type: Type,
     pub body: Vec<Statement>,

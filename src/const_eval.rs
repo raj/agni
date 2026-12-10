@@ -232,7 +232,16 @@ fn eval(
             let (size, _) = ty::layout_size_and_align(ty, &layout)?;
             Ok(ConstValue::Int(size.into(), IntKind::I64))
         }
-        ExprKind::OffsetOf { struct_name, field } => {
+        ExprKind::OffsetOf { ty, field } => {
+            let struct_name = match ty {
+                Type::Custom(name) => explicit_global(name),
+                other => {
+                    return Err(format!(
+                        "विस्थापनम् (offsetof) : structure attendue, trouvé '{}'",
+                        other
+                    ));
+                }
+            };
             let fields = (types.struct_fields)(struct_name).ok_or_else(|| {
                 format!("विस्थापनम् (offsetof) : structure inconnue '{}'", struct_name)
             })?;
@@ -594,6 +603,14 @@ fn check_known(ty: &Type, types: &ConstTypes<'_>) -> Result<(), String> {
         Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => check_known(e, types),
         Type::Ref { pointee, .. } => check_known(pointee, types),
         Type::Tuple(ts) => ts.iter().try_for_each(|t| check_known(t, types)),
+        Type::TypeParam(n) => Err(format!(
+            "मात्रा (sizeof) : le paramètre de type '{}' n'existe pas dans une constante",
+            n
+        )),
+        Type::Generic { name, .. } => Err(format!(
+            "मात्रा (sizeof) : le type générique '{}' doit être spécialisé",
+            name
+        )),
         _ => Ok(()),
     }
 }

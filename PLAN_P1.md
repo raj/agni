@@ -393,23 +393,25 @@ Tests : `cargo test` vert (225 unit + 10 CLI + 8 e2e + 5 lib_api, exemples et st
 
 **Étapes**
 
-1. [ ] Syntaxe des paramètres de type ; Vérificateur.
-2. [ ] Passe de monomorphisation ; détection des spécialisations infinies.
-3. [ ] `रूपम्<T>`, `जाति<T>`.
-4. [ ] `std` : `Option`, `Result`.
-5. [ ] Tests, documentation.
+1. [x] Syntaxe des paramètres de type ; Vérificateur.
+2. [x] Passe de monomorphisation ; détection des spécialisations infinies.
+3. [x] `रूपम्<T>`, `जाति<T>`.
+4. [x] `std` : `Option`, `Result`.
+5. [x] Tests, documentation.
 
 ## Étape 13 — Clôture
 
-1. [ ] Promotion à la sortie d'un `क्षेत्र` d'un `रूपम्` ou d'un `जाति` qui contient un champ alloué sur la Data Stack.
-2. [ ] Variables non initialisées : la règle est déjà garantie par l'initialisation obligatoire. Ajouter le test qui l'épingle.
-3. [ ] Relancer benchmarks et fuzzing ; mettre à jour `TODO.md`, `README.md`, cette page.
+1. [x] Promotion à la sortie d'un `क्षेत्र` d'un `रूपम्` ou d'un `जाति` qui contient un champ alloué sur la Data Stack.
+2. [x] Variables non initialisées : la règle est déjà garantie par l'initialisation obligatoire. Ajouter le test qui l'épingle.
+3. [x] Relancer benchmarks et fuzzing ; mettre à jour `TODO.md`, `README.md`, cette page.
 
 ---
 
 ## État d'avancement
 
 Ce qui est fait, ce qui ne l'est pas, et ce qui a été appris.
+
+**Étapes 12 et 13.** Faites (clôture P1). Généricité par monomorphisation complète (`<T>`, paramètres non typés polymorphes N10 sauf dans les signatures de `धर्म`, `रूपम्<T>`, `जाति<T>`, `साधयति`, détection de spécialisations infinies) et `Option<T>` / `Result<T, E>` dans `std/vikalpa.ag` (importés par `std/mula.ag`). Étape 13 : promotion récursive en deux phases au retour (`प्रतिगच्छ`) pour toute fonction retournant une `श्रेणी`, `रूपम्`, `जाति` ou tableau fixe avec allocations Data Stack (hors vues locales et hors méthodes) ; test épinglant l'initialisation obligatoire des variables ; `fuzz` vérifié (`cargo check`), benchmarks relancés (`benches/results/8b0460d.md`).
 
 **Étape 1.** Fait. Vérifiée de bout en bout : `0xFF_AA` vaut 65450, `'A'` vaut 65, `"\\x41\\x62"` vaut `Ab`, `!satyam` vaut `मिथ्या`, `agnic run prog.ag -- un deux` transmet ses arguments à `args()`, `agnic toolchain` rend compte de `llc`, `gcc` et de la stdlib (code 1 s'il en manque un). Un `_` mal placé (`1__0`, `1_`) est une erreur du lexer, comme dans Goose ; `_1` reste un identifiant. Le nom sanskrit retenu pour `args()` est `तर्काः` / `tarkah`.
 

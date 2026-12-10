@@ -1,0 +1,46 @@
+// E2E : Option<T> et Result<T, E> depuis std/mula.ag.
+आयात "std/mula.ag" ;
+
+rupam Point { x: purnanka, y: purnanka }
+
+karyam diviser(a: purnanka, b: purnanka) -> Result<purnanka, vakyam> {
+    yadi (b == 0) {
+        pratigaccha result_err<purnanka, vakyam>("division par zero");
+    }
+    pratigaccha result_ok<purnanka, vakyam>(a / b);
+}
+
+karyam utiliser_ref(r: Option<purnanka&>) -> purnanka {
+    pariksha r {
+        Option::अस्ति(ptr) => { pratigaccha ptr; },
+        Option::शून्यम् => { pratigaccha -1; },
+    }
+}
+
+karyam mukhyam() -> purnanka {
+    mana o1 = option_some(100);
+    mana o2 = option_none<purnanka>();
+    mudraya("opt=%ld,%ld,%ld,%ld\n",
+        o1.is_some(), o1.is_none(), o1.unwrap_or(0), o2.unwrap_or(-5));
+
+    mana op: Option<Point> = Option::अस्ति(Point { x: 3, y: 4 });
+    mana def = Point { x: 0, y: 0 };
+    mana got = op.अन्यथा_मूल्यम्(def);
+    mudraya("pt=%ld,%ld,%ld\n", op.अस्ति_किम्(), got.x, got.y);
+
+    mana ok = diviser(84, 2);
+    mana err = diviser(10, 0);
+    mudraya("res=%ld,%ld,%ld,%ld\n",
+        ok.is_ok(), ok.is_err(), ok.unwrap_or(-1), err.unwrap_or(-1));
+    mudraya("err_msg=%s\n", err.unwrap_err_or("none"));
+
+    mana ok2 = परिणाम_सफलम्<vakyam, purnanka>("agni");
+    mana err2 = परिणाम_दोषः<vakyam, purnanka>(404);
+    mudraya("ok2=%ld err2=%ld\n", ok2.सफलम्_किम्(), err2.दोषः_किम्());
+
+    parivartya val = 55;
+    mana or1: Option<purnanka&> = Option::अस्ति(&val);
+    mana or2: Option<purnanka&> = Option::शून्यम्;
+    mudraya("ref=%ld,%ld\n", utiliser_ref(or1), utiliser_ref(or2));
+    pratigaccha 0;
+}

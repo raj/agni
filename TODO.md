@@ -98,9 +98,9 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 | 6 ✔ | Références `T&` / `const T&`, `.=`, `.==` | Cœur du modèle Goose et prérequis des tranches. | 2 |
 | 7 ✔ | Tranches `T[:]`, `arr[a..b]`, `arr[..b]`, `arr[a..]` | Ouvre les chaînes `u8`, la stdlib et `for x in slice`. | 1 |
 | 8 ✔ | Chaînes unifiées sur `u8` (`const u8[:]`, builders `u8[>..]`) | Dernière grande rupture faite ; `std/vakya.ag` peut maintenant être étendu. | 2 |
-| 9 | Généricité `<T>` par monomorphisation, puis `जाति<T>` (`Option` / `Result`) | Débloque `dictionary`, `queue<T>`, `प्रतिज्ञा<T>` et les fonctions d'ordre supérieur. | 2 |
-| 10 | Promotion des `रूपम्` / `जाति` avec champs Data Stack au retour d'un `क्षेत्र` | Limitation actuelle du langage : à corriger avant d'ajouter. | 3 |
-| 11 ◐ | Détection des variables non initialisées (règle garantie par l'initialisation obligatoire ; test à ajouter) | Sûreté, peu coûteux dans le typechecker. | 2 |
+| 9 ✔ | Généricité `<T>` par monomorphisation, puis `जाति<T>` (`Option` / `Result`) | Débloque `dictionary`, `queue<T>`, `प्रतिज्ञा<T>` et les fonctions d'ordre supérieur. | 2 |
+| 10 ✔ | Promotion des `रूपम्` / `जाति` avec champs Data Stack au retour d'un `क्षेत्र` | Promotion récursive en 2 phases livrée pour les fonctions (hors vues locales). | 3 |
+| 11 ✔ | Détection des variables non initialisées (règle garantie par l'initialisation obligatoire ; test épinglé) | Sûreté garantie par la grammaire (`=` obligatoire) et testée. | 2 |
 
 ### P2 — parité fonctionnelle
 
@@ -236,26 +236,26 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
 - [ ] `[P1/P2/P3]` **Modélisation Orientée Valeur, Traits/UFCS & Visibilité** :
   - [x] Structures (`रूपम्` / `rupam`), traits (`धर्मः` / `dharma`), implémentations (`साधयति` / `sadhayati`), instance courante (`इदम्` / `idam`).
   - [ ] `[P2]` **Visibilité & Encapsulation** : `गुप्त` / `gupta` (privé) et `प्रकट` / `prakata` / `pub` (public) sur fonctions, structures, champs et constantes.
-  - [ ] `[P1/P2/P3]` **Compléments `रूपम्`** : valeurs par défaut des champs, `रूपम्<T>` génériques, `sizeof`, `offsetof`, contrôle d'alignement. *(`sizeof` et `offsetof` : faits ; valeurs par défaut et `रूपम्<T>` : P2 ; contrôle d'alignement : P3)*
+  - [ ] `[P1/P2/P3]` **Compléments `रूपम्`** : valeurs par défaut des champs, `रूपम्<T>` génériques, `sizeof`, `offsetof`, contrôle d'alignement. *(`sizeof`, `offsetof` et `रूपम्<T>` : faits ; valeurs par défaut : P2 ; contrôle d'alignement : P3)*
   - [ ] `[P2]` **UFCS (*Uniform Function Call Syntax*)** : résoudre `x.f(a)` vers `f(x, a)` dans l'espace de noms du type receveur.
 
 - [ ] `[P1/P2/P3]` **Types Algébriques (`जाति`), Modes Variables & Sérialisation zéro-copie (Goose §9, §23)** :
   - [x] Enums à taille fixe avec données associées (`जाति` / `Jāti`) et filtrage `परीक्ष` avec exhaustivité vérifiée sur variantes + joker `_`.
   - [ ] `[P3]` **Enums en mode variable (`Jati..`)** : stockage de chaque valeur à la taille exacte de son variant actif + tag (gain mémoire jusqu'à 4× dans les tableaux/tampons).
   - [ ] `[P3]` **Champs & variantes de taille variable inline** (`u8[varint]`, `T[varint]`) sans aucun pointeur.
-  - [ ] `[P1]` **Enums génériques (`जाति<T>`)** fournissant nativement **`Option<T>`** (`अस्ति(T)` / `शून्यम्`) et **`Result<T, E>`** (`सफलम्(T)` / `दोषः(E)`).
+  - [x] `[P1]` **Enums génériques (`जाति<T>`)** fournissant nativement **`Option<T>`** (`अस्ति(T)` / `शून्यम्`) et **`Result<T, E>`** (`सफलम्(T)` / `दोषः(E)`).
   - [ ] `[P3]` **Fonctions `case` (dispatch sur variantes)** : ensembles de surcharges ciblant chacune une variante (`Forme.Cercle`, `Forme.Rect`), compilés en table de saut avec exhaustivité vérifiée.
   - [ ] `[P1/P2]` **Filtrage `परीक्ष` avancé** : matching par référence (`&` / `const &`), motifs sur scalaires et plages (`1..10`, `1..`), motifs alternatifs (`A | B`), déconstruction directe de champs. *(motifs sur scalaires, plages et alternatives `A | B` : faits ; par référence et déconstruction des champs : P2)*
   - [ ] `[P3]` **Sérialisation directe & désérialisation validée (`validate` / `from_bytes`)** : écriture brute de tampons plats/relatifs position-indépendants et passe de vérification sûre (tags, `varint`, bornes des offsets relatifs).
 
 - [ ] `[P1/P2/P3]` **Généricité, Métaprogrammation, Contrôle Sémantique & BCE (Goose §15, §18, §19)** :
-  - [ ] `[P1]` **Généricité par monomorphisation complète** (`<T>` et paramètres polymorphes non typés spécialisés à la compilation, sans vtables).
+  - [x] `[P1]` **Généricité par monomorphisation complète** (`<T>` et paramètres polymorphes non typés spécialisés à la compilation, sans vtables).
   - [ ] `[P2]` **Fonctions d'ordre supérieur sans closures sur tas (`विधिः` / `(x) => expr`)** : fonctions passées comme paramètres de spécialisation entièrement inlinées à la compilation.
   - [ ] `[P2]` **Métaprogrammation à la spécialisation** : **`const if`** (branches non retenues ignorées au typage) et **`const for`** (itération sur `fields<T>`, variantes d'enum, listes de types).
   - [ ] `[P2]` **Typage sensible au flux (*Flow-sensitive typing*)** : rétrécissement automatique (`T?` → `T&`, variantes) dans `यदि`, `यावत्`, `guard` et `assert`.
   - [ ] `[P3]` **Types d'index (`u32 in tableau`) & contrat `checkfree`** : indices garantis dans les bornes d'un tableau non rétrécissable + passe d'**élimination des vérifications de bornes (BCE)** + erreur de compilation si un bounds-check subsiste dans une fonction `checkfree`.
   - [ ] `[P3]` **Contrôle statique de la récursion (`recursive fn`)** : marquage explicite des cycles récursifs et interdiction de conserver des conteneurs redimensionnables locaux vivants à travers l'appel récursif.
-  - [ ] `[P1/P3]` Détection des variables non initialisées et du code mort. *(la règle d'initialisation obligatoire est déjà garantie ; il manque le test qui l'épingle (P1) ; code mort : P3)*
+  - [ ] `[P1/P3]` Détection des variables non initialisées et du code mort. *(l'initialisation obligatoire est garantie et épinglée par test (P1) ; code mort : P3)*
 
 ---
 
@@ -272,7 +272,7 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
   - [x] Analyse d'échappement statique (*Escape Analysis*) avec fraîcheur interprocédurale par point fixe.
   - [x] Promotion automatique au retour (`प्रतिगच्छ`) pour `श्रेणी` et `वाक्यम्` construits dans un `क्षेत्र`.
   - [x] Zéro annotation manuelle de durée de vie (`'a`, `Pin`, `Arc<Mutex<...>>`).
-  - [ ] `[P1]` **Promotion / construction directe des `रूपम्` et `जाति`** contenant des champs Data Stack lors d'un retour depuis un `क्षेत्र`.
+  - [x] `[P1]` **Promotion / construction directe des `रूपम्` et `जाति`** contenant des champs Data Stack lors d'un retour depuis un `क्षेत्र`.
   - [ ] `[P2]` **Sémantique explicite de copie** : interdire la copie implicite $O(n)$ des conteneurs redimensionnables (`T[>..]`) à l'affectation — exiger un `copy()` / `प्रतिलिपि()` explicite.
 - [ ] `[P1/P2]` **Disposition mémoire plate et contiguë (*Inline / Flat Layout*)** :
   - [x] Organisation contiguë de base des chaînes et tableaux (`श्रेणी`) + `योजय` et littéral `[]` typé.

@@ -164,6 +164,7 @@
 <li class="lvl1"><a href="#s8">8. Méthodes et traits (साधयति, धर्म)</a></li>
 <li class="lvl1"><a href="#s9">9. Enums et filtrage (जाति, परीक्ष)</a></li>
 <li class="lvl1"><a href="#s10">10. Fonctions (कार्यम्)</a></li>
+<li class="lvl1"><a href="#s10-gen">10 bis. Généricité (&lt;T&gt;)</a></li>
 <li class="lvl1"><a href="#s11">11. Contrôle de flux</a></li>
 <li class="lvl1"><a href="#s12">12. Modèle mémoire (Data Stack)</a></li>
 <li class="lvl1"><a href="#s13">13. Concurrence (असमकालिक, नाडी)</a>
@@ -592,7 +593,7 @@ p.darshaya() ;</code></pre>
 
 <p>La forme <code>bindu साधयति pradarshaka { … }</code> lie la structure au trait ; les deux noms sont interchangeables entre écritures. Le compilateur vérifie l'arité et les types des arguments de méthode.</p>
 
-<p>Comme pour les fonctions (<a href="#s10">section 10</a>), chaque paramètre d'une méthode <em>et</em> d'une signature de <code>धर्म</code> doit être typé avec <code>:</code>&nbsp;: <code>karyam sthapaya(nava_x: purnanka) ;</code>. <code>इदम्</code> n'est pas déclaré dans la liste des paramètres.</p>
+<p>Dans une signature de <code>धर्म</code>, chaque paramètre doit être typé explicitement avec <code>:</code>&nbsp;: <code>karyam sthapaya(nava_x: purnanka) ;</code>. Dans un bloc <code>साधयति</code> concret ou générique (<code>साधयति Box&lt;T&gt;</code>), un paramètre sans <code>:</code> est automatiquement polymorphe (<a href="#s10-gen">généricité</a>). <code>इदम्</code> n'est jamais déclaré dans la liste des paramètres.</p>
 
 <hr>
 
@@ -674,14 +675,10 @@ p.darshaya() ;</code></pre>
     <span class="kw">pratigaccha</span> sankhya * kramagunitam(sankhya - 1) ;   <span class="cm">// récursivité</span>
 }</code></pre>
 
-<p><strong>Paramètres typés obligatoirement.</strong> Chaque paramètre s'écrit <code>nom: type</code> — il n'y a pas de type par défaut, et <code>-&gt;</code> n'est pas accepté pour un paramètre (il est réservé au type de retour). La règle vaut pour les fonctions, les méthodes et les signatures de <code>धर्म</code>&nbsp;:</p>
+<p><strong>Typage des paramètres et polymorphisme (N10).</strong> Un paramètre annoté s'écrit <code>nom: Type</code> (<code>-&gt;</code> est refusé pour un paramètre et réservé au retour). Dans une signature de <code>धर्म</code>, le type explicite est <strong>obligatoire</strong>. En revanche, dans une <code>कार्यम्</code> ou une méthode <code>साधयति</code>, un paramètre sans <code>: Type</code> déclare automatiquement un paramètre de type polymorphe (à la manière de Goose)&nbsp;:</p>
 
-<pre><code><span class="kw">karyam</span> gunaya(ka: <span class="kw">purnanka</span>, kha) -&gt; <span class="kw">purnanka</span> { ... }   <span class="cm">// kha n'a pas de type</span></code></pre>
-<pre class="output">❌ error: Erreur de syntaxe : type obligatoire pour le paramètre 'kha' (ex. 'kha: पूर्णाङ्कः' / 'kha: purnanka')<br>
-  ┌─ exemple.ag:1:32<br>
-  │<br>
-1 │ karyam gunaya(ka: purnanka, kha) -&gt; purnanka { ... }   // kha n'a pas de type<br>
-  │                                ^</pre>
+<pre><code><span class="kw">karyam</span> egaux(a, b) -&gt; <span class="kw">satyam</span> { <span class="kw">pratigaccha</span> a == b ; }   <span class="cm">// polymorphe : fonction(i64), fonction(vakyam)...</span>
+<span class="kw">dharma</span> Calcul { <span class="kw">karyam</span> eval(k) -&gt; <span class="kw">purnanka</span> ; }             <span class="cm">// erreur : ':' requis dans un धर्म</span></code></pre>
 
 <p>Le type de retour suit <code>-&gt;</code> (<code>:</code> est toléré)&nbsp;; sans type de retour, la fonction retourne <code>शून्यम्</code>. Une fonction qui retourne une valeur doit le faire sur tous les chemins.</p>
 
@@ -703,6 +700,37 @@ p.darshaya() ;</code></pre>
 <p>Le point d'entrée est <code>कार्यम् मुख्यम्()</code> (<code>karyam mukhyam()</code> ou <code>karyam main()</code>), de retour <code>पूर्णाङ्कः</code>. Une fonction qui ne rend rien retourne <code>शून्यम्</code>. Les appels imbriqués (<code>gunaya(gunaya(2, 3), 4)</code>) et la récursivité sont vérifiés statiquement (arité, types, existence).</p>
 
 <p><strong>Noms réservés.</strong> Une fonction utilisateur ne peut pas porter le nom d'une fonction native (<a href="#b">annexe B</a>), ni d'aucun de ses alias devanāgarī, latin ou anglais&nbsp;: <code>karyam vargamulam(x: dashamsha) -&gt; dashamsha</code> ou <code>कार्यम् सञ्चिका_पठ(…)</code> sont rejetés. La bibliothèque standard enveloppe donc les natives sous des noms préfixés (<code>मूल_सञ्चिका_पठ</code>, <code>file_read</code>…).</p>
+
+<hr>
+
+<h2 id="s10-gen"><span class="num">10 bis.</span>Généricité (&lt;T&gt;)</h2>
+
+<p>Les fonctions, méthodes, <code>रूपम्</code>, <code>जाति</code> et blocs <code>साधयति</code> acceptent des paramètres de type entre chevrons <code>&lt;T&gt;</code>, <code>&lt;T, E&gt;</code>. La généricité est résolue statiquement par <strong>monomorphisation</strong> avant le vérificateur de types et LLVM (zéro coût à l'exécution, préservation complète des règles d'échappement)&nbsp;:</p>
+
+<pre><code><span class="kw">rupam</span> Boite&lt;T&gt; { valeur: T }
+
+<span class="kw">sadhayati</span> Boite&lt;T&gt; {
+    <span class="kw">karyam</span> lire() -&gt; T { <span class="kw">pratigaccha</span> <span class="kw">idam</span>.valeur ; }
+}
+
+<span class="kw">jati</span> Choix&lt;T&gt; { Plein(T), Vide }
+
+<span class="kw">karyam</span> identite&lt;T&gt;(x: T) -&gt; T { <span class="kw">pratigaccha</span> x ; }
+
+<span class="kw">karyam</span> <span class="kw">mukhyam</span>() -&gt; <span class="kw">purnanka</span> {
+    <span class="kw">mana</span> a = identite(42) ;                      <span class="cm">// T inféré = purnanka</span>
+    <span class="kw">mana</span> b = Boite&lt;<span class="kw">purnanka</span>&gt; { valeur: a } ;
+    <span class="kw">mana</span> c: Boite&lt;Choix&lt;<span class="kw">i32</span>&gt;&gt; = Boite {          <span class="cm">// chevrons imbriqués &gt;&gt; acceptés</span>
+        valeur: Choix::Plein(7 <span class="kw">as</span> <span class="kw">i32</span>)
+    } ;
+    <span class="kw">pratigaccha</span> b.lire() ;
+}</code></pre>
+
+<ul>
+<li><strong>Inférence</strong> : à l'appel, les arguments de type sont déduits depuis les arguments puis, si nécessaire, depuis le type attendu. Les littéraux (<code>42</code>, <code>[]</code>) laissent la priorité aux types concrets puis sont affinés dans une seconde passe.</li>
+<li><strong>Récursion générique</strong> : les permutations finies (<code>f&lt;A, B&gt;</code> → <code>f&lt;B, A&gt;</code>) terminent ; une spécialisation dont les types grandissent indéfiniment (<code>f&lt;T&gt;</code> → <code>f&lt;Box&lt;T&gt;&gt;</code> ou <code>Bad&lt;T&gt; { x: Wrap&lt;Bad&lt;Wrap&lt;T&gt;&gt;&gt; }</code>) est rejetée à la compilation.</li>
+<li><strong>Restrictions</strong> : <code>मुख्यम्</code> (<code>main</code>) et les alias <code>प्रकार</code> ne peuvent pas être génériques.</li>
+</ul>
 
 <hr>
 
@@ -783,7 +811,7 @@ p.darshaya() ;</code></pre>
 
 <p>Le compilateur garantit l'absence de pointeurs pendants par deux mécanismes complémentaires&nbsp;:</p>
 
-<p><strong>Promotion automatique au retour.</strong> Une fonction peut construire une <code>श्रेणी</code> ou un <code>वाक्यम्</code> dans un <code>क्षेत्र</code> puis la retourner&nbsp;: au <code>प्रतिगच्छ</code>, la valeur est <em>copiée</em> au niveau de la pile appelante avant le rollback des blocs — elle survit donc à tous les <code>क्षेत्र</code> de la fonction <em>et</em> de l'appelant&nbsp;:</p>
+<p><strong>Promotion automatique au retour.</strong> Une fonction peut construire une <code>श्रेणी</code>, un <code>वाक्यम्</code>, une <code>रूपम्</code>, une <code>जाति</code> ou un tableau fixe contenant des allocations Data Stack dans un <code>क्षेत्र</code> puis les retourner&nbsp;: au <code>प्रतिगच्छ</code>, la valeur et toutes ses sous-allocations accessibles sont <em>copiées</em> récursivement au niveau de la pile appelante avant le rollback des blocs — elles survivent donc à tous les <code>क्षेत्र</code> de la fonction <em>et</em> de l'appelant&nbsp;:</p>
 
 <pre><code><span class="kw">karyam</span> rachaya() -&gt; <span class="kw">shreni</span>[<span class="kw">purnanka</span>] {
     <span class="kw">kshetram</span> {
@@ -805,7 +833,7 @@ p.darshaya() ;</code></pre>
 4 │         bahya = [1, 2, 3] ;<br>
   │         ^^^^^^^^^^^^^^^^^^^</pre>
 
-<p>Les scalaires, les littéraux de chaînes (constantes globales) et les résultats d'appels non fraîches ne sont jamais concernés. Seule limite actuelle&nbsp;: une <code>रूपम्</code> dont un champ vit sur la Data Stack n'est pas promue — son retour depuis un <code>क्षेत्र</code> est rejeté.</p>
+<p>Les scalaires, les littéraux de chaînes (constantes globales) et les résultats d'appels non fraîches ne sont jamais concernés. Seule limite&nbsp;: une valeur contenant une <strong>vue locale</strong> (<code>T&amp;</code> ou <code>T[:]</code> vers un stockage local) ou retournée par une méthode (<code>साधयति</code>) ne peut pas quitter un <code>क्षेत्र</code>.</p>
 
 <hr>
 
@@ -901,6 +929,8 @@ p.darshaya() ;</code></pre>
 <tr><td><code>मूल_सञ्चिका_लिख(chemin, txt)</code></td><td><code>file_write(path, txt)</code></td><td>écrit un fichier</td></tr>
 <tr><td><code>मूल_सञ्चिका_पठ(chemin)</code></td><td><code>file_read(path)</code></td><td>lit un fichier</td></tr>
 <tr><td><code>मूल_पठ_पङ्क्ति()</code></td><td><code>read_line()</code></td><td>lit une ligne au clavier</td></tr>
+<tr><td><code>Option&lt;T&gt;</code> (<code>अस्ति(T)</code> / <code>शून्यम्</code>)</td><td><code>option_some</code>, <code>option_none</code>, <code>.is_some()</code>, <code>.unwrap_or(d)</code></td><td>valeur optionnelle (<code>std/vikalpa.ag</code>)</td></tr>
+<tr><td><code>Result&lt;T, E&gt;</code> (<code>सफलम्(T)</code> / <code>दोषः(E)</code>)</td><td><code>result_ok</code>, <code>result_err</code>, <code>.is_ok()</code>, <code>.unwrap_or(d)</code>, <code>.unwrap_err_or(e)</code></td><td>résultat ou erreur (<code>std/vikalpa.ag</code>)</td></tr>
 </tbody>
 </table>
 

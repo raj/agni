@@ -150,6 +150,8 @@ pub struct CodeGen {
     fn_sigs: HashMap<String, FnSig>,
     /// Fonctions de tâches (corps असमकालिक), émises après les autres.
     aux_functions: String,
+    /// Helpers de promotion récursive au retour (`type_key` -> nom `@agni_promote.N`).
+    promote_helpers: HashMap<String, String>,
     ctx: FnCtx,
     /// Constantes globales `नित्यम्` / `const` évaluées : nom → (constante LLVM, type).
     const_values: HashMap<String, (String, Type)>,
@@ -172,6 +174,7 @@ impl CodeGen {
             method_map: HashMap::new(),
             fn_sigs: HashMap::new(),
             aux_functions: String::new(),
+            promote_helpers: HashMap::new(),
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
             const_values: HashMap::new(),
             current_namespace: None,
@@ -381,6 +384,8 @@ impl CodeGen {
             Type::Ref { pointee, .. } => format!("{}*", self.llvm_type(pointee)),
             // Tranche (étape 10) : vue `{ adresse élémentaire, longueur }`.
             Type::Slice(elem) => format!("{{ {}*, i64 }}", self.llvm_type(elem)),
+            Type::TypeParam(n) => format!("%typeparam.{}", mangle(n)),
+            Type::Generic { name, .. } => self.custom_ty(name),
             Type::Nadi | Type::Pratijna => "i8*".to_string(),
             Type::Tuple(types) => format!(
                 "{{ {} }}",
@@ -417,6 +422,7 @@ impl CodeGen {
                 "zeroinitializer"
             }
             Type::Shunyam => "",
+            Type::TypeParam(_) | Type::Generic { .. } => "zeroinitializer",
         }
     }
 
@@ -434,6 +440,14 @@ impl CodeGen {
             Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => self.check_layout_known(e),
             Type::Ref { pointee, .. } => self.check_layout_known(pointee),
             Type::Tuple(ts) => ts.iter().try_for_each(|t| self.check_layout_known(t)),
+            Type::TypeParam(n) => Err(format!(
+                "paramètre de type '{}' non spécialisé pour 'मात्रा' / 'विस्थापनम्'",
+                n
+            )),
+            Type::Generic { name, .. } => Err(format!(
+                "type générique '{}' non spécialisé pour 'मात्रा' / 'विस्थापनम्'",
+                name
+            )),
             _ => Ok(()),
         }
     }
@@ -1156,7 +1170,7 @@ impl CodeGen {
             Type::Shunyam => {
                 return Err("Impossible de stocker une valeur 'शून्यम्' (shunyam / vide)".to_string());
             }
-            Type::Tuple(_) => {
+            Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => {
                 return Err(
                     "Un agrégat de retours multiples ne peut pas être stocké dans une variable ; déstructurez-le avec `mana a, b = ...`"
                         .to_string(),
@@ -1182,7 +1196,7 @@ impl CodeGen {
     fn load_value(&mut self, ty: &Type, addr: &str, out: &mut String) -> String {
         match ty {
             Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) => addr.to_string(),
-            Type::Tuple(_) => {
+            Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => {
                 unreachable!(
                     "un agrégat de retours multiples n'est jamais chargé depuis une variable"
                 )
@@ -1283,7 +1297,7 @@ impl CodeGen {
                     "Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être stockée".to_string(),
                 );
             }
-            Type::Tuple(_) => {
+            Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => {
                 return Err(
                     "Un agrégat de retours multiples ne peut pas être placé dans une श्रेणी"
                         .to_string(),
@@ -1326,7 +1340,7 @@ impl CodeGen {
             Type::Shunyam => {
                 return Err("Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être lue".to_string());
             }
-            Type::Tuple(_) => {
+            Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => {
                 return Err(
                     "Un agrégat de retours multiples ne peut pas être lu depuis une श्रेणी"
                         .to_string(),
@@ -1663,8 +1677,8 @@ impl CodeGen {
         }
 
         // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
-        // retourne une valeur vivant sur la Data Stack (श्रेणी / वाक्यम्).
-        if self.ctx.kind == FnKind::Normal && matches!(self.ctx.ret_type, Type::Shreni(_)) {
+        // retourne une valeur vivant sur la Data Stack (श्रेणी, रूपम्, जाति…).
+        if self.ctx.kind == FnKind::Normal && self.ty_holds_ds(&self.ctx.ret_type) {
             let entry_top = self.new_reg();
             out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
             let marks0 = self.new_reg();
@@ -1847,38 +1861,79 @@ impl CodeGen {
             out.push_str(&format!("  call void @agni_task_join_from(i64 {})\n", tm));
         }
 
-        // 3. Promotion au retour : si des क्षेत्र sont encore actifs et que la
-        //    valeur vit sur la Data Stack, la copier au niveau de la pile
-        //    appelante. agni_*_promote restaure lui-même le pointeur au niveau
-        //    d'entrée : pas de restauration par marque dans ce cas.
-        let promote = match &ret_type {
-            Type::Shreni(elem_ty) => {
+        // 3. Promotion au retour : si des क्षेत्र sont encore actifs ou si la
+        //    valeur peut référencer une pile locale de variable, copier au
+        //    niveau d'entrée (fast path pour श्रेणी scalaire, promotion
+        //    récursive en 2 phases pour रूपम् / जाति / composites DS).
+        let fast_scalar_shreni = match &ret_type {
+            Type::Shreni(elem_ty) if !self.ty_holds_ds(elem_ty) => {
                 let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
-                Some(("i64*", "agni_array_promote", Some(elem_size)))
+                Some(elem_size)
             }
             _ => None,
         };
-        // Une श्रेणी rendue est TOUJOURS promue (étape 8) : elle peut vivre
-        // sur la pile propre de sa variable locale, ramenée plus bas ; la
-        // promotion la recopie sur la pile commune au niveau d'entrée.
-        let always_promote = matches!(ret_type, Type::Shreni(_));
+        let needs_promote = self.ty_holds_ds(&ret_type);
         if self.ctx.kind == FnKind::Normal
             && has_val
-            && (always_promote || !self.ctx.scope_stack.is_empty())
-            && let (Some((entry_top, marks0)), Some(v), Some((pty, func, elem_size))) =
-                (self.ctx.fn_entry.clone(), ret_val.as_ref(), promote)
+            && needs_promote
+            && let (Some((entry_top, marks0)), Some(v)) =
+                (self.ctx.fn_entry.clone(), ret_val.as_ref())
         {
-            let p = self.new_reg();
-            let size_arg = match elem_size {
-                Some(n) => format!(", i64 {}", n),
-                None => String::new(),
-            };
+            if let Some(elem_size) = fast_scalar_shreni {
+                let p = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_promote(i64* {}, i64 {}, i64 {}, i64 {})\n",
+                    p, v, elem_size, entry_top, marks0
+                ));
+                self.emit_growable_restores(0, out);
+                out.push_str(&format!("  ret i64* {}\n", p));
+                return Ok(());
+            }
+
+            let ret_slot = self.alloca(&ret_type);
             out.push_str(&format!(
-                "  {} = call {} @{}({} {}{}, i64 {}, i64 {})\n",
-                p, pty, func, pty, v, size_arg, entry_top, marks0
+                "  store {} {}, {}* {}, align {}\n",
+                ret_llvm,
+                v,
+                ret_llvm,
+                ret_slot,
+                llvm_align(&ret_type)
+            ));
+            let stage_base = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call i64 @agni_promote_begin(i64 {}, i64 {})\n",
+                stage_base, entry_top, marks0
+            ));
+            let e_plus_7 = self.new_reg();
+            out.push_str(&format!("  {} = add i64 {}, 7\n", e_plus_7, entry_top));
+            let dest_top = self.new_reg();
+            out.push_str(&format!("  {} = and i64 {}, -8\n", dest_top, e_plus_7));
+            let delta = self.new_reg();
+            out.push_str(&format!(
+                "  {} = sub i64 {}, {}\n",
+                delta, stage_base, dest_top
+            ));
+
+            let helper = self.ensure_promote_helper(&ret_type)?;
+            out.push_str(&format!(
+                "  call void {}({}* {}, i64 {}, i64 {})\n",
+                helper, ret_llvm, ret_slot, entry_top, delta
+            ));
+            out.push_str(&format!(
+                "  call void @agni_promote_finish(i64 {}, i64 {})\n",
+                entry_top, stage_base
             ));
             self.emit_growable_restores(0, out);
-            out.push_str(&format!("  ret {} {}\n", pty, p));
+            let final_v = self.new_reg();
+            out.push_str(&format!(
+                "  {} = load {}, {}* {}, align {}\n",
+                final_v,
+                ret_llvm,
+                ret_llvm,
+                ret_slot,
+                llvm_align(&ret_type)
+            ));
+            out.push_str(&format!("  ret {} {}\n", ret_llvm, final_v));
             return Ok(());
         }
 
@@ -1889,6 +1944,363 @@ impl CodeGen {
             Some(v) => out.push_str(&format!("  ret {} {}\n", ret_llvm, v)),
             None => out.push_str("  ret void\n"),
         }
+        Ok(())
+    }
+
+    /// Indique si le type porte des allocations sur une Data Stack (en-têtes
+    /// `श्रेणी`, champs composites ou payloads d'énumération rangés par pointeur).
+    fn ty_holds_ds(&self, ty: &Type) -> bool {
+        self.ty_holds_ds_rec(ty, &mut HashSet::new())
+    }
+
+    fn ty_holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
+        match ty {
+            Type::Shreni(_) => true,
+            Type::FixedArray(e, k) => *k > 0 && self.ty_holds_ds_rec(e, visiting),
+            Type::Tuple(ts) => ts.iter().any(|t| self.ty_holds_ds_rec(t, visiting)),
+            Type::Custom(name) => {
+                if let Some(e) = self.enum_map.get(name) {
+                    return e.variants.iter().any(|v| match &v.payload_ty {
+                        Some(Type::Custom(_) | Type::FixedArray(_, _) | Type::Tuple(_)) => true,
+                        Some(t) => self.ty_holds_ds_rec(t, visiting),
+                        None => false,
+                    });
+                }
+                if let Some(s) = self.struct_map.get(name) {
+                    if !visiting.insert(name.clone()) {
+                        return false;
+                    }
+                    let res = s
+                        .fields
+                        .iter()
+                        .any(|(_, f)| self.ty_holds_ds_rec(f, visiting));
+                    visiting.remove(name);
+                    return res;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Émet (si absent) le helper interne `@agni_promote.N(<ty>* %ptr, i64 %entry_top, i64 %delta)`
+    /// chargé de copier récursivement vers la zone de transit tout en corrigeant
+    /// chaque pointeur fils de `- %delta`.
+    fn ensure_promote_helper(&mut self, ty: &Type) -> Result<String, Diag> {
+        let key = crate::monomorph::type_key(ty);
+        if let Some(name) = self.promote_helpers.get(&key) {
+            return Ok(name.clone());
+        }
+        let fn_name = format!("@agni_promote.{}", self.promote_helpers.len());
+        self.promote_helpers.insert(key, fn_name.clone());
+
+        let ty_llvm = self.llvm_type(ty);
+        let saved_ctx = std::mem::replace(&mut self.ctx, FnCtx::new(FnKind::Normal, Type::Shunyam));
+        let mut body = String::new();
+
+        match ty {
+            Type::Shreni(elem_ty) => self.emit_promote_shreni_body(elem_ty, &mut body)?,
+            Type::FixedArray(elem_ty, k) => {
+                self.emit_promote_fixed_body(&ty_llvm, elem_ty, *k, &mut body)?
+            }
+            Type::Tuple(ts) => {
+                for (i, t) in ts.clone().iter().enumerate() {
+                    self.emit_promote_member(&ty_llvm, "%arg.ptr", i, t, &mut body)?;
+                }
+                body.push_str("  ret void\n");
+            }
+            Type::Custom(name) => {
+                if let Some(s) = self.struct_map.get(name).cloned() {
+                    for (i, (_, f_ty)) in s.fields.iter().enumerate() {
+                        self.emit_promote_member(&ty_llvm, "%arg.ptr", i, f_ty, &mut body)?;
+                    }
+                    body.push_str("  ret void\n");
+                } else if let Some(e) = self.enum_map.get(name).cloned() {
+                    self.emit_promote_enum_body(&ty_llvm, &e, &mut body)?;
+                } else {
+                    body.push_str("  ret void\n");
+                }
+            }
+            _ => body.push_str("  ret void\n"),
+        }
+
+        let allocas: String = self.ctx.pending_allocas.concat();
+        self.ctx = saved_ctx;
+        self.aux_functions.push_str(&format!(
+            "define internal void {}({}* %arg.ptr, i64 %arg.entry_top, i64 %arg.delta) {{\nentry:\n{}{}}}\n\n",
+            fn_name, ty_llvm, allocas, body
+        ));
+        Ok(fn_name)
+    }
+
+    fn emit_promote_member(
+        &mut self,
+        parent_llvm: &str,
+        parent_ptr: &str,
+        idx: usize,
+        member_ty: &Type,
+        body: &mut String,
+    ) -> Result<(), Diag> {
+        if !self.ty_holds_ds(member_ty) {
+            return Ok(());
+        }
+        let m_llvm = self.llvm_type(member_ty);
+        let m_helper = self.ensure_promote_helper(member_ty)?;
+        let m_ptr = self.new_reg();
+        body.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+            m_ptr, parent_llvm, parent_llvm, parent_ptr, idx
+        ));
+        body.push_str(&format!(
+            "  call void {}({}* {}, i64 %arg.entry_top, i64 %arg.delta)\n",
+            m_helper, m_llvm, m_ptr
+        ));
+        Ok(())
+    }
+
+    fn emit_promote_shreni_body(&mut self, elem_ty: &Type, body: &mut String) -> Result<(), Diag> {
+        let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
+        let arr = self.new_reg();
+        body.push_str(&format!("  {} = load i64*, i64** %arg.ptr, align 8\n", arr));
+        let cloned = self.new_reg();
+        body.push_str(&format!(
+            "  {} = call i64* @agni_promote_clone_array(i64* {}, i64 {}, i64 %arg.entry_top)\n",
+            cloned, arr, elem_size
+        ));
+        let changed = self.new_reg();
+        body.push_str(&format!(
+            "  {} = icmp ne i64* {}, {}\n",
+            changed, cloned, arr
+        ));
+        let lbl_clone = self.new_label("prom.arr");
+        let lbl_done = self.new_label("prom.done");
+        body.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n{}:\n",
+            changed, lbl_clone, lbl_done, lbl_clone
+        ));
+        if self.ty_holds_ds(elem_ty) {
+            let elem_llvm = self.llvm_type(elem_ty);
+            let elem_helper = self.ensure_promote_helper(elem_ty)?;
+            let len = self.new_reg();
+            body.push_str(&format!("  {} = load i64, i64* {}, align 8\n", len, cloned));
+            let data_i64 = self.new_reg();
+            body.push_str(&format!(
+                "  {} = getelementptr inbounds i64, i64* {}, i64 1\n",
+                data_i64, cloned
+            ));
+            let data_typed = self.new_reg();
+            body.push_str(&format!(
+                "  {} = bitcast i64* {} to {}*\n",
+                data_typed, data_i64, elem_llvm
+            ));
+            self.emit_promote_index_loop(&len, &elem_llvm, &data_typed, &elem_helper, false, body);
+        }
+        let c_int = self.new_reg();
+        body.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", c_int, cloned));
+        let f_int = self.new_reg();
+        body.push_str(&format!("  {} = sub i64 {}, %arg.delta\n", f_int, c_int));
+        let f_ptr = self.new_reg();
+        body.push_str(&format!("  {} = inttoptr i64 {} to i64*\n", f_ptr, f_int));
+        body.push_str(&format!(
+            "  store i64* {}, i64** %arg.ptr, align 8\n",
+            f_ptr
+        ));
+        body.push_str(&format!(
+            "  br label %{}\n{}:\n  ret void\n",
+            lbl_done, lbl_done
+        ));
+        Ok(())
+    }
+
+    fn emit_promote_fixed_body(
+        &mut self,
+        arr_llvm: &str,
+        elem_ty: &Type,
+        k: u64,
+        body: &mut String,
+    ) -> Result<(), Diag> {
+        if k > 0 && self.ty_holds_ds(elem_ty) {
+            let elem_llvm = self.llvm_type(elem_ty);
+            let elem_helper = self.ensure_promote_helper(elem_ty)?;
+            let count = k.to_string();
+            self.emit_promote_index_loop(&count, &elem_llvm, arr_llvm, &elem_helper, true, body);
+        }
+        body.push_str("  ret void\n");
+        Ok(())
+    }
+
+    fn emit_promote_index_loop(
+        &mut self,
+        count: &str,
+        elem_llvm: &str,
+        base_or_ty: &str,
+        elem_helper: &str,
+        is_fixed_array: bool,
+        body: &mut String,
+    ) {
+        let idx_slot = self.alloca(&Type::Int(IntKind::I64));
+        body.push_str(&format!("  store i64 0, i64* {}, align 8\n", idx_slot));
+        let lbl_cond = self.new_label("prom.cond");
+        let lbl_body = self.new_label("prom.body");
+        let lbl_end = self.new_label("prom.end");
+        body.push_str(&format!("  br label %{}\n{}:\n", lbl_cond, lbl_cond));
+        let idx = self.new_reg();
+        body.push_str(&format!(
+            "  {} = load i64, i64* {}, align 8\n",
+            idx, idx_slot
+        ));
+        let cmp = self.new_reg();
+        body.push_str(&format!("  {} = icmp slt i64 {}, {}\n", cmp, idx, count));
+        body.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n{}:\n",
+            cmp, lbl_body, lbl_end, lbl_body
+        ));
+        let elem_ptr = self.new_reg();
+        if is_fixed_array {
+            body.push_str(&format!(
+                "  {} = getelementptr inbounds {}, {}* %arg.ptr, i32 0, i64 {}\n",
+                elem_ptr, base_or_ty, base_or_ty, idx
+            ));
+        } else {
+            body.push_str(&format!(
+                "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
+                elem_ptr, elem_llvm, elem_llvm, base_or_ty, idx
+            ));
+        }
+        body.push_str(&format!(
+            "  call void {}({}* {}, i64 %arg.entry_top, i64 %arg.delta)\n",
+            elem_helper, elem_llvm, elem_ptr
+        ));
+        let next_idx = self.new_reg();
+        body.push_str(&format!("  {} = add i64 {}, 1\n", next_idx, idx));
+        body.push_str(&format!(
+            "  store i64 {}, i64* {}, align 8\n",
+            next_idx, idx_slot
+        ));
+        body.push_str(&format!("  br label %{}\n{}:\n", lbl_cond, lbl_end));
+    }
+
+    fn emit_promote_enum_body(
+        &mut self,
+        ty_llvm: &str,
+        e: &EnumDef,
+        body: &mut String,
+    ) -> Result<(), Diag> {
+        let tag_ptr = self.new_reg();
+        body.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* %arg.ptr, i32 0, i32 0\n",
+            tag_ptr, ty_llvm, ty_llvm
+        ));
+        let tag = self.new_reg();
+        body.push_str(&format!(
+            "  {} = load i64, i64* {}, align 8\n",
+            tag, tag_ptr
+        ));
+        let lbl_done = self.new_label("prom.edone");
+        let mut arms: Vec<(usize, Type, String)> = Vec::new();
+        for (v_idx, v) in e.variants.iter().enumerate() {
+            if let Some(p_ty) = &v.payload_ty
+                && (matches!(
+                    p_ty,
+                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Tuple(_)
+                ) || self.ty_holds_ds(p_ty))
+            {
+                arms.push((v_idx, p_ty.clone(), self.new_label("prom.earm")));
+            }
+        }
+        if arms.is_empty() {
+            body.push_str(&format!("  br label %{}\n", lbl_done));
+        } else {
+            let cases: Vec<String> = arms
+                .iter()
+                .map(|(v_idx, _, lbl)| format!("i64 {}, label %{}", v_idx, lbl))
+                .collect();
+            body.push_str(&format!(
+                "  switch i64 {}, label %{} [ {} ]\n",
+                tag,
+                lbl_done,
+                cases.join(" ")
+            ));
+        }
+        for (_, p_ty, arm_lbl) in arms {
+            body.push_str(&format!("{}:\n", arm_lbl));
+            let slot_ptr = self.new_reg();
+            body.push_str(&format!(
+                "  {} = getelementptr inbounds {}, {}* %arg.ptr, i32 0, i32 1\n",
+                slot_ptr, ty_llvm, ty_llvm
+            ));
+            match &p_ty {
+                Type::Shreni(_) => {
+                    let arr_slot = self.new_reg();
+                    body.push_str(&format!(
+                        "  {} = bitcast i64* {} to i64**\n",
+                        arr_slot, slot_ptr
+                    ));
+                    let p_helper = self.ensure_promote_helper(&p_ty)?;
+                    body.push_str(&format!(
+                        "  call void {}(i64** {}, i64 %arg.entry_top, i64 %arg.delta)\n",
+                        p_helper, arr_slot
+                    ));
+                    body.push_str(&format!("  br label %{}\n", lbl_done));
+                }
+                Type::Custom(_) | Type::FixedArray(_, _) | Type::Tuple(_) => {
+                    let (p_bytes, _) = self.layout_size_and_align(&p_ty)?;
+                    if p_bytes == 0 {
+                        body.push_str(&format!("  br label %{}\n", lbl_done));
+                        continue;
+                    }
+                    let old_i64 = self.new_reg();
+                    body.push_str(&format!(
+                        "  {} = load i64, i64* {}, align 8\n",
+                        old_i64, slot_ptr
+                    ));
+                    let old_i8 = self.new_reg();
+                    body.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", old_i8, old_i64));
+                    let cloned_i8 = self.new_reg();
+                    body.push_str(&format!(
+                        "  {} = call i8* @agni_promote_clone_blob(i8* {}, i64 {}, i64 %arg.entry_top)\n",
+                        cloned_i8, old_i8, p_bytes
+                    ));
+                    let changed = self.new_reg();
+                    body.push_str(&format!(
+                        "  {} = icmp ne i8* {}, {}\n",
+                        changed, cloned_i8, old_i8
+                    ));
+                    let lbl_bclone = self.new_label("prom.eblob");
+                    body.push_str(&format!(
+                        "  br i1 {}, label %{}, label %{}\n{}:\n",
+                        changed, lbl_bclone, lbl_done, lbl_bclone
+                    ));
+                    if self.ty_holds_ds(&p_ty) {
+                        let p_llvm = self.llvm_type(&p_ty);
+                        let p_helper = self.ensure_promote_helper(&p_ty)?;
+                        let cloned_typed = self.new_reg();
+                        body.push_str(&format!(
+                            "  {} = bitcast i8* {} to {}*\n",
+                            cloned_typed, cloned_i8, p_llvm
+                        ));
+                        body.push_str(&format!(
+                            "  call void {}({}* {}, i64 %arg.entry_top, i64 %arg.delta)\n",
+                            p_helper, p_llvm, cloned_typed
+                        ));
+                    }
+                    let c_int = self.new_reg();
+                    body.push_str(&format!(
+                        "  {} = ptrtoint i8* {} to i64\n",
+                        c_int, cloned_i8
+                    ));
+                    let f_int = self.new_reg();
+                    body.push_str(&format!("  {} = sub i64 {}, %arg.delta\n", f_int, c_int));
+                    body.push_str(&format!(
+                        "  store i64 {}, i64* {}, align 8\n",
+                        f_int, slot_ptr
+                    ));
+                    body.push_str(&format!("  br label %{}\n", lbl_done));
+                }
+                _ => body.push_str(&format!("  br label %{}\n", lbl_done)),
+            }
+        }
+        body.push_str(&format!("{}:\n  ret void\n", lbl_done));
         Ok(())
     }
 
@@ -2475,6 +2887,7 @@ impl CodeGen {
                     object,
                     method,
                     args,
+                    ..
                 } = e.kind()
                     && is_push_method(method)
                 {
@@ -2677,20 +3090,22 @@ impl CodeGen {
                                 variant, var_name
                             )
                         })?;
-                        let payload_ptr = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
-                            payload_ptr, enum_ty_str, enum_ty_str, scrut_val
-                        ));
-                        let raw = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = load i64, i64* {}, align 8\n",
-                            raw, payload_ptr
-                        ));
-                        let val = self.emit_from_slot(&raw, payload_ty, out)?;
-                        let slot = self.alloca(payload_ty);
-                        self.store_value(payload_ty, &val, &slot, out)?;
-                        arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
+                        if var_name != "_" {
+                            let payload_ptr = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
+                                payload_ptr, enum_ty_str, enum_ty_str, scrut_val
+                            ));
+                            let raw = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = load i64, i64* {}, align 8\n",
+                                raw, payload_ptr
+                            ));
+                            let val = self.emit_from_slot(&raw, payload_ty, out)?;
+                            let slot = self.alloca(payload_ty);
+                            self.store_value(payload_ty, &val, &slot, out)?;
+                            arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
+                        }
                     }
                     self.generate_branch(&arm.body, &mut arm_locals, &mut result, &merge_lbl, out)?;
                 }
@@ -3647,7 +4062,16 @@ impl CodeGen {
             }
             // `विस्थापनम्(T, champ)` / `offsetof(T, champ)` : décalage du champ,
             // constante entière.
-            ExprKind::OffsetOf { struct_name, field } => {
+            ExprKind::OffsetOf { ty, field } => {
+                let struct_name = match ty {
+                    Type::Custom(name) => explicit_global(name),
+                    other => {
+                        return Err(format!(
+                            "विस्थापनम् (offsetof) : structure attendue, trouvé '{}'",
+                            other
+                        ));
+                    }
+                };
                 let offset = self.layout_field_offset(struct_name, field)?;
                 Ok((offset.to_string(), Type::Int(IntKind::I64)))
             }
@@ -3725,7 +4149,7 @@ impl CodeGen {
                         })?;
                 Ok((reg.clone(), ty.clone()))
             }
-            ExprKind::StructInit { name, fields } => {
+            ExprKind::StructInit { name, fields, .. } => {
                 let info = self
                     .struct_map
                     .get(name)
@@ -3764,6 +4188,7 @@ impl CodeGen {
                 object,
                 method,
                 args,
+                ..
             } => {
                 if is_len_method(method) {
                     let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
@@ -3961,7 +4386,7 @@ impl CodeGen {
                     out,
                 )
             }
-            ExprKind::Call { func, args } => self.generate_call(func, args, locals, out),
+            ExprKind::Call { func, args, .. } => self.generate_call(func, args, locals, out),
             ExprKind::ArrayLit(elements) => {
                 self.generate_array_literal(elements, None, locals, out)
             }
@@ -4035,6 +4460,7 @@ impl CodeGen {
                 enum_name,
                 variant,
                 payload,
+                ..
             } => {
                 let v_idx = self
                     .enum_map
@@ -5088,6 +5514,10 @@ declare i8* @agni_stack_alloc(i64)
 declare i64 @agni_stack_used()
 declare i64 @agni_mark_depth()
 declare i64* @agni_array_promote(i64*, i64, i64, i64)
+declare i64 @agni_promote_begin(i64, i64)
+declare i64* @agni_promote_clone_array(i64*, i64, i64)
+declare i8* @agni_promote_clone_blob(i8*, i64, i64)
+declare void @agni_promote_finish(i64, i64)
 declare void @agni_bounds_check(i64, i64)
 declare i64* @agni_array_from_bytes(i8*, i64, i64)
 declare i64* @agni_bytes_to_shreni(i8*, i64)
@@ -5414,13 +5844,20 @@ pub fn mangle(s: &str) -> String {
     res
 }
 
+fn split_ns_prefix(name: &str) -> Option<(&str, &str)> {
+    let limit = name.find('<').unwrap_or(name.len());
+    name[..limit]
+        .find("::")
+        .map(|i| (&name[..i], &name[i + 2..]))
+}
+
 /// Symbole d'une fonction désignée par son nom résolu : `nom` dans l'espace
 /// global, `ns::nom` dans un espace de noms (`main` reste `main`).
 pub fn function_symbol(name: &str) -> String {
     if name == "main" {
         return "main".to_string();
     }
-    match name.split_once("::") {
+    match split_ns_prefix(name) {
         Some((ns, name)) => format!("agni_f.{}.{}", mangle(ns), mangle(name)),
         None => format!("agni_f.{}", mangle(name)),
     }
@@ -5429,7 +5866,7 @@ pub fn function_symbol(name: &str) -> String {
 /// Symbole d'une méthode d'une रूपम् désignée par son nom résolu :
 /// `agni_m.[<espace>.]<structure>.<méthode>`.
 pub fn method_symbol(struct_name: &str, method: &str) -> String {
-    match struct_name.split_once("::") {
+    match split_ns_prefix(struct_name) {
         Some((ns, s)) => format!("agni_m.{}.{}.{}", mangle(ns), mangle(s), mangle(method)),
         None => format!("agni_m.{}.{}", mangle(struct_name), mangle(method)),
     }
@@ -5456,9 +5893,12 @@ mod tests {
         let mut lexer = Lexer::new(code);
         let tokens = lexer.tokenize().unwrap();
         let mut parser = Parser::new(tokens);
-        let program = parser.parse_program().unwrap();
+        let mut program = parser.parse_program().unwrap();
+        if crate::monomorph::has_generics(&program) {
+            program = crate::monomorph::monomorphize(&program).unwrap();
+        }
         let typechecker = TypeChecker::new();
-        typechecker.check(&program).unwrap();
+        typechecker.check_concrete(&program).unwrap();
         let codegen = CodeGen::new(debug_checks);
         codegen.generate(&program).unwrap()
     }
@@ -7404,5 +7844,75 @@ mod tests {
             !ir.contains("xor i64 "),
             "pas de NON bit à bit sur i64 :\n{ir}"
         );
+    }
+
+    #[test]
+    fn test_generics_monomorphized_llvm_ir() {
+        let code = r#"
+        rupam Box<T> { val: T }
+        jati Maybe<T> { Just(T), Nothing }
+        sadhayati Box<T> {
+            karyam get() -> T { pratigaccha idam.val ; }
+        }
+        karyam id<T>(x: T) -> T { pratigaccha x ; }
+        karyam mukhyam() -> purnanka {
+            mana a = id<purnanka>(42) ;
+            mana s = id("namaste") ;
+            mana bx = Box { val: a } ;
+            mana m: Maybe<purnanka> = Maybe::Just(bx.get()) ;
+            pariksha m {
+                Maybe::Just(v) => { pratigaccha v ; },
+                Maybe::Nothing => { pratigaccha 0 ; },
+            }
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(
+            ir.contains("%struct.Box_3C_i64_3E_"),
+            "type LLVM struct monomorphisée :\n{ir}"
+        );
+        assert!(
+            ir.contains("%enum.Maybe_3C_i64_3E_"),
+            "type LLVM enum monomorphisée :\n{ir}"
+        );
+        assert!(
+            ir.contains("@agni_f.id_3C_i64_3E_("),
+            "fonction monomorphisée purnanka :\n{ir}"
+        );
+        assert!(
+            ir.contains("@agni_f.id_3C_u8_5B__3A__5D__3E_("),
+            "fonction monomorphisée vakya :\n{ir}"
+        );
+        assert!(
+            ir.contains("@agni_m.Box_3C_i64_3E_.get("),
+            "méthode monomorphisée Box<i64>.get :\n{ir}"
+        );
+    }
+
+    #[test]
+    fn test_deep_promotion_emits_two_phase_helpers_and_recursive_types() {
+        let code = r#"
+        rupam Wrapper { s: vakyam }
+        jati Node { Leaf(Wrapper), Branch(Children) }
+        rupam Children { items: shreni[Node] }
+        karyam make_tree() -> Node {
+            kshetram {
+                mana w = Wrapper { s: "a" + "b" } ;
+                mana c = Children { items: [Node::Leaf(w)] } ;
+                pratigaccha Node::Branch(c) ;
+            }
+        }
+        karyam mukhyam() -> purnanka {
+            mana t = make_tree() ;
+            pratigaccha 0 ;
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains("@agni_promote_begin("), "{ir}");
+        assert!(ir.contains("@agni_promote_clone_blob("), "{ir}");
+        assert!(ir.contains("@agni_promote_clone_array("), "{ir}");
+        assert!(ir.contains("@agni_promote_finish("), "{ir}");
+        assert!(ir.contains("define internal void @agni_promote.0("), "{ir}");
     }
 }

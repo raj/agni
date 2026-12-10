@@ -1,0 +1,19 @@
+// Décision N10 : paramètres non typés polymorphes (à la Goose).
+karyam identite(x) -> purnanka {
+    pratigaccha x;
+}
+
+karyam somme_generique(a, b) -> purnanka {
+    pratigaccha a + b;
+}
+
+karyam est_egal(a, b) -> satyam {
+    pratigaccha a == b;
+}
+
+karyam mukhyam() -> purnanka {
+    mudraya("%ld\n", identite(41));
+    mudraya("%ld\n", somme_generique(10, 32));
+    mudraya("%ld %ld %ld\n", est_egal(41, 41), est_egal("agni", "agni"), est_egal(2.5, 3.0));
+    pratigaccha 0;
+}

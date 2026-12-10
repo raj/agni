@@ -131,12 +131,12 @@ pub struct MethodTypeInfo {
 const IDAM: &str = "इदम्";
 
 /// Nom de la méthode d'extension dynamique d'une श्रेणी (योजय / yojaya / push).
-fn is_push_method(method: &str) -> bool {
+pub(crate) fn is_push_method(method: &str) -> bool {
     method == "yojaya" || method == "योजय" || method == "push"
 }
 
 /// Nom de la méthode de longueur d'une श्रेणी (दीर्घता / dairghyam / len).
-fn is_len_method(method: &str) -> bool {
+pub(crate) fn is_len_method(method: &str) -> bool {
     method == "dairghyam" || method == "दीर्घता" || method == "len"
 }
 
@@ -145,7 +145,7 @@ fn is_len_method(method: &str) -> bool {
 // =========================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Builtin {
+pub(crate) enum Builtin {
     Mudraya,
     SmritiUpayogah,
     Dairghyam,
@@ -204,7 +204,7 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
 
 /// Recherche une fonction intégrée par n'importe lequel de ses noms ;
 /// renvoie aussi son nom canonique.
-fn lookup_builtin(name: &str) -> Option<(Builtin, &'static str)> {
+pub(crate) fn lookup_builtin(name: &str) -> Option<(Builtin, &'static str)> {
     BUILTINS
         .iter()
         .find(|(names, _)| names.contains(&name))
@@ -213,7 +213,7 @@ fn lookup_builtin(name: &str) -> Option<(Builtin, &'static str)> {
 
 /// Paramètre d'une fonction intégrée.
 #[derive(Debug, Clone)]
-enum ParamSpec {
+pub(crate) enum ParamSpec {
     Ty(Type),
     /// पूर्णाङ्कः ou दशांशः
     Numeric,
@@ -225,20 +225,20 @@ enum ParamSpec {
 
 /// Type de retour d'une fonction intégrée.
 #[derive(Debug, Clone)]
-enum RetSpec {
+pub(crate) enum RetSpec {
     Ty(Type),
     /// पूर्णाङ्कः → दशांशः et inversement (परिवर्तय)
     SwapNumeric,
 }
 
-struct BuiltinSig {
-    params: Vec<ParamSpec>,
-    ret: RetSpec,
+pub(crate) struct BuiltinSig {
+    pub(crate) params: Vec<ParamSpec>,
+    pub(crate) ret: RetSpec,
     /// Le résultat est alloué sur la Data Stack (analyse d'échappement).
-    allocates: bool,
+    pub(crate) allocates: bool,
 }
 
-fn builtin_sig(b: Builtin) -> BuiltinSig {
+pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
     use ParamSpec::*;
     let p = Type::Int(IntKind::I64);
     let d = Type::Float(FloatKind::F64);
@@ -636,7 +636,16 @@ impl TypeChecker {
         }
     }
 
-    pub fn check(mut self, program: &Program) -> Result<(), Diag> {
+    pub fn check(self, program: &Program) -> Result<(), Diag> {
+        if crate::monomorph::has_generics(program) {
+            let concrete = crate::monomorph::monomorphize(program)?;
+            self.check_concrete(&concrete)
+        } else {
+            self.check_concrete(program)
+        }
+    }
+
+    pub fn check_concrete(mut self, program: &Program) -> Result<(), Diag> {
         self.register_types(program)?;
         self.validate_type_defs(program)?;
         self.check_recursive_structs(program)?;
@@ -800,6 +809,14 @@ impl TypeChecker {
                 Ok(())
             }
             Type::Int(_) | Type::Float(_) | Type::Satyam | Type::Nadi => Ok(()),
+            Type::TypeParam(n) => Err(format!(
+                "Erreur de typage : le paramètre de type '{}' n'a pas été spécialisé pour {}",
+                n, where_
+            )),
+            Type::Generic { name, .. } => Err(format!(
+                "Erreur de typage : le type générique '{}' n'a pas été spécialisé pour {}",
+                name, where_
+            )),
         }
     }
 
@@ -930,7 +947,7 @@ impl TypeChecker {
     fn register_methods(&mut self, program: &Program) -> Result<(), Diag> {
         for impl_block in &program.impls {
             let s_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
-            if !self.structs.contains_key(&s_key) {
+            if !self.structs.contains_key(&s_key) && !self.enums.contains_key(&s_key) {
                 return Err(format!(
                     "Erreur de typage : implémentation pour une structure inexistante '{}'",
                     impl_block.struct_name
@@ -1165,29 +1182,28 @@ impl TypeChecker {
             let mut new: HashMap<Callee, Summary> = HashMap::new();
             for impl_block in &program.impls {
                 self.current_namespace = impl_block.namespace.clone();
+                let s_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
                 for method in &impl_block.methods {
-                    let kind = CtxKind::Method(impl_block.struct_name.clone(), method.name.clone());
+                    let kind = CtxKind::Method(s_key.clone(), method.name.clone());
                     let s = self.check_callable_body(
                         &method.params,
                         &method.body,
                         &method.return_type,
                         kind,
-                        Some(&impl_block.struct_name),
+                        Some(&s_key),
                     )?;
                     if s != Summary::default() {
-                        new.insert(
-                            Callee::Method(impl_block.struct_name.clone(), method.name.clone()),
-                            s,
-                        );
+                        new.insert(Callee::Method(s_key.clone(), method.name.clone()), s);
                     }
                 }
             }
             for func in &program.functions {
                 self.current_namespace = func.namespace.clone();
+                let f_key = fn_key(func);
                 let kind = if func.name == "main" {
                     CtxKind::Main
                 } else {
-                    CtxKind::Function(func.name.clone())
+                    CtxKind::Function(f_key.clone())
                 };
                 let s = self.check_callable_body(
                     &func.params,
@@ -1197,7 +1213,7 @@ impl TypeChecker {
                     None,
                 )?;
                 if s != Summary::default() {
-                    new.insert(Callee::Func(func.name.clone()), s);
+                    new.insert(Callee::Func(f_key), s);
                 }
             }
             if new == self.summaries {
@@ -1330,7 +1346,7 @@ impl TypeChecker {
             Type::Custom(name) => {
                 if let Some(e) = self.enums.get(name) {
                     return e.variants.iter().any(|v| match &v.payload_ty {
-                        Some(Type::Custom(_)) => true,
+                        Some(Type::Custom(_) | Type::FixedArray(_, _) | Type::Tuple(_)) => true,
                         Some(t) => self.holds_ds_rec(t, visiting),
                         None => false,
                     });
@@ -2901,18 +2917,19 @@ impl TypeChecker {
                     cx.summary.fresh = true;
                 }
                 // Retour depuis un क्षेत्र d'une valeur allouée dans le
-                // क्षेत्र : seules une श्रेणी d'éléments scalaires ou un
-                // वाक्यम् sont promus (copie superficielle) par le codegen,
-                // et uniquement pour les fonctions.
+                // क्षेत्र : श्रेणी, रूपम्, जाति et tableaux fixes sans vue sont
+                // promus automatiquement par le codegen (uniquement pour les
+                // fonctions ; les méthodes ne sont pas promues).
                 if v.hi >= 2 {
                     let promotable = !matches!(cx.kind, CtxKind::Method(_, _))
-                        && match &ret_type {
-                            Type::Shreni(elem) => !self.holds_ds(elem),
-                            _ => false,
-                        };
+                        && !self.ty_contains_view(&ret_type)
+                        && matches!(
+                            &ret_type,
+                            Type::Shreni(_) | Type::Custom(_) | Type::FixedArray(_, _)
+                        );
                     if !promotable {
                         return Err(
-                            "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; seuls un वाक्यम् ou une श्रेणी d'éléments scalaires retournés par une fonction sont promus automatiquement — sortez du क्षेत्र ou retournez une valeur allouée hors du क्षेत्र".to_string(),
+                            "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; une valeur retournée depuis un क्षेत्र ne peut contenir ni vue (T& / T[:]) locale ni provenir d'une méthode — sortez du क्षेत्र ou retournez une copie indépendante".to_string(),
                         );
                     }
                 }
@@ -2924,24 +2941,33 @@ impl TypeChecker {
     /// Le type contient-il une vue (référence ou tranche), directement ou
     /// dans un composite (champ, payload, élément) ?
     fn ty_contains_view(&self, ty: &Type) -> bool {
+        self.ty_contains_view_rec(ty, &mut HashSet::new())
+    }
+
+    fn ty_contains_view_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Ref { .. } | Type::Slice(_) => true,
-            Type::Shreni(e) | Type::FixedArray(e, _) => self.ty_contains_view(e),
-            Type::Tuple(ts) => ts.iter().any(|t| self.ty_contains_view(t)),
+            Type::Shreni(e) | Type::FixedArray(e, _) => self.ty_contains_view_rec(e, visiting),
+            Type::Tuple(ts) => ts.iter().any(|t| self.ty_contains_view_rec(t, visiting)),
             Type::Custom(name) => {
-                // Un champ/payload de type vue répond vrai sans qu'on
-                // descende : pas de récursion infinie sur les types.
-                if let Some(e) = self.enums.get(name.as_str()) {
+                if !visiting.insert(name.clone()) {
+                    return false;
+                }
+                let res = if let Some(e) = self.enums.get(name.as_str()) {
                     e.variants.iter().any(|v| {
                         v.payload_ty
                             .as_ref()
-                            .is_some_and(|t| self.ty_contains_view(t))
+                            .is_some_and(|t| self.ty_contains_view_rec(t, visiting))
                     })
                 } else if let Some(s) = self.structs.get(name.as_str()) {
-                    s.fields.iter().any(|(_, f)| self.ty_contains_view(f))
+                    s.fields
+                        .iter()
+                        .any(|(_, f)| self.ty_contains_view_rec(f, visiting))
                 } else {
                     false
-                }
+                };
+                visiting.remove(name);
+                res
             }
             _ => false,
         }
@@ -2949,28 +2975,24 @@ impl TypeChecker {
 
     /// Une valeur rendue par une fonction ne peut pas emporter une référence
     /// vers un stockage mort à son retour (alloca local, pile propre), sauf si
-    /// le codegen la recopie : une `श्रेणी` rendue seule est promue (copie
-    /// intégrale), à condition que ses éléments ne portent eux-mêmes pas de
-    /// vue vers un stockage local. `shreni_promoted` : vrai pour un retour
-    /// simple, faux pour un élément d'un retour multiple (non promu).
-    fn check_value_leaves_function(
-        &self,
-        ty: &Type,
-        v: Prov,
-        shreni_promoted: bool,
-    ) -> Result<(), Diag> {
+    /// le codegen la recopie : un retour simple (श्रेणी, रूपम्, जाति ou
+    /// tableau fixe) sans vue locale est promu automatiquement.
+    /// `promoted` : vrai pour un retour simple, faux pour un élément d'un retour multiple.
+    fn check_value_leaves_function(&self, ty: &Type, v: Prov, promoted: bool) -> Result<(), Diag> {
         if !v.dies {
             return Ok(());
         }
-        let copied = match ty {
-            Type::Shreni(elem) => shreni_promoted && (v.hi == 0 || !self.ty_contains_view(elem)),
-            _ => false,
-        };
+        let copied = promoted
+            && (v.hi == 0 || !self.ty_contains_view(ty))
+            && matches!(
+                ty,
+                Type::Shreni(_) | Type::Custom(_) | Type::FixedArray(_, _)
+            );
         if copied {
             return Ok(());
         }
         Err(
-            "Incohérence d'échappement : la valeur rendue référence un stockage local à la fonction (variable locale, champ embarqué, ou pile propre d'une श्रेणी), qui ne survit pas au retour ; elle serait pendante chez l'appelant. Rendez une recopie : une श्रेणी rendue seule est recopiée automatiquement"
+            "Incohérence d'échappement : la valeur rendue référence un stockage local à la fonction (variable locale, champ embarqué, ou pile propre d'une श्रेणी), qui ne survit pas au retour ; elle serait pendante chez l'appelant. Rendez une recopie : une श्रेणी, रूपम् ou जाति rendue seule sans vue locale est recopiée automatiquement"
                 .to_string(),
         )
     }
@@ -3072,9 +3094,13 @@ impl TypeChecker {
                                         enum_name,
                                         variant,
                                         bind_var,
+                                        ..
                                     } => {
+                                        let enum_qname =
+                                            qname(enum_def.namespace.as_deref(), &enum_def.name);
                                         if let Some(en) = enum_name
                                             && en != &enum_def.name
+                                            && en != &enum_qname
                                         {
                                             return Err(format!(
                                                 "Erreur de typage : le motif '{}::{}' ne correspond pas au type '{}' de la valeur filtrée",
@@ -3134,26 +3160,28 @@ impl TypeChecker {
                                     variant_name, var_name
                                 )
                             })?;
-                            let prov = self.mask(payload_ty, scrut_prov.inner());
-                            // Un payload रूपम्/जाति est une copie Data Stack : la
-                            // liaison peut la désigner directement.
-                            let decl = if Self::is_custom(payload_ty) {
-                                env.level.min(scrut_prov.all)
-                            } else {
-                                env.level
-                            };
-                            arm_env.vars.insert(
-                                var_name.clone(),
-                                VarInfo {
-                                    ty: payload_ty.clone(),
-                                    decl,
-                                    prov,
-                                    captured: false,
-                                    mutable: false,
-                                    growable: false,
-                                    decl_span: Span::NONE,
-                                },
-                            );
+                            if var_name != "_" {
+                                let prov = self.mask(payload_ty, scrut_prov.inner());
+                                // Un payload रूपम्/जाति est une copie Data Stack : la
+                                // liaison peut la désigner directement.
+                                let decl = if Self::is_custom(payload_ty) {
+                                    env.level.min(scrut_prov.all)
+                                } else {
+                                    env.level
+                                };
+                                arm_env.vars.insert(
+                                    var_name.clone(),
+                                    VarInfo {
+                                        ty: payload_ty.clone(),
+                                        decl,
+                                        prov,
+                                        captured: false,
+                                        mutable: false,
+                                        growable: false,
+                                        decl_span: Span::NONE,
+                                    },
+                                );
+                            }
                         }
                     }
                     self.check_match_arm_body(&arm.body, &mut arm_env, cx, env, &mut result)?;
@@ -3316,6 +3344,14 @@ impl TypeChecker {
             | Type::Slice(elem)
             | Type::FixedArray(elem, _)
             | Type::Ref { pointee: elem, .. } => self.check_size_of(elem),
+            Type::TypeParam(n) => Err(format!(
+                "मात्रा (sizeof) : paramètre de type '{}' non spécialisé",
+                n
+            )),
+            Type::Generic { name, .. } => Err(format!(
+                "मात्रा (sizeof) : type générique '{}' non spécialisé",
+                name
+            )),
             _ => Ok(()),
         }
     }
@@ -3365,8 +3401,17 @@ impl TypeChecker {
                 self.check_size_of(ty)?;
                 Ok((Type::Int(IntKind::I64), Prov::NONE))
             }
-            ExprKind::OffsetOf { struct_name, field } => {
-                let info = self.structs.get(explicit_global(struct_name)).ok_or_else(|| {
+            ExprKind::OffsetOf { ty, field } => {
+                let struct_name = match ty {
+                    Type::Custom(name) => explicit_global(name),
+                    other => {
+                        return Err(format!(
+                            "विस्थापनम् (offsetof) : structure attendue, trouvé '{}'",
+                            other
+                        ));
+                    }
+                };
+                let info = self.structs.get(struct_name).ok_or_else(|| {
                     format!(
                         "विस्थापनम् (offsetof) : structure inconnue '{}'",
                         struct_name
@@ -3411,7 +3456,7 @@ impl TypeChecker {
                 })?;
                 Ok((info.ty.clone(), self.mask(&info.ty, Prov::EXTERN)))
             }
-            ExprKind::StructInit { name, fields } => {
+            ExprKind::StructInit { name, fields, .. } => {
                 let key = explicit_global(name);
                 let s_info = self.structs.get(key).ok_or_else(|| {
                     if self.enums.contains_key(key) {
@@ -3499,6 +3544,7 @@ impl TypeChecker {
                 object,
                 method,
                 args,
+                ..
             } => self.check_method_call(object, method, args, env, cx),
             ExprKind::ArrayLit(elements) => {
                 if elements.is_empty() {
@@ -3890,7 +3936,7 @@ impl TypeChecker {
                 let prov = Prov::NONE;
                 Ok((ty, prov))
             }
-            ExprKind::Call { func, args } => {
+            ExprKind::Call { func, args, .. } => {
                 if let Some((b, canonical)) = lookup_builtin(func) {
                     return self.check_builtin_call(b, func, canonical, args, env, cx);
                 }
@@ -3928,7 +3974,7 @@ impl TypeChecker {
                         ds_args.push(p);
                     }
                 }
-                let summary = self.summary_of(&Callee::Func(func.clone()));
+                let summary = self.summary_of(&Callee::Func(explicit_global(func).to_string()));
                 self.check_leaky_call(summary, &ds_args, None, env, cx, func)?;
                 let prov = self.call_result_prov(&sig.return_type, summary, &ds_args, None, level);
                 Ok((sig.return_type.clone(), prov))
@@ -3937,6 +3983,7 @@ impl TypeChecker {
                 enum_name,
                 variant,
                 payload,
+                ..
             } => {
                 let enum_def = self
                     .enums
@@ -4317,7 +4364,9 @@ impl TypeChecker {
                 }
                 Err(format!("Méthode inconnue '{}' sur une tranche", method))
             }
-            Type::Custom(s_name) if self.structs.contains_key(s_name) => {
+            Type::Custom(s_name)
+                if self.structs.contains_key(s_name) || self.enums.contains_key(s_name) =>
+            {
                 let m_info = self
                     .methods
                     .get(&(s_name.clone(), method.to_string()))
@@ -4586,7 +4635,7 @@ fn stmt_terminates(stmt: &Statement) -> bool {
 
 /// L'expression ne rend jamais la main : ses deux bras (ou tous ses bras)
 /// terminent.
-fn expr_terminates(e: &Expr) -> bool {
+pub(crate) fn expr_terminates(e: &Expr) -> bool {
     match e.kind() {
         ExprKind::Block { stmts, has_value } => match stmts.split_last() {
             Some((
@@ -5194,14 +5243,11 @@ mod tests {
         ok(r#"rupam P { s: vakyam }
             karyam mk() -> P { kshetram { pratigaccha P { s: "lit" }; } }
             karyam mukhyam() -> purnanka { mana p = mk(); pratigaccha 0; }"#);
-        // जाति portant une copie Data Stack allouée dans le क्षेत्र : rejeté.
-        err(
-            r#"rupam P { x: purnanka }
+        // जाति portant une copie Data Stack allouée dans le क्षेत्र : promue (étape 13).
+        ok(r#"rupam P { x: purnanka }
             jati E { a(P), b }
             karyam mk() -> E { kshetram { pratigaccha E::a(P { x: 1 }); } }
-            karyam mukhyam() -> purnanka { mana e = mk(); pratigaccha 0; }"#,
-            &[ESC, "प्रतिगच्छ"],
-        );
+            karyam mukhyam() -> purnanka { mana e = mk(); pratigaccha 0; }"#);
         // Une méthode n'est pas promue.
         err(
             r#"rupam P { x: purnanka }
@@ -5209,11 +5255,10 @@ mod tests {
             karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
             &[ESC],
         );
-        // Une श्रेणी de वाक्यम् n'est promue que superficiellement : rejeté.
-        err(
+        // Une श्रेणी de वाक्यम् retournée par une fonction est désormais promue récursivement.
+        ok(
             r#"karyam mk() -> shreni[vakyam] { kshetram { pratigaccha ["a" + "b"]; } }
-            karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
-            &[ESC],
+            karyam mukhyam() -> purnanka { mana s = mk(); pratigaccha 0; }"#,
         );
     }
 
@@ -6621,9 +6666,9 @@ mod tests {
     }
 
     #[test]
-    fn test_escape_return_ds_struct_from_kshetram_still_rejected() {
-        // Une रूपम् dont un champ référence la Data Stack du क्षेत्र n'est pas
-        // promue : son retour depuis un क्षेत्र reste rejeté.
+    fn test_escape_return_ds_struct_and_enum_from_kshetram_promoted() {
+        // Étape 13 : une रूपम् dont un champ référence la Data Stack du क्षेत्र
+        // (et sans vue locale T&/T[:]) est désormais promue au retour.
         let code = r#"
         रूपम् व्यक्तिः {
             नाम: वाक्यम्
@@ -6634,10 +6679,27 @@ mod tests {
             }
         }
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान v = रचय() ;
             प्रतिगच्छ ० ;
         }
         "#;
-        let err = parse_and_check(code).unwrap_err();
+        if let Result::Err(e) = parse_and_check(code) {
+            panic!("ERROR: {}", e);
+        }
+
+        // En revanche, une रूपम् contenant une vue locale (T[:] ou T&)
+        // retournée depuis un क्षेत्र reste toujours rejetée.
+        let code_view = r#"
+        रूपम् Vu { tr: u8[:] }
+        कार्यम् bad() -> Vu {
+            क्षेत्र {
+                मान s: वाक्यम् = "a" + "b" ;
+                प्रतिगच्छ Vu { tr: s[0..1] } ;
+            }
+        }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः { प्रतिगच्छ ० ; }
+        "#;
+        let err = parse_and_check(code_view).unwrap_err();
         assert!(
             err.contains("Incohérence d'échappement"),
             "message: {}",
@@ -7758,6 +7820,48 @@ mod tests {
         err(
             "karyam mukhyam() -> purnanka { pratigaccha qz ; }",
             &["Variable non déclarée : 'qz'"],
+        );
+    }
+
+    #[test]
+    fn test_generics_escape_and_trait_conformance() {
+        // Un wrapper générique `Box<purnanka&>` préserve l'analyse d'échappement.
+        err(
+            r#"
+            rupam Box<T> { r: T }
+            karyam fuite() -> Box<purnanka&> {
+                parivartya x = 42 ;
+                pratigaccha Box<purnanka&> { r: &x } ;
+            }
+            karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+            "#,
+            &["Incohérence d'échappement"],
+        );
+
+        // Un bloc `sadhayati Trait for Struct<T>` doit satisfaire toutes les méthodes du dharma.
+        ok(r#"
+            dharma Afficher { karyam code() -> purnanka ; }
+            rupam Paquet<T> { v: T, tag: purnanka }
+            Paquet<T> sadhayati Afficher {
+                karyam code() -> purnanka { pratigaccha idam.tag ; }
+            }
+            karyam mukhyam() -> purnanka {
+                mana p = Paquet { v: "ok", tag: 7 } ;
+                pratigaccha p.code() ;
+            }
+        "#);
+
+        err(
+            r#"
+            dharma Afficher { karyam code() -> purnanka ; }
+            rupam Paquet<T> { v: T }
+            Paquet<T> sadhayati Afficher { }
+            karyam mukhyam() -> purnanka {
+                mana p = Paquet { v: "ok" } ;
+                pratigaccha 0 ;
+            }
+            "#,
+            &["n'est pas implémentée"],
         );
     }
 }

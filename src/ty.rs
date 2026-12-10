@@ -310,6 +310,14 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
         }
         Type::Shunyam => Err("'शून्यम्' n'a pas de taille".to_string()),
         Type::Tuple(_) => Err("un retour multiple n'a pas de taille".to_string()),
+        Type::TypeParam(n) => Err(format!(
+            "le paramètre de type '{}' n'a pas de taille concrète avant spécialisation",
+            n
+        )),
+        Type::Generic { name, .. } => Err(format!(
+            "le type générique '{}' n'a pas de taille concrète avant spécialisation",
+            name
+        )),
     }
 }
 
@@ -348,7 +356,7 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
                     Some(16)
                 }
             }
-            Type::Shunyam | Type::Tuple(_) => None,
+            Type::Shunyam | Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => None,
         }
     }
     if let Some(bytes) = size(ty, custom, &mut Vec::new())

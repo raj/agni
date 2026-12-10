@@ -1,0 +1,52 @@
+// E2E : généricité complète (<T>, structs, enums, sadhayati, dharma, espaces de noms, `>>`).
+aayaata "generics_ns/maths.ag" ;
+
+dharma Mesurable {
+    karyam mesure() -> purnanka;
+}
+
+rupam Boite<T> { contenu: T }
+
+Boite<T> sadhayati Mesurable {
+    karyam mesure() -> purnanka { pratigaccha 1; }
+}
+
+sadhayati Boite<T> {
+    karyam lire() -> T { pratigaccha idam.contenu; }
+    karyam somme_avec<U>(u: U, bonus: purnanka) -> purnanka { pratigaccha bonus; }
+}
+
+jati Choix<T> {
+    Plein(T),
+    Vide
+}
+
+karyam echanger<A, B>(n: purnanka, a: A, b: B) -> purnanka {
+    yadi (n <= 0) { pratigaccha 42; }
+    pratigaccha echanger(n - 1, b, a);
+}
+
+karyam premier_elem<T>(xs: shreni[T]) -> T {
+    pratigaccha xs[0];
+}
+
+karyam mukhyam() -> purnanka {
+    mana bx: Boite<Choix<i32>> = Boite<Choix<i32>> {
+        contenu: Choix<i32>::Plein(15 as i32)
+    };
+    mana extrait = bx.lire();
+    pariksha extrait {
+        Choix::Plein(v) => { mudraya("choix=%ld\n", v as purnanka); },
+        Choix::Vide => { mudraya("vide\n"); },
+    }
+    mudraya("mesure=%ld\n", bx.mesure());
+    mudraya("bonus=%ld\n", bx.somme_avec<vakyam>("ok", 7));
+    mudraya("swap=%ld\n", echanger(3, 1, "deux"));
+
+    mana p = maths::combiner(10, 20);
+    mudraya("paire=%ld,%ld\n", p.premier, p.second);
+
+    mana el: u8 = premier_elem([9 as u8, 12]);
+    mudraya("el=%ld\n", el as purnanka);
+    pratigaccha 0;
+}
