@@ -1165,6 +1165,7 @@ fn collect_field_pushes_and_views(
 fn container_path(expr: &Expr) -> Option<FieldPath> {
     fn walk(e: &Expr, segs: &mut FieldPath) {
         match e.kind() {
+            ExprKind::RefOf(inner) => walk(inner, segs),
             ExprKind::FieldAccess { object, field } => {
                 walk(object, segs);
                 segs.push(PathSeg::Field(field.clone()));
@@ -2668,14 +2669,14 @@ impl TypeChecker {
         // Capacité du treillis : chaque résumé porte trois drapeaux et au plus
         // `paramètres + 2` racines rendues (une par argument, इदम्, locale).
         // Tant qu'il n'est pas stable, un tour ajoute au moins un élément.
-        let mut max_rounds = 2usize;
+        let mut max_rounds = 4usize;
         for impl_block in &program.impls {
             for m in &impl_block.methods {
-                max_rounds += 3 + m.params.len() + 2;
+                max_rounds += 16 + m.params.len() * 4;
             }
         }
         for f in &program.functions {
-            max_rounds += 3 + f.params.len() + 2;
+            max_rounds += 16 + f.params.len() * 4;
         }
         for _ in 0..max_rounds {
             // Ne garder que les symboles du dernier passage stable.
@@ -7660,6 +7661,9 @@ ExprKind::ArrayLit(elements) => {
             }
         };
         suffix.extend(mf.suffix.iter().cloned());
+        if suffix.len() > 8 {
+            return None;
+        }
         Some(MutField {
             root: mroot,
             suffix,

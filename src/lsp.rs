@@ -162,7 +162,11 @@ impl LspState {
                 if known {
                     self.docs.insert(uri.clone(), text.clone());
                     let (notif, syms) = diagnostics_notification_with_symbols(&uri, &text);
-                    self.symbols.insert(uri, syms);
+                    // En cas d'erreur temporaire en cours de saisie (ex. `p.`),
+                    // conserver les derniers symboles valides connus pour la complétion.
+                    if !syms.is_empty() || !self.symbols.contains_key(&uri) {
+                        self.symbols.insert(uri, syms);
+                    }
                     vec![notif]
                 } else {
                     Vec::new()
@@ -366,7 +370,11 @@ impl LspState {
         let Some(new_name) = params
             .and_then(|p| p.get("newName"))
             .and_then(Value::as_str)
-            .filter(|n| !n.is_empty() && n.chars().all(is_word_char))
+            .filter(|n| {
+                let mut chars = n.chars();
+                matches!(chars.next(), Some(c) if is_word_char(c) && !c.is_numeric())
+                    && chars.all(is_word_char)
+            })
         else {
             return Value::Null;
         };

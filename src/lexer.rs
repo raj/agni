@@ -831,8 +831,8 @@ pub fn normalize_nfc(input: &str) -> String {
             if ccc == 0 {
                 last_starter = Some(out.len() - 1);
             }
+            last_ccc = ccc;
         }
-        last_ccc = ccc;
     }
     out.into_iter().collect()
 }
@@ -1389,6 +1389,8 @@ mod tests {
         // Marque de classe inférieure intercalée : l'accent aigu (230)
         // compose avec le starter 'a' par-dessus le diaeresis dessous (220).
         assert_eq!(normalize_nfc("a\u{324}\u{301}"), "\u{e1}\u{324}");
+        // Composition chaînée de même classe : e + ^ + ´ -> ế (U+1EBF).
+        assert_eq!(normalize_nfc("e\u{302}\u{301}"), "\u{1ebf}");
         // Décomposition canonique singletons : ANGSTROM SIGN -> Å précomposé.
         assert_eq!(normalize_nfc("\u{212b}"), "\u{c5}");
         assert_eq!(normalize_nfc("\u{1100}\u{1161}"), "\u{ac00}");

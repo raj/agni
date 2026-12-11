@@ -1,6 +1,6 @@
 # Image Agni (P2) : agnic + llc + gcc + stdlib.
 #   docker build -t agni .
-#   docker run --rm -v "$PWD:/work" -w /work agni agnic run prog.ag
+#   docker run --rm -v "$PWD:/work" -w /work agni run prog.ag
 FROM rust:1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./

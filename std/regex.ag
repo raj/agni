@@ -354,8 +354,9 @@ karyam regex_seq_all(pat: vakyam, pi: purnanka, end_pi: purnanka, text: vakyam, 
         }
         frontier = copy(fresh);
     }
-    parivartya k2: purnanka = 0;
-    yavat (k2 < satisfied.dairghyam()) {
+    // Ordre glouton : on essaie d'abord les répétitions les plus longues.
+    parivartya k2: purnanka = satisfied.dairghyam() - 1;
+    yavat (k2 >= 0 && steps >= 0) {
         mana sub2: shreni[purnanka] = regex_seq_all(pat, after, end_pi, text, satisfied[k2], steps);
         parivartya j2: purnanka = 0;
         yavat (j2 < sub2.dairghyam()) {
@@ -364,7 +365,7 @@ karyam regex_seq_all(pat: vakyam, pi: purnanka, end_pi: purnanka, text: vakyam, 
             }
             j2 = j2 + 1;
         }
-        k2 = k2 + 1;
+        k2 = k2 - 1;
     }
     pratigaccha out;
 }
@@ -375,7 +376,7 @@ karyam regex_alt_all(pat: vakyam, start_pi: purnanka, end_pi: purnanka, text: va
     parivartya depth: purnanka = 0;
     parivartya j: purnanka = start_pi;
     parivartya done: satyam = mithya;
-    yavat (!done && j < end_pi) {
+    yavat (!done && j < end_pi && steps >= 0) {
         mana c: u8 = pat[j];
         yadi (c == 92) {
             j = j + 2;
@@ -453,7 +454,7 @@ karyam regex_find(pattern: vakyam, text: vakyam) -> purnanka {
     // Budget total d'étapes de recherche (anti-ReDoS) : épuisé = pas de match.
     parivartya steps: purnanka = 200000;
     parivartya start: purnanka = 0;
-    yavat (start <= text.dairghyam()) {
+    yavat (start <= text.dairghyam() && steps >= 0) {
         mana all: shreni[purnanka] = regex_alt_all(pattern, 0, pattern.dairghyam(), text, start, &steps);
         yadi (all.dairghyam() > 0) {
             pratigaccha start;

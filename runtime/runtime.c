@@ -1200,6 +1200,8 @@ typedef struct {
 static __thread agni_task_t** agni_tasks = NULL;
 static __thread int64_t agni_tasks_cap = 0;
 static __thread uint64_t agni_tasks_map_len = 0;
+static __thread char* agni_line_buf = NULL;
+static __thread uint64_t agni_line_cap = 0; // octets mappés
 // (agni_tasks_len est déclaré en tête de fichier : utilisé par agni_stack_save)
 
 // Environnement de tâche et snapshot de résultat : mmap avec en-tête de
@@ -1210,6 +1212,9 @@ void* agni_env_alloc(uint64_t bytes) {
         agni_panic("Échec d'allocation d'environnement asynchrone");
     }
     uint64_t total = agni_round_up_page(bytes + 16);
+    if (total == 0) {
+        agni_panic("Échec d'allocation d'environnement asynchrone");
+    }
     char* base = (char*)agni_mmap_zero(
         total, "Échec d'allocation d'environnement asynchrone");
     memcpy(base, &total, sizeof(total));
@@ -1261,6 +1266,11 @@ static void* agni_task_worker(void* raw_task) {
         }
     }
     agni_globals_ran = 0;
+    if (agni_line_buf) {
+        agni_mmap_release(agni_line_buf, agni_line_cap);
+        agni_line_buf = NULL;
+        agni_line_cap = 0;
+    }
     // Nettoyage de la pile de données thread-locale (mmap)
     agni_stack_release();
     return NULL;
@@ -1724,13 +1734,10 @@ const char* agni_os_platform(void) {
 // (sans limite de longueur), sans le '\n' / '\r\n' final. Chaîne vide en fin
 // de fichier. Le résultat est copié sur la pile de données ; la ligne est
 // lue dans un tampon mmap thread-local réutilisé (aucun malloc/getline).
-static __thread char* agni_line_buf = NULL;
-static __thread uint64_t agni_line_cap = 0; // octets mappés
-
 char* agni_patha_pankti(void) {
     uint64_t len = 0;
     int c;
-    while ((c = fgetc_unlocked(stdin)) != EOF) {
+    while ((c = fgetc(stdin)) != EOF) {
         if (c == '\n') {
             break;
         }

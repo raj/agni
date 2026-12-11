@@ -2708,24 +2708,27 @@ impl CodeGen {
                 // Résultat de la tâche : copie tas de la valeur plate rendue
                 // (types `pratijna<T>`), transportée en `i8*` ; le worker la
                 // recopie dans le tampon de la tâche avant de libérer ses piles.
-                let size = self.layout_size_and_align(&ret_type)?.0.max(1);
+                let raw_size = self.layout_size_and_align(&ret_type)?.0;
+                let size = raw_size.max(1);
                 let buf = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i8* @agni_env_alloc(i64 {})\n",
                     buf, size
                 ));
-                let ptr = self.new_reg();
-                let ty_str = self.llvm_type(&ret_type);
-                out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", ptr, buf, ty_str));
-                match val {
-                    Some((v, _)) => self.store_value(&ret_type, &v, &ptr, out)?,
-                    None => out.push_str(&format!(
-                        "  store {} zeroinitializer, {}* {}, align {}\n",
-                        ty_str,
-                        ty_str,
-                        ptr,
-                        llvm_align(&ret_type)
-                    )),
+                if raw_size > 0 {
+                    let ptr = self.new_reg();
+                    let ty_str = self.llvm_type(&ret_type);
+                    out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", ptr, buf, ty_str));
+                    match val {
+                        Some((v, _)) => self.store_value(&ret_type, &v, &ptr, out)?,
+                        None => out.push_str(&format!(
+                            "  store {} zeroinitializer, {}* {}, align {}\n",
+                            ty_str,
+                            ty_str,
+                            ptr,
+                            llvm_align(&ret_type)
+                        )),
+                    }
                 }
                 ("i8*".to_string(), Some(buf))
             }
@@ -6601,17 +6604,31 @@ impl CodeGen {
                     }
                 };
                 let elem_str = self.llvm_type(&elem_ty);
-                let slot = self.alloca(&elem_ty);
-                let bc = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = bitcast {}* {} to i8*\n",
-                    bc, elem_str, slot
-                ));
+                let zero_size = self.layout_size_and_align(&elem_ty)?.0 == 0;
+                let slot = if zero_size {
+                    self.alloca(&Type::Int(IntKind::U8))
+                } else {
+                    self.alloca(&elem_ty)
+                };
+                let bc = if zero_size {
+                    slot.clone()
+                } else {
+                    let bc = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = bitcast {}* {} to i8*\n",
+                        bc, elem_str, slot
+                    ));
+                    bc
+                };
                 out.push_str(&format!(
                     "  call void @agni_task_await_into(i8* {}, i8* {})\n",
                     handle, bc
                 ));
-                let value = self.load_value(&elem_ty, &slot, out);
+                let value = if zero_size {
+                    "zeroinitializer".to_string()
+                } else {
+                    self.load_value(&elem_ty, &slot, out)
+                };
                 Ok((value, elem_ty))
             }
             ExprKind::ChanRecv(ch) => {

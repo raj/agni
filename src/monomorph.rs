@@ -1982,6 +1982,8 @@ impl Mono {
                 result_ty,
                 body,
             } => {
+                let empty = HashMap::new();
+                *result_ty = self.instantiate_type(result_ty, &empty)?;
                 if let Some(v) = task_var {
                     env.insert(
                         v.clone(),

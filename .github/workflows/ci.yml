@@ -104,7 +104,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: LLVM dans le PATH
-        run: echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+        run: |
+          brew install llvm
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
 
       - name: Format
         run: cargo fmt --check
