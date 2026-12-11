@@ -1,0 +1,6 @@
+// PLAN_P2M — l'appel indirect vérifie l'arité contre le type vidhi.
+karyam double(x: purnanka) -> purnanka { pratigaccha x * 2; }
+karyam mukhyam() -> purnanka {
+    mana f: vidhi[purnanka] -> purnanka = double;
+    pratigaccha f(1, 2);
+}

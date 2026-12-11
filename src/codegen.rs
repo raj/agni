@@ -444,6 +444,7 @@ impl CodeGen {
             Type::Ref { pointee, .. } => format!("{}*", self.llvm_type(pointee)),
             // Tranche (étape 10) : vue `{ adresse élémentaire, longueur }`.
             Type::Slice(elem) => format!("{{ {}*, i64 }}", self.llvm_type(elem)),
+            Type::Vidhi { .. } => "i8*".to_string(),
             Type::TypeParam(n) => format!("%typeparam.{}", mangle(n)),
             Type::Generic { name, .. } => self.custom_ty(name),
             Type::Nadi | Type::Pratijna => "i8*".to_string(),
@@ -477,7 +478,11 @@ impl CodeGen {
         match ty {
             Type::Int(_) | Type::Satyam => "0",
             Type::Float(_) => "0.0",
-            Type::Shreni(_) | Type::Nadi | Type::Pratijna | Type::Ref { .. } => "null",
+            Type::Shreni(_)
+            | Type::Nadi
+            | Type::Pratijna
+            | Type::Ref { .. }
+            | Type::Vidhi { .. } => "null",
             Type::Custom(_) | Type::Tuple(_) | Type::FixedArray(_, _) | Type::Slice(_) => {
                 "zeroinitializer"
             }
@@ -1644,29 +1649,81 @@ impl CodeGen {
         }
     }
 
+    /// Type pointeur-fonction LLVM d'une signature `vidhi` (pour les
+    /// bitcasts entre `i8*` et le type exact de la fonction).
+    fn fn_pointer_type(&self, params: &[Type], ret: &Type) -> String {
+        format!(
+            "{} ({})",
+            self.llvm_type(ret),
+            params
+                .iter()
+                .map(|p| self.llvm_param_type(p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
+    /// Appel indirect par une valeur `vidhi` (P2 vague 6) : bitcast du
+    /// pointeur `i8*` vers le type exact de la fonction, puis appel.
+    fn generate_indirect_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let (callee_val, callee_ty) = self.generate_expr(callee, locals, out)?;
+        let (params, ret) = match &callee_ty {
+            Type::Vidhi { params, ret } => (params.clone(), (**ret).clone()),
+            Type::Ref { pointee, .. } => match &**pointee {
+                Type::Vidhi { params, ret } => (params.clone(), (**ret).clone()),
+                other => {
+                    return Err(format!(
+                        "Erreur interne : appel indirect d'un '{}' qui n'est pas un vidhi",
+                        other
+                    ));
+                }
+            },
+            other => {
+                return Err(format!(
+                    "Erreur interne : appel indirect d'un '{}' qui n'est pas un vidhi",
+                    other
+                ));
+            }
+        };
+        let fnty = self.fn_pointer_type(&params, &ret);
+        let fpreg = self.new_reg();
+        out.push_str(&format!(
+            "  {} = bitcast i8* {} to {}*\n",
+            fpreg, callee_val, fnty
+        ));
+        let arg_parts = self.generate_args(args, &params, locals, out)?;
+        Ok(self.emit_call(&fpreg, &ret, &arg_parts, out))
+    }
+
     /// Émet un appel de fonction / méthode Agni. Un résultat रूपम् / जाति
     /// (agrégat LLVM) est stocké dans un alloca temporaire hoisté, dont le
     /// pointeur est renvoyé.
     fn emit_call(
         &mut self,
-        symbol: &str,
+        callee: &str,
         ret_ty: &Type,
         args: &[String],
         out: &mut String,
     ) -> (String, Type) {
         match ret_ty {
             Type::Shunyam => {
-                out.push_str(&format!("  call void @{}({})\n", symbol, args.join(", ")));
+                out.push_str(&format!("  call void {}({})\n", callee, args.join(", ")));
                 ("0".to_string(), Type::Shunyam)
             }
             Type::Custom(name) => {
                 let ty_str = self.custom_ty(name);
                 let v = self.new_reg();
                 out.push_str(&format!(
-                    "  {} = call {} @{}({})\n",
+                    "  {} = call {} {}({})\n",
                     v,
                     ty_str,
-                    symbol,
+                    callee,
                     args.join(", ")
                 ));
                 let tmp = self.alloca(ret_ty);
@@ -1677,10 +1734,10 @@ impl CodeGen {
                 let ty_str = self.llvm_type(ret_ty);
                 let v = self.new_reg();
                 out.push_str(&format!(
-                    "  {} = call {} @{}({})\n",
+                    "  {} = call {} {}({})\n",
                     v,
                     ty_str,
-                    symbol,
+                    callee,
                     args.join(", ")
                 ));
                 let tmp = self.alloca(ret_ty);
@@ -1698,10 +1755,10 @@ impl CodeGen {
                 let ty_str = self.llvm_type(ret_ty);
                 let v = self.new_reg();
                 out.push_str(&format!(
-                    "  {} = call {} @{}({})\n",
+                    "  {} = call {} {}({})\n",
                     v,
                     ty_str,
-                    symbol,
+                    callee,
                     args.join(", ")
                 ));
                 (v, ret_ty.clone())
@@ -4752,6 +4809,37 @@ impl CodeGen {
                 if let Some((value, ty)) = found {
                     return Ok((value.clone(), ty.clone()));
                 }
+                // Fonction nommée comme valeur `vidhi` (P2 vague 6) :
+                // pointeur de la fonction, transporté en `i8*`.
+                let fn_found = if locals.contains_key(name) {
+                    None
+                } else {
+                    qualified
+                        .as_deref()
+                        .and_then(|k| self.fn_sigs.get(k).map(|s| (k.to_string(), s.clone())))
+                        .or_else(|| {
+                            self.fn_sigs
+                                .get(global)
+                                .map(|s| (global.to_string(), s.clone()))
+                        })
+                };
+                if let Some((key, sig)) = fn_found {
+                    let r = self.new_reg();
+                    let fnty = self.fn_pointer_type(&sig.params, &sig.return_type);
+                    out.push_str(&format!(
+                        "  {} = bitcast {}* @{} to i8*\n",
+                        r,
+                        fnty,
+                        function_symbol(&key)
+                    ));
+                    return Ok((
+                        r,
+                        Type::Vidhi {
+                            params: sig.params,
+                            ret: Box::new(sig.return_type),
+                        },
+                    ));
+                }
                 let (addr, var_ty) = locals
                     .get(name)
                     .cloned()
@@ -4900,7 +4988,7 @@ impl CodeGen {
                             self.generate_args(args, &sig.params[1..], locals, out)?,
                         );
                         return Ok(self.emit_call(
-                            &function_symbol(&key),
+                            &format!("@{}", function_symbol(&key)),
                             &sig.return_type,
                             &arg_parts,
                             out,
@@ -4972,6 +5060,12 @@ impl CodeGen {
             }
             ExprKind::Block { stmts, has_value } => {
                 self.generate_block_expression(stmts, *has_value, &mut locals.clone(), out)
+            }
+            ExprKind::Lambda { .. } => Err(
+                "Erreur interne : lambda non soulevée par la monomorphisation".to_string(),
+            ),
+            ExprKind::CallValue { callee, args } => {
+                self.generate_indirect_call(callee, args, locals, out)
             }
             ExprKind::ConstIf {
                 cond,
@@ -5317,7 +5411,12 @@ impl CodeGen {
         let param_tys: Vec<Type> = m_info.params.iter().map(|p| p.ty.clone()).collect();
         let mut arg_parts = vec![format!("{}* {}", self.custom_ty(&type_name), obj)];
         arg_parts.extend(self.generate_args(args, &param_tys, locals, out)?);
-        Ok(self.emit_call(&m_info.mangled_name, &m_info.return_type, &arg_parts, out))
+        Ok(self.emit_call(
+            &format!("@{}", m_info.mangled_name),
+            &m_info.return_type,
+            &arg_parts,
+            out,
+        ))
     }
 
     /// Opération binaire. Chaînes, puis booléens, puis numérique : les deux
@@ -6137,6 +6236,21 @@ impl CodeGen {
                 // Le nom est qualifié par la résolution (`ns::f`, ou `f` dans
                 // l'espace global) ; `::f` (global explicite) est ramené à `f`.
                 let func = crate::resolve::explicit_global(func);
+                // Variable `vidhi` locale portant le même nom : appel
+                // indirect (elle masque la fonction homonyme, comme une
+                // variable locale masque une globale).
+                let vidhi_var = locals.get(func).is_some_and(|(_, t)| match t {
+                    Type::Vidhi { .. } => true,
+                    Type::Ref { pointee, .. } => matches!(**pointee, Type::Vidhi { .. }),
+                    _ => false,
+                });
+                if vidhi_var {
+                    let callee_expr = Expr::new(
+                        ExprKind::Variable(func.to_string()),
+                        crate::diag::Span::NONE,
+                    );
+                    return self.generate_indirect_call(&callee_expr, args, locals, out);
+                }
                 let sig = self
                     .fn_sigs
                     .get(func)
@@ -6146,7 +6260,12 @@ impl CodeGen {
                     return self.generate_extern_call(&symbol, &sig, args, locals, out);
                 }
                 let arg_parts = self.generate_args(args, &sig.params, locals, out)?;
-                Ok(self.emit_call(&function_symbol(func), &sig.return_type, &arg_parts, out))
+                Ok(self.emit_call(
+                    &format!("@{}", function_symbol(func)),
+                    &sig.return_type,
+                    &arg_parts,
+                    out,
+                ))
             }
         }
     }
@@ -6189,7 +6308,7 @@ impl CodeGen {
                 parts.push(format!("{} {}", self.extern_llvm_type(pty), val));
             }
         }
-        Ok(self.emit_call(symbol, &sig.return_type, &parts, out))
+        Ok(self.emit_call(&format!("@{}", symbol), &sig.return_type, &parts, out))
     }
 
     /// Boucle comptée `0..count` (remplissages de copy/memcpy/memset) :
@@ -6704,6 +6823,10 @@ fn expr_contains_async(e: &Expr) -> bool {
             payload.as_deref().is_some_and(expr_contains_async)
         }
         ExprKind::Block { stmts, .. } => contains_async(stmts),
+        ExprKind::Lambda { body, .. } => expr_contains_async(body),
+        ExprKind::CallValue { callee, args } => {
+            expr_contains_async(callee) || args.iter().any(expr_contains_async)
+        }
         ExprKind::ConstIf {
             cond,
             then_branch,
@@ -6854,6 +6977,13 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
         }
         ExprKind::Await(x) | ExprKind::ChanRecv(x) => collect_names_in_expr(x, names),
         ExprKind::Block { stmts, .. } => collect_names_in_block(stmts, names),
+        ExprKind::Lambda { body, .. } => collect_names_in_expr(body, names),
+        ExprKind::CallValue { callee, args } => {
+            collect_names_in_expr(callee, names);
+            for a in args {
+                collect_names_in_expr(a, names);
+            }
+        }
         ExprKind::ConstIf {
             cond,
             then_branch,

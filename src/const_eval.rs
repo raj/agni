@@ -417,9 +417,12 @@ fn kind_label(kind: &ExprKind) -> &'static str {
         E::Await(_) | E::ChanRecv(_) | E::Range { .. } | E::TupleLit(_) => {
             "expression non constante"
         }
-        E::Block { .. } | E::If { .. } | E::ConstIf { .. } | E::Match { .. } => {
-            "un bloc n'est pas une expression constante"
-        }
+        E::Block { .. }
+        | E::If { .. }
+        | E::ConstIf { .. }
+        | E::Match { .. }
+        | E::Lambda { .. }
+        | E::CallValue { .. } => "un bloc n'est pas une expression constante",
         E::Number(_)
         | E::BigInt(_)
         | E::FloatLit { .. }

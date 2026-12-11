@@ -1352,6 +1352,29 @@ impl Parser {
             TokenKind::Satyam => Ok(Type::Satyam),
             // `वाक्यम्` est un alias de `श्रेणी[u8]` (étape 11).
             TokenKind::Vakya => Ok(Type::Shreni(Box::new(Type::Int(IntKind::U8)))),
+            TokenKind::Vidhi => {
+                // `vidhi[T1, T2] -> R` (P2 vague 6).
+                self.expect(&TokenKind::LBracket, "attendu '[' après 'विधिः' (vidhi)")?;
+                let mut params = Vec::new();
+                if !self.check(&TokenKind::RBracket) {
+                    loop {
+                        params.push(self.parse_type()?);
+                        if !self.match_token(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                }
+                self.expect(
+                    &TokenKind::RBracket,
+                    "attendu ']' après les paramètres du vidhi",
+                )?;
+                self.expect(&TokenKind::Arrow, "attendu '->' après 'vidhi[...]'")?;
+                let ret = self.parse_type()?;
+                Ok(Type::Vidhi {
+                    params,
+                    ret: Box::new(ret),
+                })
+            }
             TokenKind::Shunyam => Ok(Type::Shunyam),
             TokenKind::Shreni => {
                 if self.match_token(&TokenKind::LBracket) {
@@ -2753,6 +2776,31 @@ impl Parser {
                         span,
                     );
                 }
+            } else if self.check(&TokenKind::LParen) {
+                // Appel indirect `(callee)(args)` (P2 vague 6) : le callee
+                // n'est pas un simple nom (déjà consommé par parse_name_tail).
+                self.advance(); // '('
+                let mut args = Vec::new();
+                if !self.check(&TokenKind::RParen) {
+                    loop {
+                        args.push(self.parse_expr(0)?);
+                        if !self.match_token(&TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                }
+                self.expect(
+                    &TokenKind::RParen,
+                    "attendu ')' après les arguments de l'appel indirect",
+                )?;
+                let span = expr.span.to(self.prev_span());
+                expr = Expr::new(
+                    ExprKind::CallValue {
+                        callee: Box::new(expr),
+                        args,
+                    },
+                    span,
+                );
             } else if self.match_token(&TokenKind::LBracket) {
                 // Tranche complète ou borne de début omise (étape 10) :
                 // `arr[:]`, `arr[..b]`, `arr[..=b]`, `arr[..]`.
@@ -2807,6 +2855,38 @@ impl Parser {
         let kind = self.parse_base_primary_kind()?;
         let span = start.to(self.prev_span());
         Ok(Expr::new(kind, span))
+    }
+
+    /// Tente `(params) => corps` (P2 vague 6) avec retour-arrière complet
+    /// en cas d'échec (expression parenthésée ordinaire).
+    fn try_parse_lambda(&mut self) -> Option<ExprKind> {
+        let saved_pos = self.pos;
+        let saved_pending = self.pending_tok.clone();
+        // Le '(' est déjà consommé par l'appelant (bras LParen).
+        let attempt = (|| -> Result<ExprKind, Diag> {
+            let mut dummy_tp = Vec::new();
+            let params = self.parse_params(true, &mut dummy_tp)?;
+            self.expect(
+                &TokenKind::RParen,
+                "attendu ')' après les paramètres de la lambda",
+            )?;
+            if !self.match_token(&TokenKind::FatArrow) {
+                return Err("pas une lambda".to_string());
+            }
+            let body = self.parse_expr(0)?;
+            Ok(ExprKind::Lambda {
+                params,
+                body: Box::new(body),
+            })
+        })();
+        match attempt {
+            Ok(kind) => Some(kind),
+            Result::Err(_) => {
+                self.pos = saved_pos;
+                self.pending_tok = saved_pending;
+                None
+            }
+        }
     }
 
     fn parse_base_primary_kind(&mut self) -> Result<ExprKind, Diag> {
@@ -2985,6 +3065,9 @@ impl Parser {
                 }
             }
             TokenKind::LParen => {
+                if let Some(lambda) = self.try_parse_lambda() {
+                    return Ok(lambda);
+                }
                 let inner = self.parse_expr(0)?;
                 self.expect(&TokenKind::RParen, "attendu ')' fermante")?;
                 Ok(inner.kind)
@@ -4637,6 +4720,30 @@ mod tests {
         assert!(matches!(
             pats("Boite<T> { v: x }"),
             Pattern::Struct { ref name, ref type_args, .. } if name == "Boite" && type_args.len() == 1
+        ));
+    }
+    #[test]
+    fn test_parse_lambda_and_vidhi_type() {
+        // Type vidhi[T] -> R, lambda immédiate et stockée, appel indirect.
+        let prog = parse_ok(
+            "karyam mukhyam() -> purnanka { mana f: vidhi[purnanka] -> purnanka = (x) => x + 1; pratigaccha ((y: purnanka) => y * 2)(3) + f(1); }",
+        );
+        let body = &prog.functions[0].body;
+        assert!(matches!(
+            body[0].kind(),
+            StatementKind::VarDecl { ty: Some(Type::Vidhi { .. }), init, .. }
+                if matches!(init.kind(), ExprKind::Lambda { .. })
+        ));
+        assert!(matches!(
+            body[1].kind(),
+            StatementKind::Return(Some(e)) if matches!(e.kind(), ExprKind::Binary { .. })
+        ));
+        let prog2 = parse_ok(
+            "karyam mukhyam() -> purnanka { mana j = ((x: purnanka) => x * 3)(5); pratigaccha j; }",
+        );
+        assert!(matches!(
+            prog2.functions[0].body[0].kind(),
+            StatementKind::VarDecl { init, .. } if matches!(init.kind(), ExprKind::CallValue { .. })
         ));
     }
 }

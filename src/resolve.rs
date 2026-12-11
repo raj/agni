@@ -287,6 +287,16 @@ impl Names {
                 optional: *optional,
             },
             Type::Slice(elem) => Type::Slice(Box::new(self.expand(elem, ns, tp, path)?)),
+            Type::Vidhi { params, ret } => {
+                let mut ps = Vec::with_capacity(params.len());
+                for p in params {
+                    ps.push(self.expand(p, ns, tp, path)?);
+                }
+                Type::Vidhi {
+                    params: ps,
+                    ret: Box::new(self.expand(ret, ns, tp, path)?),
+                }
+            }
             Type::Tuple(types) => {
                 let mut out = Vec::with_capacity(types.len());
                 for t in types {
@@ -661,6 +671,26 @@ impl Names {
                 stmts: self.stmts(stmts, ns, tp)?,
                 has_value,
             },
+            E::Lambda { params, body } => {
+                let mut params = params;
+                for p in &mut params {
+                    p.ty = self.type_of(&p.ty, ns, tp)?;
+                }
+                E::Lambda {
+                    params,
+                    body: Box::new(self.expr(*body, ns, tp)?),
+                }
+            }
+            E::CallValue { callee, args } => {
+                let mut out_args = Vec::with_capacity(args.len());
+                for a in args {
+                    out_args.push(self.expr(a, ns, tp)?);
+                }
+                E::CallValue {
+                    callee: Box::new(self.expr(*callee, ns, tp)?),
+                    args: out_args,
+                }
+            }
             E::ConstIf {
                 cond,
                 then_branch,

@@ -25,20 +25,20 @@ de spécialisation, entièrement inlinées à la compilation.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] AST (`Type::Vidhi`, `ExprKind::Lambda`), parseur (type `vidhi[…]`,
+- [x] Plan (ce commit).
+- [x] AST (`Type::Vidhi`, `ExprKind::Lambda`), parseur (type `vidhi[…]`,
   lambda `(params) => expr` avec retour-arrière), résolution.
-- [ ] Monomorphisation : soulèvement des lambdas en fonctions
+- [x] Monomorphisation : soulèvement des lambdas en fonctions
   synthétiques (paramètres résolus depuis le contexte `vidhi` attendu
   ou les annotations), substitution dans les corps.
-- [ ] Typeur : validation `vidhi`, fonction-comme-valeur, appels
+- [x] Typeur : validation `vidhi`, fonction-comme-valeur, appels
   indirects, provenance conservatrice.
-- [ ] Codegen : `i8*` + bitcasts, appels indirects, fonctions synthétiques
+- [x] Codegen : `i8*` + bitcasts, appels indirects, fonctions synthétiques
   émises comme les autres.
-- [ ] Fixtures : `run/hof_basic.ag` (fonction valeur, lambda immédiate,
+- [x] Fixtures : `run/hof_basic.ag` (fonction valeur, lambda immédiate,
   lambda stockée, paramètre `vidhi` générique spécialisé), `fail/`
   (capture vague 1, arité d'appel indirect).
-- [ ] Docs : § Fonctions, TODO ligne 253, bilan.
+- [x] Docs : § Fonctions, TODO ligne 253, bilan.
 
 ## Bilan
 

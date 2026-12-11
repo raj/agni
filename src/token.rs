@@ -58,6 +58,9 @@ pub enum TokenKind {
     // Nettoyage différé (P2 vague 4) : defer { ... }
     Defer, // स्थगितम् / sthagitam / defer
 
+    // Fonctions d'ordre supérieur (P2 vague 6)
+    Vidhi, // विधिः / vidhi (type fonction)
+
     // Visibilité (P2 vague 5)
     Gupta,   // गुप्त / gupta (privé)
     Prakata, // प्रकट / prakata / pub (public)
@@ -278,6 +281,7 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Guard => write!(f, "'रक्षा / raksha / guard'"),
             TokenKind::Defer => write!(f, "'स्थगितम् / sthagitam / defer'"),
             TokenKind::Gupta => write!(f, "'गुप्त / gupta'"),
+            TokenKind::Vidhi => write!(f, "'विधिः / vidhi'"),
             TokenKind::Prakata => write!(f, "'प्रकट / prakata / pub'"),
             TokenKind::Null => write!(f, "'null / रिक्तम्'"),
         }

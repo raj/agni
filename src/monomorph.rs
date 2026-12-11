@@ -63,6 +63,7 @@ fn ty_has_generic(ty: &Type) -> bool {
         Type::TypeParam(_) | Type::Generic { .. } => true,
         Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => ty_has_generic(e),
         Type::Ref { pointee, .. } => ty_has_generic(pointee),
+        Type::Vidhi { params, ret } => params.iter().any(ty_has_generic) || ty_has_generic(ret),
         Type::Tuple(ts) => ts.iter().any(ty_has_generic),
         _ => false,
     }
@@ -185,6 +186,10 @@ fn expr_has_generic(e: &Expr) -> bool {
             start.as_deref().is_some_and(expr_has_generic)
                 || end.as_deref().is_some_and(expr_has_generic)
         }
+        ExprKind::Lambda { .. } => true,
+        ExprKind::CallValue { callee, args } => {
+            expr_has_generic(callee) || args.iter().any(expr_has_generic)
+        }
         ExprKind::Number(_)
         | ExprKind::BigInt(_)
         | ExprKind::FloatLit { .. }
@@ -228,6 +233,11 @@ pub fn type_key(ty: &Type) -> String {
         Type::Shreni(e) => format!("{}[>..]", type_key(e)),
         Type::FixedArray(e, k) => format!("{}[{}]", type_key(e), k),
         Type::Slice(e) => format!("{}[:]", type_key(e)),
+        Type::Vidhi { params, ret } => format!(
+            "vidhi[{}]->{}",
+            params.iter().map(type_key).collect::<Vec<_>>().join(","),
+            type_key(ret)
+        ),
         Type::Ref {
             pointee,
             is_const,
@@ -352,6 +362,8 @@ struct Mono {
 
     current_namespace: Option<String>,
     current_ret_type: Option<Type>,
+    /// Compteur des lambdas soulevées (`agni_lambda_N`).
+    lambda_counter: usize,
 }
 
 /// Monomorphise le programme et retourne un [`Program`] purement concret.
@@ -377,6 +389,7 @@ pub fn monomorphize(program: &Program) -> Result<Program, Diag> {
         call_stack: Vec::new(),
         in_progress_fns: HashSet::new(),
         in_progress_methods: HashSet::new(),
+        lambda_counter: 0,
         current_namespace: None,
         current_ret_type: None,
     };
@@ -895,6 +908,16 @@ impl Mono {
                 Type::FixedArray(Box::new(self.instantiate_type(e, subst)?), *k)
             }
             Type::Slice(e) => Type::Slice(Box::new(self.instantiate_type(e, subst)?)),
+            Type::Vidhi { params, ret } => {
+                let mut ps = Vec::with_capacity(params.len());
+                for p in params {
+                    ps.push(self.instantiate_type(p, subst)?);
+                }
+                Type::Vidhi {
+                    params: ps,
+                    ret: Box::new(self.instantiate_type(ret, subst)?),
+                }
+            }
             Type::Ref {
                 pointee,
                 is_const,
@@ -1347,6 +1370,16 @@ impl Mono {
                 Type::FixedArray(Box::new(self.subst_type_rec(*e, subst)?), k)
             }
             Type::Slice(e) => Type::Slice(Box::new(self.subst_type_rec(*e, subst)?)),
+            Type::Vidhi { params, ret } => {
+                let mut ps = Vec::with_capacity(params.len());
+                for p in params {
+                    ps.push(self.subst_type_rec(p, subst)?);
+                }
+                Type::Vidhi {
+                    params: ps,
+                    ret: Box::new(self.subst_type_rec(*ret, subst)?),
+                }
+            }
             Type::Ref {
                 pointee,
                 is_const,
@@ -1636,6 +1669,23 @@ impl Mono {
                 if let Some(eb) = else_branch {
                     self.subst_expr(eb, subst)?;
                 }
+            }
+            ExprKind::CallValue { callee, args } => {
+                self.subst_expr(callee, subst)?;
+                for a in args {
+                    self.subst_expr(a, subst)?;
+                }
+            }
+            ExprKind::Lambda { params, body } => {
+                for p in params {
+                    // Les paramètres synthétiques `$T…` des lambdas non
+                    // typées sont résolus à l'abaissement depuis le
+                    // contexte `vidhi` attendu, pas ici.
+                    if !matches!(&p.ty, Type::TypeParam(n) if n.starts_with('$')) {
+                        self.subst_type_shallow(&mut p.ty, subst)?;
+                    }
+                }
+                self.subst_expr(body, subst)?;
             }
             ExprKind::ConstIf {
                 cond,
@@ -2135,6 +2185,129 @@ impl Mono {
                             else_ty
                         }
                     }
+                })
+            }
+            ExprKind::CallValue { callee, args } => {
+                let callee_ty = self.lower_expr(callee, None, env)?;
+                let ret = match &callee_ty {
+                    Type::Vidhi { params, ret } => {
+                        if args.len() != params.len() {
+                            return Err(LowerErr::Diag(Diag::error(format!(
+                                "appel indirect : {} argument(s) pour {} paramètre(s)",
+                                args.len(),
+                                params.len()
+                            ))));
+                        }
+                        let ret = (**ret).clone();
+                        for (a, p) in args.iter_mut().zip(params.iter()) {
+                            self.lower_expr(a, Some(p), env)?;
+                        }
+                        ret
+                    }
+                    Type::Ref { pointee, .. } => match &**pointee {
+                        Type::Vidhi { params, ret } => {
+                            if args.len() != params.len() {
+                                return Err(LowerErr::Diag(Diag::error(format!(
+                                    "appel indirect : {} argument(s) pour {} paramètre(s)",
+                                    args.len(),
+                                    params.len()
+                                ))));
+                            }
+                            let ret = (**ret).clone();
+                            for (a, p) in args.iter_mut().zip(params.iter()) {
+                                self.lower_expr(a, Some(p), env)?;
+                            }
+                            ret
+                        }
+                        _ => {
+                            for a in args.iter_mut() {
+                                self.lower_expr(a, None, env)?;
+                            }
+                            Type::Shunyam
+                        }
+                    },
+                    _ => {
+                        for a in args.iter_mut() {
+                            self.lower_expr(a, None, env)?;
+                        }
+                        Type::Shunyam
+                    }
+                };
+                Ok(ret)
+            }
+            ExprKind::Lambda { params, body } => {
+                // Soulèvement (P2 vague 6) : fonction synthétique sans
+                // capture ; les types des paramètres viennent des
+                // annotations ou du `vidhi` attendu.
+                let params = params.clone();
+                let mut body_expr = (**body).clone();
+                let expected_vidhi = expected.and_then(|t| match t {
+                    Type::Vidhi { params: p, ret } => Some((p.clone(), (**ret).clone())),
+                    Type::Ref { pointee, .. } => match &**pointee {
+                        Type::Vidhi { params: p, ret } => Some((p.clone(), (**ret).clone())),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                let empty_subst = HashMap::new();
+                let mut resolved_params: Vec<Param> = Vec::with_capacity(params.len());
+                for (i, p) in params.iter().enumerate() {
+                    let is_synth = matches!(&p.ty, Type::TypeParam(n) if n.starts_with('$'));
+                    let ty = if is_synth {
+                        expected_vidhi
+                            .as_ref()
+                            .and_then(|(ps, _)| ps.get(i).cloned())
+                            .ok_or_else(|| {
+                                LowerErr::Diag(Diag::error(format!(
+                                    "paramètre '{}' de lambda non typé sans contexte 'vidhi' attendu",
+                                    p.name
+                                )))
+                            })?
+                    } else {
+                        self.instantiate_type(&p.ty, &empty_subst)?
+                    };
+                    resolved_params.push(Param {
+                        name: p.name.clone(),
+                        ty,
+                    });
+                }
+                let synth = format!("agni_lambda_{}", self.lambda_counter);
+                self.lambda_counter += 1;
+                let saved_ret = self.current_ret_type.clone();
+                let mut lenv = LocalEnv::new();
+                for p in &resolved_params {
+                    lenv.insert(
+                        p.name.clone(),
+                        VarEntry {
+                            ty: p.ty.clone(),
+                            mutable: true,
+                        },
+                    );
+                }
+                let expected_ret = expected_vidhi.as_ref().map(|(_, r)| r.clone());
+                self.current_ret_type = expected_ret.clone();
+                let body_ty = self.lower_expr(&mut body_expr, expected_ret.as_ref(), &mut lenv);
+                self.current_ret_type = saved_ret;
+                let body_ty = body_ty?;
+                let ret_ty = expected_ret.unwrap_or(body_ty);
+                let func = Function {
+                    name: synth.clone(),
+                    type_params: Vec::new(),
+                    params: resolved_params.clone(),
+                    return_type: ret_ty.clone(),
+                    body: vec![Statement::new(
+                        StatementKind::Return(Some(body_expr)),
+                        expr.span,
+                    )],
+                    namespace: self.current_namespace.clone(),
+                    origin: Origin::default(),
+                };
+                self.concrete_fns.insert(synth.clone(), func);
+                self.order_fns.push(synth.clone());
+                *expr = Expr::new(ExprKind::Variable(synth), expr.span);
+                Ok(Type::Vidhi {
+                    params: resolved_params.iter().map(|p| p.ty.clone()).collect(),
+                    ret: Box::new(ret_ty),
                 })
             }
             ExprKind::ConstIf {

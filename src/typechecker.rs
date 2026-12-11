@@ -924,6 +924,15 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
             ExprKind::Block { stmts, .. } => {
                 visit_stmts(stmts, pushes, views);
             }
+            ExprKind::Lambda { body, .. } => {
+                visit_expr(body, pushes, views);
+            }
+            ExprKind::CallValue { callee, args } => {
+                visit_expr(callee, pushes, views);
+                for a in args {
+                    visit_expr(a, pushes, views);
+                }
+            }
             ExprKind::ConstIf {
                 cond,
                 then_branch,
@@ -1223,6 +1232,15 @@ fn collect_container_views(stmts: &[Statement]) -> Vec<(FieldPath, usize)> {
             }
             ExprKind::Block { stmts, .. } => {
                 visit_stmts(stmts, views);
+            }
+            ExprKind::Lambda { body, .. } => {
+                visit_expr(body, views);
+            }
+            ExprKind::CallValue { callee, args } => {
+                visit_expr(callee, views);
+                for a in args {
+                    visit_expr(a, views);
+                }
             }
             ExprKind::ConstIf {
                 cond,
@@ -1590,6 +1608,12 @@ impl TypeChecker {
                     return Err(format!("Erreur de typage : {} pour {}", e, where_));
                 }
                 Ok(())
+            }
+            Type::Vidhi { params, ret } => {
+                for p in params {
+                    self.validate_type(p, TypePos::Param, ctx)?;
+                }
+                self.validate_type(ret, TypePos::Return, ctx)
             }
             Type::Slice(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::Ref { pointee, .. } => {
@@ -2911,6 +2935,7 @@ impl TypeChecker {
                     None => Vec::new(),
                 }
             }
+            ExprKind::Lambda { .. } | ExprKind::CallValue { .. } => Vec::new(),
             ExprKind::ConstIf {
                 then_branch,
                 else_branch,
@@ -5842,6 +5867,26 @@ impl TypeChecker {
                 if let Some(cty) = cty {
                     return Ok((cty.clone(), Prov::NONE));
                 }
+                // Fonction nommée comme valeur `vidhi` (P2 vague 6), si
+                // aucune variable locale ne la masque.
+                if !env.vars.contains_key(name)
+                    && let Some(sig) = self
+                        .functions
+                        .get(global)
+                        .or_else(|| {
+                            self.functions
+                                .get(&qname(self.current_namespace.as_deref(), global))
+                        })
+                        .cloned()
+                {
+                    return Ok((
+                        Type::Vidhi {
+                            params: sig.param_types,
+                            ret: Box::new(sig.return_type),
+                        },
+                        Prov::NONE,
+                    ));
+                }
                 let info = match env.vars.get(name) {
                     Some(info) => info,
                     None => return Err(self.unknown_variable_error(name, env)),
@@ -6213,6 +6258,13 @@ ExprKind::ArrayLit(elements) => {
                 cx.diverges = diverges;
                 Ok(result)
             }
+            ExprKind::Lambda { .. } => Err(
+                "Erreur interne : lambda non soulevée par la monomorphisation".to_string(),
+            ),
+            ExprKind::CallValue { callee, args } => {
+                let (callee_ty, _) = self.check_expr(callee, env, cx)?;
+                self.check_indirect_call(&callee_ty, args, env, cx, expr.span)
+            }
             ExprKind::ConstIf {
                 cond,
                 then_branch,
@@ -6505,11 +6557,26 @@ ExprKind::ArrayLit(elements) => {
                     return self.check_builtin_call(b, func, canonical, args, env, cx);
                 }
                 // Le nom est qualifié par la résolution (`ns::f`, ou `f` dans
-                // l'espace global).
-                let sig = self
-                    .functions
-                    .get(explicit_global(func))
-                    .ok_or_else(|| format!("Fonction non déclarée : '{}'", func))?;
+                // l'espace global). À défaut de fonction déclarée, une
+                // variable locale `vidhi` de ce nom est appelée indirectement.
+                let Some(sig) = self.functions.get(explicit_global(func)).cloned() else {
+                    if let Some(info) = env.vars.get(func).cloned()
+                        && matches!(
+                            &info.ty,
+                            Type::Vidhi { .. } | Type::Ref { .. }
+                        )
+                    {
+                        return self.check_indirect_call(
+                            &info.ty,
+                            args,
+                            env,
+                            cx,
+                            expr.span,
+                        );
+                    }
+                    return Err(format!("Fonction non déclarée : '{}'", func));
+                };
+                let sig = &sig;
                 if let Some(o) = self.fn_origin.get(explicit_global(func)) {
                     let o = *o;
                     self.check_visible(&o, cx.file, &format!("la fonction '{}'", func))?;
@@ -6776,6 +6843,67 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         Ok(())
+    }
+
+    /// Appel indirect par une valeur `vidhi` (P2 vague 6) : le type du
+    /// callee doit être (après déréférencement) un `vidhi[…]` ; résumé
+    /// inconnu conservateur (appels ordinaires vérifiés par ailleurs).
+    fn check_indirect_call(
+        &self,
+        callee_ty: &Type,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+        call_span: Span,
+    ) -> Result<(Type, Prov), Diag> {
+        let (params, ret) = match callee_ty {
+            Type::Vidhi { params, ret } => (params.clone(), (**ret).clone()),
+            Type::Ref { pointee, .. } => match &**pointee {
+                Type::Vidhi { params, ret } => (params.clone(), (**ret).clone()),
+                other => {
+                    return Err(format!(
+                        "Erreur de typage : appel d'une valeur de type '{}' qui n'est pas une fonction ('vidhi[…]' attendue)",
+                        other
+                    ));
+                }
+            },
+            other => {
+                return Err(format!(
+                    "Erreur de typage : appel d'une valeur de type '{}' qui n'est pas une fonction ('vidhi[…]' attendue)",
+                    other
+                ));
+            }
+        };
+        if args.len() != params.len() {
+            return Err(format!(
+                "Nombre d'arguments incorrect pour l'appel indirect : attendu {}, trouvé {}",
+                params.len(),
+                args.len()
+            ));
+        }
+        let mut ds_args = Vec::new();
+        for (i, (arg, expected_ty)) in args.iter().zip(&params).enumerate() {
+            let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
+            if !self.accepts(expected_ty, arg, &actual_ty, env) {
+                return Err(Self::mismatch(
+                    expected_ty,
+                    arg,
+                    format!(
+                        "Incohérence de type pour l'argument {} de l'appel indirect : attendu '{}', trouvé '{}'",
+                        i + 1,
+                        expected_ty,
+                        actual_ty
+                    ),
+                ));
+            }
+            if self.holds_ds(expected_ty) {
+                ds_args.push(p);
+            }
+        }
+        let summary = Summary::default();
+        self.check_leaky_call(&summary, &ds_args, None, env, cx, "indirect", call_span)?;
+        let prov = self.call_result_prov(&ret, &summary, &ds_args, None, env.level);
+        Ok((ret, prov))
     }
 
     /// Appel UFCS (P2 vague 3) : `receveur.f(args)` résolu vers la fonction
@@ -11970,5 +12098,35 @@ mod tests {
         )
         .unwrap_err();
         assert!(bad.to_string().contains("incompatibles"), "{bad}");
+    }
+    #[test]
+    fn test_hof_indirect_calls() {
+        // Fonction comme valeur, variable vidhi appelée, lambda stockée ;
+        // arité d'appel indirect refusée.
+        let ok = parse_and_check(
+            r#"
+            karyam double(x: purnanka) -> purnanka { pratigaccha x * 2; }
+            karyam applique(f: vidhi[purnanka] -> purnanka, v: purnanka) -> purnanka {
+                pratigaccha f(v);
+            }
+            karyam mukhyam() -> purnanka {
+                mana g: vidhi[purnanka] -> purnanka = double;
+                mana h: vidhi[purnanka] -> purnanka = (x) => x + 1;
+                pratigaccha g(10) + h(10) + applique(g, 1);
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad = parse_and_check(
+            r#"
+            karyam double(x: purnanka) -> purnanka { pratigaccha x * 2; }
+            karyam mukhyam() -> purnanka {
+                mana f: vidhi[purnanka] -> purnanka = double;
+                pratigaccha f(1, 2);
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("appel indirect"), "{bad}");
     }
 }

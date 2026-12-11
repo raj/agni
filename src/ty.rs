@@ -361,7 +361,9 @@ fn layout_size_and_align_rec(
             FloatKind::F64 => Ok((8, 8)),
         },
         Type::Satyam => Ok((1, 1)),
-        Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Ok((8, 8)),
+        Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } | Type::Vidhi { .. } => {
+            Ok((8, 8))
+        }
         Type::Custom(name) => {
             if visiting.iter().any(|n| n == name) {
                 return Err(format!("type récursif par valeur : '{}'", name));
@@ -427,7 +429,11 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             Type::Float(FloatKind::F32) => Ok(Some(4)),
             Type::Float(FloatKind::F64) => Ok(Some(8)),
             Type::Satyam => Ok(Some(1)),
-            Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Ok(Some(8)),
+            Type::Nadi
+            | Type::Shreni(_)
+            | Type::Pratijna
+            | Type::Ref { .. }
+            | Type::Vidhi { .. } => Ok(Some(8)),
             Type::Slice(_) => Ok(Some(16)),
             Type::FixedArray(elem, k) => {
                 Ok(size(elem, custom, visiting)?.map(|e| e.saturating_mul(*k)))

@@ -1,0 +1,18 @@
+// PLAN_P2M — fonctions d'ordre supérieur : valeur fonction nommée,
+// lambda immédiate et stockée, paramètre `vidhi` générique spécialisé.
+karyam double(x: purnanka) -> purnanka { pratigaccha x * 2; }
+karyam inc(x: purnanka) -> purnanka { pratigaccha x + 1; }
+karyam applique(f: vidhi[purnanka] -> purnanka, v: purnanka) -> purnanka {
+    pratigaccha f(v) + f(v + 1);
+}
+karyam applique_g<T>(f: vidhi[T] -> T, v: T) -> T {
+    pratigaccha f(f(v));
+}
+karyam mukhyam() -> purnanka {
+    mana g: vidhi[purnanka] -> purnanka = double;
+    mana h = applique(g, 10);
+    mana i = applique((x) => x + 100, 1);
+    mana j = ((x: purnanka) => x * 3)(5);
+    mudraya("%ld %ld %ld %ld %ld\n", h, i, j, applique_g(inc, 10), applique_g((x: purnanka) => x * 2, 3));
+    pratigaccha 0;
+}

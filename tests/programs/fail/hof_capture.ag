@@ -1,0 +1,6 @@
+// PLAN_P2M — vague 1 : les lambdas ne capturent pas les variables locales.
+karyam mukhyam() -> purnanka {
+    parivartya y = 5;
+    mana f: vidhi[purnanka] -> purnanka = (x) => x + y;
+    pratigaccha f(1);
+}

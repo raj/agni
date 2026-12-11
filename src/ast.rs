@@ -34,6 +34,12 @@ pub enum Type {
         /// l'adresse 0 (`null`), inutilisable sans rétrécissement.
         optional: bool,
     },
+    /// Type fonction `vidhi[T1, T2] -> R` (P2 vague 6) : pointeur de
+    /// fonction capturé sans fermeture, passé aux appels indirects.
+    Vidhi {
+        params: Vec<Type>,
+        ret: Box<Type>,
+    },
     /// Tranche `T[:]` (étape 10) : vue `(adresse, longueur)` sur un tableau,
     /// sans possession — les règles de racine de l'étape 9 s'appliquent.
     Slice(Box<Type>),
@@ -159,6 +165,16 @@ impl std::fmt::Display for Type {
                     write!(f, "&")
                 }
             }
+            Type::Vidhi { params, ret } => write!(
+                f,
+                "vidhi[{}] -> {}",
+                params
+                    .iter()
+                    .map(|t| t.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                ret
+            ),
             Type::Slice(elem) => write!(f, "{}[:]", elem),
             Type::Nadi => write!(f, "नाडी (nadi / canal)"),
             Type::Pratijna => write!(f, "प्रतिज्ञा (pratijna / tâche)"),
@@ -283,6 +299,18 @@ pub enum ExprKind {
     Call {
         func: String,
         type_args: Vec<Type>,
+        args: Vec<Expr>,
+    },
+    /// Lambda `(params) => corps` (P2 vague 6) : sans capture, soulevée
+    /// en fonction synthétique par la monomorphisation.
+    Lambda {
+        params: Vec<Param>,
+        body: Box<Expr>,
+    },
+    /// Appel indirect `callee(args)` où le callee n'est pas un simple nom
+    /// (expression de type `vidhi`, lambda immédiate…).
+    CallValue {
+        callee: Box<Expr>,
         args: Vec<Expr>,
     },
     EnumVariant {
