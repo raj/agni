@@ -550,3 +550,56 @@ fn format_rewrites_and_check_mode() {
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(fs::read_to_string(&src).unwrap(), formatted);
 }
+
+#[test]
+fn fetch_installs_from_local_registry() {
+    let w = Work::new("fetch");
+    let registry = w.path().join("registry");
+    let proj = w.path().join("proj");
+    fs::create_dir_all(registry.join("verlib")).unwrap();
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(
+        registry.join("verlib/gfx.ag"),
+        "karyam gfx_valeur() -> purnanka { pratigaccha 42; }\n",
+    )
+    .unwrap();
+    let main = proj.join("main.ag");
+    fs::write(
+        &main,
+        "aayaata gfx from \"verlib@v1\";\nkaryam mukhyam() -> purnanka {\n    mudraya(\"%ld\\n\", gfx_valeur());\n    pratigaccha 0;\n}\n",
+    )
+    .unwrap();
+    // Sans fetch, la résolution directe échoue (pas de verlib/ local).
+    let out = w.agnic().arg("run").arg(&main).output().unwrap();
+    assert!(!out.status.success(), "avant fetch : {}", text(&out));
+    // Fetch depuis le registre local.
+    let out = w
+        .agnic()
+        .env("AGNI_PACKAGES_DIR", &registry)
+        .args(["fetch"])
+        .arg(&main)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "fetch : {}", text(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("verlib@v1"));
+    assert!(proj.join(".agni-packages/verlib@v1/gfx.ag").is_file());
+    // Le programme résout maintenant le paquet installé.
+    let out = w.agnic().arg("run").arg(&main).output().unwrap();
+    assert!(out.status.success(), "après fetch : {}", text(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+    // Paquet absent du registre : erreur claire, code 1.
+    fs::write(
+        proj.join("bad.ag"),
+        "aayaata inconnu from \"absentpkg@v9\";\nkaryam mukhyam() -> purnanka { pratigaccha 0; }\n",
+    )
+    .unwrap();
+    let out = w
+        .agnic()
+        .env("AGNI_PACKAGES_DIR", &registry)
+        .args(["fetch"])
+        .arg(proj.join("bad.ag"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("paquet introuvable"), "{}", text(&out));
+}

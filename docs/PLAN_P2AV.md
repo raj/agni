@@ -28,11 +28,11 @@ externes versionnées. Périmètre de cette vague : registre
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `src/fetch.rs` : scan des imports versionnés dans les tokens,
+- [x] `src/fetch.rs` : scan des imports versionnés dans les tokens,
   copie récursive, installation ; tests unitaires du scan.
-- [ ] Résolution : repli `.agni-packages` dans
+- [x] Résolution : repli `.agni-packages` dans
   `resolve_versioned_import_in`.
-- [ ] CLI : sous-commande `fetch [--force]` ; test CLI registre
+- [x] CLI : sous-commande `fetch [--force]` ; test CLI registre
   temporaire → fetch → `agnic run` résout le paquet installé.
 - [ ] Docs : § Modules, TODO lignes 189/368 annotées, bilan.
 

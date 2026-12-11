@@ -115,13 +115,35 @@ fn resolve_versioned_import_in(
         ));
     }
     if repo.ends_with(".ag") {
-        return Ok(resolve_import_path_in(repo, base_dir, std_dir));
+        let primary = resolve_import_path_in(repo, base_dir, std_dir);
+        if primary.exists() {
+            return Ok(primary);
+        }
+        if let Some(base) = base_dir {
+            let stem = repo.strip_suffix(".ag").unwrap();
+            let installed = base
+                .join(".agni-packages")
+                .join(format!("{stem}@{version}.ag"));
+            if installed.exists() {
+                return Ok(installed);
+            }
+        }
+        return Ok(primary);
     }
-    Ok(resolve_import_path_in(
-        &format!("{repo}/{nom}.ag"),
-        base_dir,
-        std_dir,
-    ))
+    let primary = resolve_import_path_in(&format!("{repo}/{nom}.ag"), base_dir, std_dir);
+    if primary.exists() {
+        return Ok(primary);
+    }
+    if let Some(base) = base_dir {
+        let installed = base
+            .join(".agni-packages")
+            .join(format!("{repo}@{version}"))
+            .join(format!("{nom}.ag"));
+        if installed.exists() {
+            return Ok(installed);
+        }
+    }
+    Ok(primary)
 }
 
 fn resolve_import_path_in(path_str: &str, base_dir: Option<&Path>, std_dir: &Path) -> PathBuf {

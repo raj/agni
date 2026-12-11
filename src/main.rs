@@ -70,6 +70,16 @@ enum Commands {
     /// définition, complétion) branché sur le compilateur
     Lsp,
 
+    /// Installe les paquets versionnés d'un programme depuis le registre local
+    Fetch {
+        /// Fichier source Agni (.ag)
+        file: PathBuf,
+
+        /// Réinstaller même si le paquet est déjà présent
+        #[arg(long)]
+        force: bool,
+    },
+
     /// Formate un fichier .ag (indentation canonique, sur place)
     Format {
         /// Fichier source Agni (.ag)
@@ -134,6 +144,17 @@ fn main() {
         Commands::Lsp => {
             exit(agni::lsp::serve());
         }
+        Commands::Fetch { file, force } => match agni::fetch::fetch_imports(&file, force) {
+            Ok(installed) => {
+                for label in installed {
+                    println!("installé {label}");
+                }
+            }
+            Err(e) => {
+                eprintln!("❌ {e}");
+                exit(1);
+            }
+        },
         Commands::Format { file, check } => {
             let src = match fs::read_to_string(&file) {
                 Ok(s) => s,

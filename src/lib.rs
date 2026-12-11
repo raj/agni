@@ -22,6 +22,7 @@ pub mod codegen;
 pub mod compiler;
 pub mod const_eval;
 pub mod diag;
+pub mod fetch;
 pub mod format;
 pub mod lexer;
 pub mod lsp;
