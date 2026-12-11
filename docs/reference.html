@@ -1147,6 +1147,12 @@ mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 
 <p>Drapeaux, largeur et précision sont autorisés (<code>%-8ld</code>, <code>%08.3f</code>). La largeur ou précision dynamique <code>*</code>, ainsi que <code>%n</code> et <code>%p</code>, sont interdits. Le nombre d'arguments doit correspondre <strong>exactement</strong> au nombre de spécifications&nbsp;; toute incohérence est une erreur de compilation.</p>
 
+<p><strong>Formatage typé.</strong> <code>format(fmt, args…)</code> applique les mêmes vérifications que <code>mudraya</code> mais rend une <code>वाक्यम्</code> au lieu d'écrire sur la sortie&nbsp;; <code>print(args…)</code> infère les spécifications des types des arguments (<code>%ld</code>, <code>%f</code>, <code>%s</code>), les joint par des espaces et termine par un saut de ligne (zéro argument : juste le saut de ligne)&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> s = format("x=%ld y=%s", 41 + 1, "ok") ;   <span class="cm">// "x=42 y=ok"</span>
+print("total", 42, 2.5) ;                          <span class="cm">// total 42 2.500000</span>
+print() ;                                          <span class="cm">// ligne vide</span></code></pre>
+
 <hr>
 
 <h2 id="s16"><span class="num">16.</span>Compilation et ligne de commande</h2>
@@ -1308,6 +1314,8 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <tr><td><code>प्रतिलिपि(x)</code></td><td><code>copy(x)</code> / <code>pratilipi(x)</code></td><td>copie profonde explicite (tableaux détachés)</td></tr>
 <tr><td>—</td><td><code>memcpy(dst, src)</code></td><td>copie <code>min(len)</code> éléments entre tableaux de même élément</td></tr>
 <tr><td>—</td><td><code>memset(dst, val)</code></td><td>remplit chaque élément de <code>dst</code> avec <code>val</code></td></tr>
+<tr><td>—</td><td><code>format(fmt, …)</code></td><td><code>-&gt; vakyam</code> : formatage typé en chaîne</td></tr>
+<tr><td>—</td><td><code>print(…)</code></td><td>affichage typé joint par des espaces + saut de ligne</td></tr>
 <tr><td><code>पठ_पङ्क्ति()</code></td><td><code>patha_pankti()</code></td><td><code>-&gt; vakyam</code> : lit une ligne au clavier</td></tr>
 <tr><td><code>अङ्क_पठ(s)</code></td><td><code>anka_patha(s)</code> / <code>parse_int(s)</code></td><td><code>-&gt; purnanka</code> : chaîne → entier (strict, panic si illisible)</td></tr>
 <tr><td><code>दशांश_पठ(s)</code></td><td><code>dashamsha_patha(s)</code> / <code>parse_float(s)</code></td><td><code>-&gt; dashamsha</code> : chaîne → flottant (strict, panic si illisible)</td></tr>

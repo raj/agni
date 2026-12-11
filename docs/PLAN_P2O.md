@@ -34,4 +34,10 @@ Reste P2 de la ligne TODO 334 (natives) : formatage typé au-delà du
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan format/print (rempli en clôture, commit de base `2fc839e`).**
+>
+> - **Tests unitaires** : 290 → 291. **Fixtures ajoutées** : `run/print_format.ag`, `fail/format_bad_spec.ag`, `fail/print_struct.ag`.
+> - **Livré** : `format()` (validation factorisée avec `mudraya`, résultat `वाक्यम्` via `agni_format` vsnprintf sur l'arène) ; `print()` aux spécifications inférées (%ld/%f/%s, espaces, saut de ligne — zéro argument = ligne vide) ; préparation d'arguments factorisée (`prepare_print_value`).
+> - **Inattendus** : un caractère parasite dans le runtime a cassé la première compilation C (corrigé) ; le saut de ligne de `print` ne doit pas aussi figurer dans le tampon formaté (double `
+` initial, corrigé).
+> - **Reste** : néant sur cette ligne (334 close).
