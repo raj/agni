@@ -8,6 +8,8 @@
 #include <errno.h>
 #include <sys/mman.h>
 #include <sys/types.h>
+#include <sys/stat.h>
+#include <dirent.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <math.h>
@@ -1397,6 +1399,83 @@ int64_t agni_sanchika_likha(const char* path, const char* content) {
     size_t written = fwrite(content, 1, len, f);
     fclose(f);
     return (written == len) ? 1 : 0;
+}
+
+// --- Module os (P2 vague 20) : environnement, répertoires, binaire ---
+// getenv -> chaîne Agni (vide si absente).
+int64_t* agni_env_get(const char* name) {
+    const char* v = getenv(name ? name : "");
+    return agni_cstr_to_shreni(v ? v : "");
+}
+
+int64_t agni_os_is_dir(const char* path) {
+    struct stat st;
+    return (path && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
+}
+
+int64_t agni_os_is_file(const char* path) {
+    struct stat st;
+    return (path && stat(path, &st) == 0 && S_ISREG(st.st_mode)) ? 1 : 0;
+}
+
+// Noms d'un répertoire (hors "." et "..") ; tableau vide si erreur.
+int64_t* agni_os_read_dir(const char* path) {
+    int64_t* arr = agni_array_new(0, sizeof(int64_t));
+    if (!path) return arr;
+    DIR* d = opendir(path);
+    if (!d) return arr;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+            continue;
+        }
+        int64_t* name = agni_cstr_to_shreni(ent->d_name);
+        arr = agni_array_push(arr, sizeof(int64_t));
+        int64_t* slot = (int64_t*)((char*)arr + 8);
+        slot[arr[0] - 1] = (int64_t)(intptr_t)name;
+    }
+    closedir(d);
+    return arr;
+}
+
+// Lecture binaire complète (octets NUL compris) ; vide si erreur.
+int64_t* agni_os_read_bytes(const char* path) {
+    if (!path) return agni_bytes_wrap((const uint8_t*)"", 0, 1);
+    FILE* f = fopen(path, "rb");
+    if (!f) return agni_bytes_wrap((const uint8_t*)"", 0, 1);
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return agni_bytes_wrap((const uint8_t*)"", 0, 1);
+    }
+    long sz = ftell(f);
+    if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return agni_bytes_wrap((const uint8_t*)"", 0, 1);
+    }
+    uint8_t* buf = (uint8_t*)agni_stack_alloc((uint64_t)sz + 1);
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    return agni_bytes_wrap(buf, (int64_t)got, 1);
+}
+
+// Écriture binaire par longueur explicite ; 1 si tout est écrit.
+int64_t agni_os_write_bytes(const char* path, const uint8_t* data, int64_t len) {
+    if (!path || len < 0) return 0;
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    size_t put = len > 0 ? fwrite(data, 1, (size_t)len, f) : 0;
+    fclose(f);
+    return ((int64_t)put == len) ? 1 : 0;
+}
+
+const char* agni_os_platform(void) {
+#if defined(_WIN32)
+    return "windows";
+#elif defined(__APPLE__)
+    return "macos";
+#else
+    return "linux";
+#endif
 }
 
 // पठ_पङ्क्ति (patha_pankti / read_line) : lit une ligne ENTIÈRE de stdin

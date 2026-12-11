@@ -11,3 +11,4 @@
 आयात "std/vikalpa.ag" ;
 आयात "std/dictionnaire.ag" ;
 आयात "std/algo.ag" ;
+आयात "std/os.ag" ;

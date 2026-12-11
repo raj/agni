@@ -7330,6 +7330,86 @@ impl CodeGen {
                 ));
                 Ok((r, Type::Float(FloatKind::F64)))
             }
+            "os_env" => {
+                let a = args
+                    .first()
+                    .ok_or_else(|| "La fonction 'os_env' attend un argument".to_string())?;
+                let cstr = self.gen_u8_cstr(a, locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_env_get(i8* {})\n",
+                    r, cstr
+                ));
+                Ok((r, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
+            }
+            "os_read_bytes" => {
+                let a = args
+                    .first()
+                    .ok_or_else(|| "La fonction 'os_read_bytes' attend un argument".to_string())?;
+                let cstr = self.gen_u8_cstr(a, locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_os_read_bytes(i8* {})\n",
+                    r, cstr
+                ));
+                Ok((r, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
+            }
+            "os_read_dir" => {
+                let a = args
+                    .first()
+                    .ok_or_else(|| "La fonction 'os_read_dir' attend un argument".to_string())?;
+                let cstr = self.gen_u8_cstr(a, locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_os_read_dir(i8* {})\n",
+                    r, cstr
+                ));
+                Ok((
+                    r,
+                    Type::Shreni(Box::new(Type::Shreni(Box::new(Type::Int(IntKind::U8))))),
+                ))
+            }
+            "os_write_bytes" => {
+                if args.len() != 2 {
+                    return Err("La fonction 'os_write_bytes' attend deux arguments".to_string());
+                }
+                let p = self.gen_u8_cstr(&args[0], locals, out)?;
+                let (dv, dt) = self.generate_expr(&args[1], locals, out)?;
+                let (dv, dt) = self.deref_if_ref(dv, &dt, out);
+                let (data, len) = self.u8_family_parts(&dv, &dt, out);
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_os_write_bytes(i8* {}, i8* {}, i64 {})\n",
+                    r, p, data, len
+                ));
+                Ok((r, Type::Int(IntKind::I64)))
+            }
+            "os_is_dir" | "os_is_file" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'os_is_dir'/'os_is_file' attend un argument".to_string()
+                })?;
+                let cstr = self.gen_u8_cstr(a, locals, out)?;
+                let raw = self.new_reg();
+                let fname = if func == "os_is_dir" {
+                    "agni_os_is_dir"
+                } else {
+                    "agni_os_is_file"
+                };
+                out.push_str(&format!("  {} = call i64 @{} (i8* {})\n", raw, fname, cstr));
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = trunc i64 {} to i1\n", r, raw));
+                Ok((r, Type::Satyam))
+            }
+            "os_platform" => {
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = call i8* @agni_os_platform()\n", r));
+                let w = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_cstr_to_shreni(i8* {})\n",
+                    w, r
+                ));
+                Ok((w, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
+            }
             "sanchika_patha" | "सञ्चिका_पठ" => {
                 let a = args
                     .first()
@@ -8194,6 +8274,13 @@ declare void @agni_virama(i64)
 declare void @agni_samarpana()
 declare i64 @agni_samaya_mili()
 declare i8* @agni_sanchika_patha(i8*)
+declare i64* @agni_env_get(i8*)
+declare i64* @agni_os_read_dir(i8*)
+declare i64* @agni_os_read_bytes(i8*)
+declare i64 @agni_os_write_bytes(i8*, i8*, i64)
+declare i8* @agni_os_platform()
+declare i64 @agni_os_is_dir(i8*)
+declare i64 @agni_os_is_file(i8*)
 declare i64 @agni_sanchika_likha(i8*, i8*)
 declare i8* @agni_patha_pankti()
 declare i8* @agni_vakya_sankhya(i64)

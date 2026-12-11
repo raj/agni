@@ -1,0 +1,31 @@
+// PLAN_P2AC — module os : mkdir/exists/is_dir/is_file, E/S binaires
+// (octet NUL compris), read_dir, environnement absent, plateforme.
+aayaata "std/os.ag";
+karyam mukhyam() -> purnanka {
+    mana dir: vakyam = "_os_fixture_tmp";
+    os_remove(dir + "/a.txt");
+    os_remove(dir + "/b.bin");
+    os_remove(dir);
+    mudraya("%ld\n", os_mkdir(dir) == 0);
+    mana data: shreni[u8] = [65, 0, 66, 200];
+    mudraya("%ld\n", os_write_bytes(dir + "/b.bin", data));
+    mana back = os_read_bytes(dir + "/b.bin");
+    mudraya("%ld %ld %ld %ld %ld\n", back.dairghyam(), back[0], back[1], back[2], back[3]);
+    mudraya("%ld\n", os_write_bytes(dir + "/a.txt", "salut"));
+    mudraya("%ld %ld %ld %ld\n", os_exists(dir + "/a.txt"), os_is_file(dir + "/a.txt"), os_is_dir(dir), os_is_dir(dir + "/a.txt"));
+    mana names = os_read_dir(dir);
+    parivartya trouve_a: satyam = mithya;
+    parivartya trouve_b: satyam = mithya;
+    parivartya i: purnanka = 0;
+    yavat (i < names.dairghyam()) {
+        yadi (names[i] == "a.txt") { trouve_a = satyam; }
+        anyatha yadi (names[i] == "b.bin") { trouve_b = satyam; }
+        i = i + 1;
+    }
+    mudraya("%ld %ld %ld\n", names.dairghyam(), trouve_a, trouve_b);
+    mudraya("%ld\n", os_platform().dairghyam() > 0);
+    mudraya("%ld\n", os_env("AGNI_OS_ABSENT_XYZ_9").dairghyam());
+    mudraya("%ld %ld\n", os_remove(dir + "/a.txt") == 0, os_remove(dir + "/b.bin") == 0);
+    mudraya("%ld %ld\n", os_remove(dir) == 0, os_exists(dir));
+    pratigaccha 0;
+}

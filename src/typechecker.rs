@@ -209,6 +209,13 @@ pub(crate) enum Builtin {
     Print,
     VarintEncodage,
     VarintDecodage,
+    OsEnv,
+    OsReadDir,
+    OsReadBytes,
+    OsWriteBytes,
+    OsPlatform,
+    OsIsDir,
+    OsIsFile,
 }
 
 /// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
@@ -255,6 +262,13 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
         &["varint_decodage", "varint_decode"],
         Builtin::VarintDecodage,
     ),
+    (&["os_env"], Builtin::OsEnv),
+    (&["os_read_dir"], Builtin::OsReadDir),
+    (&["os_read_bytes"], Builtin::OsReadBytes),
+    (&["os_write_bytes"], Builtin::OsWriteBytes),
+    (&["os_platform"], Builtin::OsPlatform),
+    (&["os_is_dir"], Builtin::OsIsDir),
+    (&["os_is_file"], Builtin::OsIsFile),
 ];
 
 /// Recherche une fonction intégrée par n'importe lequel de ses noms ;
@@ -332,6 +346,18 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
         // LEB128 explicite (P2 vague 16) : encodage alloué, décodage
         // en préfixe rendant (valeur, consommés).
         Builtin::VarintEncodage => (vec![Ty(Type::Int(IntKind::Varint))], RetSpec::Ty(v), true),
+        // Module os (P2 vague 20) : environnement, répertoires, binaire.
+        Builtin::OsEnv | Builtin::OsReadBytes => (vec![Utf8Family], RetSpec::Ty(v.clone()), true),
+        Builtin::OsReadDir => (
+            vec![Utf8Family],
+            RetSpec::Ty(Type::Shreni(Box::new(v.clone()))),
+            true,
+        ),
+        Builtin::OsWriteBytes => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
+        Builtin::OsPlatform => (vec![], RetSpec::Ty(v), true),
+        Builtin::OsIsDir | Builtin::OsIsFile => {
+            (vec![Utf8Family], RetSpec::Ty(Type::Satyam), false)
+        }
         Builtin::VarintDecodage => (
             vec![Utf8Family],
             RetSpec::Ty(Type::Tuple(vec![

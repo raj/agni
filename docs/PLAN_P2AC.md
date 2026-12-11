@@ -31,15 +31,15 @@ Sous-processus = P3 explicite, hors vague.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Runtime C : les cinq helpers (getenv, opendir/readdir,
+- [x] Runtime C : les cinq helpers (getenv, opendir/readdir,
   lecture/écriture binaire par longueur, plateforme) ; includes
   `<sys/stat.h>`/`<dirent.h>`.
-- [ ] Typeur+codegen : builtins `os_env`, `os_read_dir`,
+- [x] Typeur+codegen : builtins `os_env`, `os_read_dir`,
   `os_read_bytes`, `os_write_bytes`, `os_platform` (signatures,
   appels runtime, déclarations LLVM).
-- [ ] `std/os.ag` : extern libc + helpers runtime, wrappers
+- [x] `std/os.ag` : extern libc + helpers runtime, wrappers
   `os_exists/is_dir/is_file/remove/mkdir` ; import dans `mula.ag`.
-- [ ] Fixture `run/os_module.ag` (environnement via une variable
+- [x] Fixture `run/os_module.ag` (environnement via une variable
   posée par le harnais ? non — écriture/lecture binaire avec NUL,
   mkdir/exists/is_dir/remove dans un sous-répertoire temporaire
   du cwd puis nettoyage, read_dir comptage+présence, plateforme

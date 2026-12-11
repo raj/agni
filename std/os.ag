@@ -1,0 +1,23 @@
+// 🔥 मूल OS (mula::os) - Système : environnement, fichiers, répertoires
+//
+// Disponibles sans wrapper (builtins runtime) : os_env(nom) -> vakyam,
+// os_read_dir(path) -> shreni[vakyam], os_read_bytes(path) -> shreni[u8],
+// os_write_bytes(path, data) -> purnanka, os_platform() -> vakyam,
+// os_is_dir(path) / os_is_file(path) -> satyam.
+// Ci-dessous : existence, suppression et création via libc (extern).
+
+extern fn access(path: vakyam, mode: purnanka) -> purnanka;
+extern fn remove(path: vakyam) -> purnanka;
+extern fn mkdir(path: vakyam, mode: purnanka) -> purnanka;
+
+karyam os_exists(path: vakyam) -> satyam {
+    pratigaccha access(path, 0) == 0;
+}
+
+karyam os_remove(path: vakyam) -> purnanka {
+    pratigaccha remove(path);
+}
+
+karyam os_mkdir(path: vakyam) -> purnanka {
+    pratigaccha mkdir(path, 511);
+}
