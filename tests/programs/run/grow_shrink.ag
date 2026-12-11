@@ -1,0 +1,14 @@
+// PLAN_P2U — `T[>..<]` : croissance et rétrécissement ; conversions
+// avec `श्रेणी` (`T[>..]`) par copie dans les deux sens.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[>..<] = [10, 20];
+    b.yojaya(30);
+    mana x = b.pop();
+    b.resize(3);
+    mudraya("%ld %ld %ld %ld\n", x, b.dairghyam(), b[2], b.cap());
+    mana s: shreni[purnanka] = b;
+    b.yojaya(99);
+    mana g: purnanka[>..<] = s;
+    mudraya("%ld %ld %ld %ld\n", s.dairghyam(), b.dairghyam(), g.dairghyam(), g[2]);
+    pratigaccha 0;
+}

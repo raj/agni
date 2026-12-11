@@ -1,0 +1,6 @@
+// PLAN_P2U — `T[>..]` (श्रेणी) est croissant uniquement : `pop` refusé.
+karyam mukhyam() -> purnanka {
+    parivartya b: shreni[purnanka] = [1, 2];
+    mana x = b.pop();
+    pratigaccha 0;
+}

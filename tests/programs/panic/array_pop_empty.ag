@@ -1,6 +1,6 @@
 // PLAN_P2E II — `pop()` sur une श्रेणी vide : panic explicite.
 karyam mukhyam() -> purnanka {
-    parivartya a: shreni[purnanka] = [1];
+    parivartya a: purnanka[>..<] = [1];
     mana x = a.pop();
     mana y = a.pop();
     pratigaccha 0;

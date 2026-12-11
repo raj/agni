@@ -1,6 +1,6 @@
 // PLAN_P2E II — comme `योजय`, le rétrécissement refuse un paramètre
 // (le tableau serait recopié, les références deviendraient fausses).
-karyam f(a: shreni[purnanka]) -> purnanka {
+karyam f(a: purnanka[>..<]) -> purnanka {
     mana x = a.pop();
     pratigaccha x;
 }

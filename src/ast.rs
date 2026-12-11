@@ -40,6 +40,10 @@ pub enum Type {
     /// `i64*` vers `[en-tête LEB128 10 o][octets…]` ; élément `u8`
     /// uniquement en vague 1.
     VarintArray(Box<Type>),
+    /// Tableau croissant-rétrécissant `T[>..<]` (P2 vague 14) : mêmes
+    /// pile propre et représentation que `श्रेणी[T]`, mais seul type
+    /// `<`-croissant autorisant `pop`/`clear`/`resize`.
+    GrowShrinkArray(Box<Type>),
     /// Référence `T&` / `const T&` (étape 9) : pointeur vers le stockage du
     /// type désigné (`pointee`), accès transparent, racine = variable hôte.
     Ref {
@@ -169,6 +173,7 @@ impl std::fmt::Display for Type {
             Type::FrozenArray(elem) => write!(f, "{}[]", elem),
             Type::DynBoundedArray(elem) => write!(f, "{}[..]", elem),
             Type::VarintArray(elem) => write!(f, "{}[varint]", elem),
+            Type::GrowShrinkArray(elem) => write!(f, "{}[>..<]", elem),
             Type::Ref {
                 pointee,
                 is_const,

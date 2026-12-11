@@ -1,9 +1,10 @@
-// PLAN_P2E II — `pop`/`clear`/`resize`/`cap` sur variable locale croissante
-// (pile propre) et champ de रूपम् (pile commune) ; une vue créée APRÈS le
+// PLAN_P2U — `pop`/`clear`/`resize`/`cap` sur `T[>..<]` (variable locale
+// croissante, pile propre ; `T[>..]` refuse le rétrécissement)
+// et champ de रूपम् (pile commune) ; une vue créée APRÈS le
 // rétrécissement reste valide et le `योजय` repart de la nouvelle longueur.
-rupam Panier { items: shreni[purnanka] }
+rupam Panier { items: purnanka[>..<] }
 karyam mukhyam() -> purnanka {
-    parivartya a: shreni[purnanka] = [10, 20, 30];
+    parivartya a: purnanka[>..<] = [10, 20, 30];
     mana x = a.pop();
     a.resize(4);
     mudraya("%ld %ld %ld %ld\n", x, a.dairghyam(), a[3], a.cap());
@@ -11,7 +12,7 @@ karyam mukhyam() -> purnanka {
     mudraya("%ld %ld\n", a.dairghyam(), a.cap());
     a.clear();
     mudraya("%ld %ld\n", a.dairghyam(), a.cap());
-    parivartya b: shreni[purnanka] = [10, 20, 30];
+    parivartya b: purnanka[>..<] = [10, 20, 30];
     mana y = b.pop();
     parivartya e = &b[0];
     b.yojaya(99);

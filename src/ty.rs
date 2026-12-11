@@ -277,6 +277,7 @@ pub fn is_u8_family(ty: &Type) -> bool {
         | Type::FrozenArray(e)
         | Type::DynBoundedArray(e)
         | Type::VarintArray(e)
+        | Type::GrowShrinkArray(e)
             if matches!(**e, Type::Int(IntKind::U8))
     )
 }
@@ -372,6 +373,7 @@ fn layout_size_and_align_rec(
         | Type::FrozenArray(_)
         | Type::DynBoundedArray(_)
         | Type::VarintArray(_)
+        | Type::GrowShrinkArray(_)
         | Type::Pratijna
         | Type::Ref { .. }
         | Type::Vidhi { .. } => Ok((8, 8)),
@@ -456,6 +458,7 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             | Type::FrozenArray(_)
             | Type::DynBoundedArray(_)
             | Type::VarintArray(_)
+            | Type::GrowShrinkArray(_)
             | Type::Pratijna
             | Type::Ref { .. }
             | Type::Vidhi { .. } => Ok(Some(8)),

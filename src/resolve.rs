@@ -291,6 +291,9 @@ impl Names {
             Type::VarintArray(elem) => {
                 Type::VarintArray(Box::new(self.expand(elem, ns, tp, path)?))
             }
+            Type::GrowShrinkArray(elem) => {
+                Type::GrowShrinkArray(Box::new(self.expand(elem, ns, tp, path)?))
+            }
             Type::FixedArray(elem, k) => {
                 Type::FixedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
             }

@@ -569,7 +569,7 @@ impl Root {
             Root::Idam => 0,
             Root::Var(v) => match env.vars.get(v) {
                 Some(info) if matches!(info.ty, Type::Ref { .. } | Type::Slice(_)) => info.prov.top,
-                Some(info) if matches!(info.ty, Type::Shreni(_)) => {
+                Some(info) if matches!(info.ty, Type::Shreni(_) | Type::GrowShrinkArray(_)) => {
                     if info.growable {
                         info.decl
                     } else {
@@ -594,7 +594,9 @@ impl Root {
                 Some(info) if matches!(info.ty, Type::Ref { .. } | Type::Slice(_)) => {
                     info.prov.dies
                 }
-                Some(info) if matches!(info.ty, Type::Shreni(_)) => info.growable || info.prov.dies,
+                Some(info) if matches!(info.ty, Type::Shreni(_) | Type::GrowShrinkArray(_)) => {
+                    info.growable || info.prov.dies
+                }
                 Some(info) => info.decl >= 1,
                 None => false,
             },
@@ -1617,9 +1619,10 @@ impl TypeChecker {
                     ))
                 }
             }
-            Type::Shreni(elem) | Type::FrozenArray(elem) | Type::DynBoundedArray(elem) => {
-                self.validate_type(elem, TypePos::Element, ctx)
-            }
+            Type::Shreni(elem)
+            | Type::FrozenArray(elem)
+            | Type::DynBoundedArray(elem)
+            | Type::GrowShrinkArray(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::VarintArray(elem) => {
                 // Vague 13 limitée : `u8[varint]` uniquement.
                 if **elem != Type::Int(IntKind::U8) {
@@ -1671,7 +1674,11 @@ impl TypeChecker {
                 }
                 for ty in types {
                     match ty {
-                        Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) => {
+                        Type::Shreni(_)
+                        | Type::FrozenArray(_)
+                        | Type::DynBoundedArray(_)
+                        | Type::VarintArray(_)
+                        | Type::GrowShrinkArray(_) => {
                             return Err(format!(
                                 "Erreur de typage : une श्रेणी ou un वाक्यम् dans un retour multiple n'est pas admis (N6) : un retour multiple ne contient que des scalaires, des रूपम् et des जाति ; rendez la श्रेणी seule (elle est promue automatiquement) ou via une रूपम् (trouvé '{}')",
                                 ty
@@ -2640,7 +2647,8 @@ impl TypeChecker {
             Type::Shreni(_)
             | Type::FrozenArray(_)
             | Type::DynBoundedArray(_)
-            | Type::VarintArray(_) => true,
+            | Type::VarintArray(_)
+            | Type::GrowShrinkArray(_) => true,
             // Une référence pointe vers un stockage qui meurt avec sa racine :
             // pour le masquage de provenance, elle « tient » toujours de la
             // pile (native ou données) de son hôte.
@@ -2881,6 +2889,7 @@ impl TypeChecker {
                 | Type::BoundedArray(ae, _)
                 | Type::DynBoundedArray(ae)
                 | Type::VarintArray(ae)
+                | Type::GrowShrinkArray(ae)
                 | Type::FrozenArray(ae),
             ) => {
                 return ee == ae;
@@ -2892,6 +2901,7 @@ impl TypeChecker {
                 | Type::BoundedArray(ae, _)
                 | Type::DynBoundedArray(ae)
                 | Type::VarintArray(ae)
+                | Type::GrowShrinkArray(ae)
                 | Type::FrozenArray(ae),
             ) => {
                 return ee == ae;
@@ -2903,6 +2913,7 @@ impl TypeChecker {
                 | Type::BoundedArray(ae, _)
                 | Type::DynBoundedArray(ae)
                 | Type::VarintArray(ae)
+                | Type::GrowShrinkArray(ae)
                 | Type::Shreni(ae)
                 | Type::FrozenArray(ae),
             ) => {
@@ -2920,6 +2931,19 @@ impl TypeChecker {
                 return ee == ae;
             }
             (
+                Type::GrowShrinkArray(ee),
+                Type::Slice(ae)
+                | Type::FixedArray(ae, _)
+                | Type::BoundedArray(ae, _)
+                | Type::Shreni(ae)
+                | Type::FrozenArray(ae)
+                | Type::DynBoundedArray(ae)
+                | Type::VarintArray(ae)
+                | Type::GrowShrinkArray(ae),
+            ) => {
+                return ee == ae;
+            }
+            (
                 Type::VarintArray(ee),
                 Type::Slice(ae)
                 | Type::FixedArray(ae, _)
@@ -2927,7 +2951,8 @@ impl TypeChecker {
                 | Type::Shreni(ae)
                 | Type::FrozenArray(ae)
                 | Type::DynBoundedArray(ae)
-                | Type::VarintArray(ae),
+                | Type::VarintArray(ae)
+                | Type::GrowShrinkArray(ae),
             ) => {
                 return ee == ae;
             }
@@ -2949,6 +2974,7 @@ impl TypeChecker {
                 | Type::FrozenArray(_)
                 | Type::DynBoundedArray(_)
                 | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_)
         ) && matches!(expr.kind(), ExprKind::ArrayLit(elements) if elements.is_empty())
         {
             return true;
@@ -3029,7 +3055,8 @@ impl TypeChecker {
                 | Type::BoundedArray(e, _)
                 | Type::FrozenArray(e)
                 | Type::DynBoundedArray(e)
-                | Type::VarintArray(e) => (**e).clone(),
+                | Type::VarintArray(e)
+                | Type::GrowShrinkArray(e) => (**e).clone(),
                 _ => return self.check_expr(expr, env, cx),
             };
             let (count_ty, _) = self.check_expr(count, env, cx)?;
@@ -3095,7 +3122,8 @@ impl TypeChecker {
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
-            | Type::VarintArray(e) => &**e,
+            | Type::VarintArray(e)
+            | Type::GrowShrinkArray(e) => &**e,
             _ => return self.check_expr(expr, env, cx),
         };
         let ExprKind::ArrayLit(elements) = expr.kind() else {
@@ -3446,6 +3474,7 @@ impl TypeChecker {
                                 | Type::FrozenArray(_)
                                 | Type::DynBoundedArray(_)
                                 | Type::VarintArray(_)
+                                | Type::GrowShrinkArray(_)
                                 | Type::Shreni(_)
                                 | Type::Tuple(_)
                                 | Type::Shunyam
@@ -3784,7 +3813,10 @@ impl TypeChecker {
                     init_ty
                 };
                 let prov = self.mask(&var_ty, init_prov);
-                let growable = matches!(var_ty, Type::Shreni(_));
+                let growable = matches!(
+                    var_ty,
+                    Type::Shreni(_) | Type::GrowShrinkArray(_)
+                );
                 let root = if matches!(&var_ty, Type::Ref { .. }) {
                     Self::unique_root(Self::roots_of_expr(init, env, &self.summaries))
                 } else {
@@ -4208,7 +4240,8 @@ impl TypeChecker {
                     Type::Shreni(elem_ty)
                     | Type::FrozenArray(elem_ty)
                     | Type::DynBoundedArray(elem_ty)
-                    | Type::VarintArray(elem_ty) => *elem_ty,
+                    | Type::VarintArray(elem_ty)
+                    | Type::GrowShrinkArray(elem_ty) => *elem_ty,
                     Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => *elem_ty,
                     Type::Slice(elem_ty) => *elem_ty,
                     other => {
@@ -4541,7 +4574,8 @@ impl TypeChecker {
                     Type::Shreni(elem_ty)
                     | Type::FrozenArray(elem_ty)
                     | Type::DynBoundedArray(elem_ty)
-                    | Type::VarintArray(elem_ty) => *elem_ty,
+                    | Type::VarintArray(elem_ty)
+                    | Type::GrowShrinkArray(elem_ty) => *elem_ty,
                     Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => *elem_ty,
                     Type::Slice(elem_ty) => *elem_ty,
                     other => {
@@ -4730,7 +4764,8 @@ impl TypeChecker {
                             Type::Shreni(elem)
                             | Type::FrozenArray(elem)
                             | Type::DynBoundedArray(elem)
-                            | Type::VarintArray(elem) => {
+                            | Type::VarintArray(elem)
+                            | Type::GrowShrinkArray(elem) => {
                                 let p = self.mask(&elem, prov.inner());
                                 (*elem, p)
                             }
@@ -5131,6 +5166,7 @@ impl TypeChecker {
                                 | Type::FrozenArray(_)
                                 | Type::DynBoundedArray(_)
                                 | Type::VarintArray(_)
+                                | Type::GrowShrinkArray(_)
                                 | Type::Custom(_)
                                 | Type::FixedArray(_, _)
                         );
@@ -5179,7 +5215,8 @@ impl TypeChecker {
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
-            | Type::VarintArray(e) => self.ty_contains_view_rec(e, visiting),
+            | Type::VarintArray(e)
+            | Type::GrowShrinkArray(e) => self.ty_contains_view_rec(e, visiting),
             Type::Tuple(ts) => ts.iter().any(|t| self.ty_contains_view_rec(t, visiting)),
             Type::Custom(name) => {
                 if !visiting.insert(name.clone()) {
@@ -5229,6 +5266,7 @@ impl TypeChecker {
                     | Type::FrozenArray(_)
                     | Type::DynBoundedArray(_)
                     | Type::VarintArray(_)
+                    | Type::GrowShrinkArray(_)
                     | Type::Custom(_)
                     | Type::FixedArray(_, _)
             );
@@ -6074,6 +6112,7 @@ impl TypeChecker {
             | Type::FrozenArray(elem)
             | Type::DynBoundedArray(elem)
             | Type::VarintArray(elem)
+            | Type::GrowShrinkArray(elem)
             | Type::Ref { pointee: elem, .. } => self.check_size_of(elem),
             Type::TypeParam(n) => Err(format!(
                 "मात्रा (sizeof) : paramètre de type '{}' non spécialisé",
@@ -6465,7 +6504,8 @@ ExprKind::ArrayLit(elements) => {
                         | Type::BoundedArray(e, _)
                         | Type::FrozenArray(e)
                         | Type::DynBoundedArray(e)
-                | Type::VarintArray(e) => (**e).clone(),
+                | Type::VarintArray(e)
+                | Type::GrowShrinkArray(e) => (**e).clone(),
                         other => {
                             return Err(format!(
                                 "Impossible de trancher un type qui n'est pas un tableau : '{}'",
@@ -6506,7 +6546,8 @@ ExprKind::ArrayLit(elements) => {
                     Type::Shreni(elem_ty)
                     | Type::FrozenArray(elem_ty)
                     | Type::DynBoundedArray(elem_ty)
-                    | Type::VarintArray(elem_ty) => {
+                    | Type::VarintArray(elem_ty)
+                    | Type::GrowShrinkArray(elem_ty) => {
                         let p = self.mask(&elem_ty, arr_prov.inner());
                         Ok((*elem_ty, p))
                     }
@@ -7425,7 +7466,8 @@ ExprKind::ArrayLit(elements) => {
             }
             Type::Shreni(elem_ty)
             | Type::BoundedArray(elem_ty, _)
-            | Type::DynBoundedArray(elem_ty) => {
+            | Type::DynBoundedArray(elem_ty)
+            | Type::GrowShrinkArray(elem_ty) => {
                 // Borné (P2 vague 9) : mêmes méthodes que la श्रेणी, mais
                 // stockage inline stable — pas d'exigence de pile propre
                 // ni de garde de recopie, et passage par référence permis.
@@ -7450,6 +7492,14 @@ ExprKind::ArrayLit(elements) => {
                     return Ok((Type::Int(IntKind::I64), Prov::NONE));
                 }
                 if is_pop_method(method) || is_clear_method(method) || is_resize_method(method) {
+                    if matches!(obj_ty, Type::Shreni(_)) {
+                        // `T[>..]` est croissant uniquement (P2 vague 14) :
+                        // le rétrécissement appartient à `T[>..<]`.
+                        return Err(format!(
+                            "Erreur de typage : la méthode '{}' est impossible sur une श्रेणी T[>..] (croissant uniquement) ; pour rétrécir, utilisez un tableau T[>..<]",
+                            method
+                        ));
+                    }
                     let want = if is_resize_method(method) { 1 } else { 0 };
                     if args.len() != want {
                         return Err(format!(
@@ -7843,7 +7893,8 @@ ExprKind::ArrayLit(elements) => {
             | Type::FixedArray(e, _)
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
-            | Type::VarintArray(e) => Some((**e).clone()),
+            | Type::VarintArray(e)
+            | Type::GrowShrinkArray(e) => Some((**e).clone()),
             _ => None,
         }
     }
@@ -7874,6 +7925,7 @@ ExprKind::ArrayLit(elements) => {
                 Type::FrozenArray(e) => Type::FrozenArray(e.clone()),
                 Type::DynBoundedArray(e) => Type::DynBoundedArray(e.clone()),
                 Type::VarintArray(e) => Type::VarintArray(e.clone()),
+                Type::GrowShrinkArray(e) => Type::GrowShrinkArray(e.clone()),
                 Type::Shreni(e)
                 | Type::FixedArray(e, _)
                 | Type::Slice(e)
@@ -8036,6 +8088,7 @@ ExprKind::ArrayLit(elements) => {
                             | Type::FrozenArray(_)
                             | Type::DynBoundedArray(_)
                             | Type::VarintArray(_)
+                            | Type::GrowShrinkArray(_)
                     )
                 }
                 ParamSpec::Utf8Family => {
@@ -8400,7 +8453,8 @@ mod tests {
             Type::Shreni(e)
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
-            | Type::VarintArray(e) => subst_ty(e),
+            | Type::VarintArray(e)
+            | Type::GrowShrinkArray(e) => subst_ty(e),
             Type::Tuple(types) => types.iter_mut().for_each(subst_ty),
             _ => {}
         }
@@ -12291,7 +12345,7 @@ mod tests {
         let before = parse_and_check(
             r#"
             karyam mukhyam() -> purnanka {
-                parivartya a: shreni[purnanka] = [10, 20, 30];
+                parivartya a: purnanka[>..<] = [10, 20, 30];
                 parivartya e = &a[0];
                 pratigaccha a.pop();
             }
@@ -12305,7 +12359,7 @@ mod tests {
         let after = parse_and_check(
             r#"
             karyam mukhyam() -> purnanka {
-                parivartya a: shreni[purnanka] = [10, 20, 30];
+                parivartya a: purnanka[>..<] = [10, 20, 30];
                 mana x = a.pop();
                 parivartya e = &a[0];
                 pratigaccha x + e + a.cap();
@@ -12796,5 +12850,33 @@ mod tests {
         )
         .unwrap_err();
         assert!(elem.to_string().contains("élément u8"), "{elem}");
+    }
+    #[test]
+    fn test_grow_shrink_typing() {
+        // T[>..<] : push/pop/resize/cap ; T[>..] refuse le rétrécissement.
+        let ok = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya b: purnanka[>..<] = [10, 20];
+                b.yojaya(30);
+                mana x = b.pop();
+                b.resize(4);
+                parivartya s: shreni[purnanka] = b;
+                s.yojaya(1);
+                pratigaccha x + b.cap() + s.dairghyam();
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        for method in ["mana x = b.pop();", "b.clear();", "b.resize(1);"] {
+            let src = format!(
+                "karyam mukhyam() -> purnanka {{ parivartya b: shreni[purnanka] = [1, 2]; {method} pratigaccha 0; }}"
+            );
+            let err = parse_and_check(&src).unwrap_err();
+            assert!(
+                err.to_string().contains("croissant uniquement"),
+                "{method}: {err}"
+            );
+        }
     }
 }

@@ -1369,8 +1369,14 @@ impl Parser {
             }
             if self.match_token(&TokenKind::Greater) {
                 self.expect(&TokenKind::DotDot, "attendu '..' dans la syntaxe '[>..]'")?;
-                self.expect(&TokenKind::RBracket, "attendu ']' après '[>..'")?;
-                ty = Type::Shreni(Box::new(ty));
+                if self.match_token(&TokenKind::Less) {
+                    // `T[>..<]` (P2 vague 14) : croissant et rétrécissant.
+                    self.expect(&TokenKind::RBracket, "attendu ']' après '[>..<'")?;
+                    ty = Type::GrowShrinkArray(Box::new(ty));
+                } else {
+                    self.expect(&TokenKind::RBracket, "attendu ']' après '[>..'")?;
+                    ty = Type::Shreni(Box::new(ty));
+                }
                 continue;
             }
             if self.match_token(&TokenKind::DotDot) {

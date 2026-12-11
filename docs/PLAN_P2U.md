@@ -33,14 +33,14 @@ comportement actuel des `श्रेणी`.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Type `GrowShrinkArray` : layout (poignée), parseur `[>..<]`,
+- [x] Type `GrowShrinkArray` : layout (poignée), parseur `[>..<]`,
   validation, conversions, résolution, monomorphisation.
-- [ ] Typeur : `T[>..]` refuse pop/clear/resize (message dédié) ;
+- [x] Typeur : `T[>..]` refuse pop/clear/resize (message dédié) ;
   `T[>..<]` suit les règles `श्रेणी` actuelles (croissance en
   pile propre incluse) ; `copy()` → `T[>..<]`.
-- [ ] Codegen : partage total des chemins `श्रेणी` (push pile
+- [x] Codegen : partage total des chemins `श्रेणी` (push pile
   propre, shrink, promotion rapide et récursive, deep copy).
-- [ ] Fixtures migrées vers `T[>..<]` : `run/array_shrink.ag`,
+- [x] Fixtures migrées vers `T[>..<]` : `run/array_shrink.ag`,
   `fail/array_shrink_{view,slice}.ag`, `fail/array_pop_param.ag`,
   `panic/array_pop_empty.ag` ; nouvelles : `run/grow_shrink.ag`
   (conversion copie dans les deux sens), `fail/shreni_shrink.ag`

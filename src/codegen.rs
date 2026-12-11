@@ -458,7 +458,8 @@ impl CodeGen {
             Type::Shreni(_)
             | Type::FrozenArray(_)
             | Type::DynBoundedArray(_)
-            | Type::VarintArray(_) => "i64*".to_string(),
+            | Type::VarintArray(_)
+            | Type::GrowShrinkArray(_) => "i64*".to_string(),
             Type::FixedArray(elem, k) => format!("[{} x {}]", k, self.llvm_type(elem)),
             Type::BoundedArray(elem, k) => {
                 format!("{{ i64, [{} x {}] }}", k, self.llvm_type(elem))
@@ -508,6 +509,7 @@ impl CodeGen {
             | Type::FrozenArray(_)
             | Type::DynBoundedArray(_)
             | Type::VarintArray(_)
+            | Type::GrowShrinkArray(_)
             | Type::Nadi
             | Type::Pratijna
             | Type::Ref { .. }
@@ -539,7 +541,8 @@ impl CodeGen {
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
-            | Type::VarintArray(e) => self.check_layout_known(e),
+            | Type::VarintArray(e)
+            | Type::GrowShrinkArray(e) => self.check_layout_known(e),
             Type::Ref { pointee, .. } => self.check_layout_known(pointee),
             Type::Tuple(ts) => ts.iter().try_for_each(|t| self.check_layout_known(t)),
             Type::TypeParam(n) => Err(format!(
@@ -895,7 +898,7 @@ impl CodeGen {
             }
         };
         match ty {
-            Type::Shreni(_) | Type::FrozenArray(_) => {
+            Type::Shreni(_) | Type::FrozenArray(_) | Type::GrowShrinkArray(_) => {
                 let len = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -1004,7 +1007,7 @@ impl CodeGen {
     ) -> Result<(String, Type), Diag> {
         // (type d'élément, adresse de l'élément 0, longueur)
         let (elem_ty, data_ptr, len) = match &arr_ty {
-            Type::Shreni(elem) | Type::FrozenArray(elem) => {
+            Type::Shreni(elem) | Type::FrozenArray(elem) | Type::GrowShrinkArray(elem) => {
                 let len = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -1167,7 +1170,8 @@ impl CodeGen {
                 | Type::BoundedArray(_, _)
                 | Type::FrozenArray(_)
                 | Type::DynBoundedArray(_)
-                | Type::VarintArray(_),
+                | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_),
             ) => te,
             (
                 Type::FrozenArray(te),
@@ -1176,7 +1180,19 @@ impl CodeGen {
                 | Type::BoundedArray(_, _)
                 | Type::Shreni(_)
                 | Type::FrozenArray(_)
-                | Type::VarintArray(_),
+                | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_),
+            ) => te,
+            (
+                Type::GrowShrinkArray(te),
+                Type::Slice(_)
+                | Type::FixedArray(_, _)
+                | Type::BoundedArray(_, _)
+                | Type::Shreni(_)
+                | Type::FrozenArray(_)
+                | Type::DynBoundedArray(_)
+                | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_),
             ) => te,
             (
                 Type::VarintArray(te),
@@ -1186,7 +1202,8 @@ impl CodeGen {
                 | Type::Shreni(_)
                 | Type::FrozenArray(_)
                 | Type::DynBoundedArray(_)
-                | Type::VarintArray(_),
+                | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_),
             ) => te,
             (
                 Type::DynBoundedArray(te),
@@ -1196,7 +1213,8 @@ impl CodeGen {
                 | Type::DynBoundedArray(_)
                 | Type::Shreni(_)
                 | Type::FrozenArray(_)
-                | Type::VarintArray(_),
+                | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_),
             ) => te,
             _ => return None,
         };
@@ -1207,7 +1225,8 @@ impl CodeGen {
             | Type::Shreni(e)
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
-            | Type::VarintArray(e) => (**e).clone(),
+            | Type::VarintArray(e)
+            | Type::GrowShrinkArray(e) => (**e).clone(),
             _ => return None,
         };
         if **te != val_elem {
@@ -1521,7 +1540,9 @@ impl CodeGen {
                     out.push_str(&format!("{}:\n", end_lbl));
                     return Ok((slot, target));
                 }
-                Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => {
+                Type::Shreni(elem_ty)
+                | Type::FrozenArray(elem_ty)
+                | Type::GrowShrinkArray(elem_ty) => {
                     let (val, _) =
                         self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
                     return Ok((val, target));
@@ -1594,7 +1615,9 @@ impl CodeGen {
                 }
                 // `shreni[u8] = [1, 2, 3]` : les éléments prennent le type
                 // attendu au lieu de celui, plus large, du premier littéral.
-                Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => {
+                Type::Shreni(elem_ty)
+                | Type::FrozenArray(elem_ty)
+                | Type::GrowShrinkArray(elem_ty) => {
                     let (val, _) =
                         self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
                     return Ok((val, target));
@@ -1645,7 +1668,8 @@ impl CodeGen {
                 | Type::BoundedArray(e, _)
                 | Type::FrozenArray(e)
                 | Type::DynBoundedArray(e)
-                | Type::VarintArray(e) => Some((**e).clone()),
+                | Type::VarintArray(e)
+                | Type::GrowShrinkArray(e) => Some((**e).clone()),
                 _ => None,
             }
         };
@@ -1658,6 +1682,7 @@ impl CodeGen {
                     | Type::FrozenArray(_)
                     | Type::DynBoundedArray(_)
                     | Type::VarintArray(_)
+                    | Type::GrowShrinkArray(_)
             )
             && fam_elem(&val_ty).as_ref() == Some(te)
         {
@@ -1669,6 +1694,7 @@ impl CodeGen {
                 | Type::FrozenArray(_)
                 | Type::DynBoundedArray(_)
                 | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_)
         ) && matches!(
             val_ty,
             Type::Slice(_)
@@ -1678,6 +1704,7 @@ impl CodeGen {
                 | Type::Shreni(_)
                 | Type::DynBoundedArray(_)
                 | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_)
         ) && val_ty != target
             && fam_elem(&val_ty).is_some()
         {
@@ -1710,7 +1737,7 @@ impl CodeGen {
                     let base = self.dyn_elem_ptr_unchecked(&val, "0", e, out);
                     (base, len)
                 }
-                Type::Shreni(e) | Type::FrozenArray(e) => {
+                Type::Shreni(e) | Type::FrozenArray(e) | Type::GrowShrinkArray(e) => {
                     let len = self.new_reg();
                     out.push_str(&format!(
                         "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -2042,7 +2069,7 @@ impl CodeGen {
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                 match &arr_ty {
-                    Type::Shreni(elem_ty) => {
+                    Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
                         let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, elem_ty, out);
                         Ok((ptr, (**elem_ty).clone()))
                     }
@@ -2701,7 +2728,9 @@ impl CodeGen {
         //    niveau d'entrée (fast path pour श्रेणी scalaire, promotion
         //    récursive en 2 phases pour रूपम् / जाति / composites DS).
         let fast_scalar_shreni = match &ret_type {
-            Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) if !self.ty_holds_ds(elem_ty) => {
+            Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) | Type::GrowShrinkArray(elem_ty)
+                if !self.ty_holds_ds(elem_ty) =>
+            {
                 let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
                 Some(elem_size)
             }
@@ -2793,7 +2822,8 @@ impl CodeGen {
             Type::Shreni(_)
             | Type::FrozenArray(_)
             | Type::DynBoundedArray(_)
-            | Type::VarintArray(_) => true,
+            | Type::VarintArray(_)
+            | Type::GrowShrinkArray(_) => true,
             // Une tranche en elle-même n'exige rien : sa valeur se recopie
             // telle quelle, et le typeur refuse qu'elle vise un stockage
             // local. Seul un payload de जाति en demande la promotion.
@@ -2847,7 +2877,7 @@ impl CodeGen {
         let mut body = String::new();
 
         match ty {
-            Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => {
+            Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
                 self.emit_promote_shreni_body(elem_ty, &mut body)?
             }
             Type::DynBoundedArray(elem_ty) => self.emit_promote_dyn_body(elem_ty, &mut body)?,
@@ -3223,7 +3253,7 @@ impl CodeGen {
             } => {
                 // Variable croissante annotée (étape 8) : pile propre dédiée.
                 if let Some(declared) = ty.as_ref()
-                    && let Type::Shreni(elem_ty) = &declared
+                    && let Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) = &declared
                 {
                     let elem_ty = (**elem_ty).clone();
                     let (stack_id, saved_slot) = self.declare_growable_slot(out);
@@ -3267,7 +3297,7 @@ impl CodeGen {
                 }
                 let val = self.coerce(val, init, &init_ty, &var_ty, out)?;
                 // Variable croissante inférée (étape 8) : copie sur pile propre.
-                if let Type::Shreni(elem_ty) = &var_ty {
+                if let Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) = &var_ty {
                     let elem_ty = (**elem_ty).clone();
                     let (stack_id, saved_slot) = self.declare_growable_slot(out);
                     let arr =
@@ -3349,7 +3379,7 @@ impl CodeGen {
                 // Réaffectation d'une variable croissante : retour au sommet
                 // sauvegardé puis réécriture sur sa pile propre (vider si []).
                 if let Some((stack_id, saved_slot)) = self.ctx.growable_slots.get(&slot).cloned()
-                    && let Type::Shreni(elem_ty) = &var_ty
+                    && let Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) = &var_ty
                 {
                     let elem_ty = (**elem_ty).clone();
                     let arr = if let ExprKind::ArrayLit(elements) = expr.kind() {
@@ -3641,7 +3671,9 @@ impl CodeGen {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
                 let (elem_ty, fixed_container) = match &arr_ty {
-                    Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
+                    Type::Shreni(e)
+                    | Type::FrozenArray(e)
+                    | Type::GrowShrinkArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
@@ -3753,7 +3785,9 @@ impl CodeGen {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
                 let (elem_ty, fixed_container) = match &arr_ty {
-                    Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
+                    Type::Shreni(e)
+                    | Type::FrozenArray(e)
+                    | Type::GrowShrinkArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
@@ -3903,7 +3937,10 @@ impl CodeGen {
                 };
                 if !matches!(
                     var_ty,
-                    Type::Shreni(_) | Type::BoundedArray(_, _) | Type::DynBoundedArray(_)
+                    Type::Shreni(_)
+                        | Type::BoundedArray(_, _)
+                        | Type::DynBoundedArray(_)
+                        | Type::GrowShrinkArray(_)
                 ) {
                     return Err(format!(
                         "La méthode 'योजय' (push) cible une variable non-tableau : '{}'",
@@ -4637,7 +4674,7 @@ impl CodeGen {
                             false,
                         )
                     }
-                    Type::Shreni(elem) | Type::FrozenArray(elem) => {
+                    Type::Shreni(elem) | Type::FrozenArray(elem) | Type::GrowShrinkArray(elem) => {
                         let len = self.new_reg();
                         out.push_str(&format!(
                             "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -5260,7 +5297,7 @@ impl CodeGen {
             }
         };
         let (elem_ty, bounded_cap) = match &obj_ty {
-            Type::Shreni(e) => ((**e).clone(), None),
+            Type::Shreni(e) | Type::GrowShrinkArray(e) => ((**e).clone(), None),
             Type::BoundedArray(e, k) => ((**e).clone(), Some(*k)),
             Type::DynBoundedArray(e) => ((**e).clone(), None),
             other => {
@@ -5595,7 +5632,7 @@ impl CodeGen {
                 }
             }
         }
-        let Type::Shreni(elem_ty) = &obj_ty else {
+        let (Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty)) = &obj_ty else {
             return Err(format!(
                 "Méthode '{}' inattendue sur '{}' (rétrécissement d'une श्रेणी attendu)",
                 method, obj_ty
@@ -6025,8 +6062,10 @@ impl CodeGen {
                         ));
                         return Ok((len_reg, Type::Int(IntKind::I64)));
                     }
-                    if let Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) =
-                        obj_ty
+                    if let Type::Shreni(_)
+                        | Type::FrozenArray(_)
+                        | Type::DynBoundedArray(_)
+                        | Type::GrowShrinkArray(_) = obj_ty
                     {
                         let len_reg = self.new_reg();
                         out.push_str(&format!(
@@ -6071,7 +6110,7 @@ impl CodeGen {
                             ));
                             return Ok((len_reg, Type::Int(IntKind::I64)));
                         }
-                        Type::Shreni(elem_ty) => {
+                        Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
                             let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
                             let cap_reg = self.new_reg();
                             out.push_str(&format!(
@@ -6357,7 +6396,9 @@ impl CodeGen {
                     );
                 }
                 let (elem_ty, fixed_container) = match &arr_ty {
-                    Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
+                    Type::Shreni(e)
+                    | Type::FrozenArray(e)
+                    | Type::GrowShrinkArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
@@ -7514,7 +7555,7 @@ impl CodeGen {
         let (val, ty) = self.generate_expr(expr, locals, out)?;
         let (val, ty) = self.deref_if_ref(val, &ty, out);
         match &ty {
-            Type::Shreni(elem) | Type::FrozenArray(elem) => {
+            Type::Shreni(elem) | Type::FrozenArray(elem) | Type::GrowShrinkArray(elem) => {
                 let len = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -7565,6 +7606,15 @@ impl CodeGen {
             Type::Ref { .. } => {
                 let (v, t) = self.deref_if_ref(val, ty, out);
                 self.generate_deep_copy(v, &t, _locals, out)
+            }
+            Type::GrowShrinkArray(elem) => {
+                let (arr, _) = self.generate_deep_copy(
+                    val,
+                    &Type::Shreni(Box::new((**elem).clone())),
+                    _locals,
+                    out,
+                )?;
+                Ok((arr, ty.clone()))
             }
             Type::VarintArray(_) => {
                 let arr = self.new_reg();
@@ -8351,7 +8401,10 @@ fn llvm_align(ty: &Type) -> usize {
         Type::Float(FloatKind::F32) => 4,
         Type::FixedArray(elem, _) => llvm_align(elem),
         Type::BoundedArray(elem, _) => llvm_align(elem).max(8),
-        Type::FrozenArray(_) | Type::DynBoundedArray(_) | Type::VarintArray(_) => 8,
+        Type::FrozenArray(_)
+        | Type::DynBoundedArray(_)
+        | Type::VarintArray(_)
+        | Type::GrowShrinkArray(_) => 8,
         _ => 8,
     }
 }
