@@ -1,0 +1,4 @@
+// Module gfx du paquet verlib (import versionné, PLAN_P2AO).
+karyam gfx_double(x: purnanka) -> purnanka {
+    pratigaccha x * 2;
+}

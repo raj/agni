@@ -26,9 +26,9 @@ de paquets. Périmètre de cette vague : résolution **locale**
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Parseur : forme `nom from "source@version"`, validation de
+- [x] Parseur : forme `nom from "source@version"`, validation de
   la version, résolution dédiée testable unitairement.
-- [ ] Fixtures : `run/versioned_import.ag` (+ `verlib/gfx.ag`),
+- [x] Fixtures : `run/versioned_import.ag` (+ `verlib/gfx.ag`),
   `run/fail/versioned_import_bad.ag` (version invalide).
 - [ ] Docs : § Modules de la référence, TODO ligne 189 annotée,
   bilan.

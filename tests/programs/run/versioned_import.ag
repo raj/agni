@@ -1,0 +1,7 @@
+// PLAN_P2AO — import versionné local : aayaata <nom> from "verlib@v1"
+// résout verlib/gfx.ag relatif au fichier important.
+aayaata gfx from "verlib@v1";
+karyam mukhyam() -> purnanka {
+    mudraya("%ld\n", gfx_double(21));
+    pratigaccha 0;
+}

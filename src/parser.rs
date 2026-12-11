@@ -76,6 +76,54 @@ fn resolve_import_path(path_str: &str, base_dir: Option<&Path>) -> PathBuf {
     resolve_import_path_in(path_str, base_dir, &std_dir())
 }
 
+/// Résolution d'un import versionné `nom from "source@version"`
+/// (P2 vague 28) : la version est validée (`v?N(.N)*`) puis ignorée
+/// en résolution locale — la source désigne un répertoire de
+/// paquet `<source>/<nom>.ag` (ou un fichier direct si `.ag`).
+fn resolve_versioned_import(
+    source: &str,
+    nom: &str,
+    base_dir: Option<&Path>,
+) -> Result<PathBuf, String> {
+    resolve_versioned_import_in(source, nom, base_dir, &std_dir())
+}
+
+fn resolve_versioned_import_in(
+    source: &str,
+    nom: &str,
+    base_dir: Option<&Path>,
+    std_dir: &Path,
+) -> Result<PathBuf, String> {
+    let Some((repo, version)) = source.rsplit_once('@') else {
+        return std::result::Result::Err(format!(
+            "import versionné invalide : '{source}' ne contient pas de '@version' (ex. \"repo@v1\")"
+        ));
+    };
+    let version_digits = version.strip_prefix('v').unwrap_or(version);
+    let valid = !version_digits.is_empty()
+        && version_digits
+            .split('.')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+    if !valid {
+        return std::result::Result::Err(format!(
+            "version invalide '{version}' dans l'import versionné '{source}' : attendu v<chiffres>(.<chiffres>)* (ex. v1, 1.2.3)"
+        ));
+    }
+    if repo.is_empty() {
+        return std::result::Result::Err(format!(
+            "import versionné invalide : source vide avant '@' dans '{source}'"
+        ));
+    }
+    if repo.ends_with(".ag") {
+        return Ok(resolve_import_path_in(repo, base_dir, std_dir));
+    }
+    Ok(resolve_import_path_in(
+        &format!("{repo}/{nom}.ag"),
+        base_dir,
+        std_dir,
+    ))
+}
+
 fn resolve_import_path_in(path_str: &str, base_dir: Option<&Path>, std_dir: &Path) -> PathBuf {
     let raw_path = Path::new(path_str);
     if raw_path.is_absolute() {
@@ -629,19 +677,55 @@ impl Parser {
         type_aliases: &mut Vec<TypeAlias>,
     ) -> Result<(), Diag> {
         self.advance(); // consume 'aayaata'
-        let path_tok = self.advance().clone();
-        let path_str = match path_tok.kind {
-            TokenKind::StringLit(s) => s,
-            other => {
-                return Err(format!(
-                    "Chemin de fichier attendu sous forme de chaîne après 'आयात', trouvé {}",
-                    other
-                ));
-            }
+        // Forme versionnée : `aayaata <nom> from "<source>@<version>";`
+        let versioned_name = match self.peek_kind().clone() {
+            TokenKind::Ident(nom) => Some(nom),
+            _ => None,
         };
-        self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après आयात")?;
-
-        let resolved_path = resolve_import_path(&path_str, self.base_dir.as_deref());
+        let (path_str, resolved_path) = if let Some(nom) = versioned_name {
+            self.advance(); // le nom
+            let from_tok = self.advance().clone();
+            match &from_tok.kind {
+                TokenKind::Ident(s) if s == "from" => {}
+                other => {
+                    return Err(format!(
+                        "attendu 'from' après le nom d'import versionné '{nom}', trouvé {}",
+                        other
+                    ));
+                }
+            }
+            let path_tok = self.advance().clone();
+            let source = match path_tok.kind {
+                TokenKind::StringLit(s) => s,
+                other => {
+                    return Err(format!(
+                        "Source attendue sous forme de chaîne après 'from', trouvé {}",
+                        other
+                    ));
+                }
+            };
+            self.expect(
+                &TokenKind::Semicolon,
+                "attendu ';' ou '॥' après l'import versionné",
+            )?;
+            let resolved = resolve_versioned_import(&source, &nom, self.base_dir.as_deref())
+                .map_err(|e| format!("{e} à {}:{}", path_tok.line, path_tok.col))?;
+            (source, resolved)
+        } else {
+            let path_tok = self.advance().clone();
+            let path_str = match path_tok.kind {
+                TokenKind::StringLit(s) => s,
+                other => {
+                    return Err(format!(
+                        "Chemin de fichier attendu sous forme de chaîne après 'आयात', trouvé {}",
+                        other
+                    ));
+                }
+            };
+            self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après आयात")?;
+            let resolved = resolve_import_path(&path_str, self.base_dir.as_deref());
+            (path_str, resolved)
+        };
 
         let canonical = match std::fs::canonicalize(&resolved_path) {
             Ok(p) => p,
@@ -4024,6 +4108,30 @@ mod tests {
             resolve_import_path_in("/abs/x.ag", Some(base), std),
             PathBuf::from("/abs/x.ag")
         );
+    }
+
+    #[test]
+    fn test_versioned_import_resolution() {
+        let base = Path::new("/projet/src");
+        let std = Path::new("/opt/agni/std");
+        assert_eq!(
+            resolve_versioned_import_in("verlib@v1", "gfx", Some(base), std).unwrap(),
+            PathBuf::from("/projet/src/verlib/gfx.ag")
+        );
+        assert_eq!(
+            resolve_versioned_import_in("verlib@1.2.3", "gfx", Some(base), std).unwrap(),
+            PathBuf::from("/projet/src/verlib/gfx.ag")
+        );
+        assert_eq!(
+            resolve_versioned_import_in("pkg/main.ag@v2", "gfx", Some(base), std).unwrap(),
+            PathBuf::from("/projet/src/pkg/main.ag")
+        );
+        for bad in ["verlib", "verlib@vX", "verlib@v1..2", "verlib@", "@v1"] {
+            assert!(
+                resolve_versioned_import_in(bad, "gfx", Some(base), std).is_err(),
+                "{bad} doit être rejeté"
+            );
+        }
     }
 
     #[test]
