@@ -1,0 +1,26 @@
+// Étape I : `योजय` sur un champ d'une रूपम् locale et via `idam.items`
+// dans une méthode (aucune référence ou tranche sur `items`).
+rupam Boite { items: shreni[purnanka] }
+
+sadhayati Boite {
+    karyam ajoute(n: purnanka) {
+        idam.items.yojaya(n) ;
+    }
+    karyam somme() -> purnanka {
+        parivartya acc: purnanka = 0 ;
+        parivartya i: purnanka = 0 ;
+        yavat (i < idam.items.dairghyam()) {
+            acc = acc + idam.items[i] ;
+            i = i + 1 ;
+        }
+        pratigaccha acc ;
+    }
+}
+
+karyam mukhyam() -> purnanka {
+    mana b = Boite { items: [10, 20] } ;
+    b.items.yojaya(30) ;
+    b.ajoute(40) ;
+    mudraya("%ld %ld\n", b.items.dairghyam(), b.somme()) ;
+    pratigaccha 0 ;
+}

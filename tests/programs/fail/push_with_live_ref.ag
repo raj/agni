@@ -1,0 +1,12 @@
+// Reproducteur 3 de PLAN_P1B : push sur un champ dont un élément est visé par
+// une référence dans la même fonction (garde conservatrice C4).
+rupam Boite { items: shreni[purnanka] }
+karyam mukhyam() -> purnanka {
+    mana b = Boite { items: [1, 2, 3] } ;
+    parivartya r = &b.items[0] ;
+    mana x: vakyam = "a" + "b" ;
+    b.items.yojaya(4) ;
+    b.items[0] = 99 ;
+    mudraya("%ld\n", r) ;
+    pratigaccha 0 ;
+}

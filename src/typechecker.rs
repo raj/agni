@@ -563,6 +563,223 @@ enum CtxKind {
     Task,
 }
 
+/// Segment d'un chemin syntaxique depuis la racine d'un emplacement.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum PathSeg {
+    Field(String),
+    Index,
+}
+
+type FieldPath = Vec<PathSeg>;
+
+/// Extrait le chemin syntaxique d'un emplacement lorsqu'il passe par au moins
+/// un champ de `रूपम्` (`b.items` → `[Field("items")]`, `tab[i].liste` →
+/// `[Index, Field("liste")]`). Une variable nue ou une indexation sans champ
+/// rend `None` : une variable locale croissante est stable par construction.
+fn extract_field_path(expr: &Expr) -> Option<FieldPath> {
+    fn walk(e: &Expr, segs: &mut FieldPath, has_field: &mut bool) {
+        match e.kind() {
+            ExprKind::FieldAccess { object, field } => {
+                walk(object, segs, has_field);
+                *has_field = true;
+                segs.push(PathSeg::Field(field.clone()));
+            }
+            ExprKind::IndexAccess { array, .. } => {
+                walk(array, segs, has_field);
+                segs.push(PathSeg::Index);
+            }
+            _ => {}
+        }
+    }
+    let mut segs = Vec::new();
+    let mut has_field = false;
+    walk(expr, &mut segs, &mut has_field);
+    if has_field { Some(segs) } else { None }
+}
+
+/// Collecte, par parcours syntaxique du corps d'une fonction (tâches
+/// `असमकालिक` incluses), deux ensembles insensibles à l'ordre :
+/// - `pushes` : chemins de champs `श्रेणी` cibles d'un `योजय` ;
+/// - `views` : chemins de champs `श्रेणी` dont un élément est visé par `&…[…]`
+///   ou découpé en tranche (`…[a..b]`, `…[..]`, etc.).
+fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, HashSet<FieldPath>) {
+    fn visit_stmts(
+        stmts: &[Statement],
+        pushes: &mut HashSet<FieldPath>,
+        views: &mut HashSet<FieldPath>,
+    ) {
+        for s in stmts {
+            match s.kind() {
+                StatementKind::VarDecl { init, .. } | StatementKind::TupleDecl { init, .. } => {
+                    visit_expr(init, pushes, views);
+                }
+                StatementKind::Assign { expr, .. }
+                | StatementKind::RefAssign { expr, .. }
+                | StatementKind::AssignOp { expr, .. } => {
+                    visit_expr(expr, pushes, views);
+                }
+                StatementKind::FieldAssign { object, expr, .. }
+                | StatementKind::FieldAssignOp { object, expr, .. } => {
+                    visit_expr(object, pushes, views);
+                    visit_expr(expr, pushes, views);
+                }
+                StatementKind::IndexAssign { array, index, expr }
+                | StatementKind::IndexAssignOp {
+                    array, index, expr, ..
+                } => {
+                    visit_expr(array, pushes, views);
+                    visit_expr(index, pushes, views);
+                    visit_expr(expr, pushes, views);
+                }
+                StatementKind::Scope(body) | StatementKind::Async { body, .. } => {
+                    visit_stmts(body, pushes, views);
+                }
+                StatementKind::For { iter, body, .. } => {
+                    visit_expr(iter, pushes, views);
+                    visit_stmts(body, pushes, views);
+                }
+                StatementKind::While { cond, body } => {
+                    visit_expr(cond, pushes, views);
+                    visit_stmts(body, pushes, views);
+                }
+                StatementKind::ChanSend { channel, expr } => {
+                    visit_expr(channel, pushes, views);
+                    visit_expr(expr, pushes, views);
+                }
+                StatementKind::Return(Some(e)) => visit_expr(e, pushes, views),
+                StatementKind::Assert { cond, .. } => visit_expr(cond, pushes, views),
+                StatementKind::Expr(e) => visit_expr(e, pushes, views),
+                StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+            }
+        }
+    }
+
+    fn visit_expr(expr: &Expr, pushes: &mut HashSet<FieldPath>, views: &mut HashSet<FieldPath>) {
+        match expr.kind() {
+            ExprKind::RefOf(inner) => {
+                // Tout `&…[…]` (y compris `&b.items[0].x`) crée une référence
+                // dépendante du conteneur indexé le long de la chaîne.
+                let mut cur = inner.as_ref();
+                loop {
+                    match cur.kind() {
+                        ExprKind::FieldAccess { object, .. } => cur = object,
+                        ExprKind::IndexAccess { array, index } => {
+                            if !matches!(index.kind(), ExprKind::Range { .. })
+                                && let Some(path) = extract_field_path(array)
+                            {
+                                views.insert(path);
+                            }
+                            cur = array;
+                        }
+                        _ => break,
+                    }
+                }
+                visit_expr(inner, pushes, views);
+            }
+            ExprKind::IndexAccess { array, index } => {
+                if matches!(index.kind(), ExprKind::Range { .. })
+                    && let Some(path) = extract_field_path(array)
+                {
+                    views.insert(path);
+                }
+                visit_expr(array, pushes, views);
+                visit_expr(index, pushes, views);
+            }
+            ExprKind::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
+                if is_push_method(method)
+                    && matches!(object.kind(), ExprKind::FieldAccess { .. })
+                    && let Some(path) = extract_field_path(object)
+                {
+                    pushes.insert(path);
+                }
+                visit_expr(object, pushes, views);
+                for arg in args {
+                    visit_expr(arg, pushes, views);
+                }
+            }
+            ExprKind::Cast { expr: e, .. }
+            | ExprKind::Unary { expr: e, .. }
+            | ExprKind::Await(e)
+            | ExprKind::ChanRecv(e)
+            | ExprKind::FieldAccess { object: e, .. } => {
+                visit_expr(e, pushes, views);
+            }
+            ExprKind::StructInit { fields, .. } => {
+                for (_, f_expr) in fields {
+                    visit_expr(f_expr, pushes, views);
+                }
+            }
+            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
+                for e in elems {
+                    visit_expr(e, pushes, views);
+                }
+            }
+            ExprKind::Binary { left, right, .. } => {
+                visit_expr(left, pushes, views);
+                visit_expr(right, pushes, views);
+            }
+            ExprKind::Call { args, .. } => {
+                for arg in args {
+                    visit_expr(arg, pushes, views);
+                }
+            }
+            ExprKind::EnumVariant {
+                payload: Some(p), ..
+            } => {
+                visit_expr(p, pushes, views);
+            }
+            ExprKind::Block { stmts, .. } => {
+                visit_stmts(stmts, pushes, views);
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                visit_expr(cond, pushes, views);
+                visit_expr(then_branch, pushes, views);
+                if let Some(e) = else_branch {
+                    visit_expr(e, pushes, views);
+                }
+            }
+            ExprKind::Match { expr: scrut, arms } => {
+                visit_expr(scrut, pushes, views);
+                for arm in arms {
+                    visit_expr(&arm.body, pushes, views);
+                }
+            }
+            ExprKind::Range { start, end, .. } => {
+                if let Some(s) = start {
+                    visit_expr(s, pushes, views);
+                }
+                if let Some(e) = end {
+                    visit_expr(e, pushes, views);
+                }
+            }
+            ExprKind::Number(_)
+            | ExprKind::BigInt(_)
+            | ExprKind::FloatLit { .. }
+            | ExprKind::StringLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Variable(_)
+            | ExprKind::Idam
+            | ExprKind::EnumVariant { payload: None, .. }
+            | ExprKind::SizeOf { .. }
+            | ExprKind::OffsetOf { .. } => {}
+        }
+    }
+
+    let mut pushes = HashSet::new();
+    let mut views = HashSet::new();
+    visit_stmts(stmts, &mut pushes, &mut views);
+    (pushes, views)
+}
+
 /// Contexte du corps en cours de vérification (fonction, méthode ou tâche).
 struct FnCtx {
     kind: CtxKind,
@@ -572,6 +789,9 @@ struct FnCtx {
     /// terminent toutes (प्रतिगच्छ, त्यज, पुनः). Remis à zéro par chaque
     /// `check_expr`, lu juste après.
     diverges: bool,
+    /// Garde « référence vivante » (décision C4) : chemins de champs `श्रेणी`
+    /// visés par `&…[…]` ou découpés en tranche dans la fonction hôte.
+    field_views: HashSet<FieldPath>,
 }
 
 impl FnCtx {
@@ -1279,11 +1499,13 @@ impl TypeChecker {
                 },
             );
         }
+        let (_, field_views) = collect_field_pushes_and_views(body);
         let mut cx = FnCtx {
             kind,
             ret_type: ret_type.clone(),
             summary: Summary::default(),
             diverges: false,
+            field_views,
         };
         for stmt in body {
             self.check_statement(stmt, &mut env, &mut cx)?;
@@ -2701,6 +2923,7 @@ impl TypeChecker {
                     ret_type: Type::Int(IntKind::I64),
                     summary: Summary::default(),
                     diverges: false,
+                    field_views: cx.field_views.clone(),
                 };
                 self.check_block(body, &mut task_env, &mut task_cx)?;
                 if let Some(t) = task_var {
@@ -4297,6 +4520,14 @@ impl TypeChecker {
                             if is_ref {
                                 return Err(format!(
                                     "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est une référence : le tableau quitterait sa pile propre. Étendez la variable visée depuis la fonction où elle est déclarée",
+                                    field
+                                ));
+                            }
+                            if let Some(path) = extract_field_path(object)
+                                && cx.field_views.contains(&path)
+                            {
+                                return Err(format!(
+                                    "Incohérence d'échappement : `योजय` (push) étend le champ '{}', dont un élément est visé par une référence ou une tranche dans cette fonction ; ce champ vit sur la pile commune et son extension peut recopier le tableau. Copiez l'élément avant d'étendre, ou passez la श्रेणी dans une variable locale",
                                     field
                                 ));
                             }
@@ -8101,5 +8332,125 @@ mod tests {
             pratigaccha 0 ;
         }
         "#);
+    }
+
+    #[test]
+    fn test_extract_field_path_and_collection() {
+        let mut lexer = Lexer::new(
+            r#"
+            karyam f() {
+                mana a = [1, 2] ;
+                mana r = &a[0] ;
+                mana s = b.items[0..1] ;
+                mana r2 = &tab[0].liste[1] ;
+                tab[1].liste.yojaya(3) ;
+                x.a.liste.yojaya(4) ;
+                asamakalika { mana r3 = &t.sub[0] ; }
+            }
+            "#,
+        );
+        let tokens = lexer.tokenize().unwrap();
+        let prog = Parser::new(tokens).parse_program().unwrap();
+        let (pushes, views) = collect_field_pushes_and_views(&prog.functions[0].body);
+
+        // Variable locale nue `a` : ignorée.
+        assert!(!views.iter().any(|p| p.iter().all(|s| *s == PathSeg::Index)));
+
+        assert!(views.contains(&vec![PathSeg::Field("items".to_string())]));
+        assert!(views.contains(&vec![PathSeg::Index, PathSeg::Field("liste".to_string())]));
+        assert!(views.contains(&vec![PathSeg::Field("sub".to_string())]));
+
+        assert!(pushes.contains(&vec![PathSeg::Index, PathSeg::Field("liste".to_string())]));
+        assert!(pushes.contains(&vec![
+            PathSeg::Field("a".to_string()),
+            PathSeg::Field("liste".to_string())
+        ]));
+        assert_eq!(pushes.len(), 2);
+        assert_eq!(views.len(), 3);
+    }
+
+    #[test]
+    fn test_live_ref_guard_on_struct_fields() {
+        // Reproducteur 3 : référence vers b.items[0] + push sur b.items -> refusé.
+        let err_repro3 = parse_and_check(
+            r#"
+            rupam Boite { items: shreni[purnanka] }
+            karyam mukhyam() -> purnanka {
+                mana b = Boite { items: [1, 2, 3] } ;
+                parivartya r = &b.items[0] ;
+                mana x: vakyam = "a" + "b" ;
+                b.items.yojaya(4) ;
+                b.items[0] = 99 ;
+                mudraya("%ld\n", r) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            err_repro3.contains("dont un élément est visé par une référence ou une tranche"),
+            "repro3 : {}",
+            err_repro3
+        );
+
+        // Même chemin dans deux blocs frères (ordre indifférent) -> refusé.
+        let err_siblings = parse_and_check(
+            r#"
+            rupam Boite { items: shreni[purnanka] }
+            karyam f(cond: satyam) -> purnanka {
+                mana b = Boite { items: [1, 2] } ;
+                yadi (cond) {
+                    b.items.yojaya(3) ;
+                } anyatha {
+                    mana tr = b.items[0..1] ;
+                }
+                pratigaccha 0 ;
+            }
+            karyam mukhyam() -> purnanka { pratigaccha f(satyam) ; }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            err_siblings.contains("dont un élément est visé par une référence ou une tranche"),
+            "frères : {}",
+            err_siblings
+        );
+
+        // Chemin avec indice : &tab[0].liste[0] + tab[1].liste.yojaya(5) -> refusé.
+        let err_indexed = parse_and_check(
+            r#"
+            rupam Sac { liste: shreni[purnanka] }
+            karyam mukhyam() -> purnanka {
+                mana tab = [Sac { liste: [1] }, Sac { liste: [2] }] ;
+                mana r = &tab[0].liste[0] ;
+                tab[1].liste.yojaya(5) ;
+                pratigaccha r ;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            err_indexed.contains("dont un élément est visé par une référence ou une tranche"),
+            "indexé : {}",
+            err_indexed
+        );
+
+        // Champ `idam.items` sans aucune vue : accepté.
+        let ok_idam = parse_and_check(
+            r#"
+            rupam Boite { items: shreni[purnanka] }
+            sadhayati Boite {
+                karyam ajoute(n: purnanka) {
+                    idam.items.yojaya(n) ;
+                }
+            }
+            karyam mukhyam() -> purnanka {
+                mana b = Boite { items: [1] } ;
+                b.ajoute(2) ;
+                pratigaccha b.items[1] ;
+            }
+            "#,
+        );
+        assert!(ok_idam.is_ok(), "{}", ok_idam.unwrap_err());
     }
 }

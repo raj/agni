@@ -1,0 +1,8 @@
+// Étape I : push sur une valeur temporaire refusé à la compilation.
+karyam fabrique() -> shreni[purnanka] {
+    pratigaccha [1, 2] ;
+}
+karyam mukhyam() -> purnanka {
+    fabrique().yojaya(3) ;
+    pratigaccha 0 ;
+}

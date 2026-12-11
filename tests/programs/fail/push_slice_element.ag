@@ -1,0 +1,9 @@
+// Étape I : push sur un élément d'une tranche refusé à la compilation.
+karyam f(s: shreni[purnanka][:]) {
+    s[0].yojaya(9) ;
+}
+karyam mukhyam() -> purnanka {
+    mana m: shreni[shreni[purnanka]] = [[1, 2]] ;
+    f(m[:]) ;
+    pratigaccha 0 ;
+}

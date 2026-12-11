@@ -1,0 +1,9 @@
+// Étape I : push sur un paramètre श्रेणी refusé à la compilation.
+karyam pousse(a: shreni[purnanka]) {
+    a.yojaya(7) ;
+}
+karyam mukhyam() -> purnanka {
+    mana s: shreni[purnanka] = [1, 2] ;
+    pousse(s) ;
+    pratigaccha 0 ;
+}
