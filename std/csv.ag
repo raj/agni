@@ -1,0 +1,122 @@
+// 🔥 मूल csv (mula::csv) - Lecture/écriture CSV (virgule fixe, P2 vague 23)
+//
+// Parse : champs entre guillemets ("" échappé), fins de ligne LF ou
+// CRLF, dernière ligne sans saut prise en charge (le saut final ne
+// crée pas de ligne vide). Écriture : guillemets si le champ
+// contient , " \n ou \r (guillemets internes doublés), \n par ligne.
+
+karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
+    mana rows: shreni[shreni[vakyam]] = [];
+    parivartya field: shreni[u8] = [];
+    parivartya row: shreni[vakyam] = [];
+    parivartya i: purnanka = 0;
+    parivartya in_quotes: satyam = mithya;
+    parivartya field_started: satyam = mithya;
+    parivartya row_started: satyam = mithya;
+    yavat (i < s.dairghyam()) {
+        mana b: u8 = s[i];
+        yadi (in_quotes) {
+            yadi (b == 34) {
+                yadi (i + 1 < s.dairghyam() && s[i + 1] == 34) {
+                    field.yojaya(34);
+                    i = i + 2;
+                }
+                anyatha {
+                    in_quotes = mithya;
+                    i = i + 1;
+                }
+            }
+            anyatha {
+                field.yojaya(b);
+                i = i + 1;
+            }
+            field_started = satyam;
+            row_started = satyam;
+        }
+        anyatha yadi (b == 34 && !field_started) {
+            in_quotes = satyam;
+            field_started = satyam;
+            row_started = satyam;
+            i = i + 1;
+        }
+        anyatha yadi (b == 44) {
+            row.yojaya(copy(field));
+            field = [];
+            field_started = mithya;
+            row_started = satyam;
+            i = i + 1;
+        }
+        anyatha yadi (b == 10 || b == 13) {
+            row.yojaya(copy(field));
+            field = [];
+            rows.yojaya(copy(row));
+            row = [];
+            field_started = mithya;
+            row_started = mithya;
+            i = i + 1;
+            yadi (b == 13 && i < s.dairghyam() && s[i] == 10) {
+                i = i + 1;
+            }
+        }
+        anyatha {
+            field.yojaya(b);
+            field_started = satyam;
+            row_started = satyam;
+            i = i + 1;
+        }
+    }
+    yadi (row_started || field_started || row.dairghyam() > 0) {
+        row.yojaya(copy(field));
+        rows.yojaya(copy(row));
+    }
+    pratigaccha rows;
+}
+
+karyam csv_field_needs_quotes(f: vakyam) -> satyam {
+    parivartya need: satyam = mithya;
+    parivartya i: purnanka = 0;
+    yavat (i < f.dairghyam()) {
+        mana b: u8 = f[i];
+        yadi (b == 34 || b == 44 || b == 10 || b == 13) {
+            need = satyam;
+        }
+        i = i + 1;
+    }
+    pratigaccha need;
+}
+
+karyam csv_write(rows: shreni[shreni[vakyam]]) -> vakyam {
+    mana out: shreni[u8] = [];
+    parivartya r: purnanka = 0;
+    yavat (r < rows.dairghyam()) {
+        parivartya c: purnanka = 0;
+        yavat (c < rows[r].dairghyam()) {
+            yadi (c > 0) {
+                out.yojaya(44);
+            }
+            yadi (csv_field_needs_quotes(rows[r][c])) {
+                out.yojaya(34);
+                parivartya k: purnanka = 0;
+                yavat (k < rows[r][c].dairghyam()) {
+                    yadi (rows[r][c][k] == 34) {
+                        out.yojaya(34);
+                    }
+                    out.yojaya(rows[r][c][k]);
+                    k = k + 1;
+                }
+                out.yojaya(34);
+            }
+            anyatha {
+                parivartya k: purnanka = 0;
+                yavat (k < rows[r][c].dairghyam()) {
+                    out.yojaya(rows[r][c][k]);
+                    k = k + 1;
+                }
+            }
+            c = c + 1;
+        }
+        out.yojaya(10);
+        r = r + 1;
+    }
+    pratigaccha out;
+}

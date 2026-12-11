@@ -41,10 +41,10 @@ dans `std/json.ag` et `std/csv.ag`.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/json.ag` : type, parseur complet, sérialiseur, accès.
-- [ ] `std/csv.ag` : parseur CSV cité/échappé, sérialiseur.
-- [ ] Imports dans `std/mula.ag`.
-- [ ] Fixtures `run/json_module.ag` (aller-retour complet, accès,
+- [x] `std/json.ag` : type, parseur complet, sérialiseur, accès.
+- [x] `std/csv.ag` : parseur CSV cité/échappé, sérialiseur.
+- [x] Imports dans `std/mula.ag`.
+- [x] Fixtures `run/json_module.ag` (aller-retour complet, accès,
   rejets invalides) et `run/csv_module.ag` (citations, CRLF,
   champs vides, aller-retour).
 - [ ] Docs : § stdlib, TODO ligne 346 cochée, bilan.

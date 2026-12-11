@@ -1,0 +1,20 @@
+// PLAN_P2AG — json : aller-retour complet, accès, échappements
+// \uXXXX et paires de substitution, rejets propres.
+aayaata "std/json.ag";
+karyam mukhyam() -> purnanka {
+    mana v = json_parse("{\"nom\": \"agni\", \"vals\": [1, 2.5, true, null], \"obj\": {\"x\": -3}}");
+    print(json_stringify(v.unwrap_or(Json::nul)));
+    mana obj = v.unwrap_or(Json::nul);
+    mana nom = json_get(obj, "nom");
+    print(json_as_str(nom.unwrap_or(Json::nul)).unwrap_or("?"));
+    mana vals = json_get(obj, "vals");
+    mana vals2 = json_parse("[1,2,3]");
+    print(json_stringify(vals2.unwrap_or(Json::nul)));
+    mudraya("%ld %ld %ld\n", json_parse("").is_some(), json_parse("[1,").is_some(), json_parse("{\"a\":}").is_some());
+    mana esc = json_parse("\"a\\n\\u00e9\\ud83d\\ude00\"");
+    print(json_as_str(esc.unwrap_or(Json::nul)).unwrap_or("?"));
+    print(json_stringify(esc.unwrap_or(Json::nul)));
+    mana num = json_parse("01");
+    mudraya("%ld %ld\n", num.is_some(), json_as_int(json_parse("-42").unwrap_or(Json::nul)).unwrap_or(0));
+    pratigaccha 0;
+}

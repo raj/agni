@@ -1,0 +1,484 @@
+// 🔥 मूल json (mula::json) - Parseur/sérialiseur JSON sans tas (P2 vague 23)
+//
+// Json est récursif uniquement par poignées (shreni[Json]) : disposition
+// fixe. Le parseur est une descente récursive à index explicite,
+// profondeur bornée à 128 ; tout échec rend Option::शून्यम्.
+
+आयात "std/vikalpa.ag";
+आयात "std/vakya.ag";
+
+जाति Json {
+    nul,
+    bool(satyam),
+    int(purnanka),
+    float(dashamsha),
+    str(vakyam),
+    arr(shreni[Json]),
+    obj(shreni[JsonPair])
+}
+
+रूपम् JsonPair {
+    key: vakyam,
+    value: Json,
+}
+
+rupam JsonParser {
+    s: vakyam,
+    i: purnanka,
+    depth: purnanka,
+}
+
+karyam json_skip_ws(st: JsonParser&) -> shunyam {
+    yavat (st.i < st.s.dairghyam() && (st.s[st.i] == 32 || st.s[st.i] == 9 || st.s[st.i] == 10 || st.s[st.i] == 13)) {
+        st.i = st.i + 1;
+    }
+}
+
+karyam json_expect_word(st: JsonParser&, word: vakyam) -> satyam {
+    yadi (st.i < 0 || st.i + word.dairghyam() > st.s.dairghyam()) {
+        pratigaccha mithya;
+    }
+    pratigaccha vakya_match_at(st.s, st.i, word);
+}
+
+karyam json_hex_val(b: u8) -> purnanka {
+    yadi (b >= 48 && b <= 57) {
+        pratigaccha (b - 48) as purnanka;
+    }
+    anyatha yadi (b >= 97 && b <= 102) {
+        pratigaccha (b - 87) as purnanka;
+    }
+    anyatha yadi (b >= 65 && b <= 70) {
+        pratigaccha (b - 55) as purnanka;
+    }
+    pratigaccha -1;
+}
+
+karyam json_parse_string_raw(st: JsonParser&) -> Option<vakyam> {
+    mana out: shreni[u8] = [];
+    st.i = st.i + 1;
+    parivartya ok: satyam = satyam;
+    parivartya done: satyam = mithya;
+    yavat (!done && st.i < st.s.dairghyam()) {
+        mana b: u8 = st.s[st.i];
+        yadi (b == 34) {
+            done = satyam;
+            st.i = st.i + 1;
+        }
+        anyatha yadi (b == 92) {
+            st.i = st.i + 1;
+            yadi (st.i >= st.s.dairghyam()) {
+                ok = mithya;
+            }
+            anyatha {
+                mana eb: u8 = st.s[st.i];
+                yadi (eb == 34 || eb == 92 || eb == 47) {
+                    out.yojaya(eb);
+                    st.i = st.i + 1;
+                }
+                anyatha yadi (eb == 98) {
+                    out.yojaya(8);
+                    st.i = st.i + 1;
+                }
+                anyatha yadi (eb == 102) {
+                    out.yojaya(12);
+                    st.i = st.i + 1;
+                }
+                anyatha yadi (eb == 110) {
+                    out.yojaya(10);
+                    st.i = st.i + 1;
+                }
+                anyatha yadi (eb == 114) {
+                    out.yojaya(13);
+                    st.i = st.i + 1;
+                }
+                anyatha yadi (eb == 116) {
+                    out.yojaya(9);
+                    st.i = st.i + 1;
+                }
+                anyatha yadi (eb == 117) {
+                    parivartya cp: purnanka = 0;
+                    parivartya k: purnanka = 0;
+                    yavat (k < 4) {
+                        yadi (st.i + 1 + k >= st.s.dairghyam()) {
+                            ok = mithya;
+                        }
+                        anyatha {
+                            mana hv: purnanka = json_hex_val(st.s[st.i + 1 + k]);
+                            yadi (hv < 0) {
+                                ok = mithya;
+                            }
+                            anyatha {
+                                cp = cp * 16 + hv;
+                            }
+                        }
+                        k = k + 1;
+                    }
+                    st.i = st.i + 5;
+                    yadi (ok && cp >= 55296 && cp <= 56319) {
+                        yadi (st.i + 1 < st.s.dairghyam() && st.s[st.i] == 92 && st.s[st.i + 1] == 117) {
+                            parivartya lo: purnanka = 0;
+                            parivartya k2: purnanka = 0;
+                            yavat (k2 < 4) {
+                                yadi (st.i + 2 + k2 >= st.s.dairghyam()) {
+                                    ok = mithya;
+                                }
+                                anyatha {
+                                    mana hv2: purnanka = json_hex_val(st.s[st.i + 2 + k2]);
+                                    yadi (hv2 < 0) {
+                                        ok = mithya;
+                                    }
+                                    anyatha {
+                                        lo = lo * 16 + hv2;
+                                    }
+                                }
+                                k2 = k2 + 1;
+                            }
+                            yadi (ok && lo >= 56320 && lo <= 57343) {
+                                cp = 65536 + (cp - 55296) * 1024 + (lo - 56320);
+                                st.i = st.i + 6;
+                            }
+                            anyatha {
+                                ok = mithya;
+                            }
+                        }
+                        anyatha {
+                            ok = mithya;
+                        }
+                    }
+                    anyatha yadi (ok && cp >= 56320 && cp <= 57343) {
+                        ok = mithya;
+                    }
+                    yadi (ok) {
+                        yadi (cp < 128) {
+                            out.yojaya(cp as u8);
+                        }
+                        anyatha yadi (cp < 2048) {
+                            out.yojaya((192 + cp / 64) as u8);
+                            out.yojaya((128 + cp % 64) as u8);
+                        }
+                        anyatha yadi (cp < 65536) {
+                            out.yojaya((224 + cp / 4096) as u8);
+                            out.yojaya((128 + (cp / 64) % 64) as u8);
+                            out.yojaya((128 + cp % 64) as u8);
+                        }
+                        anyatha {
+                            out.yojaya((240 + cp / 262144) as u8);
+                            out.yojaya((128 + (cp / 4096) % 64) as u8);
+                            out.yojaya((128 + (cp / 64) % 64) as u8);
+                            out.yojaya((128 + cp % 64) as u8);
+                        }
+                    }
+                }
+                anyatha {
+                    ok = mithya;
+                }
+            }
+        }
+        anyatha yadi (b < 32) {
+            ok = mithya;
+            st.i = st.i + 1;
+        }
+        anyatha {
+            out.yojaya(b);
+            st.i = st.i + 1;
+        }
+    }
+    yadi (ok && done) {
+        pratigaccha option_some(out);
+    }
+    pratigaccha option_none();
+}
+
+karyam json_parse_array(st: JsonParser&) -> Option<Json> {
+    mana items: shreni[Json] = [];
+    st.i = st.i + 1;
+    json_skip_ws(st);
+    yadi (st.i < st.s.dairghyam() && st.s[st.i] == 93) {
+        st.i = st.i + 1;
+        pratigaccha option_some(Json::arr(items));
+    }
+    parivartya done: satyam = mithya;
+    yavat (!done) {
+        mana val: Option<Json> = json_parse_value(st);
+        yadi (!val.is_some()) {
+            pratigaccha option_none();
+        }
+        items.yojaya(val.unwrap_or(Json::nul));
+        json_skip_ws(st);
+        yadi (st.i < st.s.dairghyam() && st.s[st.i] == 44) {
+            st.i = st.i + 1;
+        }
+        anyatha yadi (st.i < st.s.dairghyam() && st.s[st.i] == 93) {
+            st.i = st.i + 1;
+            done = satyam;
+        }
+        anyatha {
+            pratigaccha option_none();
+        }
+    }
+    pratigaccha option_some(Json::arr(items));
+}
+
+karyam json_parse_object(st: JsonParser&) -> Option<Json> {
+    mana pairs: shreni[JsonPair] = [];
+    st.i = st.i + 1;
+    json_skip_ws(st);
+    yadi (st.i < st.s.dairghyam() && st.s[st.i] == 125) {
+        st.i = st.i + 1;
+        pratigaccha option_some(Json::obj(pairs));
+    }
+    parivartya done: satyam = mithya;
+    yavat (!done) {
+        yadi (st.i >= st.s.dairghyam() || st.s[st.i] != 34) {
+            pratigaccha option_none();
+        }
+        mana key: Option<vakyam> = json_parse_string_raw(st);
+        yadi (!key.is_some()) {
+            pratigaccha option_none();
+        }
+        json_skip_ws(st);
+        yadi (st.i >= st.s.dairghyam() || st.s[st.i] != 58) {
+            pratigaccha option_none();
+        }
+        st.i = st.i + 1;
+        mana val: Option<Json> = json_parse_value(st);
+        yadi (!val.is_some()) {
+            pratigaccha option_none();
+        }
+        pairs.yojaya(JsonPair { key: key.unwrap_or(""), value: val.unwrap_or(Json::nul) });
+        json_skip_ws(st);
+        yadi (st.i < st.s.dairghyam() && st.s[st.i] == 44) {
+            st.i = st.i + 1;
+            json_skip_ws(st);
+        }
+        anyatha yadi (st.i < st.s.dairghyam() && st.s[st.i] == 125) {
+            st.i = st.i + 1;
+            done = satyam;
+        }
+        anyatha {
+            pratigaccha option_none();
+        }
+    }
+    pratigaccha option_some(Json::obj(pairs));
+}
+
+karyam json_parse_number(st: JsonParser&) -> Option<Json> {
+    parivartya start: purnanka = st.i;
+    parivartya done: satyam = mithya;
+    yavat (!done && st.i < st.s.dairghyam()) {
+        mana b: u8 = st.s[st.i];
+        yadi ((b >= 48 && b <= 57) || b == 45 || b == 43 || b == 46 || b == 101 || b == 69) {
+            st.i = st.i + 1;
+        }
+        anyatha {
+            done = satyam;
+        }
+    }
+    mana token: vakyam = vakya_slice_str(st.s, start, st.i);
+    mana iv, iok = string_parse_int(token);
+    yadi (iok) {
+        parivartya bad: satyam = mithya;
+        yadi (token[0] == 48 && token.dairghyam() > 1 && token[1] >= 48 && token[1] <= 57) {
+            bad = satyam;
+        }
+        anyatha yadi (token[0] == 45 && token.dairghyam() > 2 && token[1] == 48 && token[2] >= 48 && token[2] <= 57) {
+            bad = satyam;
+        }
+        yadi (bad) {
+            pratigaccha option_none();
+        }
+        pratigaccha option_some(Json::int(iv));
+    }
+    mana fv, fok = string_parse_float(token);
+    yadi (fok) {
+        pratigaccha option_some(Json::float(fv));
+    }
+    pratigaccha option_none();
+}
+
+karyam json_parse_value(st: JsonParser&) -> Option<Json> {
+    json_skip_ws(st);
+    yadi (st.depth > 128 || st.i >= st.s.dairghyam()) {
+        pratigaccha option_none();
+    }
+    mana b: u8 = st.s[st.i];
+    st.depth = st.depth + 1;
+    parivartya result: Option<Json> = option_none();
+    yadi (b == 123) {
+        result = json_parse_object(st);
+    }
+    anyatha yadi (b == 91) {
+        result = json_parse_array(st);
+    }
+    anyatha yadi (b == 34) {
+        mana text: Option<vakyam> = json_parse_string_raw(st);
+        yadi (text.is_some()) {
+            result = option_some(Json::str(text.unwrap_or("")));
+        }
+    }
+    anyatha yadi (b == 116) {
+        yadi (json_expect_word(st, "true")) {
+            st.i = st.i + 4;
+            result = option_some(Json::bool(satyam));
+        }
+    }
+    anyatha yadi (b == 102) {
+        yadi (json_expect_word(st, "false")) {
+            st.i = st.i + 5;
+            result = option_some(Json::bool(mithya));
+        }
+    }
+    anyatha yadi (b == 110) {
+        yadi (json_expect_word(st, "null")) {
+            st.i = st.i + 4;
+            result = option_some(Json::nul);
+        }
+    }
+    anyatha {
+        result = json_parse_number(st);
+    }
+    st.depth = st.depth - 1;
+    pratigaccha result;
+}
+
+karyam json_parse(s: vakyam) -> Option<Json> {
+    mana st: JsonParser = JsonParser { s: s, i: 0, depth: 0 };
+    mana val: Option<Json> = json_parse_value(&st);
+    json_skip_ws(&st);
+    yadi (val.is_some() && st.i == s.dairghyam()) {
+        pratigaccha val;
+    }
+    pratigaccha option_none();
+}
+
+// --- Sérialisation ---
+
+karyam json_quote(t: vakyam) -> vakyam {
+    mana out: shreni[u8] = [];
+    out.yojaya(34);
+    parivartya i: purnanka = 0;
+    yavat (i < t.dairghyam()) {
+        mana b: u8 = t[i];
+        yadi (b == 34 || b == 92) {
+            out.yojaya(92);
+            out.yojaya(b);
+        }
+        anyatha yadi (b == 10) {
+            out.yojaya(92);
+            out.yojaya(110);
+        }
+        anyatha yadi (b == 13) {
+            out.yojaya(92);
+            out.yojaya(114);
+        }
+        anyatha yadi (b == 9) {
+            out.yojaya(92);
+            out.yojaya(116);
+        }
+        anyatha yadi (b < 32) {
+            mana hexdigits: vakyam = "0123456789abcdef";
+            out.yojaya(92);
+            out.yojaya(117);
+            out.yojaya(hexdigits[(b / 16) as purnanka]);
+            out.yojaya(hexdigits[(b % 16) as purnanka]);
+        }
+        anyatha {
+            out.yojaya(b);
+        }
+        i = i + 1;
+    }
+    out.yojaya(34);
+    pratigaccha out;
+}
+
+karyam json_stringify_arr(items: shreni[Json]) -> vakyam {
+    parivartya out: vakyam = "[";
+    parivartya i: purnanka = 0;
+    yavat (i < items.dairghyam()) {
+        yadi (i > 0) {
+            out = out + ",";
+        }
+        out = out + json_stringify(items[i]);
+        i = i + 1;
+    }
+    pratigaccha out + "]";
+}
+
+karyam json_stringify_obj(pairs: shreni[JsonPair]) -> vakyam {
+    parivartya out: vakyam = "{";
+    parivartya i: purnanka = 0;
+    yavat (i < pairs.dairghyam()) {
+        yadi (i > 0) {
+            out = out + ",";
+        }
+        out = out + json_quote(pairs[i].key) + ":" + json_stringify(pairs[i].value);
+        i = i + 1;
+    }
+    pratigaccha out + "}";
+}
+
+karyam json_lit(t: vakyam) -> vakyam {
+    pratigaccha t;
+}
+
+karyam json_stringify(v: Json) -> vakyam {
+    pratigaccha pariksha v {
+        Json::nul => json_lit("null"),
+        Json::bool(b) => json_lit(yadi b { "true" } anyatha { "false" }),
+        Json::int(n) => vakya_sankhya(n),
+        Json::float(x) => string_format_float(x, 6),
+        Json::str(t) => json_quote(t),
+        Json::arr(items) => json_stringify_arr(items),
+        Json::obj(pairs) => json_stringify_obj(pairs),
+    };
+}
+
+// --- Accès ---
+
+karyam json_get_in(pairs: shreni[JsonPair], key: vakyam) -> Option<Json> {
+    parivartya i: purnanka = 0;
+    yavat (i < pairs.dairghyam()) {
+        yadi (pairs[i].key == key) {
+            pratigaccha option_some(pairs[i].value);
+        }
+        i = i + 1;
+    }
+    pratigaccha option_none();
+}
+
+karyam json_get(v: Json, key: vakyam) -> Option<Json> {
+    pratigaccha pariksha v {
+        Json::obj(pairs) => json_get_in(pairs, key),
+        _ => option_none(),
+    };
+}
+
+karyam json_as_int(v: Json) -> Option<purnanka> {
+    pratigaccha pariksha v {
+        Json::int(n) => option_some(n),
+        _ => option_none(),
+    };
+}
+
+karyam json_as_float(v: Json) -> Option<dashamsha> {
+    pratigaccha pariksha v {
+        Json::float(x) => option_some(x),
+        Json::int(n) => option_some(n as dashamsha),
+        _ => option_none(),
+    };
+}
+
+karyam json_as_str(v: Json) -> Option<vakyam> {
+    pratigaccha pariksha v {
+        Json::str(t) => option_some(t),
+        _ => option_none(),
+    };
+}
+
+karyam json_as_bool(v: Json) -> Option<satyam> {
+    pratigaccha pariksha v {
+        Json::bool(b) => option_some(b),
+        _ => option_none(),
+    };
+}
