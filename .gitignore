@@ -21,3 +21,6 @@ output
 /crash-*
 /timeout-*
 /leak-*
+
+__pycache__/
+*.pyc
