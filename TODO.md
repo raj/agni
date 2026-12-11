@@ -237,7 +237,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [x] Structures (`रूपम्` / `rupam`), traits (`धर्मः` / `dharma`), implémentations (`साधयति` / `sadhayati`), instance courante (`इदम्` / `idam`).
   - [x] `[P2]` **Visibilité & Encapsulation** : `गुप्त` / `gupta` (privé) et `प्रकट` / `prakata` / `pub` (public) sur fonctions, structures, champs et constantes. *(Privé = même fichier ; champs et méthodes privés aussi accessibles aux méthodes de la même structure.)*
   - [x] `[P1/P2/P3]` **Compléments `रूपम्`** : valeurs par défaut des champs, `रूपम्<T>` génériques, `sizeof`, `offsetof` faits ; contrôle d'alignement : P3. *(Défauts vérifiés et évalués au site d'instanciation ; tâches async interdites en défaut en vague 1.)*
-  - [ ] `[P2]` **UFCS (*Uniform Function Call Syntax*)** : résoudre `x.f(a)` vers `f(x, a)` dans l'espace de noms du type receveur.
+  - [x] `[P2]` **UFCS (*Uniform Function Call Syntax*)** : résoudre `x.f(a)` vers `f(x, a)` dans l'espace de noms du type receveur. *(Receveurs structure/enum, méthode prioritaire, emprunt implicite du receveur-place vers `T&` avec la règle de constance de `&place`.)*
 
 - [ ] `[P1/P2/P3]` **Types Algébriques (`जाति`), Modes Variables & Sérialisation zéro-copie (Goose §9, §23)** :
   - [x] Enums à taille fixe avec données associées (`जाति` / `Jāti`) et filtrage `परीक्ष` avec exhaustivité vérifiée sur variantes + joker `_`.

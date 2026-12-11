@@ -39,4 +39,9 @@ structure n'existe.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan UFCS (rempli en clôture, commit de base `bcfdd51`).**
+>
+> - **Tests** : 306 → 307 (unitaires 281 → 282). **Fixtures ajoutées** : `run/ufcs.ag` (+ module `ufcs_lib/geo.ag`), `fail/ufcs_receiver_type.ag`.
+> - **Livré** : repli UFCS au typeur (candidate `qname(ns_du_type, nom)`, receveur vérifié par `accepts` + emprunt de place vers `T&`, résumé `Func`/`check_leaky_call` ordinaires) et au codegen (receveur généré une seule fois, appel direct) ; précédence des méthodes vérifiée en fixture (`p.double()` = 6, pas le 999 de la fonction).
+> - **Inattendus** : aucun. La garde `const T&` existante refuse aussi l'UFCS sur receveur constant (assumé, D3).
+> - **Reste** : receveurs scalaires/tableaux hors méthodes intégrées (non couverts en vague 1).

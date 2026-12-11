@@ -663,6 +663,16 @@ bindu <span class="kw">sadhayati</span> pradarshaka {
 <span class="cm">// appel :</span>
 p.darshaya() ;</code></pre>
 
+<p><strong>Appels UFCS.</strong> Si la structure du receveur n'a pas de méthode <code>f</code>, <code>x.f(a)</code> se résout vers la fonction <code>f(x, a)</code> de <strong>l'espace de noms du type receveur</strong> (une vraie méthode reste prioritaire)&nbsp;: le receveur devient le premier argument — copié pour un paramètre valeur, emprunté (comme <code>idam</code>) pour un <code>T&amp;</code>&nbsp;:</p>
+
+<pre><code><span class="cm">// module geo :</span>
+<span class="kw">karyam</span> somme(p: Pt) -&gt; purnanka { pratigaccha p.x + p.y; }
+<span class="kw">karyam</span> translate(p: Pt&amp;, d: purnanka) -&gt; shunyam { p.x = p.x + d; }
+
+<span class="cm">// appelant :</span>
+p.somme() ;        <span class="cm">// geo::somme(p) — copie</span>
+p.translate(10) ;  <span class="cm">// geo::translate(&amp;p, 10) — mutation visible</span></code></pre>
+
 <p>La forme <code>bindu साधयति pradarshaka { … }</code> lie la structure au trait ; les deux noms sont interchangeables entre écritures. Le compilateur vérifie l'arité et les types des arguments de méthode.</p>
 
 <p>Dans une signature de <code>धर्म</code>, chaque paramètre doit être typé explicitement avec <code>:</code>&nbsp;: <code>karyam sthapaya(nava_x: purnanka) ;</code>. Dans un bloc <code>साधयति</code> concret ou générique (<code>साधयति Box&lt;T&gt;</code>), un paramètre sans <code>:</code> est automatiquement polymorphe (<a href="#s10-gen">généricité</a>). <code>इदम्</code> n'est jamais déclaré dans la liste des paramètres.</p>
