@@ -30,8 +30,13 @@ elle doit rester valide tant que l'entrée vit.
 - [x] `std/dictionnaire.ag` : `DictionaryStr<V>` complet.
 - [x] Fixture `run/dictionary_str.ag` (clés chaînes, écrasement,
   absence, suppression/réinsertion, croissance, `keys()`).
-- [ ] Docs : § stdlib, TODO ligne 339 cochée, bilan.
+- [x] Docs : § stdlib, TODO ligne 339 cochée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan clés u8[:] (rempli en clôture, commit de base `9088a04`).**
+>
+> - **Tests unitaires** : 311 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/dictionary_str.ag`.
+> - **Livré** : `DictionaryStr<V>` complet (FNV-1a, tombeaux, croissance en place, `keys()` en copies).
+> - **Inattendus** : le stockage en vues rangées est refusé par l'échappement à la construction (une structure contenant des vues n'est pas promouvable) — les clés sont donc copiées à l'insertion (coût O(clé), comme le hash) ; l'API reste zéro-copie à l'appel. Plan D1/D3 amendé en conséquence dans le commit d'implémentation.
+> - **Reste** : `K` générique arbitraire (égalité non définie en général).
