@@ -552,7 +552,7 @@ s[0] = 99 ;              <span class="cm">// écrit au travers (a[1] change)</sp
 <ul>
 <li><strong>Paramètres</strong> : l'appelé reçoit une copie — ses modifications ne sont pas visibles chez l'appelant. Seul <code>इदम्</code> / <code>idam</code> dans une méthode désigne l'objet de l'appelant (comme <code>&amp;mut self</code>)&nbsp;: <code>idam.x = 5 ;</code> modifie bien l'instance.</li>
 <li><strong>Retour</strong> : une fonction ou une méthode qui retourne une <code>रूपम्</code> / <code>जाति</code> la rend <strong>par valeur</strong>&nbsp;; l'appelant reçoit sa propre copie, valide indépendamment des variables locales de l'appelé.</li>
-<li><strong>Tableaux et variantes</strong> : stocker une <code>रूपम्</code> / <code>जाति</code> dans une <code>श्रेणी</code> ou dans la valeur associée d'une variante en fait une copie sur la Data Stack&nbsp;; <code>mana v = t[i] ;</code> copie l'élément, tandis que <code>t[i].x = 5 ;</code> le modifie en place.</li>
+<li><strong>Tableaux et variantes</strong> : stocker une <code>रूपम्</code> / <code>जाति</code> dans une <code>श्रेणी</code> ou dans la valeur associée d'une variante l'embarque <strong>en ligne</strong> à sa taille réelle (zéro allocation sur la Data Stack pour une variante)&nbsp;; <code>mana v = t[i] ;</code> copie l'élément, tandis que <code>t[i].x = 5 ;</code> le modifie en place.</li>
 </ul>
 
 <pre><code><span class="kw">rupam</span> antah { b: <span class="kw">purnanka</span> }
@@ -645,7 +645,7 @@ p.darshaya() ;</code></pre>
 
 <pre class="output">classe(0) = zéro, classe(42) = moyen, classe(100) = rond</pre>
 
-<p>Comme les <code>रूपम्</code>, les valeurs <code>जाति</code> ont une sémantique de valeur (copie à l'affectation, au passage en paramètre et au retour — voir <a href="#s7-valeur">section 7</a>).</p>
+<p>Comme les <code>रूपम्</code>, les valeurs <code>जाति</code> ont une sémantique de valeur (copie à l'affectation, au passage en paramètre et au retour — voir <a href="#s7-valeur">section 7</a>). En mémoire, une <code>जाति</code> est représentée en ligne par un tag <code>i64</code> suivi de la zone du plus grand payload (ou <code>{ i64 }</code> sans payload de taille positive), de taille totale <code>arrondi_sup(8 + taille_zone, 8)</code> et d'alignement 8. Une <code>जाति</code> récursive par valeur (directement ou au travers d'une <code>रूपम्</code>) n'a pas de taille finie et est refusée à la compilation&nbsp;: rangez les nœuds dans une <code>श्रेणी</code> et désignez-les par index.</p>
 
 <p><strong><code>परीक्ष</code> en expression.</strong> Un filtrage rend une valeur : celle du premier bras qui en produit une, comme un <code>यदि … अन्यथा …</code> (<a href="#s11">section 11</a>). Un bras peut donc s'écrire comme une <strong>expression seule</strong>, sans accolades&nbsp;:</p>
 
@@ -1132,7 +1132,7 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 
 <ul>
 <li>Pas de <code>char</code>.</li>
-<li>Les éléments de <code>श्रेणी</code> occupent leur taille réelle (un <code>shreni[u8]</code> = 1 octet par élément, un <code>सत्यम्</code> = 1 octet, les <code>रूपम्</code> sont embarquées en ligne), mais les payloads d'enum gardent un créneau de 8 octets.</li>
+<li>Les éléments de <code>श्रेणी</code> et les payloads de <code>जाति</code> occupent leur taille réelle en ligne (un <code>shreni[u8]</code> = 1 octet par élément, un <code>सत्यम्</code> = 1 octet, les <code>रूपम्</code> et payloads d'enum sont embarqués en ligne sans copie sur la Data Stack).</li>
 <li>Les éléments d'une variable locale croissante ont une adresse stable (pile propre, jamais de recopie)&nbsp;; <code>योजय</code> est refusé sur un paramètre, une référence, un élément de tableau/tranche ou un temporaire. Les champs <code>श्रेणी</code> d'une <code>रूपम्</code> vivent encore sur la pile commune (recopie possible si le champ n'est pas au sommet)&nbsp;: la garde « référence vivante » interdit un <code>योजय</code> sur un champ qui a une vue dans la même fonction, mais reste intra-procédurale (une méthode qui étend <code>idam.items</code> ne voit pas une référence tenue par l'appelant).</li>
 <li>Une tranche ou une référence vers un élément est une <strong>vue figée</strong> sur le contenu au moment de sa création&nbsp;: elle ne suit ni une réaffectation (<code>a = []</code>) du conteneur ni une recopie interprocédurale d'un champ — les écritures passent alors dans l'ancien stockage. Recréez la vue après de telles opérations.</li>
 <li>Une tâche <code>असमकालिक</code> sans poignée partagée avec le parent&nbsp;: le parent peut continuer à modifier un tableau capturé pendant que la tâche le lit (course de données, <code>len</code> compris). Joignez explicitement (<code>pratikshasva</code> / poignée) avant de modifier une valeur capturée.</li>

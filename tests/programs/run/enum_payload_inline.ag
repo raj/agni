@@ -1,0 +1,47 @@
+// Étape II : payloads de जाति en ligne à leur taille réelle.
+// Vérifie `मात्रा`, le filtrage sur scalaires/रूपम्/जाति imbriquée et
+// l'absence d'allocation sur la pile commune (`smriti_upayogah`).
+rupam Pt2 { x: purnanka, y: purnanka }
+jati Rien { A, B }
+jati Un { C(u8), D }
+jati Pt { P(Pt2), Vide }
+jati Ext { Enveloppe(Inner), Autre(i32) }
+jati Inner { Val(Pt2), Vide }
+
+karyam mukhyam() -> purnanka {
+    mudraya("sizes %ld %ld %ld\n", मात्रा(Rien), मात्रा(Un), मात्रा(Pt)) ;
+
+    mana u = Un::C(200 as u8) ;
+    pariksha u {
+        Un::C(b) => { mudraya("un=%ld\n", b as purnanka) ; },
+        Un::D => { mudraya("un=D\n") ; },
+    }
+
+    mana ex = Ext::Enveloppe(Inner::Val(Pt2 { x: 11, y: 22 })) ;
+    pariksha ex {
+        Ext::Enveloppe(inn) => {
+            pariksha inn {
+                Inner::Val(v) => { mudraya("nested=%ld,%ld\n", v.x, v.y) ; },
+                Inner::Vide => { mudraya("nested=vide\n") ; },
+            }
+        },
+        Ext::Autre(n) => { mudraya("autre=%ld\n", n as purnanka) ; },
+    }
+
+    mana avant = smriti_upayogah() ;
+    mana arr: shreni[Pt] = [] ;
+    parivartya i: purnanka = 0 ;
+    yavat (i < 1000) {
+        arr.yojaya(Pt::P(Pt2 { x: i, y: i + 1 })) ;
+        i = i + 1 ;
+    }
+    mana apres = smriti_upayogah() ;
+
+    parivartya sx: purnanka = 0 ;
+    pariksha arr[999] {
+        Pt::P(v) => { sx = v.x + v.y ; },
+        Pt::Vide => { sx = -1 ; },
+    }
+    mudraya("delta=%ld len=%ld last=%ld\n", apres - avant, arr.dairghyam(), sx) ;
+    pratigaccha 0 ;
+}

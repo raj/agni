@@ -186,12 +186,12 @@ karyam mukhyam() -> purnanka {
 
 **Étapes**
 
-1. [ ] Avant toute modification : ajouter `benches/programs/enum_payload.ag` et son `.expected` (construire et filtrer un grand nombre de `जाति` à payload `रूपम्`), mesurer avec le compilateur actuel (`cargo build --release && benches/run.sh`).
-2. [ ] `src/ty.rs` : nouvelle API de layout, `enum_payload_zone`, taille des `जाति` ; mise à jour des fermetures des quatre fichiers.
-3. [ ] Typeur : `check_recursive_types` et ses messages.
-4. [ ] Codegen : types nommés, construction, liaison.
-5. [ ] Codegen : promotion simplifiée ; suppression de `agni_promote_clone_blob` ; `ty_holds_ds_rec`.
-6. [ ] Tests et fixtures (voir ci-dessous), puis `docs/reference.html` : section 9 (disposition d'une `जाति`), annexe C, et le paragraphe de l'étape 7 de `PLAN_P1.md` qui renvoie sur les payloads.
+1. [x] Avant toute modification : ajouter `benches/programs/enum_payload.ag` et son `.expected` (construire et filtrer un grand nombre de `जाति` à payload `रूपम्`), mesurer avec le compilateur actuel (`cargo build --release && benches/run.sh`).
+2. [x] `src/ty.rs` : nouvelle API de layout, `enum_payload_zone`, taille des `जाति` ; mise à jour des fermetures des quatre fichiers.
+3. [x] Typeur : `check_recursive_types` et ses messages.
+4. [x] Codegen : types nommés, construction, liaison.
+5. [x] Codegen : promotion simplifiée ; suppression de `agni_promote_clone_blob` ; `ty_holds_ds_rec`.
+6. [x] Tests et fixtures (voir ci-dessous), puis `docs/reference.html` : section 9 (disposition d'une `जाति`), annexe C, et le paragraphe de l'étape 7 de `PLAN_P1.md` qui renvoie sur les payloads.
 
 **Pièges**
 
@@ -315,10 +315,10 @@ Indépendante du compilateur. Les livrables « rédaction » sont à relire par 
 - Limites restantes, appris : les champs `श्रेणी` d'une `रूपम्` restent sur la pile commune (recopie possible hors sommet) et la garde « référence vivante » est intra-procédurale (une méthode `idam.items.yojaya(...)` ne voit pas une référence tenue par son appelant). Contrôle par trace dans `agni_array_push` : aucune fixture ni aucun exemple ne passe plus par le repli par recopie.
 
 **Étape II.**
-- Ce qui change pour l'utilisateur :
-- Tests :
-- Benchmarks :
-- Limites restantes, appris :
+- Ce qui change pour l'utilisateur : les payloads de `जाति` sont embarqués en ligne (`%enum.E = type { i64, P }` ou `{ i64 }` sans payload positif) sans copie cachée sur la Data Stack ; `मात्रा(E)` reflète la taille réelle (`8`, `16`, `24`…) ; les `जाति` récursives par valeur (directes ou via `रूपम्`) sont refusées au typage.
+- Tests : `cargo test` vert (257 unitaires, 10 CLI, 8 e2e, 5 API) ; ajoutés : `run/enum_payload_inline`, `fail/enum_recursive`, `fail/enum_recursive_via_struct`, `test_inline_enum_ir_layout_and_forward_ref`, tests de layout dans `src/ty.rs` et tests de récursivité dans `src/typechecker.rs` ; réécrits : `test_struct_in_array_inline_enum_payload_in_slot`, `test_enum_slice_payload_is_promoted`, `test_deep_promotion_emits_two_phase_helpers_and_recursive_types`, `test_b15_recursive_and_unknown_types`.
+- Benchmarks : `benches/results/ffbeab5.md` vs `674a388.md` — `enum_payload` 56,34 ms → 40,96 ms (**−27,3 %**) et mémoire pic 8 952 Ko → 2 372 Ko (**÷3,8**) ; autres lignes de contrôle inchangées.
+- Limites restantes, appris : le tag reste `i64` (C2) ; `emit_to_slot` / `emit_from_slot` / `copy_to_data_stack` ne subsistent plus que pour les captures `असमकालिक` (traitées à l'étape III).
 
 **Étape III.**
 - Ce qui change pour l'utilisateur :

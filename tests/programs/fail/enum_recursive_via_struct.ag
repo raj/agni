@@ -1,0 +1,4 @@
+// Étape II (décision C1) : cycle par valeur entre रूपम् et जाति refusé.
+rupam Noeud { v: purnanka, suivant: Opt }
+jati Opt { Some(Noeud), None }
+karyam mukhyam() -> purnanka { pratigaccha 0 ; }
