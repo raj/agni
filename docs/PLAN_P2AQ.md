@@ -41,8 +41,13 @@ fermeture explicite. Le canal historique `नाडी` (i64) reste inchangé.
 - [x] Fixture `run/typed_queue.ag` (producteur/consommateur par
   tâche sur `queue[purnanka]`, struct plate, try_recv vide,
   fermeture puis défaut, len/capacity).
-- [ ] Docs : § Concurrence, TODO ligne 300 cochée, bilan.
+- [x] Docs : § Concurrence, TODO ligne 300 cochée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan queue typée (rempli en clôture, commit de base `9088a04`).**
+>
+> - **Tests unitaires** : 311 inchangé (pas de test Rust nouveau ; la couverture est la fixture e2e producteur/consommateur) ; suite e2e/cli/API verte.
+> - **Livré** : `नाडी[T]`/`queue[T]`, file d'octets circulaire thread-safe, fermeture explicite réveillant les receveurs, try_recv non-bloquant en tuple `(T, satyam)`.
+> - **Inattendus** : (1) le monomorphiseur rejetait tout `type_args` sur builtin — spécialisation `queue_*` ajoutée dans `lower_call` ; (2) la syntaxe `insertvalue` d'un agrégat dans un tuple exige type et valeur adjacents sans virgule (attrapé par llc sur `Bits`).
+> - **Reste** : contexte travailleurs isolés (P3) et tâches typées `प्रतिज्ञा<T>` (ligne suivante).

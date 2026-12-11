@@ -1059,6 +1059,13 @@ mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 }</code></pre>
 <pre class="output">777 999</pre>
 
+<p><strong>Files typées.</strong> <code>नाडी[T]</code> / <code>queue[T]</code> transporte toute valeur plate <code>T</code> par copie d'octets thread-safe&nbsp;: <code>queue_new&lt;T&gt;(cap)</code>, <code>queue_send(q, v)</code> bloquant, <code>queue_recv(q, défaut)</code> bloquant (défaut si fermée et vide), <code>queue_try_recv(q, défaut) -&gt; (valeur, reçu)</code> non-bloquant, <code>queue_close(q)</code>, <code>queue_len(q)</code>, <code>queue_capacity(q)</code>. Les poignées échangées (<code>श्रेणi</code>…) sont partagées, pas copiées&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> q = queue_new&lt;purnanka&gt;(4) ;
+queue_send(q, 42) ;
+<span class="kw">mana</span> v = queue_recv(q, -1) ;        <span class="cm">// 42</span>
+queue_close(q) ;</code></pre>
+
 <h3 id="s13-pratijna">Tâches avec poignée (प्रतिज्ञा)</h3>
 
 <p>Une tâche peut rendre un résultat&nbsp;: déclarée avec <code>मान</code>, elle produit une poignée de type <code>प्रतिज्ञा</code> / <code>pratijna</code> (alias <code>task</code>, annotation optionnelle), que <code>प्रतीक्षस्व</code> / <code>pratikshasva</code> attend. Le corps renvoie un <code>purnanka</code> avec <code>pratigaccha</code> (<code>pratigaccha ;</code> seul vaut 0) — ce retour termine la <em>tâche</em>, pas la fonction englobante, et son type est indépendant du type de retour de celle-ci&nbsp;:</p>

@@ -297,7 +297,7 @@ Concurrence structurée avec tâches jointes en fin de portée et communication 
 - [x] **Canaux CSP de base (`नाडी` / `Nadi` d'entiers `i64`)** :
   - [x] `नाडी_नवीन(क्षमता)` / `nadi_new(cap)`, `प्रेषय(नाडी, मूल्यम्)` / `preshaya`, `स्वीकुरु(नाडी)` / `svikuru`.
 - [ ] `[P2/P3]` **Évolution vers le modèle Shared-Nothing complet de Goose (§22)** :
-  - [ ] `[P2]` **Files typées génériques (`नाडी<T>` / `queue<T>`)** : transporter n'importe quelle **valeur plate `T`** (structures imbriquées, tableaux fixes, sans pointeurs internes) par simple `memcpy` thread-safe, avec `try_recv` non-bloquant et fermeture explicite.
+  - [x] `[P2]` **Files typées génériques (`नाडी<T>` / `queue<T>`)** : transporter n'importe quelle **valeur plate `T`** (structures imbriquées, tableaux fixes, sans pointeurs internes) par simple `memcpy` thread-safe, avec `try_recv` non-bloquant et fermeture explicite. *(Livré : type `नाडी[T]`, file d'octets runtime, `queue_new/send/recv/try_recv/close/len/capacity`.)*
   - [ ] `[P3]` **Contextes travailleurs totalement isolés** : compiler chaque tâche/thread travailleur avec ses propres copies des globales et ses propres Data Stacks, en interdisant statiquement le passage de toute référence ou `root struct` entre threads.
   - [ ] `[P2]` **Tâches typées génériques `प्रतिज्ञा<T>`** : permettre le retour de toute valeur plate `T` (pas seulement `पूर्णाङ्कः`) et la manipulation de poignées comme valeurs typées dans des conteneurs.
 
