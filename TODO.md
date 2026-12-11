@@ -339,7 +339,7 @@ Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builti
   - [ ] `[P2]` **`dictionary<K, V>`** : table de hachage sans tas supportant les clés en tranches `u8[:]` zéro-copie (`update`, `lookup`, `remove`, itération). *(Tranche limitée livrée : `Dictionary<V>` à clés `purnanka` dans `std/dictionnaire.ag` — clés `u8[:]` et `K` générique restent.)*
   - [ ] `[P3]` **`slot_pool<T>` & `slice_pool<T>`** : gestion de graphes, caches et entités à durée de vie non-LIFO avec freelist.
 - [ ] `[P2/P3]` **Modules systèmes, mathématiques & formats (parité 16 modules Goose)** :
-  - [ ] `[P2]` **`math`** complet : trigonométrie (`sin`, `cos`, `tan`, `atan2`…), `log`, `exp`, `floor`, `ceil`, `round`, `min`, `max`, `clamp`, constantes (`PI`, `E`, `TAU`), PRNG.
+  - [x] `[P2]` **`math`** complet : trigonométrie (`sin`, `cos`, `tan`, `atan2`…), `log`, `exp`, `floor`, `ceil`, `round`, `min`, `max`, `clamp`, constantes (`PI`, `E`, `TAU`), PRNG. *(Livré dans `std/ganita.ag` via `extern "m"` + wrappers Agni ; PRNG splitmix64 à état global par thread.)*
   - [ ] `[P3]` **`vec`** : vecteurs (`vec2`/`vec3`/`vec4`), matrices (`mat3`/`mat4`), quaternions.
   - [ ] `[P2]` **`os`** complet : `args()`, variables d'environnement, exécution de sous-processus, fichiers/répertoires (`exists`, `remove`, `mkdir`, `read_dir`, E/S binaires), détection de plateforme. *(l'exécution de sous-processus est P3)*
   - [ ] `[P3]` **`binary`** (lecture/écriture binaire et endianness) & **`base64`**.

@@ -1133,6 +1133,9 @@ mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 <tr><td><code>मूल_वर्गमूलम्(x)</code></td><td><code>ganita_sqrt(x)</code></td><td>racine carrée (f64)</td></tr>
 <tr><td><code>मूल_घातम्(b, e)</code></td><td><code>ganita_pow(b, e)</code></td><td>puissance (f64)</td></tr>
 <tr><td><code>मूल_परममूल्यम्(n)</code></td><td><code>ganita_abs(n)</code></td><td>valeur absolue (i64)</td></tr>
+<tr><td>—</td><td><code>ganita_sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh</code>, <code>ganita_exp/log/log2/log10</code>, <code>ganita_floor/ceil/round/fmod</code></td><td>trigonométrie, logarithmes et arrondis (libm)</td></tr>
+<tr><td>—</td><td><code>PI</code>, <code>E</code>, <code>TAU</code> ; <code>ganita_min/max/clamp_i64|f64</code></td><td>constantes et bornes</td></tr>
+<tr><td>—</td><td><code>ganita_prng_seed(n)</code>, <code>ganita_prng_next()</code>, <code>ganita_random_float()</code>, <code>ganita_random_int(bound)</code></td><td>PRNG splitmix64 déterministe (état par thread)</td></tr>
 <tr><td><code>वाक्य_माप(s)</code></td><td><code>string_len(s)</code></td><td>longueur de chaîne</td></tr>
 <tr><td><code>वाक्य_सहित(s, sub)</code></td><td><code>string_contains(s, sub)</code></td><td>contient ?</td></tr>
 <tr><td><code>वाक्य_अङ्क(n)</code></td><td><code>int_to_string(n)</code></td><td>entier → chaîne</td></tr>

@@ -33,9 +33,14 @@ Item P2 du TODO (ligne 342, volet math) : trigonométrie `sin`, `cos`,
 - [x] Fixture `run/ganita_math.ag` (valeurs trig/log exactes à
   l'affichage `%f`, floor/ceil/round des négatifs, constantes,
   clamp, séquence PRNG déterministe vérifiée indépendamment).
-- [ ] Docs : § stdlib (lignes du tableau ganita), TODO ligne 342
+- [x] Docs : § stdlib (lignes du tableau ganita), TODO ligne 342
   annotée volet math fait (volet `os` restant), bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan module math (rempli en clôture, commit de base `418161d`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur + extern existant) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/ganita_math.ag`.
+> - **Livré** : 18 wrappers libm, constantes `nityam` PI/E/TAU, min/max/clamp i64+f64, PRNG splitmix64 (séquence graine 42 : 13, 91, 58 — recalculée indépendamment en Python).
+> - **Inattendus** : la syntaxe constante n'admet pas d'annotation de type (`nityam PI = …`) ; les littéraux flottants y sont acceptés par l'évaluateur constant.
+> - **Reste** : volet `os` de la ligne 342, `vec`, `binary`/`base64`, `json`/`csv` (lignes suivantes, inchangées).
