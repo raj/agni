@@ -637,6 +637,13 @@ s[0] = 99 ;              <span class="cm">// écrit au travers (a[1] change)</sp
 }</code></pre>
 <pre class="output">6 5</pre>
 
+<p><strong>Valeurs par défaut des champs.</strong> Un champ peut déclarer un défaut avec <code>= expr</code>&nbsp;: aux instanciations qui l'omettent, l'expression est évaluée au site (dans l'environnement de l'appelant) et vérifiée contre le type du champ. Omettre un champ <em>sans</em> défaut reste une erreur. Les défauts ne peuvent pas lancer de tâche <code>असमकालिक</code> (vague 1)&nbsp;:</p>
+
+<pre><code><span class="kw">nityam</span> base: purnanka = 100 ;
+<span class="kw">rupam</span> Pt { x: purnanka = 7, s: vakyam = "defaut", y: purnanka = base + 1 }
+<span class="kw">mana</span> a = Pt { x: 1 } ;        <span class="cm">// s = "defaut", y = 101</span>
+<span class="kw">mana</span> b = Pt { y: 9 } ;        <span class="cm">// x = 7, s = "defaut"</span></code></pre>
+
 <hr>
 
 <h2 id="s8"><span class="num">8.</span>Méthodes et traits (साधयति, धर्म)</h2>

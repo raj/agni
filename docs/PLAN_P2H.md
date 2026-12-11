@@ -41,4 +41,9 @@ instanciations partielles complétées par les défauts.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan des valeurs par défaut (rempli en clôture, commit de base `ada00b3`).**
+>
+> - **Tests** : 305 → 306 (unitaires 280 → 281). **Fixtures ajoutées** : `run/struct_defaults.ag`, `fail/struct_default_{missing,type}.ag`.
+> - **Livré** : `champ: Type = expr`, complétion aux instanciations partielles (vérification du défaut contre le champ au site, provenance jointe), résolution dans le namespace de la structure, substitution à la monomorphisation (défaut générique `Boite<T>` exercé en fixture).
+> - **Inattendus** : bug de résolution masqué par un placeholder `इदम्` (écriture dans l'ancienne boîte détachée) — corrigé et couvert par le test de type de défaut.
+> - **Reste** : tâches dans les défauts (refusées en vague 1), alignement explicite (P3, inchangé).
