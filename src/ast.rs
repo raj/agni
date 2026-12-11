@@ -664,11 +664,25 @@ pub struct Program {
     pub functions: Vec<Function>,
     /// Déclarations externes `बाह्यम्` / `extern fn` (FFI vague 1).
     pub extern_fns: Vec<ExternDef>,
+    /// Variables globales par thread (`global …`, P2 vague 7).
+    pub globals: Vec<GlobalDef>,
     /// Constantes globales `नित्यम्` / `const` : nom, type et valeur
     /// (expression constante, évaluée à la compilation).
     pub consts: Vec<ConstDef>,
     /// Alias de types `प्रकार` / `type` : nom → type visé.
     pub type_aliases: Vec<TypeAlias>,
+}
+
+/// Variable globale par thread (`global mana|parivartya …`, P2 vague 7).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobalDef {
+    pub name: String,
+    /// Type, déduit par le typeur quand non annoté à la déclaration.
+    pub ty: Option<Type>,
+    pub init: Expr,
+    pub mutable: bool,
+    pub namespace: Option<String>,
+    pub origin: Origin,
 }
 
 /// Constante globale `नित्यम्` / `const`.

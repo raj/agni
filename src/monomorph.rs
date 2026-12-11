@@ -448,6 +448,15 @@ impl Mono {
         }
         self.eval_consts(&consts)?;
 
+        // 3bis. Globales : instancier leurs types comme les constantes.
+        let mut globals = program.globals.clone();
+        for g in &mut globals {
+            if let Some(ty) = &mut g.ty {
+                *ty = self.instantiate_type(ty, &empty)?;
+            }
+            self.subst_generic_types_in_expr(&mut g.init, &empty)?;
+        }
+
         // 4. Signatures des fonctions et méthodes non génériques (doivent être
         //    connues avant de baisser les corps qui s'appellent entre eux).
         let mut root_fns = Vec::new();
@@ -573,6 +582,7 @@ impl Mono {
             impls,
             functions,
             extern_fns: program.extern_fns.clone(),
+            globals,
             consts,
             type_aliases,
         })
@@ -791,6 +801,7 @@ impl Mono {
             impls: Vec::new(),
             functions: Vec::new(),
             extern_fns: Vec::new(),
+            globals: Vec::new(),
             consts: consts.to_vec(),
             type_aliases: Vec::new(),
         };

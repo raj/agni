@@ -1,0 +1,19 @@
+// PLAN_P2N — globales par thread : un slot par thread, initialisé une fois
+// par thread. La tâche voit SA copie (compteur = 42 dans la tâche) sans
+// toucher celle du main (15 après += 5) ; l'initialisation s'applique
+// aussi dans le thread de la tâche.
+global parivartya compteur: purnanka = 0;
+global mana départ: purnanka = 100;
+global parivartya nom = "agni";
+karyam mukhyam() -> purnanka {
+    compteur = 10;
+    compteur += 5;
+    mana t = asamakalika {
+        compteur = 42;
+        mudraya("tache %ld\n", compteur);
+        pratigaccha 0;
+    };
+    mana r = pratikshasva(t);
+    mudraya("main %ld %ld %ld %s\n", compteur, départ, r, nom);
+    pratigaccha 0;
+}

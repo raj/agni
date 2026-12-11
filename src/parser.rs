@@ -284,6 +284,7 @@ impl Parser {
         let mut impls = Vec::new();
         let mut functions = Vec::new();
         let mut extern_fns = Vec::new();
+        let mut globals = Vec::new();
         let mut consts = Vec::new();
         let mut type_aliases = Vec::new();
 
@@ -323,6 +324,7 @@ impl Parser {
                         &mut impls,
                         &mut functions,
                         &mut extern_fns,
+                        &mut globals,
                         &mut consts,
                         &mut type_aliases,
                     )?;
@@ -345,6 +347,7 @@ impl Parser {
                         Some(TokenKind::Dharma) => traits.push(self.parse_trait()?),
                         Some(TokenKind::Karyam) => functions.push(self.parse_function()?),
                         Some(TokenKind::Nityam) => consts.push(self.parse_const()?),
+                        Some(TokenKind::Global) => globals.push(self.parse_global()?),
                         Some(TokenKind::Bahyam) | Some(TokenKind::Ident(_)) if next_is_extern => {
                             extern_fns.extend(self.parse_extern_decl_block()?);
                         }
@@ -359,6 +362,9 @@ impl Parser {
                 }
                 TokenKind::Bahyam => {
                     extern_fns.extend(self.parse_extern_decl_block()?);
+                }
+                TokenKind::Global => {
+                    globals.push(self.parse_global()?);
                 }
                 TokenKind::Ident(s) if s == "extern" || s == "bahyam" => {
                     extern_fns.extend(self.parse_extern_decl_block()?);
@@ -406,6 +412,7 @@ impl Parser {
             impls,
             functions,
             extern_fns,
+            globals,
             consts,
             type_aliases,
         };
@@ -463,6 +470,60 @@ impl Parser {
 
     /// `नित्यम्` / `const name = expr;` (optionnellement `name: type = expr;`).
     /// Le type est déduit par le typeur quand il n'est pas annoté.
+    /// `global mana|parivartya nom [: Type] = expr;` (P2 vague 7) :
+    /// variable globale par thread, initialisée une fois par thread.
+    fn parse_global(&mut self) -> Result<GlobalDef, Diag> {
+        let private = self.parse_visibility_prefix();
+        let origin = self.origin_here(private);
+        self.expect(
+            &TokenKind::Global,
+            "attendu 'वैश्विकम्' (global) pour une variable globale",
+        )?;
+        let mutable = if self.match_token(&TokenKind::Mana) {
+            false
+        } else if self.match_token(&TokenKind::Parivartya) {
+            true
+        } else {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur à {}:{} : attendu 'मान' (mana) ou 'परिवर्त्य' (parivartya) après 'global', trouvé {}",
+                tok.line, tok.col, tok.kind
+            ));
+        };
+        let name_tok = self.advance().clone();
+        let name = match name_tok.kind {
+            TokenKind::Ident(n) => n,
+            other => {
+                return Err(format!(
+                    "Nom de variable globale attendu après 'global', trouvé {} à {}:{}",
+                    other, name_tok.line, name_tok.col
+                ));
+            }
+        };
+        let ty = if self.match_token(&TokenKind::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        self.expect(
+            &TokenKind::Equal,
+            "attendu '=' après le nom de la globale (initialisation obligatoire)",
+        )?;
+        let init = self.parse_expr(0)?;
+        self.expect(
+            &TokenKind::Semicolon,
+            "attendu ';' ou '॥' après la déclaration globale",
+        )?;
+        Ok(GlobalDef {
+            name,
+            ty,
+            init,
+            mutable,
+            namespace: self.current_namespace.clone(),
+            origin,
+        })
+    }
+
     fn parse_const(&mut self) -> Result<ConstDef, Diag> {
         let private = self.parse_visibility_prefix();
         let origin = self.origin_here(private);
@@ -562,6 +623,7 @@ impl Parser {
         impls: &mut Vec<ImplBlock>,
         functions: &mut Vec<Function>,
         extern_fns: &mut Vec<ExternDef>,
+        globals: &mut Vec<GlobalDef>,
         consts: &mut Vec<ConstDef>,
         type_aliases: &mut Vec<TypeAlias>,
     ) -> Result<(), Diag> {
@@ -633,6 +695,7 @@ impl Parser {
         impls.extend(imported_prog.impls);
         functions.extend(imported_prog.functions);
         extern_fns.extend(imported_prog.extern_fns);
+        globals.extend(imported_prog.globals);
         consts.extend(imported_prog.consts);
         type_aliases.extend(imported_prog.type_aliases);
 

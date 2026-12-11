@@ -125,6 +125,14 @@ pub fn resolve_program(program: &mut Program) -> Result<(), Diag> {
         let value = std::mem::replace(&mut c.value, ExprKind::Idam.into());
         c.value = names.expr(value, &ns, &[])?;
     }
+    for g in &mut program.globals {
+        let ns = g.namespace.clone();
+        if let Some(ty) = &mut g.ty {
+            *ty = names.type_of(ty, &ns, &[])?;
+        }
+        let init = std::mem::replace(&mut g.init, ExprKind::Number(0).into());
+        g.init = names.expr(init, &ns, &[])?;
+    }
     // Les alias visent des types déjà développés : chaque cible devient sa
     // forme finale, et l'AST ne contient plus aucun nom d'alias.
     for a in &mut program.type_aliases {

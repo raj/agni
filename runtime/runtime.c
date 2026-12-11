@@ -184,8 +184,49 @@ static AgniStack* agni_stack_get(int64_t id) {
     return st;
 }
 
+// Globales par thread (P2 vague 7) : un slot alloué paresseusement par
+// thread (TLS), une initialisation une fois par thread au premier
+// agni_init (main comme tâches, via l'entrée du worker).
+#define AGNI_GLOBAL_SLOTS 128
+#define AGNI_GLOBAL_INITS_MAX 64
+static __thread void* agni_global_slots[AGNI_GLOBAL_SLOTS];
+static __thread int agni_globals_ran = 0;
+// Table des initialiseurs : processus-global, remplie par le code
+// généré au démarrage du main, avant tout lancement de tâche.
+static void (*agni_global_inits[AGNI_GLOBAL_INITS_MAX])(void);
+static int agni_global_inits_count = 0;
+
+void* agni_global_slot(int64_t id, uint64_t size) {
+    if (id < 0 || id >= AGNI_GLOBAL_SLOTS) {
+        agni_panic("global : identifiant hors limites");
+    }
+    void* p = agni_global_slots[id];
+    if (!p) {
+        p = calloc(1, size ? (size_t)size : 1);
+        if (!p) agni_panic("global : allocation du slot impossible");
+        agni_global_slots[id] = p;
+    }
+    return p;
+}
+
+void agni_register_global_init(void (*f)(void)) {
+    if (agni_global_inits_count >= AGNI_GLOBAL_INITS_MAX) {
+        agni_panic("global : trop d'initialiseurs");
+    }
+    agni_global_inits[agni_global_inits_count++] = f;
+}
+
+static void agni_run_global_inits(void) {
+    if (agni_globals_ran) return;
+    agni_globals_ran = 1;
+    for (int i = 0; i < agni_global_inits_count; i++) {
+        agni_global_inits[i]();
+    }
+}
+
 void agni_init(void) {
     (void)agni_stack_get(AGNI_STACK_COMMON_ID);
+    agni_run_global_inits();
 }
 
 // Libère toutes les piles du thread courant (fin de tâche : voir agni_task_worker)
@@ -923,6 +964,7 @@ static void agni_task_join_once(agni_task_t* t) {
 
 static void* agni_task_worker(void* raw_task) {
     agni_task_t* t = (agni_task_t*)raw_task;
+    agni_init(); // piles + initialisation des globales de ce thread
     void* res = t->fn(t->arg);
     t->result = (int64_t)(intptr_t)res;
     // Concurrence structurée : les sous-tâches lancées par cette tâche sont

@@ -169,6 +169,10 @@ pub struct CodeGen {
     const_values: HashMap<String, (String, Type)>,
     /// Valeurs des constantes (conditions `const yadi` au codegen).
     const_val_map: HashMap<String, crate::const_eval::ConstValue>,
+    /// Globales par thread : nom qualifié → (id de slot, type annoté).
+    globals: HashMap<String, (usize, Option<Type>)>,
+    /// Types résolus des globales par id (inférés à l'initialisation).
+    global_types: HashMap<usize, Type>,
     /// Espace de noms de la fonction en cours de generation, utilise pour
     /// resoudre les appels de fonctions non qualifies.
     current_namespace: Option<String>,
@@ -193,6 +197,8 @@ impl CodeGen {
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
             const_values: HashMap::new(),
             const_val_map: HashMap::new(),
+            globals: HashMap::new(),
+            global_types: HashMap::new(),
             current_namespace: None,
         }
     }
@@ -297,6 +303,15 @@ impl CodeGen {
             self.const_values
                 .insert(key, (Self::const_llvm(&value), value.ty()));
         }
+
+        // 3ter. Globales par thread : fonctions d'initialisation générées
+        // (types résolus ici, avant les corps qui les lisent).
+        for (id, g) in program.globals.iter().enumerate() {
+            self.globals
+                .insert(qname(g.namespace.as_deref(), &g.name), (id, g.ty.clone()));
+        }
+        let global_inits_text = self.generate_global_inits(program)?;
+        fn_output.push_str(&global_inits_text);
 
         // 4. Générer toutes les méthodes
         for impl_block in &program.impls {
@@ -1874,6 +1889,101 @@ impl CodeGen {
         result
     }
 
+    /// Adresse typée du slot d'une globale par thread (P2 vague 7) :
+    /// appel runtime `agni_global_slot(id, taille)` + bitcast. `None` si
+    /// le nom ne désigne aucune globale.
+    fn global_slot_addr(
+        &mut self,
+        name: &str,
+        out: &mut String,
+    ) -> Result<Option<(String, Type)>, Diag> {
+        let global = explicit_global(name);
+        let qualified = if name.starts_with("::") || global.contains("::") {
+            None
+        } else {
+            Some(qname(self.current_namespace.as_deref(), global))
+        };
+        let found = qualified
+            .as_deref()
+            .and_then(|k| self.globals.get(k))
+            .or_else(|| self.globals.get(global));
+        let Some((id, declared_ty)) = found.cloned() else {
+            return Ok(None);
+        };
+        let ty = self
+            .global_types
+            .get(&id)
+            .cloned()
+            .or(declared_ty)
+            .ok_or_else(|| format!("Erreur interne : globale '{}' sans type résolu", name))?;
+        let (size, _) = self.layout_size_and_align(&ty)?;
+        let raw = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i8* @agni_global_slot(i64 {}, i64 {})\n",
+            raw, id, size
+        ));
+        let addr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = bitcast i8* {} to {}*\n",
+            addr,
+            raw,
+            self.llvm_type(&ty)
+        ));
+        Ok(Some((addr, ty)))
+    }
+
+    /// Fonctions d'initialisation des globales par thread (P2 vague 7) et
+    /// leur enregistrement, à appeler avant les corps. Le type d'une
+    /// globale non annotée est celui de son initialisateur généré.
+    fn generate_global_inits(&mut self, program: &Program) -> Result<String, Diag> {
+        if program.globals.is_empty() {
+            return Ok(String::new());
+        }
+        let mut out = String::new();
+        let mut reg = String::from("define void @agni_register_globals() {\nentry:\n");
+        let saved = std::mem::replace(&mut self.ctx, FnCtx::new(FnKind::Normal, Type::Shunyam));
+        for (id, g) in program.globals.iter().enumerate() {
+            let init_name = format!("agni_global_init_{}", id);
+            reg.push_str(&format!(
+                "  call void @agni_register_global_init(i8* bitcast (void ()* @{} to i8*))\n",
+                init_name
+            ));
+            let mut body = String::new();
+            let (val, ty) = match &g.ty {
+                Some(t) => {
+                    let r = self.generate_expr_for_target(&g.init, t, &Locals::new(), &mut body)?;
+                    (r.0, t.clone())
+                }
+                None => self.generate_expr(&g.init, &Locals::new(), &mut body)?,
+            };
+            self.global_types.insert(id, ty.clone());
+            let (size, _) = self.layout_size_and_align(&ty)?;
+            let raw = self.new_reg();
+            body.push_str(&format!(
+                "  {} = call i8* @agni_global_slot(i64 {}, i64 {})\n",
+                raw, id, size
+            ));
+            let addr = self.new_reg();
+            body.push_str(&format!(
+                "  {} = bitcast i8* {} to {}*\n",
+                addr,
+                raw,
+                self.llvm_type(&ty)
+            ));
+            self.store_value(&ty, &val, &addr, &mut body)?;
+            body.push_str("  ret void\n");
+            let allocas: String = self.ctx.pending_allocas.drain(..).collect();
+            out.push_str(&format!(
+                "define void @{}() {{\nentry:\n{}{}}}\n\n",
+                init_name, allocas, body
+            ));
+        }
+        reg.push_str("  ret void\n}\n\n");
+        self.ctx = saved;
+        out.push_str(&reg);
+        Ok(out)
+    }
+
     fn emit_function_in_ctx<F>(
         &mut self,
         signature: String,
@@ -1887,6 +1997,9 @@ impl CodeGen {
         let mut locals = Locals::new();
 
         if self.ctx.kind == FnKind::Main {
+            if !self.globals.is_empty() {
+                out.push_str("  call void @agni_register_globals()\n");
+            }
             out.push_str("  call void @agni_init()\n");
             out.push_str("  call void @agni_set_args(i32 %argc, i8** %argv)\n");
         }
@@ -2603,10 +2716,15 @@ impl CodeGen {
                 Ok(false)
             }
             StatementKind::Assign { name, expr } => {
-                let (slot, var_ty) = locals
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let (slot, var_ty) = match locals.get(name).cloned() {
+                    Some(x) => x,
+                    None => match self.global_slot_addr(name, out)? {
+                        Some(x) => x,
+                        None => {
+                            return Err(format!("Variable non déclarée : '{}'", name));
+                        }
+                    },
+                };
                 // Réaffectation d'une variable croissante : retour au sommet
                 // sauvegardé puis réécriture sur sa pile propre (vider si []).
                 if let Some((stack_id, saved_slot)) = self.ctx.growable_slots.get(&slot).cloned()
@@ -2653,10 +2771,15 @@ impl CodeGen {
             }
             StatementKind::RefAssign { name, expr } => {
                 // `r .= &x` (étape 9) : réaffectation de la référence elle-même.
-                let (slot, var_ty) = locals
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let (slot, var_ty) = match locals.get(name).cloned() {
+                    Some(x) => x,
+                    None => match self.global_slot_addr(name, out)? {
+                        Some(x) => x,
+                        None => {
+                            return Err(format!("Variable non déclarée : '{}'", name));
+                        }
+                    },
+                };
                 if !matches!(var_ty, Type::Ref { .. }) {
                     return Err(format!(
                         "`.=` (réaffectation de référence) exige une variable référence, '{}' est de type '{}'",
@@ -2940,10 +3063,15 @@ impl CodeGen {
                 Ok(false)
             }
             StatementKind::AssignOp { name, op, expr } => {
-                let (slot, var_ty) = locals
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let (slot, var_ty) = match locals.get(name).cloned() {
+                    Some(x) => x,
+                    None => match self.global_slot_addr(name, out)? {
+                        Some(x) => x,
+                        None => {
+                            return Err(format!("Variable non déclarée : '{}'", name));
+                        }
+                    },
+                };
                 // Étape 9 : `r op= e` sur une référence opère sur le désigné.
                 if let Type::Ref {
                     pointee, is_const, ..
@@ -3123,10 +3251,15 @@ impl CodeGen {
             // Variable locale croissante : mise à jour de l'alloca (l'adresse
             // reste identique sur sa pile propre).
             ExprKind::Variable(name) => {
-                let (slot, var_ty) = locals
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let (slot, var_ty) = match locals.get(name).cloned() {
+                    Some(x) => x,
+                    None => match self.global_slot_addr(name, out)? {
+                        Some(x) => x,
+                        None => {
+                            return Err(format!("Variable non déclarée : '{}'", name));
+                        }
+                    },
+                };
                 if !matches!(var_ty, Type::Shreni(_)) {
                     return Err(format!(
                         "La méthode 'योजय' (push) cible une variable non-tableau : '{}'",
@@ -4376,10 +4509,15 @@ impl CodeGen {
         }
         let (obj_val, obj_ty, target) = match object.kind() {
             ExprKind::Variable(name) => {
-                let (slot, var_ty) = locals
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let (slot, var_ty) = match locals.get(name).cloned() {
+                    Some(x) => x,
+                    None => match self.global_slot_addr(name, out)? {
+                        Some(x) => x,
+                        None => {
+                            return Err(format!("Variable non déclarée : '{}'", name));
+                        }
+                    },
+                };
                 let stack_id = self
                     .ctx
                     .growable_slots
@@ -4485,10 +4623,15 @@ impl CodeGen {
         }
         let (obj_val, obj_ty, target) = match object.kind() {
             ExprKind::Variable(name) => {
-                let (slot, var_ty) = locals
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let (slot, var_ty) = match locals.get(name).cloned() {
+                    Some(x) => x,
+                    None => match self.global_slot_addr(name, out)? {
+                        Some(x) => x,
+                        None => {
+                            return Err(format!("Variable non déclarée : '{}'", name));
+                        }
+                    },
+                };
                 let obj_val = self.load_value(&var_ty, &slot, out);
                 (obj_val, var_ty, ShrinkTarget::VarSlot(slot))
             }
@@ -4840,10 +4983,15 @@ impl CodeGen {
                         },
                     ));
                 }
-                let (addr, var_ty) = locals
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let (addr, var_ty) = match locals.get(name).cloned() {
+                    Some(x) => x,
+                    None => match self.global_slot_addr(name, out)? {
+                        Some(x) => x,
+                        None => {
+                            return Err(format!("Variable non déclarée : '{}'", name));
+                        }
+                    },
+                };
                 let v = self.load_value(&var_ty, &addr, out);
                 Ok((v, var_ty))
             }
@@ -6707,6 +6855,8 @@ declare i64 @agni_stack_top_id(i64)
 declare void @agni_stack_set_top_id(i64, i64)
 declare i8* @agni_stack_alloc_id(i64, i64)
 declare i64* @agni_array_push_id(i64, i64*, i64)
+declare i8* @agni_global_slot(i64, i64)
+declare void @agni_register_global_init(i8*)
 declare i64* @agni_array_set_len(i64*, i64, i64)
 declare i64 @agni_array_cap(i64*, i64)
 declare i64* @agni_array_reset_to_stack(i64, i64, i64*, i64)

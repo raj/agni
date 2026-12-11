@@ -1348,6 +1348,16 @@ enum TypePos {
     Element,
 }
 
+/// Globale par thread enregistrée (P2 vague 7).
+#[derive(Debug, Clone)]
+pub struct GlobalInfo {
+    pub ty: Type,
+    pub mutable: bool,
+    pub origin: Origin,
+    /// Indice de slot runtime (ordre de déclaration du programme concret).
+    pub id: usize,
+}
+
 pub struct TypeChecker {
     /// Espace de noms du fichier en cours de vérification (corps de
     /// fonction), utilisé pour la résolution des noms non qualifiés.
@@ -1365,6 +1375,8 @@ pub struct TypeChecker {
     const_origin: HashMap<String, Origin>,
     /// Valeurs des constantes globales (conditions `const yadi`).
     const_values: HashMap<String, crate::const_eval::ConstValue>,
+    /// Globales par thread par nom qualifié.
+    globals: HashMap<String, GlobalInfo>,
     /// Fichier de la déclaration ou du corps en cours de validation
     /// (visibilité des types dans `validate_type`).
     cur_file: std::cell::Cell<u32>,
@@ -1420,6 +1432,7 @@ impl TypeChecker {
             fn_origin: HashMap::new(),
             const_origin: HashMap::new(),
             const_values: HashMap::new(),
+            globals: HashMap::new(),
             cur_file: std::cell::Cell::new(0),
             summaries: HashMap::new(),
         }
@@ -1444,6 +1457,7 @@ impl TypeChecker {
         self.register_functions(program)?;
         self.register_extern_fns(program)?;
         self.register_consts(program)?;
+        self.register_globals(program)?;
         self.check_bodies_fixpoint(program)?;
         self.check_return_paths(program)?;
         Ok(())
@@ -2173,6 +2187,149 @@ impl TypeChecker {
     /// Enregistre les constantes globales `नित्यम्` / `const` : évaluées une
     /// seule fois (valeur et type, voir `const_eval`), homonymes refusés dans
     /// un même espace de noms.
+    /// Recherche d'une globale par nom (espace courant puis global,
+    /// `::nom` forcé), comme les constantes.
+    fn lookup_global(&self, name: &str) -> Option<(String, GlobalInfo)> {
+        let global = explicit_global(name);
+        let qualified = if name.starts_with("::") || global.contains("::") {
+            None
+        } else {
+            Some(qname(self.current_namespace.as_deref(), global))
+        };
+        if let Some(k) = &qualified
+            && let Some(g) = self.globals.get(k)
+        {
+            return Some((k.clone(), g.clone()));
+        }
+        self.globals
+            .get(global)
+            .map(|g| (global.to_string(), g.clone()))
+    }
+
+    /// VarInfo synthétique d'une globale (pour les sites d'assignation qui
+    /// consomment un `VarInfo` de variable locale), avec contrôle de
+    /// visibilité. `None` si aucune globale de ce nom.
+    fn global_varinfo(&self, name: &str, cx: &FnCtx) -> Result<Option<VarInfo>, Diag> {
+        let Some((key, g)) = self.lookup_global(name) else {
+            return Ok(None);
+        };
+        self.check_visible(&g.origin, cx.file, &format!("la globale '{}'", key))?;
+        Ok(Some(VarInfo {
+            ty: g.ty.clone(),
+            decl: 0,
+            prov: Prov::EXTERN,
+            captured: false,
+            mutable: g.mutable,
+            growable: false,
+            decl_span: Span::NONE,
+            root: None,
+            nonnull: matches!(
+                g.ty,
+                Type::Ref {
+                    optional: false,
+                    ..
+                }
+            ),
+        }))
+    }
+
+    /// Enregistre les globales par thread (P2 vague 7) : types validés et
+    /// initialisateurs vérifiés dans l'ordre, les antérieures visibles.
+    fn register_globals(&mut self, program: &Program) -> Result<(), Diag> {
+        let mut env = Env {
+            vars: HashMap::new(),
+            level: 1,
+            nonnull_places: HashSet::new(),
+        };
+        let mut cx = FnCtx {
+            kind: CtxKind::Function(String::new()),
+            ret_type: Type::Shunyam,
+            summary: Summary::default(),
+            diverges: false,
+            field_views: HashSet::new(),
+            container_views: Vec::new(),
+            param_index: HashMap::new(),
+            in_defer: false,
+            file: 0,
+        };
+        for (id, g) in program.globals.iter().enumerate() {
+            let key = qname(g.namespace.as_deref(), &g.name);
+            if self.globals.contains_key(&key) {
+                return Err(format!(
+                    "Erreur de typage : la globale '{}' est déclarée plusieurs fois dans le même espace de noms",
+                    g.name
+                ));
+            }
+            self.cur_file.set(g.origin.file);
+            cx.file = g.origin.file;
+            let (ty, prov) = match &g.ty {
+                Some(t) => {
+                    self.validate_type(t, TypePos::Var, &format!("la globale '{}'", g.name))?;
+                    let (init_ty, init_prov) = self.check_expr_as(&g.init, t, &mut env, &mut cx)?;
+                    if !self.accepts(t, &g.init, &init_ty, &env) {
+                        return Err(Self::mismatch(
+                            t,
+                            &g.init,
+                            format!(
+                                "Incohérence de type pour la globale '{}' : déclarée comme '{}', mais initialisée avec '{}'",
+                                g.name, t, init_ty
+                            ),
+                        ));
+                    }
+                    (t.clone(), init_prov)
+                }
+                None => self.check_expr(&g.init, &mut env, &mut cx)?,
+            };
+            if matches!(ty, Type::Tuple(_)) {
+                return Err(format!(
+                    "Erreur de typage : l'initialisation de la globale '{}' rend {} valeurs ; déstructurez-le avec `mana a, b = ...` (ou `_` pour ignorer une valeur)",
+                    g.name,
+                    match &ty {
+                        Type::Tuple(ts) => ts.len(),
+                        _ => unreachable!(),
+                    }
+                ));
+            }
+            if ty == Type::Shunyam {
+                return Err(format!(
+                    "Erreur de typage : impossible d'initialiser la globale '{}' avec une expression de type 'शून्यम्' (void)",
+                    g.name
+                ));
+            }
+            self.globals.insert(
+                key.clone(),
+                GlobalInfo {
+                    ty: ty.clone(),
+                    mutable: g.mutable,
+                    origin: g.origin,
+                    id,
+                },
+            );
+            let info = VarInfo {
+                ty: ty.clone(),
+                decl: 0,
+                prov: self.mask(&ty, prov),
+                captured: false,
+                mutable: g.mutable,
+                growable: false,
+                decl_span: Span::NONE,
+                root: None,
+                nonnull: matches!(
+                    ty,
+                    Type::Ref {
+                        optional: false,
+                        ..
+                    }
+                ),
+            };
+            env.vars.insert(g.name.clone(), info.clone());
+            if key != g.name {
+                env.vars.insert(key, info);
+            }
+        }
+        Ok(())
+    }
+
     fn register_consts(&mut self, program: &Program) -> Result<(), Diag> {
         let mut seen: HashSet<String> = HashSet::new();
         for c in &program.consts {
@@ -3576,11 +3733,12 @@ impl TypeChecker {
                 Ok(())
             }
             StatementKind::Assign { name, expr } => {
-                let info = env
-                    .vars
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| self.unknown_variable_error(name, env))?;
+                let info = match env.vars.get(name).cloned() {
+                    Some(i) => i,
+                    None => self
+                        .global_varinfo(name, cx)?
+                        .ok_or_else(|| self.unknown_variable_error(name, env))?,
+                };
                 self.check_not_captured(&Some(name.clone()), env, "réassignation")?;
                 // Étape 9 : `r = v` sur une référence écrit AU TRAVERS (dans le
                 // stockage désigné) : ce n'est pas une réassignation de `r`,
@@ -3699,11 +3857,12 @@ impl TypeChecker {
                 // `r .= &x` (étape 9) : réaffectation de la référence elle-même.
                 // Règle de survie : la racine de la nouvelle valeur doit vivre
                 // au moins aussi longtemps que la variable `r`.
-                let info = env
-                    .vars
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| self.unknown_variable_error(name, env))?;
+                let info = match env.vars.get(name).cloned() {
+                    Some(i) => i,
+                    None => self
+                        .global_varinfo(name, cx)?
+                        .ok_or_else(|| self.unknown_variable_error(name, env))?,
+                };
                 self.check_not_captured(&Some(name.clone()), env, "réaffectation de référence")?;
                 if !info.mutable {
                     let mut diag = Diag::error(format!(
@@ -3997,11 +4156,12 @@ impl TypeChecker {
                 Ok(())
             }
             StatementKind::AssignOp { name, op, expr } => {
-                let info = env
-                    .vars
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| self.unknown_variable_error(name, env))?;
+                let info = match env.vars.get(name).cloned() {
+                    Some(i) => i,
+                    None => self
+                        .global_varinfo(name, cx)?
+                        .ok_or_else(|| self.unknown_variable_error(name, env))?,
+                };
                 self.check_not_captured(&Some(name.clone()), env, "assignation composée")?;
                 // Étape 9 : `r op= e` sur une référence opère sur le désigné
                 // (écriture au travers : la mutabilité de la variable
@@ -5866,6 +6026,14 @@ impl TypeChecker {
                 }
                 if let Some(cty) = cty {
                     return Ok((cty.clone(), Prov::NONE));
+                }
+                // Globale par thread (P2 vague 7), si aucune locale ne la
+                // masque — avant les fonctions-valeurs : une globale est
+                // une variable, pas une fonction.
+                if !env.vars.contains_key(name)
+                    && let Some(info) = self.global_varinfo(name, cx)?
+                {
+                    return Ok((info.ty.clone(), self.mask(&info.ty, info.prov)));
                 }
                 // Fonction nommée comme valeur `vidhi` (P2 vague 6), si
                 // aucune variable locale ne la masque.
@@ -12128,5 +12296,33 @@ mod tests {
         )
         .unwrap_err();
         assert!(bad.to_string().contains("appel indirect"), "{bad}");
+    }
+    #[test]
+    fn test_global_vars() {
+        // Lecture/assignation/op= sur globale parivartya, type inféré,
+        // refus d'assignation d'une globale mana.
+        let ok = parse_and_check(
+            r#"
+            global parivartya compteur: purnanka = 0;
+            global mana départ = 100;
+            karyam mukhyam() -> purnanka {
+                compteur += 40;
+                compteur = compteur + départ;
+                pratigaccha compteur;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad = parse_and_check(
+            r#"
+            global mana plafond: purnanka = 10;
+            karyam mukhyam() -> purnanka {
+                plafond = 20;
+                pratigaccha plafond;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("immuable"), "{bad}");
     }
 }

@@ -29,18 +29,18 @@ de thread).
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] Runtime : `agni_global_slot`, table d'initialisation,
+- [x] Plan (ce commit).
+- [x] Runtime : `agni_global_slot`, table d'initialisation,
   `agni_run_global_inits` dans `agni_init` + entrée du worker de tâche.
-- [ ] AST/parseur/résolution/monomorphisation (`Program.globals`).
-- [ ] Typeur : registre des globales, accès/assignations (`Assign`,
+- [x] AST/parseur/résolution/monomorphisation (`Program.globals`).
+- [x] Typeur : registre des globales, accès/assignations (`Assign`,
   `RefAssign`, `AssignOp` par VarInfo synthétique).
-- [ ] Codegen : slots typés, fonctions d'init générées, enregistrement
+- [x] Codegen : slots typés, fonctions d'init générées, enregistrement
   en tête de `main`, replis d'accès.
-- [ ] Fixtures : `run/global_basic.ag` (init par thread, tâche isolée :
+- [x] Fixtures : `run/global_basic.ag` (init par thread, tâche isolée :
   la globale de la tâche vaut 42, celle du main reste 10), `fail/`
   (assignation d'une `mana` globale).
-- [ ] Docs : § Variables, TODO ligne 224, bilan ci-dessous.
+- [x] Docs : § Variables, TODO ligne 224, bilan ci-dessous.
 
 ## Bilan
 

@@ -61,6 +61,9 @@ pub enum TokenKind {
     // Fonctions d'ordre supérieur (P2 vague 6)
     Vidhi, // विधिः / vidhi (type fonction)
 
+    // Globales par thread (P2 vague 7)
+    Global, // वैश्विकम् / vaishvikam / global
+
     // Visibilité (P2 vague 5)
     Gupta,   // गुप्त / gupta (privé)
     Prakata, // प्रकट / prakata / pub (public)
@@ -282,6 +285,7 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Defer => write!(f, "'स्थगितम् / sthagitam / defer'"),
             TokenKind::Gupta => write!(f, "'गुप्त / gupta'"),
             TokenKind::Vidhi => write!(f, "'विधिः / vidhi'"),
+            TokenKind::Global => write!(f, "'वैश्विकम् / vaishvikam / global'"),
             TokenKind::Prakata => write!(f, "'प्रकट / prakata / pub'"),
             TokenKind::Null => write!(f, "'null / रिक्तम्'"),
         }

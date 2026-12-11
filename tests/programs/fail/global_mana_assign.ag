@@ -1,0 +1,6 @@
+// PLAN_P2N — une globale `mana` est immuable, comme une locale `मान`.
+global mana plafond: purnanka = 10;
+karyam mukhyam() -> purnanka {
+    plafond = 20;
+    pratigaccha 0;
+}
