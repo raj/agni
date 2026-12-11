@@ -383,7 +383,7 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
   - [ ] `[P0/P2]` Build & Test automatiques sous Linux (Ubuntu), macOS et Windows à chaque commit. *(Linux d'abord, avant les gros refactors (P0) ; macOS et Windows ensuite (P2))* *(workflow Linux poussé, run CI à vérifier ; macOS et Windows restent à faire)*
   - [ ] `[P2]` Publication automatique des releases avec binaires précompilés.
 - [ ] `[P2/P3]` **Documentation officielle (« The Agni Book »)** :
-  - [ ] `[P2]` Tutoriel pas à pas pour les débutants (dans l'esprit du *Tutorial* Goose).
+  - [x] `[P2]` Tutoriel pas à pas pour les débutants (dans l'esprit du *Tutorial* Goose). *(Livré : `docs/tutoriel.md` + 9 exemples exécutés, sorties relevées par exécution.)*
   - [ ] `[P3]` Spécification formelle de la grammaire, des classes de taille, des règles de racines/rétrécissement et du modèle mémoire.
 
 ---

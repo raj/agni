@@ -28,9 +28,14 @@ formelle (ligne 387) reste hors vague.
 - [x] `docs/tutoriel/exemples/*.ag` : les programmes des chapitres.
 - [x] `docs/tutoriel.md` : texte + extraits/sorties générés depuis
   les fichiers, tous exécutés pour validation.
-- [ ] Référence § Compilation : lien vers le tutoriel ; TODO
+- [x] Référence § Compilation : lien vers le tutoriel ; TODO
   ligne 386 annotée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan tutoriel (rempli en clôture, commit de base `9088a04`).**
+>
+> - **Livré** : `docs/tutoriel.md` (10 chapitres) + 9 programmes dans `docs/tutoriel/exemples/`, tous exécutés avec `agnic run` pendant l'écriture ; le document est généré depuis les fichiers et leurs sorties réelles.
+> - **Tests unitaires** : 311 inchangé (documentation seule) ; suite e2e/cli/API verte.
+> - **Inattendus** : l'inférence `Result<…, vakyam>` depuis un littéral tranche impose une variable `vakyam` explicite dans l'exemple du chapitre 7 (même limite qu'en P2AK) — laissée telle quelle, elle est représentative du langage actuel.
+> - **Reste** : spécification formelle « Agni Book » (ligne 387, P3), traduction anglaise (item README P0).
