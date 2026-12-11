@@ -40,15 +40,15 @@ Le type scalaire `varint` autonome reste hors vague.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Type `VarintArray` : layout, parseur suffixe `[varint]`,
+- [x] Type `VarintArray` : layout, parseur suffixe `[varint]`,
   validation (élément `u8`), conversions, résolution, monomorphisation.
-- [ ] Runtime C : encodage/décodage LEB128 validé, création,
+- [x] Runtime C : encodage/décodage LEB128 validé, création,
   clone/promotion, accès élément contrôlé ; déclarations LLVM.
-- [ ] Typeur : indexation, itération, méthodes (len/cap, refus
+- [x] Typeur : indexation, itération, méthodes (len/cap, refus
   des mutations de longueur), famille `u8`.
-- [ ] Codegen : parties `(données, longueur)` à offset 10,
+- [x] Codegen : parties `(données, longueur)` à offset 10,
   création/conversions, tranches, itération, `copy()`, promotion.
-- [ ] Fixtures : `run/varint_array.ag` (littéral, conversions,
+- [x] Fixtures : `run/varint_array.ag` (littéral, conversions,
   index/tranche/itération, affichage chaîne, longueurs 125/128/300
   aux frontières LEB128), `fail/` (push refusé, élément non-u8
   refusé), test unitaire typeur + test runtime (aller-retour

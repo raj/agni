@@ -1375,7 +1375,6 @@ impl Parser {
             }
             if self.match_token(&TokenKind::DotDot) {
                 // `T[..k]` (P2 vague 9) : capacité bornée statique. `T[..]`
-                // (capacité runtime) n'est pas encore supporté.
                 if self.match_token(&TokenKind::RBracket) {
                     // `T[..]` (P2 vague 12) : capacité runtime fixée à la
                     // construction.
@@ -1404,6 +1403,13 @@ impl Parser {
             if self.match_token(&TokenKind::RBracket) {
                 // `T[]` (P2 vague 10) : tableau figé à la construction.
                 ty = Type::FrozenArray(Box::new(ty));
+                continue;
+            }
+            if matches!(self.peek_kind(), TokenKind::Ident(s) if s == "varint") {
+                // `T[varint]` (P2 vague 13) : longueur LEB128 en en-tête.
+                self.advance();
+                self.expect(&TokenKind::RBracket, "attendu ']' après '[varint'")?;
+                ty = Type::VarintArray(Box::new(ty));
                 continue;
             }
             let n = match self.peek_kind().clone() {

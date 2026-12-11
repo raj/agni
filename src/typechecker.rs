@@ -1620,6 +1620,16 @@ impl TypeChecker {
             Type::Shreni(elem) | Type::FrozenArray(elem) | Type::DynBoundedArray(elem) => {
                 self.validate_type(elem, TypePos::Element, ctx)
             }
+            Type::VarintArray(elem) => {
+                // Vague 13 limitée : `u8[varint]` uniquement.
+                if **elem != Type::Int(IntKind::U8) {
+                    return Err(format!(
+                        "Erreur de typage : 'T[varint]' n'admet que l'élément u8 en vague 1 (trouvé '{}') ; utilisez u8[varint]",
+                        elem
+                    ));
+                }
+                self.validate_type(elem, TypePos::Element, ctx)
+            }
             Type::FixedArray(elem, _) | Type::BoundedArray(elem, _) => {
                 self.validate_type(elem, TypePos::Element, ctx)?;
                 // Un tableau fixe/borné est alloué en ligne : refuser les
@@ -2627,7 +2637,10 @@ impl TypeChecker {
 
     fn holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
-            Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) => true,
+            Type::Shreni(_)
+            | Type::FrozenArray(_)
+            | Type::DynBoundedArray(_)
+            | Type::VarintArray(_) => true,
             // Une référence pointe vers un stockage qui meurt avec sa racine :
             // pour le masquage de provenance, elle « tient » toujours de la
             // pile (native ou données) de son hôte.
@@ -2867,6 +2880,7 @@ impl TypeChecker {
                 | Type::FixedArray(ae, _)
                 | Type::BoundedArray(ae, _)
                 | Type::DynBoundedArray(ae)
+                | Type::VarintArray(ae)
                 | Type::FrozenArray(ae),
             ) => {
                 return ee == ae;
@@ -2877,6 +2891,7 @@ impl TypeChecker {
                 | Type::FixedArray(ae, _)
                 | Type::BoundedArray(ae, _)
                 | Type::DynBoundedArray(ae)
+                | Type::VarintArray(ae)
                 | Type::FrozenArray(ae),
             ) => {
                 return ee == ae;
@@ -2887,6 +2902,7 @@ impl TypeChecker {
                 | Type::FixedArray(ae, _)
                 | Type::BoundedArray(ae, _)
                 | Type::DynBoundedArray(ae)
+                | Type::VarintArray(ae)
                 | Type::Shreni(ae)
                 | Type::FrozenArray(ae),
             ) => {
@@ -2904,6 +2920,18 @@ impl TypeChecker {
                 return ee == ae;
             }
             (
+                Type::VarintArray(ee),
+                Type::Slice(ae)
+                | Type::FixedArray(ae, _)
+                | Type::BoundedArray(ae, _)
+                | Type::Shreni(ae)
+                | Type::FrozenArray(ae)
+                | Type::DynBoundedArray(ae)
+                | Type::VarintArray(ae),
+            ) => {
+                return ee == ae;
+            }
+            (
                 Type::BoundedArray(ee, _),
                 Type::Slice(ae)
                 | Type::FixedArray(ae, _)
@@ -2917,7 +2945,10 @@ impl TypeChecker {
         }
         if matches!(
             expected,
-            Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_)
+            Type::Shreni(_)
+                | Type::FrozenArray(_)
+                | Type::DynBoundedArray(_)
+                | Type::VarintArray(_)
         ) && matches!(expr.kind(), ExprKind::ArrayLit(elements) if elements.is_empty())
         {
             return true;
@@ -2997,7 +3028,8 @@ impl TypeChecker {
                 | Type::Slice(e)
                 | Type::BoundedArray(e, _)
                 | Type::FrozenArray(e)
-                | Type::DynBoundedArray(e) => (**e).clone(),
+                | Type::DynBoundedArray(e)
+                | Type::VarintArray(e) => (**e).clone(),
                 _ => return self.check_expr(expr, env, cx),
             };
             let (count_ty, _) = self.check_expr(count, env, cx)?;
@@ -3062,7 +3094,8 @@ impl TypeChecker {
             | Type::Slice(e)
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
-            | Type::DynBoundedArray(e) => &**e,
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e) => &**e,
             _ => return self.check_expr(expr, env, cx),
         };
         let ExprKind::ArrayLit(elements) = expr.kind() else {
@@ -3412,6 +3445,7 @@ impl TypeChecker {
                                 | Type::BoundedArray(_, _)
                                 | Type::FrozenArray(_)
                                 | Type::DynBoundedArray(_)
+                                | Type::VarintArray(_)
                                 | Type::Shreni(_)
                                 | Type::Tuple(_)
                                 | Type::Shunyam
@@ -4173,7 +4207,8 @@ impl TypeChecker {
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty)
                     | Type::FrozenArray(elem_ty)
-                    | Type::DynBoundedArray(elem_ty) => *elem_ty,
+                    | Type::DynBoundedArray(elem_ty)
+                    | Type::VarintArray(elem_ty) => *elem_ty,
                     Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => *elem_ty,
                     Type::Slice(elem_ty) => *elem_ty,
                     other => {
@@ -4505,7 +4540,8 @@ impl TypeChecker {
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty)
                     | Type::FrozenArray(elem_ty)
-                    | Type::DynBoundedArray(elem_ty) => *elem_ty,
+                    | Type::DynBoundedArray(elem_ty)
+                    | Type::VarintArray(elem_ty) => *elem_ty,
                     Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => *elem_ty,
                     Type::Slice(elem_ty) => *elem_ty,
                     other => {
@@ -4693,7 +4729,8 @@ impl TypeChecker {
                         match ty {
                             Type::Shreni(elem)
                             | Type::FrozenArray(elem)
-                            | Type::DynBoundedArray(elem) => {
+                            | Type::DynBoundedArray(elem)
+                            | Type::VarintArray(elem) => {
                                 let p = self.mask(&elem, prov.inner());
                                 (*elem, p)
                             }
@@ -5093,6 +5130,7 @@ impl TypeChecker {
                             Type::Shreni(_)
                                 | Type::FrozenArray(_)
                                 | Type::DynBoundedArray(_)
+                                | Type::VarintArray(_)
                                 | Type::Custom(_)
                                 | Type::FixedArray(_, _)
                         );
@@ -5140,7 +5178,8 @@ impl TypeChecker {
             | Type::FixedArray(e, _)
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
-            | Type::DynBoundedArray(e) => self.ty_contains_view_rec(e, visiting),
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e) => self.ty_contains_view_rec(e, visiting),
             Type::Tuple(ts) => ts.iter().any(|t| self.ty_contains_view_rec(t, visiting)),
             Type::Custom(name) => {
                 if !visiting.insert(name.clone()) {
@@ -5189,6 +5228,7 @@ impl TypeChecker {
                 Type::Shreni(_)
                     | Type::FrozenArray(_)
                     | Type::DynBoundedArray(_)
+                    | Type::VarintArray(_)
                     | Type::Custom(_)
                     | Type::FixedArray(_, _)
             );
@@ -6033,6 +6073,7 @@ impl TypeChecker {
             | Type::BoundedArray(elem, _)
             | Type::FrozenArray(elem)
             | Type::DynBoundedArray(elem)
+            | Type::VarintArray(elem)
             | Type::Ref { pointee: elem, .. } => self.check_size_of(elem),
             Type::TypeParam(n) => Err(format!(
                 "मात्रा (sizeof) : paramètre de type '{}' non spécialisé",
@@ -6423,7 +6464,8 @@ ExprKind::ArrayLit(elements) => {
                         | Type::Slice(e)
                         | Type::BoundedArray(e, _)
                         | Type::FrozenArray(e)
-                        | Type::DynBoundedArray(e) => (**e).clone(),
+                        | Type::DynBoundedArray(e)
+                | Type::VarintArray(e) => (**e).clone(),
                         other => {
                             return Err(format!(
                                 "Impossible de trancher un type qui n'est pas un tableau : '{}'",
@@ -6463,7 +6505,8 @@ ExprKind::ArrayLit(elements) => {
                 match arr_ty {
                     Type::Shreni(elem_ty)
                     | Type::FrozenArray(elem_ty)
-                    | Type::DynBoundedArray(elem_ty) => {
+                    | Type::DynBoundedArray(elem_ty)
+                    | Type::VarintArray(elem_ty) => {
                         let p = self.mask(&elem_ty, arr_prov.inner());
                         Ok((*elem_ty, p))
                     }
@@ -7329,6 +7372,30 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         match &obj_ty {
+            Type::VarintArray(_) => {
+                // `u8[varint]` (P2 vague 13) : longueur encodée à la
+                // construction — len/cap lisibles, mutations refusées.
+                if is_len_method(method) || is_cap_method(method) {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "La méthode '{}' sur un u8[varint] n'attend aucun argument",
+                            method
+                        ));
+                    }
+                    return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_push_method(method)
+                    || is_pop_method(method)
+                    || is_clear_method(method)
+                    || is_resize_method(method)
+                {
+                    return Err(format!(
+                        "Erreur de typage : la méthode '{}' est impossible sur un u8[varint] (longueur encodée à la construction) ; pour un tableau à longueur variable, utilisez une श्रेणी (T[>..]) ou un borné T[..k]",
+                        method
+                    ));
+                }
+                Err(format!("Méthode inconnue '{}' sur un u8[varint]", method))
+            }
             Type::FrozenArray(_) => {
                 // Figé (P2 vague 10) : longueur fixée à la construction —
                 // len/cap lisibles, toute mutation de longueur refusée.
@@ -7775,7 +7842,8 @@ ExprKind::ArrayLit(elements) => {
             | Type::Slice(e)
             | Type::FixedArray(e, _)
             | Type::FrozenArray(e)
-            | Type::DynBoundedArray(e) => Some((**e).clone()),
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e) => Some((**e).clone()),
             _ => None,
         }
     }
@@ -7805,6 +7873,7 @@ ExprKind::ArrayLit(elements) => {
                 Type::Ref { pointee, .. } => result_type(pointee),
                 Type::FrozenArray(e) => Type::FrozenArray(e.clone()),
                 Type::DynBoundedArray(e) => Type::DynBoundedArray(e.clone()),
+                Type::VarintArray(e) => Type::VarintArray(e.clone()),
                 Type::Shreni(e)
                 | Type::FixedArray(e, _)
                 | Type::Slice(e)
@@ -7966,6 +8035,7 @@ ExprKind::ArrayLit(elements) => {
                             | Type::FixedArray(_, _)
                             | Type::FrozenArray(_)
                             | Type::DynBoundedArray(_)
+                            | Type::VarintArray(_)
                     )
                 }
                 ParamSpec::Utf8Family => {
@@ -8327,7 +8397,10 @@ mod tests {
         match t {
             Type::Custom(n) if n == "NADI_T" => *t = Type::Nadi,
             Type::Custom(n) if n == "PRATIJNA_T" => *t = Type::Pratijna,
-            Type::Shreni(e) | Type::FrozenArray(e) | Type::DynBoundedArray(e) => subst_ty(e),
+            Type::Shreni(e)
+            | Type::FrozenArray(e)
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e) => subst_ty(e),
             Type::Tuple(types) => types.iter_mut().for_each(subst_ty),
             _ => {}
         }
@@ -12696,5 +12769,32 @@ mod tests {
         )
         .unwrap_err();
         assert!(view.to_string().contains("rétrécit un conteneur"), "{view}");
+    }
+    #[test]
+    fn test_varint_array_typing() {
+        // Littéral u8, conversions, len/cap ; push refusé, élément
+        // non-u8 refusé.
+        let ok = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                mana a: u8[varint] = [104, 105];
+                a[0] = 72;
+                parivartya v: shreni[u8] = a;
+                mana b: u8[varint] = v;
+                pratigaccha b.dairghyam() + b.cap() + b[1];
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let push = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana b: u8[varint] = [1]; b.yojaya(2); pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(push.to_string().contains("u8[varint]"), "{push}");
+        let elem = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana b: purnanka[varint] = [1]; pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(elem.to_string().contains("élément u8"), "{elem}");
     }
 }

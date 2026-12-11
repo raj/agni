@@ -1,0 +1,6 @@
+// PLAN_P2T — index au-delà de la longueur décodée : panic runtime.
+karyam mukhyam() -> purnanka {
+    mana b: u8[varint] = [1, 2];
+    mana x = b[5];
+    pratigaccha 0;
+}

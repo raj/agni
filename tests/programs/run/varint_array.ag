@@ -1,0 +1,30 @@
+// PLAN_P2T — `u8[varint]` : longueur LEB128 en en-tête (zone 10 o),
+// données à +10. Frontières 127/128/300, conversions, promotion,
+// champ, copie, itération et affichage en chaîne.
+rupam BoiteV { data: u8[varint] }
+karyam fabriquer(n: purnanka) -> u8[varint] {
+    kshetram {
+        mana b: u8[varint] = [65; n];
+        pratigaccha b;
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana a: u8[varint] = [104, 105];
+    a[0] = 72;
+    parivartya v: shreni[u8] = a;
+    mana b: u8[varint] = v;
+    mana c = fabriquer(300);
+    mana d = fabriquer(128);
+    mana e = fabriquer(127);
+    mana vide: u8[varint] = [];
+    mudraya("%ld %ld %ld\n", a.dairghyam(), a.cap(), a[1]);
+    print(a);
+    mudraya("%ld %ld %ld %ld %ld %ld\n", b.dairghyam(), c.dairghyam(), c[299], d.dairghyam(), e.dairghyam(), vide.dairghyam());
+    parivartya somme = 0;
+    prati x anu a { somme = somme + x; }
+    mana p = BoiteV { data: [33] };
+    mana cp = copy(b);
+    cp[0] = 66;
+    mudraya("%ld %ld %ld %ld\n", somme, p.data[0], b[0], cp[0]);
+    pratigaccha 0;
+}

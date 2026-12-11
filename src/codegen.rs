@@ -65,6 +65,8 @@ enum ForContainer {
     Fixed(Type),
     /// `T[:]` : vue (adresse, longueur) — étape 10.
     Slice,
+    /// `u8[varint]` : données à +10, accès via `agni_varint_elem`.
+    Varint,
 }
 
 /// Nature de la fonction LLVM en cours de génération (détermine la forme du
@@ -453,7 +455,10 @@ impl CodeGen {
             Type::Satyam => "i1".to_string(),
             Type::Shunyam => "void".to_string(),
             Type::Custom(name) => self.custom_ty(name),
-            Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) => "i64*".to_string(),
+            Type::Shreni(_)
+            | Type::FrozenArray(_)
+            | Type::DynBoundedArray(_)
+            | Type::VarintArray(_) => "i64*".to_string(),
             Type::FixedArray(elem, k) => format!("[{} x {}]", k, self.llvm_type(elem)),
             Type::BoundedArray(elem, k) => {
                 format!("{{ i64, [{} x {}] }}", k, self.llvm_type(elem))
@@ -502,6 +507,7 @@ impl CodeGen {
             Type::Shreni(_)
             | Type::FrozenArray(_)
             | Type::DynBoundedArray(_)
+            | Type::VarintArray(_)
             | Type::Nadi
             | Type::Pratijna
             | Type::Ref { .. }
@@ -532,7 +538,8 @@ impl CodeGen {
             | Type::FixedArray(e, _)
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
-            | Type::DynBoundedArray(e) => self.check_layout_known(e),
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e) => self.check_layout_known(e),
             Type::Ref { pointee, .. } => self.check_layout_known(pointee),
             Type::Tuple(ts) => ts.iter().try_for_each(|t| self.check_layout_known(t)),
             Type::TypeParam(n) => Err(format!(
@@ -764,6 +771,34 @@ impl CodeGen {
         out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", v, arr));
     }
 
+    /// Pointeur d'octet d'un `u8[varint]` (contrôle par le runtime
+    /// contre la longueur décodée LEB128).
+    fn varint_elem_ptr(&mut self, arr: &str, idx: &str, out: &mut String) -> String {
+        let r = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i8* @agni_varint_elem(i64* {}, i64 {})\n",
+            r, arr, idx
+        ));
+        r
+    }
+
+    /// Données d'un `u8[varint]` (offset fixe 10) et longueur décodée.
+    fn varint_parts(&mut self, arr: &str, out: &mut String) -> (String, String) {
+        let len = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64 @agni_varint_len(i64* {})\n",
+            len, arr
+        ));
+        let bytes = self.new_reg();
+        out.push_str(&format!("  {} = bitcast i64* {} to i8*\n", bytes, arr));
+        let data = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds i8, i8* {}, i64 10\n",
+            data, bytes
+        ));
+        (data, len)
+    }
+
     fn emit_array_element_ptr(
         &mut self,
         arr: &str,
@@ -852,7 +887,8 @@ impl CodeGen {
             | Type::FixedArray(e, _)
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
-            | Type::DynBoundedArray(e) => (**e).clone(),
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e) => (**e).clone(),
             other => {
                 let _ = other;
                 Type::Int(IntKind::U8)
@@ -887,6 +923,7 @@ impl CodeGen {
                 let data = self.dyn_elem_ptr_unchecked(val, "0", elem, out);
                 (data, len)
             }
+            Type::VarintArray(_) => self.varint_parts(val, out),
             _ => (val.to_string(), "0".to_string()),
         }
     }
@@ -979,6 +1016,10 @@ impl CodeGen {
             Type::FixedArray(elem, k) => {
                 let ptr = self.emit_fixed_gep(&arr_val, &arr_ty, "0", false, out);
                 ((**elem).clone(), ptr, k.to_string())
+            }
+            Type::VarintArray(elem) => {
+                let (ptr, len) = self.varint_parts(&arr_val, out);
+                ((**elem).clone(), ptr, len)
             }
             Type::DynBoundedArray(elem) => {
                 let len = self.new_reg();
@@ -1125,7 +1166,8 @@ impl CodeGen {
                 | Type::FixedArray(_, _)
                 | Type::BoundedArray(_, _)
                 | Type::FrozenArray(_)
-                | Type::DynBoundedArray(_),
+                | Type::DynBoundedArray(_)
+                | Type::VarintArray(_),
             ) => te,
             (
                 Type::FrozenArray(te),
@@ -1133,16 +1175,28 @@ impl CodeGen {
                 | Type::FixedArray(_, _)
                 | Type::BoundedArray(_, _)
                 | Type::Shreni(_)
-                | Type::FrozenArray(_),
+                | Type::FrozenArray(_)
+                | Type::VarintArray(_),
+            ) => te,
+            (
+                Type::VarintArray(te),
+                Type::Slice(_)
+                | Type::FixedArray(_, _)
+                | Type::BoundedArray(_, _)
+                | Type::Shreni(_)
+                | Type::FrozenArray(_)
+                | Type::DynBoundedArray(_)
+                | Type::VarintArray(_),
             ) => te,
             (
                 Type::DynBoundedArray(te),
                 Type::Slice(_)
                 | Type::FixedArray(_, _)
                 | Type::BoundedArray(_, _)
+                | Type::DynBoundedArray(_)
                 | Type::Shreni(_)
                 | Type::FrozenArray(_)
-                | Type::DynBoundedArray(_),
+                | Type::VarintArray(_),
             ) => te,
             _ => return None,
         };
@@ -1152,7 +1206,8 @@ impl CodeGen {
             | Type::BoundedArray(e, _)
             | Type::Shreni(e)
             | Type::FrozenArray(e)
-            | Type::DynBoundedArray(e) => (**e).clone(),
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e) => (**e).clone(),
             _ => return None,
         };
         if **te != val_elem {
@@ -1164,7 +1219,12 @@ impl CodeGen {
             std::result::Result::Err(e) => return Some(std::result::Result::Err(e)),
         };
         let r = self.new_reg();
-        if matches!(target, Type::DynBoundedArray(_)) {
+        if matches!(target, Type::VarintArray(_)) {
+            out.push_str(&format!(
+                "  {} = call i64* @agni_varint_from_bytes(i8* {}, i64 {})\n",
+                r, data, len
+            ));
+        } else if matches!(target, Type::DynBoundedArray(_)) {
             // Capacité de la copie : borne k préservée, cap dyn préservée,
             // sinon la longueur source.
             let cap = match val_ty {
@@ -1466,6 +1526,17 @@ impl CodeGen {
                         self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
                     return Ok((val, target));
                 }
+                Type::VarintArray(elem_ty) => {
+                    let (val, ty) =
+                        self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
+                    let converted = self.try_shreni_convert(val, &ty, &target, out).ok_or_else(
+                        || {
+                            "Erreur interne : conversion de répétition vers u8[varint] impossible"
+                                .to_string()
+                        },
+                    )?;
+                    return Ok((converted?, target));
+                }
                 Type::DynBoundedArray(elem_ty) => {
                     let (val, ty) =
                         self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
@@ -1528,6 +1599,17 @@ impl CodeGen {
                         self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
                     return Ok((val, target));
                 }
+                Type::VarintArray(elem_ty) => {
+                    let (val, ty) =
+                        self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
+                    let converted =
+                        self.try_shreni_convert(val, &ty, &target, out)
+                            .ok_or_else(|| {
+                                "Erreur interne : conversion de littéral vers u8[varint] impossible"
+                                    .to_string()
+                            })?;
+                    return Ok((converted?, target));
+                }
                 Type::DynBoundedArray(elem_ty) => {
                     let (val, ty) =
                         self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
@@ -1562,7 +1644,8 @@ impl CodeGen {
                 | Type::FixedArray(e, _)
                 | Type::BoundedArray(e, _)
                 | Type::FrozenArray(e)
-                | Type::DynBoundedArray(e) => Some((**e).clone()),
+                | Type::DynBoundedArray(e)
+                | Type::VarintArray(e) => Some((**e).clone()),
                 _ => None,
             }
         };
@@ -1574,6 +1657,7 @@ impl CodeGen {
                     | Type::BoundedArray(_, _)
                     | Type::FrozenArray(_)
                     | Type::DynBoundedArray(_)
+                    | Type::VarintArray(_)
             )
             && fam_elem(&val_ty).as_ref() == Some(te)
         {
@@ -1581,7 +1665,10 @@ impl CodeGen {
         }
         let converted = if matches!(
             target,
-            Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_)
+            Type::Shreni(_)
+                | Type::FrozenArray(_)
+                | Type::DynBoundedArray(_)
+                | Type::VarintArray(_)
         ) && matches!(
             val_ty,
             Type::Slice(_)
@@ -1590,6 +1677,7 @@ impl CodeGen {
                 | Type::FrozenArray(_)
                 | Type::Shreni(_)
                 | Type::DynBoundedArray(_)
+                | Type::VarintArray(_)
         ) && val_ty != target
             && fam_elem(&val_ty).is_some()
         {
@@ -1608,6 +1696,11 @@ impl CodeGen {
             let elem_ty = (**elem_ty).clone();
             let cap = *cap;
             let (src_base, src_len) = match &val_ty {
+                Type::VarintArray(e) => {
+                    let (base, len) = self.varint_parts(&val, out);
+                    let _ = e;
+                    (base, len)
+                }
                 Type::DynBoundedArray(e) => {
                     let len = self.new_reg();
                     out.push_str(&format!(
@@ -1972,6 +2065,10 @@ impl CodeGen {
                     }
                     Type::DynBoundedArray(elem_ty) => {
                         let ptr = self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out);
+                        Ok((ptr, (**elem_ty).clone()))
+                    }
+                    Type::VarintArray(elem_ty) => {
+                        let ptr = self.varint_elem_ptr(&arr_val, &idx_val, out);
                         Ok((ptr, (**elem_ty).clone()))
                     }
                     other => Err(format!(
@@ -2693,7 +2790,10 @@ impl CodeGen {
 
     fn ty_holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
-            Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) => true,
+            Type::Shreni(_)
+            | Type::FrozenArray(_)
+            | Type::DynBoundedArray(_)
+            | Type::VarintArray(_) => true,
             // Une tranche en elle-même n'exige rien : sa valeur se recopie
             // telle quelle, et le typeur refuse qu'elle vise un stockage
             // local. Seul un payload de जाति en demande la promotion.
@@ -2751,6 +2851,7 @@ impl CodeGen {
                 self.emit_promote_shreni_body(elem_ty, &mut body)?
             }
             Type::DynBoundedArray(elem_ty) => self.emit_promote_dyn_body(elem_ty, &mut body)?,
+            Type::VarintArray(_) => self.emit_promote_varint_body(&mut body)?,
             Type::FixedArray(elem_ty, k) => {
                 self.emit_promote_fixed_body(&ty_llvm, elem_ty, *k, &mut body)?
             }
@@ -2815,6 +2916,30 @@ impl CodeGen {
     /// Promotion d'un `T[..]` : clone runtime préservant len+cap
     /// (`agni_promote_clone_dyn`), puis promotion récursive des éléments
     /// à décalage 16.
+    /// Promotion d'un `u8[varint]` : clone runtime (`10 + len` octets,
+    /// longueur décodée), aucun élément composite à promouvoir (u8).
+    fn emit_promote_varint_body(&mut self, body: &mut String) -> Result<(), Diag> {
+        let arr = self.new_reg();
+        body.push_str(&format!("  {} = load i64*, i64** %arg.ptr, align 8\n", arr));
+        let cloned = self.new_reg();
+        body.push_str(&format!(
+            "  {} = call i64* @agni_promote_clone_varint(i64* {}, i64 %arg.entry_top)\n",
+            cloned, arr
+        ));
+        let c_int = self.new_reg();
+        body.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", c_int, cloned));
+        let f_int = self.new_reg();
+        body.push_str(&format!("  {} = sub i64 {}, %arg.delta\n", f_int, c_int));
+        let f_ptr = self.new_reg();
+        body.push_str(&format!("  {} = inttoptr i64 {} to i64*\n", f_ptr, f_int));
+        body.push_str(&format!(
+            "  store i64* {}, i64** %arg.ptr, align 8\n",
+            f_ptr
+        ));
+        body.push_str("  ret void\n");
+        Ok(())
+    }
+
     fn emit_promote_dyn_body(&mut self, elem_ty: &Type, body: &mut String) -> Result<(), Diag> {
         let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
         let arr = self.new_reg();
@@ -3520,6 +3645,7 @@ impl CodeGen {
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::VarintArray(e) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
@@ -3554,6 +3680,7 @@ impl CodeGen {
                         Type::DynBoundedArray(elem_ty) => {
                             self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
+                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, out),
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
@@ -3630,6 +3757,7 @@ impl CodeGen {
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::VarintArray(e) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
@@ -3668,6 +3796,7 @@ impl CodeGen {
                         Type::DynBoundedArray(elem_ty) => {
                             self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
+                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, out),
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
@@ -4473,6 +4602,21 @@ impl CodeGen {
                 let (iv, it) = self.generate_expr(iter, locals, out)?;
                 let (iv, it) = self.deref_if_ref(iv, &it, out);
                 match it {
+                    Type::VarintArray(elem) => {
+                        let len = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = call i64 @agni_varint_len(i64* {})\n",
+                            len, iv
+                        ));
+                        element_source = Some((iv, (*elem).clone(), ForContainer::Varint));
+                        (
+                            (*elem).clone(),
+                            Type::Int(IntKind::I64),
+                            "0".to_string(),
+                            len,
+                            false,
+                        )
+                    }
                     Type::DynBoundedArray(elem) => {
                         let len = self.new_reg();
                         out.push_str(&format!(
@@ -4627,6 +4771,7 @@ impl CodeGen {
                     self.emit_elem_gep(&base, &idx, elem_ty, out)
                 }
                 ForContainer::Header => self.emit_array_element_ptr(arr, &idx, elem_ty, out),
+                ForContainer::Varint => self.varint_elem_ptr(arr, &idx, out),
             };
             if matches!(
                 elem_ty,
@@ -5872,6 +6017,14 @@ impl CodeGen {
                         let (_, len) = self.slice_field_ptrs(&obj_val, elem, out);
                         return Ok((len, Type::Int(IntKind::I64)));
                     }
+                    if matches!(obj_ty, Type::VarintArray(_)) {
+                        let len_reg = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = call i64 @agni_varint_len(i64* {})\n",
+                            len_reg, obj_val
+                        ));
+                        return Ok((len_reg, Type::Int(IntKind::I64)));
+                    }
                     if let Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) =
                         obj_ty
                     {
@@ -5897,6 +6050,14 @@ impl CodeGen {
                         Type::Slice(elem) => {
                             let (_, len) = self.slice_field_ptrs(&obj_val, elem, out);
                             return Ok((len, Type::Int(IntKind::I64)));
+                        }
+                        Type::VarintArray(_) => {
+                            let len_reg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = call i64 @agni_varint_len(i64* {})\n",
+                                len_reg, obj_val
+                            ));
+                            return Ok((len_reg, Type::Int(IntKind::I64)));
                         }
                         Type::DynBoundedArray(_) => {
                             let cap_reg = self.dyn_header_cap(&obj_val, out);
@@ -6200,6 +6361,7 @@ impl CodeGen {
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::VarintArray(e) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
@@ -6227,6 +6389,7 @@ impl CodeGen {
                         Type::DynBoundedArray(elem_ty) => {
                             self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
+                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, out),
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
@@ -7360,6 +7523,10 @@ impl CodeGen {
                 let base = self.emit_array_element_ptr_unchecked(&val, "0", elem, out);
                 Ok((base, (**elem).clone(), len))
             }
+            Type::VarintArray(elem) => {
+                let (ptr, len) = self.varint_parts(&val, out);
+                Ok((ptr, (**elem).clone(), len))
+            }
             Type::DynBoundedArray(elem) => {
                 let len = self.new_reg();
                 out.push_str(&format!(
@@ -7398,6 +7565,14 @@ impl CodeGen {
             Type::Ref { .. } => {
                 let (v, t) = self.deref_if_ref(val, ty, out);
                 self.generate_deep_copy(v, &t, _locals, out)
+            }
+            Type::VarintArray(_) => {
+                let arr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_varint_clone(i64* {})\n",
+                    arr, val
+                ));
+                Ok((arr, ty.clone()))
             }
             Type::DynBoundedArray(elem) => {
                 let elem = (**elem).clone();
@@ -7826,6 +8001,11 @@ declare i64* @agni_array_new_dyn(i64, i64, i64)
 declare i64* @agni_array_from_bytes_dyn(i8*, i64, i64, i64)
 declare i64* @agni_promote_clone_dyn(i64*, i64, i64)
 declare i64* @agni_array_promote_dyn(i64*, i64, i64, i64)
+declare i64 @agni_varint_len(i64*)
+declare i64* @agni_varint_from_bytes(i8*, i64)
+declare i64* @agni_varint_clone(i64*)
+declare i8* @agni_varint_elem(i64*, i64)
+declare i64* @agni_promote_clone_varint(i64*, i64)
 declare void @agni_promote_finish(i64, i64)
 declare void @agni_bounds_check(i64, i64)
 declare i64* @agni_array_from_bytes(i8*, i64, i64)
@@ -8171,7 +8351,7 @@ fn llvm_align(ty: &Type) -> usize {
         Type::Float(FloatKind::F32) => 4,
         Type::FixedArray(elem, _) => llvm_align(elem),
         Type::BoundedArray(elem, _) => llvm_align(elem).max(8),
-        Type::FrozenArray(_) | Type::DynBoundedArray(_) => 8,
+        Type::FrozenArray(_) | Type::DynBoundedArray(_) | Type::VarintArray(_) => 8,
         _ => 8,
     }
 }

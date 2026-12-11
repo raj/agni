@@ -1,0 +1,6 @@
+// PLAN_P2T — mutation de longueur sur un `u8[varint]` : refusée.
+karyam mukhyam() -> purnanka {
+    mana b: u8[varint] = [104];
+    b.yojaya(105);
+    pratigaccha 0;
+}

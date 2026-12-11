@@ -288,6 +288,9 @@ impl Names {
             Type::DynBoundedArray(elem) => {
                 Type::DynBoundedArray(Box::new(self.expand(elem, ns, tp, path)?))
             }
+            Type::VarintArray(elem) => {
+                Type::VarintArray(Box::new(self.expand(elem, ns, tp, path)?))
+            }
             Type::FixedArray(elem, k) => {
                 Type::FixedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
             }

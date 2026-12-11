@@ -1,0 +1,5 @@
+// PLAN_P2T — `T[varint]` limité à l'élément u8 en vague 1.
+karyam mukhyam() -> purnanka {
+    mana b: purnanka[varint] = [1];
+    pratigaccha 0;
+}

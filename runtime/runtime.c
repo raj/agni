@@ -627,6 +627,90 @@ int64_t* agni_array_from_bytes_dyn(const uint8_t* p, int64_t len, int64_t cap, u
     return arr;
 }
 
+// Longueurs varint `u8[varint]` (P2 vague 13) : en-tête LEB128 non
+// signé (1 à 10 octets) dans une zone de 10 octets, données à +10.
+static int64_t agni_varint_decode_len(const uint8_t* p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 10; i++) {
+        uint8_t b = p[i];
+        if (i == 9 && (b & 0x80) != 0) {
+            agni_panic("u8[varint] : en-tête de longueur invalide (>10 octets)");
+        }
+        if (i == 9 && (b & 0x7f) > 1) {
+            agni_panic("u8[varint] : longueur hors limites");
+        }
+        v |= (uint64_t)(b & 0x7f) << (7 * i);
+        if ((b & 0x80) == 0) {
+            if (v > (uint64_t)INT64_MAX) {
+                agni_panic("u8[varint] : longueur hors limites");
+            }
+            return (int64_t)v;
+        }
+    }
+    agni_panic("u8[varint] : en-tête de longueur invalide");
+    return 0;
+}
+
+static int64_t* agni_varint_wrap(const uint8_t* p, int64_t len) {
+    if (len < 0 || (uint64_t)len > UINT64_MAX - 10) {
+        agni_panic("u8[varint] : taille invalide");
+    }
+    uint64_t bytes = 10 + (uint64_t)len;
+    int64_t* arr = (int64_t*)agni_stack_alloc(bytes);
+    uint8_t* hdr = (uint8_t*)arr;
+    memset(hdr, 0, 10);
+    uint64_t v = (uint64_t)len;
+    for (int i = 0; i < 10; i++) {
+        uint8_t b = (uint8_t)(v & 0x7f);
+        v >>= 7;
+        if (v) b |= 0x80;
+        hdr[i] = b;
+        if (!v) break;
+    }
+    if (len > 0) {
+        memcpy(hdr + 10, p, (size_t)len);
+    }
+    return arr;
+}
+
+int64_t agni_varint_len(int64_t* arr) {
+    if (!arr) return 0;
+    return agni_varint_decode_len((const uint8_t*)arr);
+}
+
+int64_t* agni_varint_from_bytes(const uint8_t* p, int64_t len) {
+    return agni_varint_wrap(p, len);
+}
+
+int64_t* agni_varint_clone(int64_t* arr) {
+    int64_t len = agni_varint_len(arr);
+    return agni_varint_wrap((const uint8_t*)arr + 10, len);
+}
+
+uint8_t* agni_varint_elem(int64_t* arr, int64_t idx) {
+    int64_t len = agni_varint_len(arr);
+    if (idx < 0 || idx >= len) {
+        agni_panic("u8[varint] : index hors limites");
+    }
+    return (uint8_t*)arr + 10 + idx;
+}
+
+int64_t* agni_promote_clone_varint(int64_t* arr, uint64_t entry_top) {
+    int64_t len = agni_varint_len(arr);
+    if (!arr) {
+        agni_panic("Promotion d'un u8[varint] nul au retour (Null pointer)");
+    }
+    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
+    const char* v = (const char*)arr;
+    if (v >= common->base && v < common->base + entry_top) {
+        return arr;
+    }
+    uint64_t bytes = 10 + (uint64_t)len;
+    char* res = (char*)agni_stack_alloc(bytes);
+    memcpy(res, arr, bytes);
+    return (int64_t*)res;
+}
+
 // Arguments du programme : tableau de chaînes (chaque élément est un
 // tableau d'octets en-tête, étape 11) ; [0] est le chemin du programme.
 int64_t* agni_args(void) {
