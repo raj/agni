@@ -32,10 +32,10 @@ Agni pur dans `std/regex.ag`.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/regex.ag` : constantes d'analyse (classe, échappement,
+- [x] `std/regex.ag` : constantes d'analyse (classe, échappement,
   groupe fermant), `regex_atom`, `regex_seq`, `regex_alt`,
   `regex_find`, `regex_is_match`.
-- [ ] Fixture `run/regex_module.ag` (littéraux, classes, quantificateurs
+- [x] Fixture `run/regex_module.ag` (littéraux, classes, quantificateurs
   avec retour-arrière, alternation/groupes, ancres, échappements,
   motifs invalides).
 - [ ] Docs : § stdlib, TODO ligne 347 annotée volet regex, bilan.

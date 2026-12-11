@@ -16,3 +16,4 @@
 आयात "std/vec.ag" ;
 आयात "std/json.ag" ;
 आयात "std/csv.ag" ;
+आयात "std/regex.ag" ;

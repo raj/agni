@@ -1,0 +1,12 @@
+// PLAN_P2AH — regex : littéraux, classes, quantificateurs à
+// retour-arrière, alternation/groupes, ancres, motifs invalides.
+aayaata "std/regex.ag";
+karyam mukhyam() -> purnanka {
+    mudraya("%ld %ld %ld %ld\n", regex_find("le", "bonjour le monde"), regex_find(".$", "abc"), regex_find("^abc", "xabc"), regex_find("xyz", "abc"));
+    mudraya("%ld %ld %ld\n", regex_is_match("^[a-z]+$", "abc123"), regex_is_match("^[a-z]+$", "abc"), regex_is_match("^a*c$", "aaac"));
+    mudraya("%ld %ld %ld\n", regex_find("[0-9]+", "abc123def45"), regex_find("\\d+", "abc123"), regex_find("(ab|cd)+", "xxabcdabyy"));
+    mudraya("%ld %ld %ld\n", regex_find("a.*b", "axbxb"), regex_find("colou?r", "color"), regex_find("colou?r", "colour"));
+    mudraya("%ld %ld %ld %ld\n", regex_is_match("(invalid", "x"), regex_is_match("[a-", "x"), regex_is_match("a\\", "a"), regex_find("", "abc"));
+    mudraya("%ld %ld\n", regex_find("[^0-9]+", "123abc456"), regex_find("\\s", "a b"));
+    pratigaccha 0;
+}
