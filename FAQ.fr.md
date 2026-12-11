@@ -1,0 +1,49 @@
+# FAQ — Agni (अग्नि)
+
+> 🌍 *Read in [English](FAQ.md) · Documentation : [README](README.md) · [Référence du langage](docs/reference.html)*
+
+---
+
+## Agni n'est-il qu'un langage à mots-clés traduits ?
+
+**En surface, les mots-clés sont nommés en sanskrit ; dans sa conception, non.**
+
+Sur le plan lexical, Agni permet d'écrire tout programme en devanāgarī (`कार्यम्`, `मान`, `यदि`) ou en translittération latine (`karyam`, `mana`, `yadi`), en les mélangeant librement dans un même fichier. Le sanskrit apporte aussi des éléments propres à la syntaxe et à la lisibilité :
+- **Ponctuation** : le danda (`।`) et le double danda (`॥`) terminent une instruction au même titre que `;`.
+- **Chiffres** : les chiffres devanāgarī (`०`–`९`) coexistent avec les chiffres occidentaux (`0`–`9`).
+- **Terminologie et pistes d'évolution** : les concepts puisent dans le lexique grammatical et philosophique sanskrit (`मान` / *māna*, `परिवर्त्य` / *parivartya*, `क्षेत्रम्` / *kshetram*, `साधयति` / *sādhayati*, `परीक्ष` / *parīkṣa*, `प्रतिज्ञा` / *pratijñā*, `नाडी` / *nāḍī*), et la feuille de route prévoit à terme des tables de mots-clés multi-écritures extensibles ([`TODO.md`](TODO.md)).
+
+Sous le capot, Agni n'est ni un préprocesseur ni un habillage autour d'un autre langage :
+- **Compilateur natif écrit en Rust → LLVM** : `agnic` analyse le lexique, construit l'AST, vérifie les types, monomorphise les génériques (`<T>`) et produit de l'IR LLVM assemblé par `llc` puis lié par `gcc` avec un runtime C (`runtime/runtime.c`) en exécutable natif ELF 64-bit.
+- **Modèle mémoire inspiré de Goose (*Data Stacks*)** : pile de données de 64 Mo isolée par thread avec allocation par incrément de pointeur, libération en une instruction en fin de bloc `क्षेत्रम्`, analyse d'échappement statique interprocédurale, promotion automatique des valeurs au retour (`प्रतिगच्छ`), piles propres pour les tableaux locaux croissants (`श्रेणी`) garantissant un `योजय` en $O(1)$ sans recopie, **sans ramasse-miettes ni annotations manuelles de durées de vie**.
+- **Disposition mémoire plate en ligne** : structures (`रूपम्`), enums (`जाति`), tableaux fixes (`T[k]`), tranches zéro-copie (`T[:]`) et captures de tâches vivent à leur taille réelle sans pointeurs cachés ni créneaux uniformes.
+- **Sûreté et concurrence structurée** : panics explicites sur division par zéro (dans tous les modes) et sur débordement en `--debug`, tâches `असमकालिक` jointes automatiquement en fin de portée, canaux typés `नाडी`, et un prototype de serveur LSP (`lsp/mukhyam.ag`) écrit en Agni lui-même.
+
+---
+
+## Le mythe : « Le sanskrit est-il la langue idéale pour l'ordinateur / la NASA ? »
+
+**Non. C'est un mythe tenace sur Internet, et Agni ne porte aucune revendication de ce type.**
+
+Cette rumeur vient en général d'un article publié par Rick Briggs en 1985 dans *AI Magazine* (*« Knowledge Representation in Sanskrit and Artificial Intelligence »*), qui étudiait comment l'analyse grammaticale sanskrite classique (notamment les relations sémantiques *kāraka*) pouvait éclairer la représentation des connaissances en traitement automatique des langues. Cet article n'a **jamais** affirmé que la NASA utilisait le sanskrit pour programmer, ni que le sanskrit serait intrinsèquement supérieur pour l'informatique.
+
+Pour Agni, le recours au sanskrit est un **hommage culturel et esthétique** à un patrimoine linguistique majeur et à l'histoire des grammaires formelles — **pas une supériorité technique sur d'autres langues**. La qualité d'un langage de programmation repose sur son système de types, son modèle mémoire et ses diagnostics, pas sur la langue naturelle de ses mots-clés.
+
+---
+
+## Pourquoi Pāṇini ? Quel rapport avec l'informatique formelle ?
+
+Sous l'angle de l'**histoire des sciences**, l'*Aṣṭādhyāyī* (« Les Huit Chapitres », rédigée par **Pāṇini** vers le Vᵉ–IVᵉ siècle av. J.-C.) constitue l'une des plus anciennes **grammaires génératives formelles** connues.
+
+En près de 4 000 aphorismes concis (*sūtras*), Pāṇini décrit la morphologie et la phonologie du sanskrit au moyen d'outils conceptuels très proches de l'informatique théorique et de la compilation moderne :
+- des **règles de réécriture contextuelles** hiérarchisées par des méta-règles (*paribhāṣā*) ;
+- des **abréviations symboliques (*pratyāhāra*)** désignant des classes de phonèmes de façon compacte ;
+- des **dérivations récursives** et l'usage du **morphème zéro (*lopa*)** comme marqueur formel d'élision.
+
+Plusieurs informaticiens et linguistes modernes (dont Noam Chomsky, et autour de la notation de John Backus et Peter Naur) ont souligné cette parenté historique — au point que la notation **BNF** (*Backus–Naur Form*), omniprésente dans la spécification des compilateurs, a parfois été surnommée *Pāṇini–Backus Form* en hommage à son œuvre.
+
+---
+
+## Faut-il installer un clavier devanāgarī pour essayer Agni ?
+
+Non. Chaque mot-clé, fonction native, chiffre et séparateur d'instruction existe en translittération latine exacte (`karyam`, `mana`, `0`–`9`, `;`), et chaque programme dans `examples/` possède sa version `<nom>_latin.ag`. Si vous souhaitez toutefois écrire en devanāgarī, consultez le guide pratique en **[annexe D de `docs/reference.html`](docs/reference.html#d)**.

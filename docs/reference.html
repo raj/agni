@@ -178,6 +178,7 @@
 <li class="lvl1"><a href="#a">Annexe A. Mots-clés</a></li>
 <li class="lvl1"><a href="#b">Annexe B. Fonctions natives</a></li>
 <li class="lvl1"><a href="#c">Annexe C. Limitations connues</a></li>
+<li class="lvl1"><a href="#d">Annexe D. Saisie du devanāgarī</a></li>
 </ul>
 </nav>
 </aside>
@@ -1146,7 +1147,40 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <li>Une <code>प्रतिज्ञा</code> est une variable locale uniquement ; les variables capturées par une tâche sont en lecture seule.</li>
 </ul>
 
-<p style="margin-top:3rem;color:var(--muted);font-size:0.85rem">🔥 Agni — référence générée pour la version 0.1.0 du compilateur <code>agnic</code>.</p>
+<hr>
+
+<h2 id="d">Annexe D. Saisie du devanāgarī</h2>
+
+<p><strong>Aucune obligation d'utiliser un clavier devanāgarī.</strong> Toute la syntaxe d'Agni — mots-clés, types, fonctions natives, chiffres (<code>0</code>–<code>9</code>) et terminateurs d'instructions (<code>;</code>) — dispose d'une translittération latine ASCII exacte (voir <a href="#a">l'annexe A</a>). Les deux écritures sont strictement équivalentes et peuvent être mélangées dans un même fichier source.</p>
+
+<h3>Dispositions de clavier</h3>
+
+<ul>
+<li><strong>Claviers phonétiques (recommandés pour débuter).</strong> Les frappes suivent la prononciation latine (<code>ka</code> → <code>क</code>, <code>m</code> final + virāma → <code>म्</code>). Exemples courants&nbsp;:
+  <ul>
+  <li><em>Linux (IBus / Fcitx5)</em>&nbsp;: paquets <code>ibus-m17n</code> ou <code>fcitx5-m17n</code> avec les méthodes <code>hi-itrans</code>, <code>sa-itrans</code> ou <code>hi-phonetic</code> (ou disposition XKB <em>Indian — Hindi (Bolnagri)</em>).</li>
+  <li><em>macOS</em>&nbsp;: Préférences Système → Clavier → Méthodes de saisie → ajouter <em>Devanāgarī — QWERTY</em>.</li>
+  <li><em>Windows</em>&nbsp;: Paramètres → Heure et langue → Langue → ajouter l'hindi ou le sanskrit avec le clavier <em>Phonetic</em>.</li>
+  </ul>
+</li>
+<li><strong>Clavier InScript.</strong> Disposition standard normalisée sous Linux (<code>in</code>), Windows et macOS&nbsp;: voyelles à gauche, consonnes groupées par point d'articulation à droite, touche dédiée pour le virāma (<code>्</code>) qui forme les ligatures et consonnes finales.</li>
+</ul>
+
+<h3>Chiffres, dandas et diacritiques utiles</h3>
+
+<table>
+<thead><tr><th>Catégorie</th><th>Caractères</th><th>Équivalent Agni / saisie</th></tr></thead>
+<tbody>
+<tr><td>Chiffres devanāgarī</td><td><code>० १ २ ३ ४ ५ ६ ७ ८ ९</code> (U+0966–U+096F)</td><td>Identiques à <code>0 1 2 3 4 5 6 7 8 9</code></td></tr>
+<tr><td>Danda / Double danda</td><td><code>।</code> (U+0964) · <code>॥</code> (U+0965)</td><td>Identiques à <code>;</code> en fin d'instruction</td></tr>
+<tr><td>Virāma / halant</td><td><code>्</code> (U+094D)</td><td>Supprime la voyelle inhérente <em>a</em>&nbsp;: ex. <code>य</code> + <code>्</code> + <code>म</code> + <code>्</code> dans <code>कार्यम्</code></td></tr>
+<tr><td>Anusvāra / visarga</td><td><code>ं</code> (U+0902) · <code>ः</code> (U+0903)</td><td>Ex.&nbsp;: <code>पूर्णाङ्कः</code> (<code>purnanka</code>), <code>दशांशः</code> (<code>dashamsha</code>)</td></tr>
+</tbody>
+</table>
+
+<p><strong>Astuce d'édition.</strong> Sous Linux (GTK/terminal), vous pouvez aussi saisir n'importe quel caractère par son code Unicode via <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> suivi du code puis <kbd>Entrée</kbd> (par exemple <code>0964</code> pour <code>।</code> et <code>0965</code> pour <code>॥</code>). L'extension VS Code <code>editors/vscode-agni</code> assure la coloration syntaxique pour les deux écritures.</p>
+
+<p style="margin-top:3rem;color:var(--muted);font-size:0.85rem">🔥 Agni — référence du compilateur <code>agnic</code> (v0.2.0).</p>
 
 </main>
 </div>

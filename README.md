@@ -2,16 +2,16 @@
 
 **Agni** est un langage de programmation inspiré de la rigueur formelle et linguistique du **sanskrit**, écrit en **Rust** et compilé directement en **code machine natif (ELF 64-bit)** via **LLVM**.
 
-Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse et l'énergie motrice : votre code source est directement transformé en binaire natif rapide et autonome.
+Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu, l'impulsion et la transformation : votre code source est compilé directement en binaire natif autonome. Agni rend hommage au sanskrit comme **patrimoine linguistique** et à **Pāṇini** comme pionnier des grammaires formelles — un choix culturel et esthétique, sans aucune revendication de supériorité technique sur d'autres langues (voir la [FAQ](FAQ.fr.md) · [English FAQ](FAQ.md)).
 
-> 📖 **Documentation** : la [référence complète du langage](docs/reference.html) (types, opérateurs, tableaux, structures, enums, mémoire, concurrence, stdlib) est disponible dans `docs/reference.html`.
+> 📖 **Documentation** : la [référence complète du langage](docs/reference.html) (types, opérateurs, tableaux, structures, enums, mémoire, concurrence, stdlib, [guide de saisie du devanāgarī](docs/reference.html#d)) est disponible dans `docs/reference.html`.
 
 ---
 
 ## 🌟 Caractéristiques
 
 - ⚡ **Compilation 100% Native** : Génère du LLVM IR (`.ll`), assemblé par `llc` et lié par `gcc` en un exécutable binaire autonome.
-- 🕉️ **Bilingue Devanāgarī / Latin** : Vous pouvez programmer en écriture indienne authentique (`कार्यम्`, `मुद्रय`) ou en translittération latine (`karyam`, `mudraya`).
+- 🔤 **Bilingue Devanāgarī / Latin** : Vous pouvez programmer en écriture indienne authentique (`कार्यम्`, `मुद्रय` — voir le [guide de saisie](docs/reference.html#d)) ou en translittération latine (`karyam`, `mudraya`).
 - 🔢 **Nombres sanskrits & occidentaux** : Supporte à la fois les chiffres devanāgarī (`०`, `१`, `२`, ...) et les chiffres standards (`0`, `1`, `2`, ...).
 - 📜 **Ponctuation sanskrite** : Le danda `।` et le double danda `॥` terminent une instruction exactement comme `;` (`मान क = १० ॥`, `मुद्रय("%ld\n", क)॥`).
 - 🧱 **Types de valeur** : Les structures (`रूपम्`) et enums (`जाति`) sont copiés à l'affectation, au passage en paramètre et au retour ; les champs de type structure sont embarqués par valeur.
@@ -20,6 +20,12 @@ Le mot sanskrit *Agni* (`अग्नि`) symbolise le feu sacré, la vitesse e
 - 🔢 **Entiers dimensionnés** : `i8`…`u64` et `f32`, arithmétique à la largeur du type, conversions explicites `as` (vérifiée en `--debug`) et `as!` (troncature).
 - 🧩 **Généricité** : Fonctions, méthodes, `रूपम्<T>`, `जाति<T>` et `साधयति` génériques, paramètres polymorphes non typés, monomorphisation statique sans coût, et types standards `Option<T>` / `Result<T, E>` (voir [`examples/vikalpa_latin.ag`](examples/vikalpa_latin.ag)).
 - 🛡️ **Sûreté** : Division par zéro → panic Agni explicite (même en mode optimisé), formats de `मुद्रय` vérifiés à la compilation, analyse d'échappement statique de la pile de données.
+
+---
+
+## 📜 Pāṇini et l'héritage des grammaires formelles
+
+Au Vᵉ–IVᵉ siècle av. J.-C., le grammairien **Pāṇini** formalisa le sanskrit dans l'*Aṣṭādhyāyī* au moyen d'environ 4 000 règles concises (*sūtras*) combinant méta-règles, abréviations symboliques et dérivations récursives. Dans l'histoire des sciences, cette grammaire générative anticipe par bien des aspects les systèmes formels modernes utilisés pour décrire les langages de programmation (à tel point que la notation BNF est parfois rapprochée sous le nom de *Pāṇini–Backus Form*). En donnant à un compilateur moderne des mots-clés sanskrits — sans aucune obligation de clavier devanāgarī — Agni salue ce jalon scientifique autant que la langue qui l'a porté (détails dans la [FAQ](FAQ.fr.md)).
 
 ---
 
