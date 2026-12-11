@@ -170,6 +170,7 @@ pub fn fetch_imports(file: &Path, force: bool) -> Result<Vec<String>, String> {
                 let _ = fs::remove_dir_all(&tmp);
             }
             let out = Command::new("git")
+                .env("GIT_TERMINAL_PROMPT", "0")
                 .args(["clone", "--depth", "1", "--branch", &imp.version, "--"])
                 .arg(&imp.repo)
                 .arg(&tmp)

@@ -201,11 +201,21 @@ impl Compiler {
             None,
             &tmp,
         )?;
-        if let Some(cache_path) = &cached {
-            if let Some(parent) = cache_path.parent() {
-                let _ = fs::create_dir_all(parent);
+        if let Some(cache_path) = &cached
+            && let Some(parent) = cache_path.parent()
+        {
+            let _ = fs::create_dir_all(parent);
+            // Publication atomique (copie vers fichier temporaire + rename) :
+            // évite ETXTBSY ou binaire tronqué en cas d'exécutions parallèles.
+            static RUN_STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
+            let staged = parent.join(format!(
+                ".run-tmp-{}-{}",
+                std::process::id(),
+                RUN_STAGE_SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            if fs::copy(&bin, &staged).is_ok() && fs::rename(&staged, cache_path).is_err() {
+                let _ = fs::remove_file(&staged);
             }
-            let _ = fs::copy(&bin, cache_path);
         }
 
         Command::new(&bin)

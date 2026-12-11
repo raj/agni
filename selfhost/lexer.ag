@@ -87,6 +87,7 @@ karyam mukhyam() -> purnanka {
                 yadi (data[i] == 42 && data[i + 1] == 47) { closed = satyam; i = i + 2; }
                 anyatha { i = i + 1; }
             }
+            yadi (!closed) { i = n; }
         }
         anyatha yadi (b == 34) {
             i = i + 1;
@@ -171,6 +172,8 @@ karyam mukhyam() -> purnanka {
         anyatha yadi (b == 33 && i + 1 < n && data[i + 1] == 61) { mudraya("BangEqual\n"); i = i + 2; }
         anyatha yadi (b == 60 && i + 1 < n && data[i + 1] == 61) { mudraya("LessEqual\n"); i = i + 2; }
         anyatha yadi (b == 62 && i + 1 < n && data[i + 1] == 61) { mudraya("GreaterEqual\n"); i = i + 2; }
+        anyatha yadi (b == 60 && i + 2 < n && data[i + 1] == 60 && data[i + 2] == 61) { mudraya("ShlEqual\n"); i = i + 3; }
+        anyatha yadi (b == 62 && i + 2 < n && data[i + 1] == 62 && data[i + 2] == 61) { mudraya("ShrEqual\n"); i = i + 3; }
         anyatha yadi (b == 60 && i + 1 < n && data[i + 1] == 60) { mudraya("Shl\n"); i = i + 2; }
         anyatha yadi (b == 62 && i + 1 < n && data[i + 1] == 62) { mudraya("Shr\n"); i = i + 2; }
         anyatha yadi (b == 38 && i + 1 < n && data[i + 1] == 38) { mudraya("LogicalAnd\n"); i = i + 2; }
@@ -182,8 +185,6 @@ karyam mukhyam() -> purnanka {
         anyatha yadi (b == 43 && i + 1 < n && data[i + 1] == 43) { mudraya("PlusPlus\n"); i = i + 2; }
         anyatha yadi (b == 45 && i + 1 < n && data[i + 1] == 45) { mudraya("MinusMinus\n"); i = i + 2; }
         anyatha yadi (b == 45 && i + 1 < n && data[i + 1] == 62) { mudraya("Arrow\n"); i = i + 2; }
-        anyatha yadi (b == 60 && i + 2 < n && data[i + 1] == 60 && data[i + 2] == 61) { mudraya("ShlEqual\n"); i = i + 3; }
-        anyatha yadi (b == 62 && i + 2 < n && data[i + 1] == 62 && data[i + 2] == 61) { mudraya("ShrEqual\n"); i = i + 3; }
         anyatha yadi (b == 46 && i + 2 < n && data[i + 1] == 61 && data[i + 2] == 61) { mudraya("DotEqEq\n"); i = i + 3; }
         anyatha yadi (b == 46 && i + 2 < n && data[i + 1] == 33 && data[i + 2] == 61) { mudraya("DotBangEq\n"); i = i + 3; }
         anyatha yadi (b == 46 && i + 1 < n && data[i + 1] == 61) { mudraya("DotEqual\n"); i = i + 2; }

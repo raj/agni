@@ -1718,6 +1718,7 @@ int64_t agni_os_spawn(const char* path, int64_t* args) {
     if (!path || !args) return -1;
     int64_t n = args[0];
     if (n < 0) return -1;
+    uint64_t saved = agni_stack_save();
     char** argv = (char**)agni_stack_alloc((uint64_t)(n + 2) * sizeof(char*));
     argv[0] = (char*)path;
     const int64_t* elems = (const int64_t*)((const char*)args + 8);
@@ -1736,7 +1737,10 @@ int64_t agni_os_spawn(const char* path, int64_t* args) {
     }
     argv[n + 1] = NULL;
     pid_t pid = fork();
-    if (pid < 0) return -1;
+    if (pid < 0) {
+        agni_stack_restore(saved);
+        return -1;
+    }
     if (pid == 0) {
         execvp(path, argv);
         _exit(127);
@@ -1746,6 +1750,7 @@ int64_t agni_os_spawn(const char* path, int64_t* args) {
     do {
         w = waitpid(pid, &status, 0);
     } while (w < 0 && errno == EINTR);
+    agni_stack_restore(saved);
     if (w < 0) return -1;
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);

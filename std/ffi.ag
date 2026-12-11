@@ -21,7 +21,7 @@ extern fn strcmp(a: vakyam, b: vakyam) -> i32;
 extern fn abs(x: i32) -> i32;
 
 extern "m" {
-    fn frexp(x: dashamsha, exp: purnanka&) -> dashamsha;
+    fn frexp(x: dashamsha, exp: i32&) -> dashamsha;
 }
 
 // Longueur vue côté C (premier NUL), pas la longueur Agni `dairghyam()`.
@@ -60,7 +60,10 @@ karyam ffi_abs_i32(x: i32) -> i32 {
 }
 
 // Exemple de paramètre de sortie `T&` : mantisse de `frexp`, exposant
-// écrit au travers dans le scalaire de l'appelant (durée de l'appel).
+// écrit au travers dans un `i32` (ABI C `int*`), puis élargi en `purnanka`.
 karyam ffi_frexp(x: dashamsha, exp: purnanka&) -> dashamsha {
-    pratigaccha frexp(x, exp);
+    parivartya e32: i32 = 0 as i32;
+    mana m: dashamsha = frexp(x, &e32);
+    exp = e32 as purnanka;
+    pratigaccha m;
 }

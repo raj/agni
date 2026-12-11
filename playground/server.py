@@ -56,24 +56,17 @@ def cap_output(data: bytes) -> str:
 
 def run_stage(stage: str, source_path: Path) -> dict:
     """Run one agnic stage; returns the /compile result dict (no HTTP code)."""
+    import signal
+
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [AGNIC, stage, str(source_path)],
             cwd=str(source_path.parent),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=STAGE_TIMEOUT,
             env={**os.environ, "NO_COLOR": "1"},
+            start_new_session=True,
         )
-    except subprocess.TimeoutExpired as exc:
-        note = f"\n[agnic {stage} timed out after {STAGE_TIMEOUT:g}s]\n"
-        return {
-            "ok": False,
-            "stage": stage,
-            "stdout": cap_output(exc.stdout or b""),
-            "stderr": cap_output((exc.stderr or b"") + note.encode()),
-            "exit_code": None,
-        }
     except OSError as exc:
         return {
             "ok": False,
@@ -82,11 +75,27 @@ def run_stage(stage: str, source_path: Path) -> dict:
             "stderr": f"cannot execute agnic ({AGNIC!r}): {exc}",
             "exit_code": None,
         }
+    try:
+        stdout_b, stderr_b = proc.communicate(timeout=STAGE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout_b, stderr_b = proc.communicate()
+        note = f"\n[agnic {stage} timed out after {STAGE_TIMEOUT:g}s]\n"
+        return {
+            "ok": False,
+            "stage": stage,
+            "stdout": cap_output(stdout_b or b""),
+            "stderr": cap_output((stderr_b or b"") + note.encode()),
+            "exit_code": None,
+        }
     return {
         "ok": proc.returncode == 0,
         "stage": stage,
-        "stdout": cap_output(proc.stdout),
-        "stderr": cap_output(proc.stderr),
+        "stdout": cap_output(stdout_b),
+        "stderr": cap_output(stderr_b),
         "exit_code": proc.returncode,
     }
 
@@ -158,7 +167,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._request_error(400, "invalid Content-Length")
             return
-        if length < 0 or length > MAX_BODY_BYTES:
+        if length < 0:
+            self._request_error(400, "invalid Content-Length")
+            return
+        if length > MAX_BODY_BYTES:
             self._request_error(413, f"request body too large (max {MAX_BODY_BYTES} bytes)")
             return
 

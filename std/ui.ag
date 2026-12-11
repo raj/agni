@@ -60,7 +60,11 @@ karyam ui_stack_total_height(buttons: shreni[Button], gap: purnanka) -> purnanka
     parivartya total: purnanka = 0;
     parivartya i: purnanka = 0;
     yavat (i < buttons.dairghyam()) {
-        total = total + buttons[i].rect.h;
+        parivartya h: purnanka = buttons[i].rect.h;
+        yadi (h < 0) {
+            h = 0;
+        }
+        total = total + h;
         i = i + 1;
     }
     pratigaccha total + step * (buttons.dairghyam() - 1);

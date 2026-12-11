@@ -385,7 +385,11 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
             true,
         ),
         Builtin::OsWriteBytes => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
-        Builtin::OsSpawn => (vec![Utf8Family, AnyShreni], RetSpec::Ty(p), false),
+        Builtin::OsSpawn => (
+            vec![Utf8Family, Ty(Type::Shreni(Box::new(v.clone())))],
+            RetSpec::Ty(p),
+            false,
+        ),
         Builtin::OsPlatform => (vec![], RetSpec::Ty(v), true),
         Builtin::BinaryF64Bytes => (
             vec![Ty(Type::Float(FloatKind::F64)), Ty(Type::Satyam)],
@@ -2295,10 +2299,16 @@ impl TypeChecker {
                 TypePos::Return,
                 &format!("le type de retour de {}", owner),
             )?;
-            // `export fn` (P3) : seuls les types de la frontière C sont
-            // admissibles (scalaires, T&, vakya en paramètre), comme extern.
+            // `export fn` (P3) : seuls les scalaires et `T&` sont admis
+            // (pas `vakyam` : sa représentation Agni `i64*` diffère de `const char*`).
             if func.exported {
                 for p in &func.params {
+                    if matches!(&p.ty, Type::Shreni(e) if **e == Type::Int(IntKind::U8)) {
+                        return Err(format!(
+                            "Erreur de typage : 'वाक्यम्' (vakyam) en paramètre de la fonction exportée '{}' refusé : sa représentation interne diffère de 'const char*' C",
+                            func.name
+                        ));
+                    }
                     self.validate_extern_type(&p.ty, false, &func.name)?;
                 }
                 self.validate_extern_type(&func.return_type, true, &func.name)?;
@@ -3323,14 +3333,21 @@ impl TypeChecker {
                     Self::expr_key(index)?
                 ))
             }
+            ExprKind::RefOf(expr) => Self::expr_key(expr),
+            ExprKind::Number(n) => Some(format!("n:{n}")),
+            _ => None,
+        }
+    }
+
+    /// Clé du conteneur si `e` est exactement un appel `.len()` / `.dairghyam()`.
+    fn len_container_key(e: &Expr) -> Option<String> {
+        match e.kind() {
             ExprKind::MethodCall {
                 object,
                 method,
                 args,
                 ..
             } if args.is_empty() && is_len_method(method) => Self::expr_key(object),
-            ExprKind::Cast { expr, .. } | ExprKind::RefOf(expr) => Self::expr_key(expr),
-            ExprKind::Number(n) => Some(format!("n:{n}")),
             _ => None,
         }
     }
@@ -3378,7 +3395,7 @@ impl TypeChecker {
             match op {
                 BinOp::Lt | BinOp::Gt => {
                     if let (Some(ik), Some(ck)) =
-                        (Self::expr_key(idx_expr), Self::expr_key(len_expr))
+                        (Self::expr_key(idx_expr), Self::len_container_key(len_expr))
                     {
                         uppers.push((ck, ik));
                     }
@@ -5397,14 +5414,17 @@ impl TypeChecker {
                 // Itération jusqu'au point fixe des provenances (l'itération
                 // suivante voit l'état de fin de corps). Treillis fini : la
                 // borne n'est qu'un garde-fou.
+                let saved_proven = self.proven_bounds.borrow().clone();
                 let mut rounds = 0;
                 loop {
                     rounds += 1;
                     if rounds > 1000 {
                         return Err("Erreur interne du typeur : l'analyse d'échappement d'une boucle 'यावत्' n'a pas convergé".to_string());
                     }
+                    *self.proven_bounds.borrow_mut() = saved_proven.clone();
                     let before_provs = env.provs();
                     let before_places = env.nonnull_places.clone();
+                    let before_bounds = env.bounds.clone();
                     let before_flow: Vec<(String, bool, Option<Root>)> = env
                         .vars
                         .iter()
@@ -5423,6 +5443,7 @@ impl TypeChecker {
                         .collect();
                     if env.provs() == before_provs
                         && env.nonnull_places == before_places
+                        && env.bounds == before_bounds
                         && after_flow == before_flow
                     {
                         break;
@@ -8538,6 +8559,12 @@ ExprKind::ArrayLit(elements) => {
                         self.check_not_captured(&root, env, method)?;
                     }
                     self.check_no_live_view(object, cx, call_span, method)?;
+                    // BCE : un rétrécissement invalide toute preuve de borne sur ce conteneur.
+                    if let Some(r) = &root {
+                        env.invalidate_bounds_root(r);
+                    } else {
+                        env.bounds.clear();
+                    }
                     let shrink_result = |tc: &Self| {
                         if is_pop_method(method) {
                             (elem_ty.as_ref().clone(), tc.mask(elem_ty, obj_prov.inner()))

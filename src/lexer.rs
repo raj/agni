@@ -717,7 +717,9 @@ fn is_danda(c: char) -> bool {
 }
 
 fn is_ident_start(c: char) -> bool {
-    !is_danda(c) && (c.is_alphabetic() || c == '_' || ('\u{0900}'..='\u{0DFF}').contains(&c))
+    !is_danda(c)
+        && !c.is_numeric()
+        && (c.is_alphabetic() || c == '_' || ('\u{0900}'..='\u{0DFF}').contains(&c))
 }
 
 fn is_ident_continue(c: char) -> bool {
@@ -989,7 +991,7 @@ fn extra_keyword_file(ident: &str) -> Option<TokenKind> {
                     "Visthapanam" => TokenKind::Visthapanam,
                     _ => continue,
                 };
-                map.insert(word.trim().to_string(), tok);
+                map.insert(normalize_nfc(word.trim()), tok);
             }
         }
         map
