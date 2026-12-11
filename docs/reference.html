@@ -881,6 +881,15 @@ p.darshaya() ;</code></pre>
 
 <p>La garde raffine aussi les <a href="#s6-optref">références optionnelles</a> : après <code>guard (r != null) else { … }</code>, <code>r</code> est prouvé non nul sur la suite du bloc (et nul dans le bloc <code>else</code>). Une garde est une instruction, jamais une expression.</p>
 
+<p><strong>Différé.</strong> <code>स्थगितम्</code> / <code>defer { … }</code> enregistre un bloc exécuté à <strong>toute sortie de la portée lexicale</strong> englobante : fin normale du bloc, <code>tyaj</code>, <code>punah</code> et <code>pratigaccha</code> (qui sort de toutes les portées). Plusieurs <code>defer</code> dans une même portée tournent en LIFO&nbsp;; le corps lit les variables à leur valeur <em>au moment de la sortie</em>. <code>pratigaccha</code>, <code>tyaj</code> et <code>punah</code> sont interdits dans le corps d'un <code>defer</code> (hors boucle imbriqué dans le corps lui-même)&nbsp;:</p>
+
+<pre><code><span class="kw">parivartya</span> x = 1 ;
+<span class="kw">defer</span> { mudraya("defer1 x=%ld\n", x); }
+<span class="kw">defer</span> { mudraya("defer2\n"); }
+x = 2;
+mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
+<span class="cm">// sortie de fonction : defer2, puis defer1 x=2</span></code></pre>
+
 <p><strong>Filtrage.</strong> <code>परीक्ष</code> (voir <a href="#s9">section 9</a>). Le corps d'un <code>यावत्</code> est un bloc <code>{ … }</code> sans terminateur&nbsp;; <code>यदि</code> et <code>परीक्ष</code> sont des expressions, utilisables comme instruction ou comme valeur.</p>
 
 <hr>
@@ -1172,6 +1181,7 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <tr><td><code>बाह्यम्</code></td><td><code>extern</code></td><td><code>bahyam</code></td><td>Déclaration de fonction C externe (FFI)</td></tr>
 <tr><td><code>रिक्तम्</code></td><td><code>null</code></td><td>—</td><td>Littéral de référence optionnelle nulle (<code>T?</code>)</td></tr>
 <tr><td><code>रक्षा</code></td><td><code>guard</code></td><td><code>raksha</code></td><td>Garde à sortie abrupte obligatoire (<code>guard cond else { … }</code>)</td></tr>
+<tr><td><code>स्थगितम्</code></td><td><code>defer</code></td><td><code>sthagitam</code></td><td>Bloc exécuté à toute sortie de portée</td></tr>
 <tr><td><code>जाति</code></td><td><code>jati</code></td><td>—</td><td>Enum / type algébrique</td></tr>
 <tr><td><code>परीक्ष</code></td><td><code>pariksha</code></td><td>—</td><td>Filtrage par motif</td></tr>
 <tr><td><code>क्षेत्रम्</code></td><td><code>kshetram</code></td><td><code>kshetra</code></td><td>Scope mémoire</td></tr>

@@ -179,7 +179,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] `[P1]` **Langage orienté expressions** : évaluer `यदि ... अन्यथा`, `परीक्ष` et les blocs `{ ... }` comme des expressions retournant une valeur typée.
   - [x] `[P1]` **Boucle `for` & intervalles** : `for x in slice`, `for i in a..b`, `0..=n` (avec `त्यज`/`पुनः`).
   - [x] `[P2]` **`guard cond else { ... }`** : garde exigeant une sortie abrupte dans `else` (`return` / `break` / `continue`) et déballant le type sur la suite du bloc. *(Syntaxe `रक्षा (guard) (cond) anyatha { … }`, `else` latin accepté ; divergence vérifiée par `block_terminates`, déballage `T?` par `refine_null`.)*
-  - [ ] `[P2]` **`defer { ... }`** : nettoyage déterministe exécuté à toute sortie de portée (fin normale, `त्यज`, `पुनः`, `प्रतिगच्छ`, et retour longue distance).
+  - [x] `[P2]` **`defer { ... }`** : nettoyage déterministe exécuté à toute sortie de portée (fin normale, `त्यज`, `पुनः`, `प्रतिगच्छ`, et retour longue distance). *(Sémantique de portée lexicale, LIFO, corps émis en ligne aux sorties lisant les slots courants ; `return`/`break`/`continue` interdits dans le corps. Le retour longue distance lui-même reste P3.)*
   - [x] `[P1 ⚡]` **`assert(cond)`** natif (instruction).
   - [ ] `[P3]` Exploitation des prédicats d'`assert` par l'élimination des vérifications de bornes (BCE).
   - [ ] `[P3]` **Retour longue distance (`return E from fn`)** : propagation statiquement vérifiée d'erreurs ou de résultats à travers plusieurs cadres d'appel via discriminant caché, sans propager manuellement `Result` ou `?`.

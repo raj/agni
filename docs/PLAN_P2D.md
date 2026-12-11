@@ -41,7 +41,7 @@ Item P2 du TODO (ligne 182) : nettoyage déterministe à toute sortie de portée
   imbriqué, valeur déjà calculée), `run/defer_loop.ag` (break/continue) ;
   `fail/` : return dans defer, break dans defer hors boucle imbriquée.
 - [x] Tests unitaires parseur/typeur.
-- [ ] Docs : § contrôle de flux ou modèle mémoire, annexe mots-clés,
+- [x] Docs : § contrôle de flux ou modèle mémoire, annexe mots-clés,
   TODO ligne 182 cochée ; suite complète ; bilan.
 
 ## Hors périmètre
@@ -52,4 +52,9 @@ Item P2 du TODO (ligne 182) : nettoyage déterministe à toute sortie de portée
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan de la vague defer (rempli en clôture, commit de base `e4cfc6d`).**
+>
+> - **Tests** : 297 → 300 (unitaires 273 → 275). **Fixtures** : 197 → 202 (`run/` 80 → 83, `fail/` 104 → 106).
+> - **Livré** : `स्थगितम्` / `defer` à portée lexicale, LIFO, lecture des variables à la sortie ; sorties couvertes : fin de bloc, `tyaj`/`punah` (y compris depuis des blocs imbriqués), `pratigaccha` simple/multiple/depuis `क्षेत्र` (valeur déjà calculée, defer avant jointure des tâches et rollbacks).
+> - **Inattendu corrigé en cours de vague** : l'émission aux sorties abruptes dépilait les portées, ce qui supprimait le `defer` de fin d'itération normale après un `continue` généré plus tôt ; l'émission est maintenant sans dépilage (peek sur clones), verrouillé par `run/defer_loop.ag`.
+> - **Reste** : retour longue distance (P3, inchangé) ; capture par copie à l'enregistrement non retenue (D2).
