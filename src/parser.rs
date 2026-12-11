@@ -1187,6 +1187,26 @@ impl Parser {
                 ty = Type::Ref {
                     pointee: Box::new(ty),
                     is_const: pending_const,
+                    optional: false,
+                };
+                pending_const = false;
+                continue;
+            }
+            if self.match_token(&TokenKind::Question) {
+                // `T?` / `T&?` (P2 vague 2) : référence optionnelle.
+                ty = match ty {
+                    Type::Ref {
+                        pointee, is_const, ..
+                    } => Type::Ref {
+                        pointee,
+                        is_const,
+                        optional: true,
+                    },
+                    other => Type::Ref {
+                        pointee: Box::new(other),
+                        is_const: pending_const,
+                        optional: true,
+                    },
                 };
                 pending_const = false;
                 continue;
@@ -2463,6 +2483,7 @@ impl Parser {
             }),
             TokenKind::StringLit(s) => Ok(ExprKind::StringLit(s)),
             TokenKind::Satyam => Ok(ExprKind::BoolLit(true)),
+            TokenKind::Null => Ok(ExprKind::Null),
             TokenKind::Mithya => Ok(ExprKind::BoolLit(false)),
             TokenKind::Idam => Ok(ExprKind::Idam),
             TokenKind::Kshetram => Ok(ExprKind::Variable("क्षेत्र".to_string())),
@@ -3647,6 +3668,7 @@ mod tests {
             Type::Ref {
                 pointee: Box::new(Type::Int(IntKind::I32)),
                 is_const: false,
+                optional: false,
             }
         );
         assert_eq!(
@@ -3654,6 +3676,7 @@ mod tests {
             Type::Ref {
                 pointee: Box::new(Type::Int(IntKind::I32)),
                 is_const: true,
+                optional: false,
             }
         );
         // `const` sans `&` est rejeté.
@@ -4106,5 +4129,31 @@ mod tests {
             "karyam mukhyam() -> purnanka { parivartya extern = 1; extern = extern + 1; pratigaccha extern; }",
         );
         assert!(prog.extern_fns.is_empty());
+    }
+    #[test]
+    fn test_parse_optional_ref_types() {
+        // P2 vague 2 : `T?`, `T&?` et `const T?` — même type optionnel.
+        let prog = parse_ok(
+            "karyam f(a: purnanka?, b: purnanka&?, c: const purnanka?, d: purnanka&) -> purnanka? { pratigaccha a; } \
+             karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        );
+        let f = &prog.functions[0];
+        let opt = |is_const: bool| Type::Ref {
+            pointee: Box::new(Type::Int(IntKind::I64)),
+            is_const,
+            optional: true,
+        };
+        assert_eq!(f.params[0].ty, opt(false));
+        assert_eq!(f.params[1].ty, opt(false));
+        assert_eq!(f.params[2].ty, opt(true));
+        assert_eq!(
+            f.params[3].ty,
+            Type::Ref {
+                pointee: Box::new(Type::Int(IntKind::I64)),
+                is_const: false,
+                optional: false,
+            }
+        );
+        assert_eq!(f.return_type, opt(false));
     }
 }

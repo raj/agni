@@ -410,6 +410,7 @@ impl<'a> Lexer<'a> {
                 // Le danda '।' (U+0964) et le double danda '॥' (U+0965)
                 // terminent une instruction comme ';' (exclus des identifiants).
                 ';' | '।' | '॥' => TokenKind::Semicolon,
+                '?' => TokenKind::Question,
                 _ => {
                     return Err(self.at(
                         token_start,
@@ -807,6 +808,9 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         // Modules & Imports (Phase 1 & 6)
         "आयात" | "आयातम्" | "aayaata" | "import" => TokenKind::Ayaata,
         "as" => TokenKind::As,
+
+        // Références optionnelles (P2 vague 2) : littéral nul
+        "null" | "रिक्तम्" => TokenKind::Null,
 
         // FFI (P2 vague 1) : fonctions C externes. Les formes latines
         // `extern` / `bahyam` restent des identifiants contextuels (un

@@ -30,6 +30,9 @@ pub enum Type {
     Ref {
         pointee: Box<Type>,
         is_const: bool,
+        /// Référence optionnelle `T?` (P2 vague 2) : la valeur peut être
+        /// l'adresse 0 (`null`), inutilisable sans rétrécissement.
+        optional: bool,
     },
     /// Tranche `T[:]` (étape 10) : vue `(adresse, longueur)` sur un tableau,
     /// sans possession — les règles de racine de l'étape 9 s'appliquent.
@@ -125,11 +128,19 @@ impl std::fmt::Display for Type {
             ),
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
             Type::FixedArray(elem, k) => write!(f, "{}[{}]", elem, k),
-            Type::Ref { pointee, is_const } => {
+            Type::Ref {
+                pointee,
+                is_const,
+                optional,
+            } => {
                 if *is_const {
-                    write!(f, "const {}&", pointee)
+                    write!(f, "const {}", pointee)?;
+                }
+                write!(f, "{}", pointee)?;
+                if *optional {
+                    write!(f, "?")
                 } else {
-                    write!(f, "{}&", pointee)
+                    write!(f, "&")
                 }
             }
             Type::Slice(elem) => write!(f, "{}[:]", elem),
@@ -203,6 +214,9 @@ pub enum ExprKind {
     },
     StringLit(String),
     BoolLit(bool),
+    /// Littéral `null` / `रिक्तम्` (P2 vague 2) : référence optionnelle
+    /// nulle, sans type propre (typé par le contexte attendu).
+    Null,
     Variable(String),
     Unary {
         op: UnOp,

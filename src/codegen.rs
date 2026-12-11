@@ -2377,7 +2377,10 @@ impl CodeGen {
                     return Ok(false);
                 }
                 // Étape 9 : `r = v` sur une référence écrit AU TRAVERS.
-                if let Type::Ref { pointee, is_const } = &var_ty {
+                if let Type::Ref {
+                    pointee, is_const, ..
+                } = &var_ty
+                {
                     if *is_const {
                         return Err(format!(
                             "Écriture au travers de la référence constante '{}' interdite",
@@ -2649,7 +2652,10 @@ impl CodeGen {
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
                 // Étape 9 : `r op= e` sur une référence opère sur le désigné.
-                if let Type::Ref { pointee, is_const } = &var_ty {
+                if let Type::Ref {
+                    pointee, is_const, ..
+                } = &var_ty
+                {
                     if *is_const {
                         return Err(format!(
                             "Assignation composée au travers de la référence constante '{}' interdite",
@@ -3969,6 +3975,16 @@ impl CodeGen {
         // Une erreur interne désigne l'expression qui la provoque.
         let _span = crate::diag::enter(expr.span);
         match expr.kind() {
+            // `null` hors contexte typé : pseudo-type référence optionnelle
+            // vers i64 ; les sites typés passent par generate_expr_for_target.
+            ExprKind::Null => Ok((
+                "null".to_string(),
+                Type::Ref {
+                    pointee: Box::new(Type::Int(IntKind::I64)),
+                    is_const: false,
+                    optional: true,
+                },
+            )),
             ExprKind::Number(val) => Ok((val.to_string(), Type::Int(IntKind::I64))),
             // `मात्रा(T)` / `sizeof(T)` : taille en octets, constante entière.
             ExprKind::SizeOf { ty } => {
@@ -4275,6 +4291,7 @@ impl CodeGen {
                     Type::Ref {
                         pointee: Box::new(place_ty),
                         is_const: false,
+                        optional: false,
                     },
                 ))
             }
@@ -4542,7 +4559,15 @@ impl CodeGen {
 
         // Étape 9 : `.==` / `.!=` — identité des références (pointeurs).
         if matches!(op, BinOp::RefEq | BinOp::RefNe) {
-            let ptr_ty = self.llvm_type(l_ty);
+            // `.== null` : le littéral nul prend le type pointeur de l'autre
+            // opérande (son pseudo-type i64* ne suffit pas pour les structs).
+            let (ptr_ty, l_val, r_val) = if matches!(left_expr.kind(), ExprKind::Null) {
+                (self.llvm_type(r_ty), "null", r_val)
+            } else if matches!(right_expr.kind(), ExprKind::Null) {
+                (self.llvm_type(l_ty), l_val, "null")
+            } else {
+                (self.llvm_type(l_ty), l_val, r_val)
+            };
             let pred = if matches!(op, BinOp::RefEq) {
                 "eq"
             } else {
@@ -5571,6 +5596,7 @@ fn expr_contains_async(e: &Expr) -> bool {
         | ExprKind::BoolLit(_)
         | ExprKind::Variable(_)
         | ExprKind::Idam
+        | ExprKind::Null
         | ExprKind::SizeOf { .. }
         | ExprKind::OffsetOf { .. } => false,
         ExprKind::Cast { expr, .. }
@@ -5691,6 +5717,7 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
         | ExprKind::FloatLit { .. }
         | ExprKind::StringLit(_)
         | ExprKind::BoolLit(_)
+        | ExprKind::Null
         | ExprKind::SizeOf { .. }
         | ExprKind::OffsetOf { .. } => {}
         ExprKind::Cast { expr, .. } => collect_names_in_expr(expr, names),

@@ -52,6 +52,10 @@ pub enum TokenKind {
     // FFI (P2 vague 1) : déclarations de fonctions C externes
     Bahyam, // बाह्यम् / bahyam / extern (déclaration externe)
 
+    // Références optionnelles (P2 vague 2)
+    Question, // ? (suffixe de type optionnel T?)
+    Null,     // null / रिक्तम् (littéral de référence optionnelle nulle)
+
     // Espaces de noms (Étape 6)
     Namespace, // नामस्थानम् / namespace (en-tête de fichier)
 
@@ -260,6 +264,8 @@ impl std::fmt::Display for TokenKind {
             TokenKind::DotBangEq => write!(f, "'.!='"),
             TokenKind::Semicolon => write!(f, "; / । / ॥"),
             TokenKind::Arrow => write!(f, "'->'"),
+            TokenKind::Question => write!(f, "'?'"),
+            TokenKind::Null => write!(f, "'null / रिक्तम्'"),
         }
     }
 }

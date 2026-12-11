@@ -273,9 +273,14 @@ impl Names {
             Type::FixedArray(elem, k) => {
                 Type::FixedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
             }
-            Type::Ref { pointee, is_const } => Type::Ref {
+            Type::Ref {
+                pointee,
+                is_const,
+                optional,
+            } => Type::Ref {
                 pointee: Box::new(self.expand(pointee, ns, tp, path)?),
                 is_const: *is_const,
+                optional: *optional,
             },
             Type::Slice(elem) => Type::Slice(Box::new(self.expand(elem, ns, tp, path)?)),
             Type::Tuple(types) => {
@@ -476,6 +481,7 @@ impl Names {
             | E::StringLit(_)
             | E::BoolLit(_)
             | E::Variable(_)
+            | E::Null
             | E::Idam => kind,
             E::Cast { expr, ty, checked } => E::Cast {
                 expr: Box::new(self.expr(*expr, ns, tp)?),

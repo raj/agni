@@ -389,6 +389,7 @@ fn kind_label(kind: &ExprKind) -> &'static str {
         E::RefOf(_) | E::FieldAccess { .. } | E::IndexAccess { .. } => {
             "un emplacement n'est pas une expression constante"
         }
+        E::Null => "'null' n'est pas une valeur de constante",
         E::Await(_) | E::ChanRecv(_) | E::Range { .. } | E::TupleLit(_) => {
             "expression non constante"
         }

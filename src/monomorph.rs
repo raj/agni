@@ -179,6 +179,7 @@ fn expr_has_generic(e: &Expr) -> bool {
         | ExprKind::StringLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Variable(_)
+        | ExprKind::Null
         | ExprKind::Idam => false,
     }
 }
@@ -207,11 +208,16 @@ pub fn type_key(ty: &Type) -> String {
         Type::Shreni(e) => format!("{}[>..]", type_key(e)),
         Type::FixedArray(e, k) => format!("{}[{}]", type_key(e), k),
         Type::Slice(e) => format!("{}[:]", type_key(e)),
-        Type::Ref { pointee, is_const } => {
+        Type::Ref {
+            pointee,
+            is_const,
+            optional,
+        } => {
+            let suffix = if *optional { "?" } else { "&" };
             if *is_const {
-                format!("const {}&", type_key(pointee))
+                format!("const {}{}", type_key(pointee), suffix)
             } else {
-                format!("{}&", type_key(pointee))
+                format!("{}{}", type_key(pointee), suffix)
             }
         }
         Type::Tuple(ts) => format!(
@@ -866,9 +872,14 @@ impl Mono {
                 Type::FixedArray(Box::new(self.instantiate_type(e, subst)?), *k)
             }
             Type::Slice(e) => Type::Slice(Box::new(self.instantiate_type(e, subst)?)),
-            Type::Ref { pointee, is_const } => Type::Ref {
+            Type::Ref {
+                pointee,
+                is_const,
+                optional,
+            } => Type::Ref {
                 pointee: Box::new(self.instantiate_type(pointee, subst)?),
                 is_const: *is_const,
+                optional: *optional,
             },
             Type::Tuple(ts) => {
                 let mut out = Vec::with_capacity(ts.len());
@@ -1303,9 +1314,14 @@ impl Mono {
                 Type::FixedArray(Box::new(self.subst_type_rec(*e, subst)?), k)
             }
             Type::Slice(e) => Type::Slice(Box::new(self.subst_type_rec(*e, subst)?)),
-            Type::Ref { pointee, is_const } => Type::Ref {
+            Type::Ref {
+                pointee,
+                is_const,
+                optional,
+            } => Type::Ref {
                 pointee: Box::new(self.subst_type_rec(*pointee, subst)?),
                 is_const,
+                optional,
             },
             Type::Tuple(ts) => Type::Tuple(
                 ts.into_iter()
@@ -1504,6 +1520,7 @@ impl Mono {
             | ExprKind::StringLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Variable(_)
+            | ExprKind::Null
             | ExprKind::Idam => {}
         }
         Ok(())
@@ -1738,6 +1755,9 @@ impl Mono {
             ExprKind::FloatLit { .. } => Ok(Type::Float(FloatKind::F64)),
             ExprKind::StringLit(_) => Ok(Type::Slice(Box::new(Type::Int(IntKind::U8)))),
             ExprKind::BoolLit(_) => Ok(Type::Satyam),
+            ExprKind::Null => Err(LowerErr::Diag(Diag::error(
+                "'null' (रिक्तम्) n'a pas de type propre : il ne peut pas déterminer un type générique",
+            ))),
             ExprKind::Variable(name) => {
                 // Même ordre de recherche que le typeur, l'évaluateur de
                 // constantes et le codegen : `::nom`, ou `ns::nom` déjà
@@ -1793,6 +1813,7 @@ impl Mono {
                 Ok(Type::Ref {
                     pointee: Box::new(pointee),
                     is_const,
+                    optional: false,
                 })
             }
             ExprKind::FieldAccess { object, field } => {
@@ -2697,9 +2718,14 @@ impl Mono {
                 Type::FixedArray(Box::new(self.partial_subst(e, bindings)), *k)
             }
             Type::Slice(e) => Type::Slice(Box::new(self.partial_subst(e, bindings))),
-            Type::Ref { pointee, is_const } => Type::Ref {
+            Type::Ref {
+                pointee,
+                is_const,
+                optional,
+            } => Type::Ref {
                 pointee: Box::new(self.partial_subst(pointee, bindings)),
                 is_const: *is_const,
+                optional: *optional,
             },
             Type::Tuple(ts) => {
                 Type::Tuple(ts.iter().map(|t| self.partial_subst(t, bindings)).collect())

@@ -44,17 +44,17 @@ fixtures `run/` vérifiées à `-O0` et `-O2` octet pour octet ; fixtures
 
 ### I — Syntaxe, type et littéral `null`
 
-- [ ] Jeton `?` ; suffixe optionnel dans `parse_type` (`T?`, `T&?`,
+- [x] Jeton `?` ; suffixe optionnel dans `parse_type` (`T?`, `T&?`,
   `const T?`) ; `Type::Ref.optional` propagé à tous les sites
   (`optional: false` partout où le type n'est pas écrit avec `?`).
-- [ ] Mot-clé `null` / `रिक्तम्`, `ExprKind::Null` ; parseur en position
+- [x] Mot-clé `null` / `रिक्तम्`, `ExprKind::Null` ; parseur en position
   d'expression primaire.
-- [ ] Typeur : `null` accepté seulement contre un type attendu `T?`
+- [x] Typeur : `null` accepté seulement contre un type attendu `T?`
   (`check_expr_as` et sites d'affectation) ; erreur dédiée contre `T&`
   ou un type non-référence ; validation des types `T?` (pointeur de
   pointeur toujours refusé, `T?&` refusé par la même règle).
-- [ ] Codegen : `null` émis comme pointeur nul au type attendu.
-- [ ] Tests parseur/typeur ; commit.
+- [x] Codegen : `null` émis comme pointeur nul au type attendu.
+- [x] Tests parseur/typeur ; commit.
 
 ### II — Usages de base et codegen
 

@@ -875,6 +875,7 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
             | ExprKind::StringLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Variable(_)
+            | ExprKind::Null
             | ExprKind::Idam
             | ExprKind::EnumVariant { payload: None, .. }
             | ExprKind::SizeOf { .. }
@@ -1971,6 +1972,19 @@ impl TypeChecker {
     /// attendu : mêmes types ; littéral vide `[]` pour n'importe quelle श्रेणी ;
     /// littéral entier qui tient dans le type entier attendu ; littéral flottant
     /// pour un type flottant ; conversion implicite (cf. `ty::is_implicit`).
+    /// Garde provisoire de la vague 1 (étape I) : aucun déréférencement
+    /// d'une référence optionnelle tant que le rétrécissement de flot
+    /// (étape III) ne peut pas la prouver non nulle.
+    fn refuse_optional_deref(ty: &Type, usage: &str) -> Result<(), Diag> {
+        if matches!(ty, Type::Ref { optional: true, .. }) {
+            return Err(format!(
+                "Erreur de typage : référence optionnelle possiblement nulle utilisée pour {} — rétrécissez-la d'abord (test '!= null', sortie abrupte sur '== null', ou affectation '.=' non nulle)",
+                usage
+            ));
+        }
+        Ok(())
+    }
+
     fn compatible(expected: &Type, expr: &Expr, actual: &Type) -> bool {
         if expected == actual {
             return true;
@@ -1982,17 +1996,27 @@ impl TypeChecker {
         if let Type::Ref {
             pointee: ep,
             is_const: ec,
+            optional: eo,
         } = expected
         {
             return match actual {
                 Type::Ref {
                     pointee: ap,
                     is_const: ac,
-                } => ep == ap && (*ec || !*ac),
+                    optional: ao,
+                } => ep == ap && (*ec || !*ac) && (*eo || !*ao),
                 _ => false,
             };
         }
-        if let Type::Ref { pointee: ap, .. } = actual {
+        if let Type::Ref {
+            pointee: ap,
+            optional: ao,
+            ..
+        } = actual
+        {
+            if *ao {
+                return false;
+            }
             return Self::compatible(expected, expr, ap);
         }
         // Tranches ↔ tableaux (étapes 10-11) : une vue complète d'un tableau
@@ -2066,6 +2090,19 @@ impl TypeChecker {
         env: &mut Env,
         cx: &mut FnCtx,
     ) -> Result<(Type, Prov), Diag> {
+        if matches!(expr.kind(), ExprKind::Null) {
+            return match expected {
+                Type::Ref { optional: true, .. } => Ok((expected.clone(), Prov::NONE)),
+                Type::Ref { pointee, .. } => Err(format!(
+                    "Incohérence d'échappement : 'null' ne peut pas être rangé dans '{}' — une référence non optionnelle ne peut pas valoir null ; annotez la destination '{}?' ou rendez le stockage désigné",
+                    expected, pointee
+                )),
+                _ => Err(format!(
+                    "Incohérence de type : 'null' (रिक्तम्) ne désigne qu'une référence optionnelle ('T?'), pas '{}'",
+                    expected
+                )),
+            };
+        }
         let elem_ty = match expected {
             Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => &**e,
             _ => return self.check_expr(expr, env, cx),
@@ -2806,6 +2843,7 @@ impl TypeChecker {
                 if let Type::Ref {
                     pointee: _,
                     is_const: true,
+                    ..
                 } = &info.ty
                 {
                     return Err(format!(
@@ -2816,8 +2854,15 @@ impl TypeChecker {
                 if let Type::Ref {
                     pointee,
                     is_const: _,
+                    optional,
                 } = &info.ty
                 {
+                    if *optional {
+                        return Err(format!(
+                            "Erreur de typage : écriture au travers de la référence optionnelle '{}' possiblement nulle interdite sans rétrécissement ('!= null', sortie abrupte, ou affectation '.=' non nulle)",
+                            name
+                        ));
+                    }
                     let pointee = (**pointee).clone();
                     let (expr_ty, expr_prov) = self.check_expr_as(expr, &pointee, env, cx)?;
                     if !Self::compatible(&pointee, expr, &expr_ty) {
@@ -2984,7 +3029,9 @@ impl TypeChecker {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let (obj_ty, const_ref) = match &obj_ty {
-                    Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
+                    Type::Ref {
+                        pointee, is_const, ..
+                    } => ((**pointee).clone(), *is_const),
                     t => (t.clone(), false),
                 };
                 if const_ref {
@@ -3010,7 +3057,17 @@ impl TypeChecker {
                 // `b.r = v` avec `r : T&` écrit AU TRAVERS de la référence
                 // (dans le stockage désigné), comme pour une variable.
                 let (through, target_ty) = match &f_ty {
-                    Type::Ref { pointee, is_const } => {
+                    Type::Ref {
+                        pointee,
+                        is_const,
+                        optional,
+                    } => {
+                        if *optional {
+                            return Err(
+                                "Erreur de typage : référence optionnelle possiblement nulle : écriture au travers interdite sans rétrécissement ('!= null', sortie abrupte, ou affectation non nulle)"
+                                    .to_string(),
+                            );
+                        }
                         if *is_const {
                             return Err(format!(
                                 "Erreur de typage : écriture au travers du champ référence constant '{}' (const T&) interdite",
@@ -3090,7 +3147,9 @@ impl TypeChecker {
                 // Accès transparent au travers d'une référence (étape 9) ;
                 // écriture interdite au travers d'une référence constante.
                 let (arr_ty, const_ref) = match &arr_ty {
-                    Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
+                    Type::Ref {
+                        pointee, is_const, ..
+                    } => ((**pointee).clone(), *is_const),
                     t => (t.clone(), false),
                 };
                 if const_ref {
@@ -3114,7 +3173,17 @@ impl TypeChecker {
                 self.check_not_captured(&root, env, "modification d'élément")?;
                 // `a[i] = v` sur des éléments `T&` écrit AU TRAVERS.
                 let (through, target_ty) = match &elem_ty {
-                    Type::Ref { pointee, is_const } => {
+                    Type::Ref {
+                        pointee,
+                        is_const,
+                        optional,
+                    } => {
+                        if *optional {
+                            return Err(
+                                "Erreur de typage : référence optionnelle possiblement nulle : écriture au travers interdite sans rétrécissement ('!= null', sortie abrupte, ou affectation non nulle)"
+                                    .to_string(),
+                            );
+                        }
                         if *is_const {
                             return Err(
                                 "Erreur de typage : écriture au travers d'un élément référence constant (const T&) interdite"
@@ -3195,7 +3264,17 @@ impl TypeChecker {
                 }
                 // Étape 9 : `r op= e` sur une référence opère sur le désigné.
                 let var_ty_owned = match &info.ty {
-                    Type::Ref { pointee, is_const } => {
+                    Type::Ref {
+                        pointee,
+                        is_const,
+                        optional,
+                    } => {
+                        if *optional {
+                            return Err(
+                                "Erreur de typage : référence optionnelle possiblement nulle : écriture au travers interdite sans rétrécissement ('!= null', sortie abrupte, ou affectation non nulle)"
+                                    .to_string(),
+                            );
+                        }
                         if *is_const {
                             return Err(format!(
                                 "Erreur de typage : assignation composée au travers de la référence constante '{}' interdite",
@@ -3269,7 +3348,9 @@ impl TypeChecker {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
                 // Accès transparent : `rp.x op= e` avec `rp : Pt&`.
                 let (obj_ty, const_obj) = match &obj_ty {
-                    Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
+                    Type::Ref {
+                        pointee, is_const, ..
+                    } => ((**pointee).clone(), *is_const),
                     t => (t.clone(), false),
                 };
                 if const_obj {
@@ -3293,7 +3374,17 @@ impl TypeChecker {
                 };
                 // Champ de type référence : l'opération porte sur le référé.
                 let (through, f_ty) = match &f_ty {
-                    Type::Ref { pointee, is_const } => {
+                    Type::Ref {
+                        pointee,
+                        is_const,
+                        optional,
+                    } => {
+                        if *optional {
+                            return Err(
+                                "Erreur de typage : référence optionnelle possiblement nulle : écriture au travers interdite sans rétrécissement ('!= null', sortie abrupte, ou affectation non nulle)"
+                                    .to_string(),
+                            );
+                        }
                         if *is_const {
                             return Err(format!(
                                 "Erreur de typage : assignation composée au travers du champ référence constant '{}' interdite",
@@ -3377,7 +3468,9 @@ impl TypeChecker {
                     ));
                 }
                 let (arr_ty, const_ref) = match &arr_ty {
-                    Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
+                    Type::Ref {
+                        pointee, is_const, ..
+                    } => ((**pointee).clone(), *is_const),
                     t => (t.clone(), false),
                 };
                 if const_ref {
@@ -3399,7 +3492,17 @@ impl TypeChecker {
                 };
                 // Élément de type référence : l'opération porte sur le référé.
                 let (through, elem_ty) = match elem_ty {
-                    Type::Ref { pointee, is_const } => {
+                    Type::Ref {
+                        pointee,
+                        is_const,
+                        optional,
+                    } => {
+                        if optional {
+                            return Err(
+                                "Erreur de typage : référence optionnelle possiblement nulle : écriture au travers interdite sans rétrécissement ('!= null', sortie abrupte, ou affectation non nulle)"
+                                    .to_string(),
+                            );
+                        }
                         if is_const {
                             return Err(
                                 "Erreur de typage : assignation composée au travers d'un élément référence constant (const T&) interdite"
@@ -4387,6 +4490,10 @@ impl TypeChecker {
                 Ok((ty.clone(), Prov::NONE))
             }
             ExprKind::BoolLit(_) => Ok((Type::Satyam, Prov::NONE)),
+            ExprKind::Null => Err(
+                "'null' (रिक्तम्) n'a pas de type propre : écrivez-le contre un type attendu optionnel ('T?'), par exemple dans une déclaration 'parivartya r: purnanka? = null;'"
+                    .to_string(),
+            ),
             ExprKind::TupleLit(_) => Err(
                 "Un agrégat de retours multiples ne s'écrit que dans 'प्रतिगच्छ a, b;' ; déstructurez un appel avec `mana a, b = ...`"
                     .to_string(),
@@ -4516,6 +4623,7 @@ impl TypeChecker {
             }
             ExprKind::FieldAccess { object, field } => {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
+                Self::refuse_optional_deref(&obj_ty, "lire un champ")?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let obj_ty = match &obj_ty {
                     Type::Ref { pointee, .. } => (**pointee).clone(),
@@ -4600,6 +4708,7 @@ impl TypeChecker {
             }
             ExprKind::IndexAccess { array, index } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
+                Self::refuse_optional_deref(&arr_ty, "indexer")?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let arr_ty = match &arr_ty {
                     Type::Ref { pointee, .. } => (**pointee).clone(),
@@ -4671,6 +4780,7 @@ impl TypeChecker {
             }
             ExprKind::Unary { op, expr } => {
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
+                Self::refuse_optional_deref(&inner_ty, "appliquer un opérateur unaire")?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let inner_ty = match &inner_ty {
                     Type::Ref { pointee, .. } => (**pointee).clone(),
@@ -4870,11 +4980,54 @@ impl TypeChecker {
                     Type::Ref {
                         pointee: Box::new(pointee_ty),
                         is_const,
+                        optional: false,
                     },
                     prov,
                 ))
             }
             ExprKind::Binary { op, left, right } => {
+                // `.== null` / `!= null` (P2 vague 2) : comparaison d'une
+                // référence optionnelle au littéral nul, sans déréférencer.
+                if matches!(op, BinOp::RefEq | BinOp::RefNe)
+                    && (matches!(left.kind(), ExprKind::Null)
+                        || matches!(right.kind(), ExprKind::Null))
+                {
+                    let (other, other_span) = match (left.kind(), right.kind()) {
+                        (ExprKind::Null, _) if !matches!(right.kind(), ExprKind::Null) => {
+                            (right.as_ref(), right.span)
+                        }
+                        (_, ExprKind::Null) => (left.as_ref(), left.span),
+                        _ => {
+                            return Err(
+                                "'null .== null' n'a pas de sens typé : comparez une référence optionnelle ('T?') à null"
+                                    .to_string(),
+                            )
+                        }
+                    };
+                    let (other_ty, _) = self.check_expr(other, env, cx)?;
+                    match &other_ty {
+                        Type::Ref { optional: true, .. } => {
+                            return Ok((Type::Satyam, Prov::NONE));
+                        }
+                        Type::Ref { pointee, .. } => {
+                            return Err(format!(
+                                "Incohérence de type : '.{}' compare '{}' à null, mais ce type n'est pas optionnel — un '{}' ne peut jamais valoir null ; annotez-le '{}?' si le null est voulu",
+                                if matches!(op, BinOp::RefEq) { "==" } else { "!=" },
+                                other_ty,
+                                other_ty,
+                                pointee
+                            ));
+                        }
+                        _ => {
+                            let _ = other_span;
+                            return Err(format!(
+                                "Incohérence de type : '.{}' à null exige une référence optionnelle ('T?'), trouvé '{}'",
+                                if matches!(op, BinOp::RefEq) { "==" } else { "!=" },
+                                other_ty
+                            ));
+                        }
+                    }
+                }
                 let (left_ty, _) = self.check_expr(left, env, cx)?;
                 let (right_ty, _) = self.check_expr(right, env, cx)?;
                 if matches!(left_ty, Type::Tuple(_)) || matches!(right_ty, Type::Tuple(_)) {
@@ -4907,6 +5060,8 @@ impl TypeChecker {
                     }
                     return Ok((Type::Satyam, Prov::NONE));
                 }
+                Self::refuse_optional_deref(&left_ty, "lire l'opérande gauche")?;
+                Self::refuse_optional_deref(&right_ty, "lire l'opérande droite")?;
                 // Accès transparent au travers de références (étape 9) : les
                 // opérandes sont déréférencés un niveau pour le typage.
                 let left_ty = match &left_ty {
@@ -5197,12 +5352,15 @@ impl TypeChecker {
     ) -> Result<(Type, Prov), Diag> {
         let level = env.level;
         let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
+        Self::refuse_optional_deref(&obj_ty, "recevoir un appel de méthode")?;
         // Accès transparent au travers d'une référence (étape 9) : le receveur
         // est le désigné ; une référence constante n'admet que les lectures
         // (len) — pas de méthode (toutes mutent `idam` en Agni), pas de push.
         let is_ref = matches!(&obj_ty, Type::Ref { .. });
         let (obj_ty, const_ref) = match &obj_ty {
-            Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
+            Type::Ref {
+                pointee, is_const, ..
+            } => ((**pointee).clone(), *is_const),
             t => (t.clone(), false),
         };
         if const_ref && !is_len_method(method) {
@@ -9513,5 +9671,40 @@ mod tests {
         )
         .unwrap_err();
         assert!(runtime.to_string().contains("runtime"), "{runtime}");
+    }
+    #[test]
+    fn test_optional_ref_null_typing() {
+        // `null` contre `T?` : accepté (déclaration, retour, passage).
+        let ok = parse_and_check(
+            r#"
+            karyam rien() -> purnanka? { pratigaccha null; }
+            karyam prend(r: purnanka?) -> satyam { pratigaccha r .== null; }
+            karyam mukhyam() -> purnanka {
+                parivartya r: purnanka? = null;
+                parivartya x = 3;
+                r .= &x;
+                mana a = prend(r); mana b = prend(rien()); pratigaccha 0;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        // `null` contre `T&` ou sans type attendu : refus dédiés.
+        let nonopt = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana r: purnanka& = null; pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(
+            nonopt.to_string().contains("ne peut pas valoir null"),
+            "{nonopt}"
+        );
+        let bare =
+            parse_and_check("karyam mukhyam() -> purnanka { mana r = null; pratigaccha 0; }")
+                .unwrap_err();
+        assert!(bare.to_string().contains("pas de type propre"), "{bare}");
+        let deref = parse_and_check(
+            "karyam mukhyam() -> purnanka { parivartya r: purnanka? = null; pratigaccha r + 1; }",
+        )
+        .unwrap_err();
+        assert!(deref.to_string().contains("possiblement nulle"), "{deref}");
     }
 }
