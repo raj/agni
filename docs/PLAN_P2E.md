@@ -43,7 +43,7 @@ le conteneur.
   (remplissage par boucle, une seule évaluation de `val`).
 - [x] `.pop/.clear/.resize/.cap` : typeur (éligibilité comme `push`,
   blocage D3), codegen (len/sommet, valeurs par défaut), fixtures.
-- [ ] Docs : référence § Tableaux, TODO lignes 177/282/334, bilan.
+- [x] Docs : référence § Tableaux, TODO lignes 177/282/334, bilan.
 
 ## Hors périmètre
 
@@ -54,4 +54,9 @@ le conteneur.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan de la vague répétition/rétrécissement (rempli en clôture, commit de base `c563521`).**
+>
+> - **Tests** : 300 → 303 (unitaires 275 → 278). **Fixtures ajoutées** : `run/` +2 (`array_repeat`, `array_shrink`), `fail/` +4 (compte fixe, vue avant, tranche avant, paramètre), `panic/` +1 (`pop` sur vide).
+> - **Livré** : `[val; count]` (val une fois, compte runtime, littéral exact contre `T[k]`) ; `pop`/`clear`/`resize`/`cap` sur variables croissantes et champs, blocage ordonné des vues créées avant l'opération, helpers runtime `agni_array_set_len`/`agni_array_cap`.
+> - **Inattendus** : aucun bloquant. Points de vigilance vérifiés par sondes : `cap` d'une pile propre vaut toujours la longueur (sommet == fin du tableau) ; la croissance de champ hors sommet recopie en une fois dans `set_len` ; `pop`/`clear` ne touchent pas le sommet commun hors sommet (arène, sans effet de bord observable).
+> - **Reste** : layouts `T[]`/`T[..k]`/`T[..]`/`T[>..<]`, blocage de la réaffectation complète (sémantique « vue figée » inchangée, assumée).

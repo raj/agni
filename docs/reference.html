@@ -487,6 +487,15 @@ ankani[0] = 100 ;                           <span class="cm">// écriture</span>
 
 <p>La cible d'un <code>योजय</code> doit être une <strong>variable locale <code>श्रेणी</code> croissante</strong> (pile propre, jamais de recopie) ou un <strong>champ <code>श्रेणी</code> d'une <code>रूपम्</code></strong> (pile commune, à condition qu'aucune référence <code>&amp;…[…]</code> ni tranche ne vise ses éléments dans la même fonction). Pousser sur un paramètre, une référence (<code>T&amp;</code>), un élément de tableau ou de tranche, ou une valeur temporaire est refusé à la compilation. En position d'expression, <code>t.yojaya(x)</code> retourne le tableau étendu.</p>
 
+<p><strong>Initialisation par répétition.</strong> <code>[val; count]</code> évalue <code>val</code> une seule fois et le copie <code>count</code> fois (un compte négatif panique à l'exécution)&nbsp;; contre un tableau fixe <code>T[k]</code>, le compte doit être le littéral <code>k</code> exact&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> a: shreni[purnanka] = [7; 3] ;     <span class="cm">// [7, 7, 7]</span>
+<span class="kw">mana</span> f: purnanka[2] = [9; 2] ;          <span class="cm">// [9, 9]</span>
+<span class="kw">parivartya</span> n = 2 ;
+<span class="kw">mana</span> b = [1; n + 1] ;                    <span class="cm">// compte runtime : [1, 1, 1]</span></code></pre>
+
+<p><strong>Rétrécissement.</strong> <code>pop()</code> retire et rend le dernier élément (panic sur tableau vide), <code>clear()</code> vide le tableau, <code>resize(n)</code> fixe la longueur à <code>n</code> — complétée par des valeurs par défaut si <code>n</code> dépasse la longueur — et <code>cap()</code> (aussi <code>क्षमता</code>) rend la capacité. Même éligibilité que <code>योजय</code> (variable locale croissante ou champ&nbsp;; jamais un paramètre, une référence, un élément ou un temporaire). <strong>Blocage</strong>&nbsp;: ces trois opérations sont refusées sur un conteneur dont un élément est visé par une référence (<code>&amp;a[i]</code>) ou une tranche créée <em>avant</em> l'opération dans la même fonction — le rétrécissement rendrait la vue pendante&nbsp;; une vue créée après coup vise le nouveau contenu et reste valable. L'analyse est intra-procédurale, comme la garde du <code>योजय</code> sur les champs.</p>
+
 <div class="note">Pousser dans une variable locale croissante depuis l'intérieur d'un <code>क्षेत्र</code> est sûr (sa pile propre n'est pas déroulée au rollback)&nbsp;; pousser dans un <strong>champ</strong> de structure déclaré hors du <code>क्षेत्र</code> est rejeté à la compilation, le runtime conservant un panic de secours.</div>
 
 <h3 id="s6-fixe">Tableaux fixes <code>T[k]</code></h3>

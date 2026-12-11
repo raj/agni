@@ -174,7 +174,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] `[P1]` `T[>..]` : tableau **croissant uniquement** (*grow-only* au sommet d'une Data Stack, références stables).
   - [ ] `[P2]` `T[>..<]` : tableau **croissant et rétrécissant** (soumis aux règles de blocage de rétrécissement tant que des références/tranches sont actives).
   - [x] `[P1]` **Tranches (`T[:]`, `const T[:]`)** : vues non-propriétaires `(pointeur, longueur)` zéro-copie sur toute la famille de tableaux (`arr[a..b]`, `arr[..b]`, `arr[a..]`, `arr[:]`). *(la constance explicite `const T[:]` n'est pas encore un type distinct ; les littéraux de chaîne sont des vues const)*
-  - [ ] `[P2]` Initialisation par répétition (`[val; count]`).
+  - [x] `[P2]` Initialisation par répétition (`[val; count]`). *(val évalué une fois ; compte runtime sur `श्रेणी`, littéral exact contre `T[k]`.)*
 - [ ] `[P1/P2/P3]` **Contrôle de flux expressif & opérateurs manquants (Goose §16, §20)** :
   - [x] `[P1]` **Langage orienté expressions** : évaluer `यदि ... अन्यथा`, `परीक्ष` et les blocs `{ ... }` comme des expressions retournant une valeur typée.
   - [x] `[P1]` **Boucle `for` & intervalles** : `for x in slice`, `for i in a..b`, `0..=n` (avec `त्यज`/`पुनः`).
@@ -279,7 +279,7 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
 - [ ] `[P1/P2]` **Disposition mémoire plate et contiguë (*Inline / Flat Layout*)** :
   - [x] Organisation contiguë de base des chaînes et tableaux (`श्रेणी`) + `योजय` et littéral `[]` typé.
   - [x] `[P1]` **Suppression des créneaux uniformes de 8 octets (`i64*`) et des pointeurs cachés** (`emit_to_slot` / `copy_to_data_stack`) : stocker éléments de tableaux, champs de structures, payloads d'enums et captures de tâches directement empaquetés à leur taille et alignement réels en ligne.
-  - [ ] `[P2]` **Opérations manquantes sur tableaux & règles de rétrécissement** : `.pop()`, `.clear()`, `.resize()`, `.cap`, réaffectation de tableau complet, et blocage statique de toute opération rétrécissante lorsqu'une référence, tranche ou index actif existe.
+  - [x] `[P2]` **Opérations manquantes sur tableaux & règles de rétrécissement** : `.pop()`, `.clear()`, `.resize()`, `.cap` livrés avec blocage statique lorsqu'une référence ou tranche créée avant vise le conteneur dans la même fonction. *(La réaffectation de tableau complet garde sa sémantique « vue figée » documentée — pas de blocage ajouté.)*
 - [ ] `[P0/P2/P3]` **Gestion des erreurs d'exécution (Panics & `--debug` complet)** :
   - [x] Détection d'overflow arithmétique `i64` en mode Debug (`--debug` ou `-O 0`), gardes de division par zéro dans tous les modes, bounds checking et `🔥 [अग्नि-प्रमाद / Agni Panic]`.
   - [x] `[P0/P2/P3]` Étendre `--debug` à toutes les largeurs signées (`i8..i64`), aux conversions `as` (détection de perte/troncature), à la validation de désérialisation et aux stack traces complètes avec numéros de ligne/colonne Agni. *(fait pour les largeurs `i8..i64` et les conversions `as` ; restent les stack traces Agni (P2) et la validation de désérialisation (P3))*
@@ -331,7 +331,7 @@ Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builti
   - [x] [`std/vakya.ag`](std/vakya.ag) : `वाक्य_माप` / `string_len`, `वाक्य_सहित` / `string_contains`, `वाक्य_अङ्क` / `int_to_string`, `==` / `!=`.
 - [ ] `[P1/P2]` **Fonctions intégrées (Builtins Goose §25)** :
   - [ ] `[P2]` `print(...)` / `मुद्रय_सर्वम्(...)` multi-arguments typés sans chaîne de format `printf`, et `format(...)` écrivant dans un builder `u8[>..]`.
-  - [ ] `[P1/P2]` `assert(...)`, `copy()`, `memcpy()`, `memset()`, `sizeof()`, `offsetof()`, `.pop()`, `.clear()`, `.resize()`, `.cap`. *(`assert`, `sizeof`, `offsetof` : faits ; `print` / `format`, `copy`, `memcpy`, `memset`, `.pop()`, `.clear()`, `.resize()`, `.cap` : P2)*
+  - [ ] `[P1/P2]` `assert(...)`, `copy()`, `memcpy()`, `memset()`, `sizeof()`, `offsetof()`, `.pop()`, `.clear()`, `.resize()`, `.cap`. *(`assert`, `sizeof`, `offsetof`, `.pop()`, `.clear()`, `.resize()`, `.cap` : faits ; `print` / `format`, `copy`, `memcpy`, `memset` : P2)*
 - [ ] `[P2]` **Noyau `std` & `vakya` complet sur tranches `u8[:]`** :
   - [ ] `[P2]` `find`, `trim`, `split`, `words`, `join`, `replace`, `starts_with`, `ends_with`, `to_lower`, `to_upper`, `compare`.
   - [ ] `[P2]` Parsing non-paniquant (`parse_int`, `parse_float` retournant valeur + succès), formatage (`format_int`, `format_float`), `div_euclid`, `rem`, `sort`.
