@@ -1,0 +1,45 @@
+# PLAN_P2M — Fonctions d'ordre supérieur (sans closures sur tas)
+
+Item P2 du TODO (ligne 253) : `विधिः` / lambdas passés en paramètres
+de spécialisation, entièrement inlinées à la compilation.
+
+## Décisions
+
+- **D1. Type fonction.** Nouveau type `vidhi[T1, T2] -> R` (`Type::Vidhi`),
+  valeur = pointeur de fonction LLVM transporté en `i8*` (bitcast aux
+  sites d'appel). Les fonctions nommées deviennent des valeurs de ce
+  type (`double` en position de valeur, résolu par le registre).
+- **D2. Lambdas sans capture, soulevées.** `(params) => expr` (params
+  typés ou inférés du contexte `vidhi` attendu) est soulevé par la
+  monomorphisation en une fonction synthétique concrète
+  (`agni_lambda_N`), corps = `pratigaccha corps`. Aucune capture en
+  vague 1 : une variable libre du corps reste inconnue au typage de la
+  fonction synthétique (refus naturel). `has_generics` couvre les
+  lambdas pour forcer le passage.
+- **D3. Appels indirects.** `f(args)` où `f` est une variable `vidhi`
+  (ou une lambda appelée immédiatement via parenthèses) : vérifiés
+  contre le type du callee, résumé inconnu conservateur (roots vides).
+  La précédence reste : builtin > fonction nommée > variable `vidhi`.
+- **D4. Pas de closures sur tas** : aucune capture, aucune fermeture —
+  les valeurs sont des pointeurs de fonctions pures.
+
+## Étapes
+
+- [ ] Plan (ce commit).
+- [ ] AST (`Type::Vidhi`, `ExprKind::Lambda`), parseur (type `vidhi[…]`,
+  lambda `(params) => expr` avec retour-arrière), résolution.
+- [ ] Monomorphisation : soulèvement des lambdas en fonctions
+  synthétiques (paramètres résolus depuis le contexte `vidhi` attendu
+  ou les annotations), substitution dans les corps.
+- [ ] Typeur : validation `vidhi`, fonction-comme-valeur, appels
+  indirects, provenance conservatrice.
+- [ ] Codegen : `i8*` + bitcasts, appels indirects, fonctions synthétiques
+  émises comme les autres.
+- [ ] Fixtures : `run/hof_basic.ag` (fonction valeur, lambda immédiate,
+  lambda stockée, paramètre `vidhi` générique spécialisé), `fail/`
+  (capture vague 1, arité d'appel indirect).
+- [ ] Docs : § Fonctions, TODO ligne 253, bilan.
+
+## Bilan
+
+> À remplir en clôture.
