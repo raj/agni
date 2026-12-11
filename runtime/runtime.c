@@ -711,6 +711,37 @@ int64_t* agni_promote_clone_varint(int64_t* arr, uint64_t entry_top) {
     return (int64_t*)res;
 }
 
+// Scalaire `varint` (P2 vague 16) : LEB128 non signé explicite.
+// Encodage : 1 à 10 octets dans une nouvelle श्रेणी[u8].
+// Décodage : préfixe seulement ; 0 consommé si tronqué/débordant.
+int64_t* agni_varint_encode(uint64_t v) {
+    uint8_t tmp[10];
+    int n = 0;
+    do {
+        uint8_t b = (uint8_t)(v & 0x7f);
+        v >>= 7;
+        if (v) b |= 0x80;
+        tmp[n++] = b;
+    } while (v);
+    return agni_bytes_wrap(tmp, n, 1);
+}
+
+int64_t agni_varint_decode_bytes(const uint8_t* p, int64_t len, uint64_t* out) {
+    if (len <= 0 || !out) return 0;
+    uint64_t v = 0;
+    for (int i = 0; i < 10; i++) {
+        if (i >= len) return 0;
+        uint8_t b = p[i];
+        if (i == 9 && ((b & 0x80) != 0 || (b & 0x7f) > 1)) return 0;
+        v |= (uint64_t)(b & 0x7f) << (7 * i);
+        if ((b & 0x80) == 0) {
+            *out = v;
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
 // Arguments du programme : tableau de chaînes (chaque élément est un
 // tableau d'octets en-tête, étape 11) ; [0] est le chemin du programme.
 int64_t* agni_args(void) {

@@ -49,6 +49,7 @@ fn is_reserved_type_name(s: &str) -> bool {
             | "u16"
             | "u32"
             | "u64"
+            | "varint"
             | "f32"
             | "f64"
     )

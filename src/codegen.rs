@@ -7394,6 +7394,54 @@ impl CodeGen {
                 ));
                 Ok((w, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
             }
+            "varint_encodage" | "varint_encode" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'varint_encodage' attend un argument".to_string()
+                })?;
+                let (val, ty) = self.generate_expr(a, locals, out)?;
+                let val = self.emit_convert(&val, &ty, &Type::Int(IntKind::Varint), out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_varint_encode(i64 {})\n",
+                    r, val
+                ));
+                Ok((r, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
+            }
+            "varint_decodage" | "varint_decode" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'varint_decodage' attend un argument".to_string()
+                })?;
+                let (val, ty) = self.generate_expr(a, locals, out)?;
+                let (val, ty) = self.deref_if_ref(val, &ty, out);
+                let (data, len) = self.u8_family_parts(&val, &ty, out);
+                let val_slot = self.alloca(&Type::Int(IntKind::I64));
+                out.push_str(&format!("  store i64 0, i64* {}, align 8\n", val_slot));
+                let consumed = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_varint_decode_bytes(i8* {}, i64 {}, i64* {})\n",
+                    consumed, data, len, val_slot
+                ));
+                let value = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load i64, i64* {}, align 8\n",
+                    value, val_slot
+                ));
+                let ret_ty = Type::Tuple(vec![Type::Int(IntKind::Varint), Type::Int(IntKind::I64)]);
+                // Valeur agrégat (comme un appel multi-retours) : la
+                // déconstruction l'extrait par `extractvalue`.
+                let ty_str = self.llvm_type(&ret_ty);
+                let base = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = insertvalue {} zeroinitializer, i64 {}, 0\n",
+                    base, ty_str, value
+                ));
+                let agg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = insertvalue {} {}, i64 {}, 1\n",
+                    agg, ty_str, base, consumed
+                ));
+                Ok((agg, ret_ty))
+            }
             "parivartaya" | "परिवर्तय" | "convert" => {
                 let e = args
                     .first()
@@ -8056,6 +8104,8 @@ declare i64* @agni_varint_from_bytes(i8*, i64)
 declare i64* @agni_varint_clone(i64*)
 declare i8* @agni_varint_elem(i64*, i64)
 declare i64* @agni_promote_clone_varint(i64*, i64)
+declare i64* @agni_varint_encode(i64)
+declare i64 @agni_varint_decode_bytes(i8*, i64, i64*)
 declare void @agni_promote_finish(i64, i64)
 declare void @agni_bounds_check(i64, i64)
 declare i64* @agni_array_from_bytes(i8*, i64, i64)

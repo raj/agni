@@ -1,0 +1,28 @@
+// PLAN_P2W — scalaire `varint` : valeur non signée 64 bits,
+// `varint_encodage` LEB128 explicite, `varint_decodage` en préfixe
+// rendant (valeur, consommés) — 0 consommé si tronqué/débordant.
+karyam aller_retour(v: varint) -> purnanka {
+    mana b = varint_encodage(v);
+    mana valeur, consommes = varint_decodage(b);
+    mana ok: satyam = (valeur == v) && (consommes == b.dairghyam());
+    pratigaccha yadi ok { 1 } anyatha { 0 };
+}
+karyam mukhyam() -> purnanka {
+    mana a: varint = 300;
+    mana b = a + 1;
+    mana c: varint = 127 as varint;
+    mana gros: varint = 18446744073709551615;
+    mana e0 = varint_encodage(0);
+    mana e127 = varint_encodage(127);
+    mana e128 = varint_encodage(128);
+    mana e300 = varint_encodage(300);
+    mana tronque: shreni[u8] = [128];
+    mana invalide, cons0 = varint_decodage(tronque);
+    mana trop: shreni[u8] = [128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 1];
+    mana invalide2, cons0b = varint_decodage(trop);
+    mana suite, cons_suite = varint_decodage(e300);
+    mudraya("%ld %ld %ld %ld %ld %ld\n", b, c, e0.dairghyam(), e127.dairghyam(), e128.dairghyam(), e300.dairghyam());
+    mudraya("%ld %ld %ld %ld\n", aller_retour(16384), aller_retour(gros), cons0, cons0b);
+    mudraya("%ld %ld %ld %ld\n", suite, cons_suite, e300[0], e300[1]);
+    pratigaccha 0;
+}

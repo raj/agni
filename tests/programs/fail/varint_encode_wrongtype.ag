@@ -1,0 +1,6 @@
+// PLAN_P2W — `varint_encodage` exige un `varint` (cast explicite sinon).
+karyam mukhyam() -> purnanka {
+    mana n: purnanka = 5;
+    mana b = varint_encodage(n);
+    pratigaccha 0;
+}

@@ -207,6 +207,8 @@ pub(crate) enum Builtin {
     Memset,
     Format,
     Print,
+    VarintEncodage,
+    VarintDecodage,
 }
 
 /// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
@@ -245,6 +247,14 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["memset"], Builtin::Memset),
     (&["format"], Builtin::Format),
     (&["print"], Builtin::Print),
+    (
+        &["varint_encodage", "varint_encode"],
+        Builtin::VarintEncodage,
+    ),
+    (
+        &["varint_decodage", "varint_decode"],
+        Builtin::VarintDecodage,
+    ),
 ];
 
 /// Recherche une fonction intégrée par n'importe lequel de ses noms ;
@@ -319,6 +329,17 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
             (vec![], RetSpec::Ty(Type::Shunyam), false)
         }
         Builtin::Format => (vec![], RetSpec::Ty(Type::Shunyam), true),
+        // LEB128 explicite (P2 vague 16) : encodage alloué, décodage
+        // en préfixe rendant (valeur, consommés).
+        Builtin::VarintEncodage => (vec![Ty(Type::Int(IntKind::Varint))], RetSpec::Ty(v), true),
+        Builtin::VarintDecodage => (
+            vec![Utf8Family],
+            RetSpec::Ty(Type::Tuple(vec![
+                Type::Int(IntKind::Varint),
+                Type::Int(IntKind::I64),
+            ])),
+            false,
+        ),
     };
     BuiltinSig {
         params,
@@ -12948,5 +12969,25 @@ mod tests {
             "#,
         );
         assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+    #[test]
+    fn test_varint_scalar_typing() {
+        // Littéral, cast, encodage (allocation) ; purnanka sans cast refusé.
+        let ok = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                mana a: varint = 300;
+                mana b = varint_encodage(a + 1);
+                mana v, n = varint_decodage(b);
+                pratigaccha b.dairghyam() + n + (v as purnanka);
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana n: purnanka = 5; mana b = varint_encodage(n); pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("varint"), "{bad}");
     }
 }

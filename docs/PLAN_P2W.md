@@ -31,14 +31,14 @@ lui-même, avec encodage/décodage LEB128 explicites vers les octets.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `IntKind::Varint` : `ty.rs` (bits, nom, signe, `from_name`,
+- [x] `IntKind::Varint` : `ty.rs` (bits, nom, signe, `from_name`,
   `ALL`), parseur (nom reconnu), affichage de type.
-- [ ] Runtime C : encode/decode LEB128 validés ; déclarations LLVM.
-- [ ] Typeur : builtins `varint_encodage`/`varint_decodage`
+- [x] Runtime C : encode/decode LEB128 validés ; déclarations LLVM.
+- [x] Typeur : builtins `varint_encodage`/`varint_decodage`
   (signatures, retours multiples pour le décodage).
-- [ ] Codegen : appels aux helpers, tuple `(valeur, consommés)`
+- [x] Codegen : appels aux helpers, tuple `(valeur, consommés)`
   matérialisé pour la déconstruction.
-- [ ] Fixtures : `run/varint_scalar.ag` (aller-retour frontières
+- [x] Fixtures : `run/varint_scalar.ag` (aller-retour frontières
   0/127/128/300/16384/2^64-1, tronqué → 0 consommé, arithmétique
   et cast), `fail/` (argument purnanka sans cast) ; tests
   unitaires typeur.

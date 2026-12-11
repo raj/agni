@@ -29,11 +29,14 @@ pub enum IntKind {
     U16,
     U32,
     U64,
+    /// Entier à longueur variable (P2 vague 16) : valeur non signée
+    /// 64 bits, encodage LEB128 explicite via les builtins dédiés.
+    Varint,
 }
 
 impl IntKind {
-    /// Les huit largeurs.
-    pub const ALL: [IntKind; 8] = [
+    /// Les huit largeurs, plus `varint`.
+    pub const ALL: [IntKind; 9] = [
         IntKind::I8,
         IntKind::I16,
         IntKind::I32,
@@ -42,6 +45,7 @@ impl IntKind {
         IntKind::U16,
         IntKind::U32,
         IntKind::U64,
+        IntKind::Varint,
     ];
 
     /// Nombre de bits.
@@ -50,7 +54,7 @@ impl IntKind {
             IntKind::I8 | IntKind::U8 => 8,
             IntKind::I16 | IntKind::U16 => 16,
             IntKind::I32 | IntKind::U32 => 32,
-            IntKind::I64 | IntKind::U64 => 64,
+            IntKind::I64 | IntKind::U64 | IntKind::Varint => 64,
         }
     }
 
@@ -72,6 +76,7 @@ impl IntKind {
             IntKind::U16 => "u16",
             IntKind::U32 => "u32",
             IntKind::U64 => "u64",
+            IntKind::Varint => "varint",
         }
     }
 
