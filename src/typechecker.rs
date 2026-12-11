@@ -140,6 +140,24 @@ pub(crate) fn is_len_method(method: &str) -> bool {
     method == "dairghyam" || method == "दीर्घता" || method == "len"
 }
 
+/// Nom de la méthode de capacité d'une श्रेणी (cap / क्षमता / kshamata).
+pub(crate) fn is_cap_method(method: &str) -> bool {
+    method == "cap" || method == "kshamata" || method == "क्षमता"
+}
+
+/// Noms des méthodes de rétrécissement d'une श्रेणी (P2 vague 2).
+pub(crate) fn is_pop_method(method: &str) -> bool {
+    method == "pop"
+}
+
+pub(crate) fn is_clear_method(method: &str) -> bool {
+    method == "clear"
+}
+
+pub(crate) fn is_resize_method(method: &str) -> bool {
+    method == "resize"
+}
+
 // =========================================================================
 // Fonctions intégrées : table UNIQUE nom(s) → signature
 // =========================================================================
@@ -906,6 +924,209 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
     (pushes, views)
 }
 
+/// Chemin d'un conteneur depuis sa racine (variable/`इदम्` incluse, là où
+/// `extract_field_path` exige un champ) : clé des vues de conteneur.
+fn container_path(expr: &Expr) -> Option<FieldPath> {
+    fn walk(e: &Expr, segs: &mut FieldPath) {
+        match e.kind() {
+            ExprKind::FieldAccess { object, field } => {
+                walk(object, segs);
+                segs.push(PathSeg::Field(field.clone()));
+            }
+            ExprKind::IndexAccess { array, .. } => {
+                walk(array, segs);
+                segs.push(PathSeg::Index);
+            }
+            ExprKind::Variable(name) => segs.push(PathSeg::Root(name.clone())),
+            ExprKind::Idam => segs.push(PathSeg::Root(IDAM.to_string())),
+            _ => {}
+        }
+    }
+    let mut segs = Vec::new();
+    walk(expr, &mut segs);
+    if matches!(segs.first(), Some(PathSeg::Root(_))) {
+        Some(segs)
+    } else {
+        None
+    }
+}
+
+/// Collecte les vues de conteneurs créées dans un corps — références
+/// d'éléments `&c[i]` et tranches `c[a..b]` — avec leur position source
+/// (début en octets), pour le blocage ordonné des rétrécissements
+/// (P2 vague 2, D3) : une vue ne bloque que les opérations qui la suivent.
+fn collect_container_views(stmts: &[Statement]) -> Vec<(FieldPath, usize)> {
+    fn visit_stmts(stmts: &[Statement], views: &mut Vec<(FieldPath, usize)>) {
+        for s in stmts {
+            match s.kind() {
+                StatementKind::VarDecl { init, .. } | StatementKind::TupleDecl { init, .. } => {
+                    visit_expr(init, views);
+                }
+                StatementKind::Assign { expr, .. }
+                | StatementKind::RefAssign { expr, .. }
+                | StatementKind::AssignOp { expr, .. } => {
+                    visit_expr(expr, views);
+                }
+                StatementKind::FieldAssign { object, expr, .. }
+                | StatementKind::FieldAssignOp { object, expr, .. } => {
+                    visit_expr(object, views);
+                    visit_expr(expr, views);
+                }
+                StatementKind::IndexAssign { array, index, expr }
+                | StatementKind::IndexAssignOp {
+                    array, index, expr, ..
+                } => {
+                    visit_expr(array, views);
+                    visit_expr(index, views);
+                    visit_expr(expr, views);
+                }
+                StatementKind::Scope(body) | StatementKind::Async { body, .. } => {
+                    visit_stmts(body, views);
+                }
+                StatementKind::For { iter, body, .. } => {
+                    visit_expr(iter, views);
+                    visit_stmts(body, views);
+                }
+                StatementKind::While { cond, body } => {
+                    visit_expr(cond, views);
+                    visit_stmts(body, views);
+                }
+                StatementKind::Guard { cond, else_body } => {
+                    visit_expr(cond, views);
+                    visit_stmts(else_body, views);
+                }
+                StatementKind::Defer { body } => {
+                    visit_stmts(body, views);
+                }
+                StatementKind::ChanSend { channel, expr } => {
+                    visit_expr(channel, views);
+                    visit_expr(expr, views);
+                }
+                StatementKind::Return(Some(e)) => visit_expr(e, views),
+                StatementKind::Assert { cond, .. } => visit_expr(cond, views),
+                StatementKind::Expr(e) => visit_expr(e, views),
+                StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+            }
+        }
+    }
+
+    fn visit_expr(expr: &Expr, views: &mut Vec<(FieldPath, usize)>) {
+        match expr.kind() {
+            ExprKind::RefOf(inner) => {
+                let mut cur = inner.as_ref();
+                loop {
+                    match cur.kind() {
+                        ExprKind::FieldAccess { object, .. } => cur = object,
+                        ExprKind::IndexAccess { array, index } => {
+                            if !matches!(index.kind(), ExprKind::Range { .. })
+                                && let Some(path) = container_path(array)
+                            {
+                                views.push((path, expr.span.start));
+                            }
+                            cur = array;
+                        }
+                        _ => break,
+                    }
+                }
+                visit_expr(inner, views);
+            }
+            ExprKind::IndexAccess { array, index } => {
+                if matches!(index.kind(), ExprKind::Range { .. })
+                    && let Some(path) = container_path(array)
+                {
+                    views.push((path, expr.span.start));
+                }
+                visit_expr(array, views);
+                visit_expr(index, views);
+            }
+            ExprKind::MethodCall { object, args, .. } => {
+                visit_expr(object, views);
+                for arg in args {
+                    visit_expr(arg, views);
+                }
+            }
+            ExprKind::Cast { expr: e, .. }
+            | ExprKind::Unary { expr: e, .. }
+            | ExprKind::Await(e)
+            | ExprKind::ChanRecv(e)
+            | ExprKind::FieldAccess { object: e, .. } => {
+                visit_expr(e, views);
+            }
+            ExprKind::StructInit { fields, .. } => {
+                for (_, f_expr) in fields {
+                    visit_expr(f_expr, views);
+                }
+            }
+            ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
+                for e in elems {
+                    visit_expr(e, views);
+                }
+            }
+            ExprKind::RepeatLit { value, count } => {
+                visit_expr(value, views);
+                visit_expr(count, views);
+            }
+            ExprKind::Binary { left, right, .. } => {
+                visit_expr(left, views);
+                visit_expr(right, views);
+            }
+            ExprKind::Call { args, .. } => {
+                for arg in args {
+                    visit_expr(arg, views);
+                }
+            }
+            ExprKind::EnumVariant {
+                payload: Some(p), ..
+            } => {
+                visit_expr(p, views);
+            }
+            ExprKind::Block { stmts, .. } => {
+                visit_stmts(stmts, views);
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                visit_expr(cond, views);
+                visit_expr(then_branch, views);
+                if let Some(e) = else_branch {
+                    visit_expr(e, views);
+                }
+            }
+            ExprKind::Match { expr: scrut, arms } => {
+                visit_expr(scrut, views);
+                for arm in arms {
+                    visit_expr(&arm.body, views);
+                }
+            }
+            ExprKind::Range { start, end, .. } => {
+                if let Some(s) = start {
+                    visit_expr(s, views);
+                }
+                if let Some(e) = end {
+                    visit_expr(e, views);
+                }
+            }
+            ExprKind::Number(_)
+            | ExprKind::BigInt(_)
+            | ExprKind::FloatLit { .. }
+            | ExprKind::StringLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Variable(_)
+            | ExprKind::Null
+            | ExprKind::Idam
+            | ExprKind::EnumVariant { payload: None, .. }
+            | ExprKind::SizeOf { .. }
+            | ExprKind::OffsetOf { .. } => {}
+        }
+    }
+
+    let mut views = Vec::new();
+    visit_stmts(stmts, &mut views);
+    views
+}
+
 /// Contexte du corps en cours de vérification (fonction, méthode ou tâche).
 struct FnCtx {
     kind: CtxKind,
@@ -918,6 +1139,10 @@ struct FnCtx {
     /// Garde « référence vivante » (décision C4) : chemins de champs `श्रेणी`
     /// visés par `&…[…]` ou découpés en tranche dans la fonction hôte.
     field_views: HashSet<FieldPath>,
+    /// Vues de conteneurs ordonnées (P2 vague 2) : références d'éléments et
+    /// tranches créées dans la fonction, avec leur position — bloquent les
+    /// rétrécissements postérieurs sur le même conteneur.
+    container_views: Vec<(FieldPath, usize)>,
     /// Index du paramètre dans la signature, pour exprimer une racine rendue
     /// comme `RetRoot::Arg(k)`.
     param_index: HashMap<String, usize>,
@@ -1894,6 +2119,7 @@ impl TypeChecker {
             );
         }
         let (_, field_views) = collect_field_pushes_and_views(body);
+        let container_views = collect_container_views(body);
         let param_index = params
             .iter()
             .enumerate()
@@ -1905,6 +2131,7 @@ impl TypeChecker {
             summary: Summary::default(),
             diverges: false,
             field_views,
+            container_views,
             param_index,
             in_defer: false,
         };
@@ -3948,6 +4175,7 @@ impl TypeChecker {
                     summary: Summary::default(),
                     diverges: false,
                     field_views: cx.field_views.clone(),
+                    container_views: cx.container_views.clone(),
                     param_index: HashMap::new(),
                     in_defer: false,
                 };
@@ -5615,6 +5843,30 @@ ExprKind::ArrayLit(elements) => {
         p
     }
 
+    /// Blocage du rétrécissement (P2 vague 2, D3) : refuse `pop`/`clear`/
+    /// `resize` sur un conteneur dont une vue (référence d'élément ou
+    /// tranche) a été créée avant l'opération dans la même fonction.
+    fn check_no_live_view(
+        &self,
+        object: &Expr,
+        cx: &FnCtx,
+        call_span: Span,
+        op: &str,
+    ) -> Result<(), Diag> {
+        if let Some(path) = container_path(object)
+            && cx
+                .container_views
+                .iter()
+                .any(|(p, start)| *p == path && *start < call_span.start)
+        {
+            return Err(format!(
+                "Incohérence d'échappement : '{}' rétrécit un conteneur dont un élément est visé par une référence ou une tranche créée avant dans cette fonction ; le rétrécissement rendrait la vue pendante. Copiez l'élément avant de rétrécir, ou créez la vue après coup",
+                op
+            ));
+        }
+        Ok(())
+    }
+
     fn check_method_call(
         &self,
         object: &Expr,
@@ -5637,7 +5889,7 @@ ExprKind::ArrayLit(elements) => {
             } => ((**pointee).clone(), *is_const),
             t => (t.clone(), false),
         };
-        if const_ref && !is_len_method(method) {
+        if const_ref && !is_len_method(method) && !is_cap_method(method) {
             return Err(format!(
                 "Erreur de typage : la méthode '{}' ne peut pas être appelée au travers d'une référence constante (const T&)",
                 method
@@ -5653,6 +5905,88 @@ ExprKind::ArrayLit(elements) => {
                         ));
                     }
                     return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_cap_method(method) {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "La méthode '{}' sur une श्रेणी n'attend aucun argument",
+                            method
+                        ));
+                    }
+                    return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_pop_method(method) || is_clear_method(method) || is_resize_method(method) {
+                    let want = if is_resize_method(method) { 1 } else { 0 };
+                    if args.len() != want {
+                        return Err(format!(
+                            "La méthode '{}' sur une श्रेणी attend {} argument(s)",
+                            method, want
+                        ));
+                    }
+                    if is_resize_method(method) {
+                        let (n_ty, _) = self.check_expr(&args[0], env, cx)?;
+                        if !n_ty.is_integer() {
+                            return Err(format!(
+                                "Incohérence de type : l'argument de 'resize' doit être un entier, trouvé '{}'",
+                                n_ty
+                            ));
+                        }
+                    }
+                    let root = Self::place_root(object);
+                    if root.is_some() {
+                        self.check_not_captured(&root, env, method)?;
+                    }
+                    self.check_no_live_view(object, cx, call_span, method)?;
+                    let shrink_result = |tc: &Self| {
+                        if is_pop_method(method) {
+                            (elem_ty.as_ref().clone(), tc.mask(elem_ty, obj_prov.inner()))
+                        } else {
+                            (obj_ty.clone(), obj_prov)
+                        }
+                    };
+                    match object.kind() {
+                        ExprKind::Variable(obj_name) => {
+                            if is_ref {
+                                return Err(format!(
+                                    "Erreur de typage : '{}' rétrécit seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est une référence : le tableau quitterait sa pile propre. Rétrécissez la variable visée depuis la fonction où elle est déclarée",
+                                    method, obj_name
+                                ));
+                            }
+                            let _decl = env
+                                .vars
+                                .get(obj_name)
+                                .filter(|i| i.growable)
+                                .map(|i| i.decl)
+                                .ok_or_else(|| {
+                                    format!(
+                                        "Erreur de typage : '{}' rétrécit seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est un paramètre (ou une variable non croissante) : le tableau serait recopié et les références à ses éléments deviendraient fausses. Copiez-le dans une variable locale et rétrécissez celle-ci",
+                                        method, obj_name
+                                    )
+                                })?;
+                            return Ok(shrink_result(self));
+                        }
+                        ExprKind::FieldAccess { .. } => {
+                            if is_ref {
+                                return Err(format!(
+                                    "Erreur de typage : '{}' rétrécit seulement une variable श्रेणी locale ou un champ de रूपम् ; le receveur est une référence : le tableau quitterait sa pile propre. Rétrécissez la variable visée depuis la fonction où elle est déclarée",
+                                    method
+                                ));
+                            }
+                            return Ok(shrink_result(self));
+                        }
+                        ExprKind::IndexAccess { .. } => {
+                            return Err(format!(
+                                "Erreur de typage : '{}' rétrécit seulement une variable श्रेणी locale ou un champ de रूपम् ; un élément de tableau ou de tranche serait recopié. Construisez le tableau complet dans une variable locale avant de le ranger",
+                                method
+                            ));
+                        }
+                        _ => {
+                            return Err(format!(
+                                "Erreur de typage : '{}' rétrécit seulement une variable श्रेणी locale ou un champ de रूपम् ; une valeur temporaire ne peut pas être rétrécie. Affectez-la d'abord à une variable",
+                                method
+                            ));
+                        }
+                    }
                 }
                 if is_push_method(method) {
                     if args.len() != 1 {
@@ -5804,6 +6138,21 @@ ExprKind::ArrayLit(elements) => {
                     }
                     return Ok((Type::Int(IntKind::I64), Prov::NONE));
                 }
+                if is_cap_method(method) {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "La méthode '{}' sur un tableau fixe n'attend aucun argument",
+                            method
+                        ));
+                    }
+                    return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_pop_method(method) || is_clear_method(method) || is_resize_method(method) {
+                    return Err(format!(
+                        "La méthode '{}' est impossible sur un tableau fixe (taille constante)",
+                        method
+                    ));
+                }
                 if is_push_method(method) {
                     return Err(format!(
                         "La méthode '{}' (योजय / push) est impossible sur un tableau fixe (taille constante)",
@@ -5821,6 +6170,21 @@ ExprKind::ArrayLit(elements) => {
                         ));
                     }
                     return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_cap_method(method) {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "La méthode '{}' sur une tranche n'attend aucun argument",
+                            method
+                        ));
+                    }
+                    return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_pop_method(method) || is_clear_method(method) || is_resize_method(method) {
+                    return Err(format!(
+                        "La méthode '{}' est impossible sur une tranche (une vue ne possède pas le stockage)",
+                        method
+                    ));
                 }
                 if is_push_method(method) {
                     return Err(format!(
@@ -10115,5 +10479,39 @@ mod tests {
             dyn_count.to_string().contains("littéral entier constant"),
             "{dyn_count}"
         );
+    }
+    #[test]
+    fn test_shrink_view_blocking() {
+        // Vue avant : refus. Vue après : acceptée. Type de `pop` : l'élément.
+        let before = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya a: shreni[purnanka] = [10, 20, 30];
+                parivartya e = &a[0];
+                pratigaccha a.pop();
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            before.to_string().contains("rétrécit un conteneur"),
+            "{before}"
+        );
+        let after = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya a: shreni[purnanka] = [10, 20, 30];
+                mana x = a.pop();
+                parivartya e = &a[0];
+                pratigaccha x + e + a.cap();
+            }
+            "#,
+        );
+        assert!(after.is_ok(), "{}", after.unwrap_err());
+        let fixed = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana a: purnanka[3] = [1; 3]; a.clear(); pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(fixed.to_string().contains("tableau fixe"), "{fixed}");
     }
 }

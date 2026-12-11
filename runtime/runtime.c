@@ -613,6 +613,102 @@ int64_t* agni_array_push(int64_t* arr, uint64_t elem_size) {
     return res;
 }
 
+
+// ---------------------------------------------------------------------------
+// Rétrécissement (P2 vague 2) : pop / clear / resize / cap
+// ---------------------------------------------------------------------------
+
+// Localise la pile qui possède `arr` (les piles sont disjointes) ; NULL si
+// le tableau n'est sur aucune pile connue du thread.
+static AgniStack* agni_array_stack_of(int64_t* arr, uint64_t* off_out) {
+    for (uint64_t i = 0; i < agni_stacks_count; i++) {
+        AgniStack* st = &agni_stacks[i];
+        if (st->base && (char*)arr >= st->base && (char*)arr < st->base + st->cap) {
+            if (off_out) *off_out = (uint64_t)((char*)arr - st->base);
+            return st;
+        }
+    }
+    return NULL;
+}
+
+// Fixe la longueur d'un tableau à `new_len` et renvoie l'en-tête (nouveau
+// pointeur si une recopie a eu lieu lors d'une croissance hors sommet).
+// Croissance : en place si le tableau est au sommet de sa pile (les cases
+// ajoutées sont mises à zéro), sinon recopie complète sur la pile commune
+// (champs hors sommet) — une pile propre hors sommet est une erreur
+// interne, son invariant est le sommet. Rétrécissement : sommet ramené si
+// le tableau est au sommet, sinon seul l'en-tête change (arène).
+int64_t* agni_array_set_len(int64_t* arr, int64_t new_len, uint64_t elem_size) {
+    if (!arr) {
+        agni_panic("resize / pop / clear sur un tableau nul (Null pointer)");
+    }
+    if (elem_size == 0) {
+        agni_panic("Taille d'élément nulle interdite");
+    }
+    if (new_len < 0) {
+        agni_panic("resize : taille négative interdite");
+    }
+    int64_t old_len = arr[0];
+    if (old_len < 0) {
+        agni_panic("resize : taille de श्रेणी invalide");
+    }
+    if (new_len == old_len) {
+        return arr;
+    }
+    if ((uint64_t)new_len > (UINT64_MAX - 8) / elem_size) {
+        agni_panic("resize : taille de श्रेणी trop grande (débordement)");
+    }
+    uint64_t arr_off = 0;
+    AgniStack* st = agni_array_stack_of(arr, &arr_off);
+    uint64_t old_bytes = 8 + (uint64_t)old_len * elem_size;
+    if (new_len > old_len) {
+        if (st && arr_off + old_bytes == st->top) {
+            int is_common = (st == &agni_stacks[AGNI_STACK_COMMON_ID]);
+            if (is_common) {
+                uint64_t floor_off = (st->scope_depth > 0)
+                    ? st->marks[st->scope_depth - 1].top
+                    : 0;
+                if (floor_off >= arr_off + old_bytes) {
+                    agni_panic("resize interdit : la श्रेणी précède le क्षेत्र (scope) actif ; "
+                               "déclarez le tableau à l'intérieur du क्षेत्र pour pouvoir l'étendre");
+                }
+            }
+            uint64_t delta = (uint64_t)(new_len - old_len) * elem_size;
+            if (delta > st->cap - st->top) {
+                agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
+            }
+            memset((char*)arr + old_bytes, 0, (size_t)delta);
+            st->top += delta;
+            arr[0] = new_len;
+            return arr;
+        }
+        if (st && st != &agni_stacks[AGNI_STACK_COMMON_ID]) {
+            agni_panic("resize : erreur interne du compilateur (tableau propre absent du sommet)");
+        }
+        int64_t* res = agni_array_new(new_len, elem_size);
+        memcpy(res + 1, arr + 1, (size_t)old_len * elem_size);
+        return res;
+    }
+    if (st && arr_off + old_bytes == st->top) {
+        st->top -= (uint64_t)(old_len - new_len) * elem_size;
+    }
+    arr[0] = new_len;
+    return arr;
+}
+
+// Capacité d'un tableau : nombre d'éléments logeables depuis son en-tête
+// jusqu'au sommet courant de sa pile (pour une variable propre au sommet,
+// c'est sa longueur ; pour un champ au sommet, l'espace libre aligné).
+int64_t agni_array_cap(int64_t* arr, uint64_t elem_size) {
+    if (!arr) return 0;
+    if (elem_size == 0) return arr[0];
+    uint64_t arr_off = 0;
+    AgniStack* st = agni_array_stack_of(arr, &arr_off);
+    if (!st) return arr[0];
+    uint64_t room = st->top - (arr_off + 8);
+    return (int64_t)(room / elem_size);
+}
+
 // =========================================================================
 // Promotion au retour (प्रतिगच्छ) : copie automatique vers la pile appelante
 //

@@ -1,0 +1,8 @@
+// PLAN_P2E II — blocage : une tranche créée avant `clear` bloque le
+// rétrécissement du conteneur visé.
+karyam mukhyam() -> purnanka {
+    parivartya a: shreni[purnanka] = [10, 20, 30];
+    mana s = a[0..2];
+    a.clear();
+    pratigaccha 0;
+}

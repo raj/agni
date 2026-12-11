@@ -4038,6 +4038,99 @@ impl CodeGen {
         Ok((new_ptr, obj_ty))
     }
 
+    /// Rétrécissement d'une `श्रेणी` (P2 vague 2) : `pop` rend le dernier
+    /// élément, `clear`/`resize` rendent le tableau — via le helper runtime
+    /// `agni_array_set_len` (la pile propriétaire est localisée à
+    /// l'exécution ; une recopie peut changer l'en-tête, d'où la réécriture
+    /// du slot/la du champ dans tous les cas).
+    fn generate_shreni_shrink(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        enum ShrinkTarget {
+            VarSlot(String),
+            FieldSlot(String),
+        }
+        let (obj_val, obj_ty, target) = match object.kind() {
+            ExprKind::Variable(name) => {
+                let (slot, var_ty) = locals
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let obj_val = self.load_value(&var_ty, &slot, out);
+                (obj_val, var_ty, ShrinkTarget::VarSlot(slot))
+            }
+            ExprKind::FieldAccess {
+                object: f_obj,
+                field,
+            } => {
+                let (obj_ptr, struct_name) = self.generate_struct_ptr(f_obj, locals, out)?;
+                let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                let obj_val = self.load_value(&f_ty, &f_ptr, out);
+                (obj_val, f_ty, ShrinkTarget::FieldSlot(f_ptr))
+            }
+            other => {
+                return Err(format!(
+                    "Erreur interne du compilateur : cible de '{}' non supportée : {:?}",
+                    method, other
+                ));
+            }
+        };
+        let Type::Shreni(elem_ty) = &obj_ty else {
+            return Err(format!(
+                "Méthode '{}' inattendue sur '{}' (rétrécissement d'une श्रेणी attendu)",
+                method, obj_ty
+            ));
+        };
+        let elem_ty = (**elem_ty).clone();
+        let (elem_size, _) = self.layout_size_and_align(&elem_ty)?;
+        let len_reg = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64 @agni_array_len(i64* {})\n",
+            len_reg, obj_val
+        ));
+        let mut popped: Option<(String, Type)> = None;
+        let new_len: String = if method == "pop" {
+            let is_empty = self.new_reg();
+            out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", is_empty, len_reg));
+            self.emit_panic_if(
+                &is_empty,
+                "pop() sur une श्रेणी vide (rétrécissement impossible)",
+                out,
+            );
+            let idx = self.new_reg();
+            out.push_str(&format!("  {} = sub i64 {}, 1\n", idx, len_reg));
+            let elem_ptr = self.emit_array_element_ptr_unchecked(&obj_val, &idx, &elem_ty, out);
+            let val = self.load_value(&elem_ty, &elem_ptr, out);
+            popped = Some((val, elem_ty.clone()));
+            idx
+        } else if method == "clear" {
+            "0".to_string()
+        } else {
+            // resize
+            let (n_raw, n_ty) = self.generate_expr(&args[0], locals, out)?;
+            self.emit_convert(&n_raw, &n_ty, &Type::Int(IntKind::I64), out)?
+        };
+        let new_ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64* @agni_array_set_len(i64* {}, i64 {}, i64 {})\n",
+            new_ptr, obj_val, new_len, elem_size
+        ));
+        match &target {
+            ShrinkTarget::VarSlot(slot) | ShrinkTarget::FieldSlot(slot) => {
+                out.push_str(&format!(
+                    "  store i64* {}, i64** {}, align 8\n",
+                    new_ptr, slot
+                ));
+            }
+        }
+        Ok(popped.unwrap_or((new_ptr, obj_ty)))
+    }
+
     // =====================================================================
     // Arithmétique vérifiée
     // =====================================================================
@@ -4365,6 +4458,36 @@ impl CodeGen {
                         return Ok((len_reg, Type::Int(IntKind::I64)));
                     }
                     return self.generate_method_call(obj_val, obj_ty, method, args, locals, out);
+                }
+                if is_cap_method(method) {
+                    let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
+                    let (obj_val, obj_ty) = self.deref_if_ref(obj_val, &obj_ty, out);
+                    match &obj_ty {
+                        Type::FixedArray(_, k) => {
+                            return Ok((k.to_string(), Type::Int(IntKind::I64)));
+                        }
+                        Type::Slice(elem) => {
+                            let (_, len) = self.slice_field_ptrs(&obj_val, elem, out);
+                            return Ok((len, Type::Int(IntKind::I64)));
+                        }
+                        Type::Shreni(elem_ty) => {
+                            let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
+                            let cap_reg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = call i64 @agni_array_cap(i64* {}, i64 {})\n",
+                                cap_reg, obj_val, elem_size
+                            ));
+                            return Ok((cap_reg, Type::Int(IntKind::I64)));
+                        }
+                        _ => {
+                            return self.generate_method_call(
+                                obj_val, obj_ty, method, args, locals, out,
+                            )
+                        }
+                    }
+                }
+                if is_shrink_method(method) {
+                    return self.generate_shreni_shrink(object, method, args, locals, out);
                 }
                 if is_push_method(method) {
                     // Push dynamique : étend la श्रेणी et retourne le tableau étendu
@@ -5771,6 +5894,8 @@ declare i64 @agni_stack_top_id(i64)
 declare void @agni_stack_set_top_id(i64, i64)
 declare i8* @agni_stack_alloc_id(i64, i64)
 declare i64* @agni_array_push_id(i64, i64*, i64)
+declare i64* @agni_array_set_len(i64*, i64, i64)
+declare i64 @agni_array_cap(i64*, i64)
 declare i64* @agni_array_reset_to_stack(i64, i64, i64*, i64)
 declare void @agni_panic(i8*) noreturn
 declare i8* @agni_task_spawn(i8*, i8*)
@@ -5802,6 +5927,14 @@ fn is_push_method(m: &str) -> bool {
 
 fn is_len_method(m: &str) -> bool {
     matches!(m, "dairghyam" | "दीर्घता" | "len")
+}
+
+fn is_cap_method(m: &str) -> bool {
+    matches!(m, "cap" | "kshamata" | "क्षमता")
+}
+
+fn is_shrink_method(m: &str) -> bool {
+    matches!(m, "pop" | "clear" | "resize")
 }
 
 /// Vrai si le corps lance (directement, hors corps de tâches imbriquées) une

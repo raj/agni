@@ -1,0 +1,8 @@
+// PLAN_P2E II — blocage : une référence d'élément créée avant le
+// rétrécissement empêcherait `pop` (la vue deviendrait pendante).
+karyam mukhyam() -> purnanka {
+    parivartya a: shreni[purnanka] = [10, 20, 30];
+    parivartya e = &a[0];
+    mana x = a.pop();
+    pratigaccha 0;
+}

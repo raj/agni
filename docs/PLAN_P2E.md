@@ -41,7 +41,7 @@ le conteneur.
 - [x] `[val; count]` : parseur (`ExprKind::RepeatLit`), typeur (cible
   fixe vérifiée, count entier, provence du conteneur frais), codegen
   (remplissage par boucle, une seule évaluation de `val`).
-- [ ] `.pop/.clear/.resize/.cap` : typeur (éligibilité comme `push`,
+- [x] `.pop/.clear/.resize/.cap` : typeur (éligibilité comme `push`,
   blocage D3), codegen (len/sommet, valeurs par défaut), fixtures.
 - [ ] Docs : référence § Tableaux, TODO lignes 177/282/334, bilan.
 
