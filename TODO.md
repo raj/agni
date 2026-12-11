@@ -44,7 +44,7 @@ Les phases ci-dessous sont découpées par domaine. Ce classement transverse don
 ### Constats
 
 1. **Le « niveau Goose » est presque entièrement bloqué par trois fondations** : des entiers dimensionnés avec une vraie taille et un vrai alignement par type, une disposition mémoire plate (aujourd'hui tout passe par des créneaux `i64` : `emit_to_slot` / `copy_to_data_stack` dans `src/codegen.rs`), et des tableaux à adresse stable (`agni_array_push` recopie encore en cas de repli dans `runtime/runtime.c`).
-2. **Les ruptures de syntaxe majeures sont faites** : immuabilité de `मान`, langage à expressions, espaces de noms, chaînes sur `u8`. Il reste la disposition plate (Phase 3), puis les génériques (Phase 2), avant d'étendre la stdlib et la sérialisation.
+2. **Les ruptures de syntaxe majeures sont faites** : immuabilité de `मान`, langage à expressions, espaces de noms, chaînes sur `u8`, génériques. Il reste la fin de la disposition plate (payloads de `जाति` et captures de tâche, Phase 3) et l'invariant « `योजय` sans recopie », avant d'étendre la stdlib et la sérialisation.
 3. **Les phases sont thématiques, pas ordonnées** : la Phase 8 (CI) doit précéder la Phase 3 (gros refactors), et la stdlib de la Phase 6 ne doit pas avancer avant les tranches.
 
 ### Niveaux et tags
@@ -74,7 +74,7 @@ Plan d'implémentation détaillé (étapes, pièges, critères d'acceptation, é
 
 ### P1 — socle du langage
 
-Plan d'implémentation détaillé (étapes, conception, décisions, état d'avancement) : [`PLAN_P1.md`](PLAN_P1.md).
+Plan d'implémentation détaillé (étapes, conception, décisions, état d'avancement) : [`PLAN_P1.md`](PLAN_P1.md). Ce qui reste ouvert (tâches 4 et 5, vitrine du dépôt) : [`PLAN_P1B.md`](PLAN_P1B.md).
 
 **Gains rapides** (`[P1 ⚡]`, indépendants, à intercaler quand on veut) :
 
@@ -134,7 +134,7 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 1. ◐ Filet de sécurité (CI Linux poussée, fuzzing outillé, base de benchmarks) ; gains rapides ✔ faits.
 2. ✔ Immuabilité de `मान` : petite rupture, à faire tant que le code Agni est peu volumineux.
 3. ✔ Entiers dimensionnés, puis positions et diagnostics.
-4. ✔ Ruptures de syntaxe (P1, tâches 1 à 3), tableaux `T[k]` / `T[>..]`, références, tranches et chaînes `u8`. Restent la disposition plate, puis les génériques.
+4. ◐ Ruptures de syntaxe (P1, tâches 1 à 3), tableaux `T[k]` / `T[>..]`, références, tranches, chaînes `u8` et génériques : faites. Restent la fin de la disposition plate et l'invariant « `योजय` sans recopie » ([`PLAN_P1B.md`](PLAN_P1B.md)).
 5. P2, en commençant par la sûreté des références et `extern fn`.
 6. P3 seulement une fois le modèle mémoire stabilisé.
 
@@ -266,7 +266,7 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
 - [ ] `[P1/P2]` **Architecture complète des Piles de Données (*Data Stacks*)** :
   - [x] 1re Data Stack de 64 Mo isolée par thread + **pointer bump** + libération instantanée par scope (`क्षेत्रम्` / `Kshetram`).
   - [ ] `[P1/P2]` **Piles de données multiples par thread (assignation statique)** : analyse d'interférence et coloration de graphe attribuant $N$ Data Stacks par thread (fin des collisions entre tableaux croissant simultanément ou imbriqués dans un `क्षेत्र`). *(attribution simple faite : une pile par valeur croissante ; la coloration de graphe qui minimise $N$ reste à faire (P2))*
-  - [ ] `[P1]` **Invariant strict « 1 seule valeur redimensionnable active au sommet par pile »** : croissance `योजय` purement en $O(1)$ sans jamais recopier ni déplacer le tableau (supprimer le repli par recopie de `agni_array_push`), garantissant la stabilité absolue des adresses. *(le repli par recopie existe encore après prise d'adresse via `T&`)*
+  - [ ] `[P1]` **Invariant strict « 1 seule valeur redimensionnable active au sommet par pile »** : croissance `योजय` purement en $O(1)$ sans jamais recopier ni déplacer le tableau (supprimer le repli par recopie de `agni_array_push`), garantissant la stabilité absolue des adresses. *(le repli par recopie existe encore : `yojaya` au travers d'une référence `T&`, sur un paramètre, sur un élément imbriqué, et sur un champ de `रूपम्` qui n'est pas au sommet de la pile commune ; une référence prise avant la recopie lit ensuite une valeur périmée — voir [`PLAN_P1B.md`](PLAN_P1B.md))*
   - [ ] `[P2]` **Élimination totale de `malloc` / `realloc` / `free` dans [`runtime/runtime.c`](runtime/runtime.c)** : remplacer la réserve fixe de 64 Mo + repli `malloc` par des réservations d'espace d'adressage virtuel multi-Go (`mmap` / `VirtualAlloc`) allouées à la demande par l'OS, et supprimer les `malloc` résiduels (`agni_env_alloc`, `agni_task_spawn`, `agni_nadi_new`, `agni_patha_pankti`).
 - [ ] `[P1/P2]` **Sécurité mémoire inférée sans annotations** :
   - [x] Analyse d'échappement statique (*Escape Analysis*) avec fraîcheur interprocédurale par point fixe.
@@ -276,7 +276,7 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
   - [ ] `[P2]` **Sémantique explicite de copie** : interdire la copie implicite $O(n)$ des conteneurs redimensionnables (`T[>..]`) à l'affectation — exiger un `copy()` / `प्रतिलिपि()` explicite.
 - [ ] `[P1/P2]` **Disposition mémoire plate et contiguë (*Inline / Flat Layout*)** :
   - [x] Organisation contiguë de base des chaînes et tableaux (`श्रेणी`) + `योजय` et littéral `[]` typé.
-  - [ ] `[P1]` **Suppression des créneaux uniformes de 8 octets (`i64*`) et des pointeurs cachés** (`emit_to_slot` / `copy_to_data_stack`) : stocker éléments de tableaux, champs de structures et payloads d'enums directement empaquetés à leur taille et alignement réels en ligne.
+  - [ ] `[P1]` **Suppression des créneaux uniformes de 8 octets (`i64*`) et des pointeurs cachés** (`emit_to_slot` / `copy_to_data_stack`) : stocker éléments de tableaux, champs de structures et payloads d'enums directement empaquetés à leur taille et alignement réels en ligne. *(fait pour les éléments et les champs ; restent les payloads de `जाति` et les captures des tâches `असमकालिक` — voir [`PLAN_P1B.md`](PLAN_P1B.md))*
   - [ ] `[P2]` **Opérations manquantes sur tableaux & règles de rétrécissement** : `.pop()`, `.clear()`, `.resize()`, `.cap`, réaffectation de tableau complet, et blocage statique de toute opération rétrécissante lorsqu'une référence, tranche ou index actif existe.
 - [ ] `[P0/P2/P3]` **Gestion des erreurs d'exécution (Panics & `--debug` complet)** :
   - [x] Détection d'overflow arithmétique `i64` en mode Debug (`--debug` ou `-O 0`), gardes de division par zéro dans tous les modes, bounds checking et `🔥 [अग्नि-प्रमाद / Agni Panic]`.
@@ -432,8 +432,8 @@ Réécrire le compilateur (environ 23 000 lignes de Rust : `typechecker.rs` et `
 
 - [ ] `[P3]` **Prérequis du langage** (renvois vers les phases concernées) :
   - [x] Chaînes sur `u8` et tranches `T[:]` (lexer octet par octet sans recopie). *(P1, tâches 7 et 8)*
-  - [ ] Généricité `<T>` et `जाति<T>` (`Option` / `Result`) pour les listes de tokens et de nœuds et la propagation des erreurs. *(P1, tâche 9)*
-  - [ ] Disposition plate et promotion des `रूपम्` / `जाति` au retour d'un `क्षेत्र` (nœuds d'AST rendus par les fonctions du parser). *(P1, tâches 4 et 10)*
+  - [x] Généricité `<T>` et `जाति<T>` (`Option` / `Result`) pour les listes de tokens et de nœuds et la propagation des erreurs. *(P1, tâche 9)*
+  - [ ] Disposition plate et promotion des `रूपम्` / `जाति` au retour d'un `क्षेत्र` (nœuds d'AST rendus par les fonctions du parser). *(P1, tâches 4 et 10 ; la promotion est faite, la disposition plate est en cours)*
   - [ ] `dictionary<K, V>` à clés `u8[:]` (tables de symboles, de types, d'espaces de noms). *(Phase 6, P2)*
   - [ ] `format()` / builders `u8[>..]` pour construire l'IR texte efficacement. *(Phase 6, P2)*
   - [ ] `os` : arguments, fichiers, et lancement de `llc` / `gcc` (sous-processus, ou `extern fn` vers `posix_spawn`). *(Phases 5 et 6)*
