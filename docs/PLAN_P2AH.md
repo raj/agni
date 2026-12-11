@@ -38,8 +38,13 @@ Agni pur dans `std/regex.ag`.
 - [x] Fixture `run/regex_module.ag` (littéraux, classes, quantificateurs
   avec retour-arrière, alternation/groupes, ancres, échappements,
   motifs invalides).
-- [ ] Docs : § stdlib, TODO ligne 347 annotée volet regex, bilan.
+- [x] Docs : § stdlib, TODO ligne 347 annotée volet regex, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan regex (rempli en clôture, commit de base `33a3085`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/regex_module.ag`.
+> - **Livré** : `regex_find`/`regex_is_match` — littéraux, classes (plages, négation, éléments échappés), groupes imbriqués, alternation, quantificateurs `*`/`+`/`?` gloutons à retour-arrière complet par positions collectées, ancres, motifs invalides sans panic.
+> - **Inattendus** : la lecture des bornes de plage de classe a été réécrite proprement (un premier jet confondait l'échappement de la borne haute) ; le suffixe paresseux est accepté mais traité en glouton (existence identique, fin de match gloutonne — documenté D2).
+> - **Reste** : captures exposées, frontières de mot, mémoïsation anti-exponentielle (ligne 347 annotée, helpers `exception` restants).
