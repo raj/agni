@@ -213,7 +213,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [x] Booléens stricts : `सत्यम्` (`true`) / `मिथ्या` (`false`) + court-circuit `||` et `&&`.
   - [x] Chaînes UTF-8 de base : `वाक्यम्` / `vakyam` (`i8*` sur Data Stack).
   - [x] `[P1]` Chaînes unifiées sur `u8` : `vakyam` = `श्रेणी[u8]` (`u8[>..]`), littéraux en `const u8[:]` sans `\0`, interop `i8*` aux frontières C.
-  - [ ] `[P2]` Variantes `u8[]` et `u8[..N]` (avec la famille de tableaux).
+  - [x] `[P2]` Variantes `u8[]` et `u8[..N]` (avec la famille de tableaux). *(Cas `u8` de `T[]` (P2 vague 10) et `T[..k]` (P2 vague 9), épinglés par `run/u8_variants.ag`.)*
   - [x] Conversion directionnelle de base `परिवर्तय(x)` (`i64 <-> f64`).
   - [x] `[P0]` Transtypages explicites complets **`as`** (vérifié contre la perte de plage en `--debug`) et **`as!`** (troncature/réinterprétation non vérifiée).
   - [x] `[P0]` Décalages `<<` / `>>` acceptant un compteur de type entier quelconque (masqué à la largeur de gauche) et ordre d'évaluation strict **gauche-à-droite**. *(compteur de tout type entier converti et masqué à la largeur de l'opérande gauche, pour toutes les largeurs)*
