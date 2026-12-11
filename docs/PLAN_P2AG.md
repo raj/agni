@@ -47,8 +47,12 @@ dans `std/json.ag` et `std/csv.ag`.
 - [x] Fixtures `run/json_module.ag` (aller-retour complet, accès,
   rejets invalides) et `run/csv_module.ag` (citations, CRLF,
   champs vides, aller-retour).
-- [ ] Docs : § stdlib, TODO ligne 346 cochée, bilan.
+- [x] Docs : § stdlib, TODO ligne 346 cochée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan json/csv (rempli en clôture, commit de base `0f07056`).**
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixtures ajoutées** : `run/json_module.ag`, `run/csv_module.ag`.
+> - **Livré** : Json récursif par poignées, parseur complet à rejets propres (profondeur 128, \uXXXX+substitution, zéros initiaux rejetés), sérialiseur compact, accès typés ; CSV cité/échappé dans les deux sens.
+> - **Inattendus** : (1) les retours multiples refusent les éléments `श्रेणi` — le parseur a été refactorisé en état explicite `JsonParser&` à retour unique `Option` ; (2) pousser la poignée d'une locale croissante dans un tableau puis réassigner la locale corrompt les éléments rangés (même allocation de pile propre réécrite) — `csv_parse` pousse des `copy()` profonds.
+> - **Reste** : pretty-print, flux incrémentaux, formats exotiques (ligne 346 cochée au périmètre D5 du plan).

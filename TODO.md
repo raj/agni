@@ -343,7 +343,7 @@ Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builti
   - [ ] `[P3]` **`vec`** : vecteurs (`vec2`/`vec3`/`vec4`), matrices (`mat3`/`mat4`), quaternions. *(Tranche limitée livrée : `Vec2/Vec3/Vec4` f64 + `Mat4` dans `std/vec.ag` ; Mat2/Mat3 et quaternions restent.)*
   - [x] `[P2]` **`os`** complet : `args()`, variables d'environnement, exécution de sous-processus, fichiers/répertoires (`exists`, `remove`, `mkdir`, `read_dir`, E/S binaires), détection de plateforme. *(Livré hors sous-processus (P3) : `os_env`, `os_exists/is_dir/is_file/remove/mkdir`, `os_read_dir`, `os_read_bytes/os_write_bytes`, `os_platform`.)*
   - [x] `[P3]` **`binary`** (lecture/écriture binaire et endianness) & **`base64`**. *(Livrés dans `std/binary.ag` : LE/BE u8/u32/u64/i32/i64 en `Option` bornée, base64 standard à rejets propres ; conversions bits f64 restantes.)*
-  - [ ] `[P3]` **`json`** (parseur/sérialiseur sans tas sur enums variables) & **`csv`**.
+  - [x] `[P3]` **`json`** (parseur/sérialiseur sans tas sur enums variables) & **`csv`**. *(Livrés dans `std/json.ag`/`std/csv.ag` : Json récursif par poignées, parseur borné à rejets propres, sérialiseur compact ; pretty-print et flux restants.)*
   - [ ] `[P3]` **`regex`** (moteur d'expressions régulières sans tas) & **`exception`** (helpers pour `return ... from`).
   - [ ] `[P3]` **`ffi`** (helpers d'interopérabilité C).
 - [ ] `[P3]` **Paquets multimédias (extensions écosystème via `extern fn`)** :
