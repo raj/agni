@@ -1613,8 +1613,7 @@ impl TypeChecker {
 
     /// Un type dont les valeurs peuvent référencer la Data Stack (pointeurs
     /// susceptibles d'être libérés par un rollback de क्षेत्र) : श्रेणी,
-    /// वाक्यम्, रूपम् dont un champ (récursivement) en tient, जाति dont un
-    /// payload en tient ou est une रूपम्/जाति (copie sur la Data Stack).
+    /// वाक्यम्, ou रूपम् / जाति dont un champ ou payload (récursivement) en tient.
     fn holds_ds(&self, ty: &Type) -> bool {
         self.holds_ds_rec(ty, &mut HashSet::new())
     }
@@ -1632,11 +1631,16 @@ impl TypeChecker {
             Type::Tuple(types) => types.iter().any(|t| self.holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
                 if let Some(e) = self.enums.get(name) {
-                    return e.variants.iter().any(|v| match &v.payload_ty {
-                        Some(Type::Custom(_) | Type::FixedArray(_, _) | Type::Tuple(_)) => true,
-                        Some(t) => self.holds_ds_rec(t, visiting),
-                        None => false,
+                    if !visiting.insert(name.clone()) {
+                        return false;
+                    }
+                    let res = e.variants.iter().any(|v| {
+                        v.payload_ty
+                            .as_ref()
+                            .is_some_and(|t| self.holds_ds_rec(t, visiting))
                     });
+                    visiting.remove(name);
+                    return res;
                 }
                 if let Some(s) = self.structs.get(name) {
                     if !visiting.insert(name.clone()) {
@@ -3449,13 +3453,9 @@ impl TypeChecker {
                             })?;
                             if var_name != "_" {
                                 let prov = self.mask(payload_ty, scrut_prov.inner());
-                                // Un payload रूपम्/जाति est une copie Data Stack : la
-                                // liaison peut la désigner directement.
-                                let decl = if Self::is_custom(payload_ty) {
-                                    env.level.min(scrut_prov.all)
-                                } else {
-                                    env.level
-                                };
+                                // La liaison au filtrage recopie le payload
+                                // en ligne dans une variable locale du bras.
+                                let decl = env.level;
                                 arm_env.vars.insert(
                                     var_name.clone(),
                                     VarInfo {
@@ -4308,10 +4308,6 @@ impl TypeChecker {
                             ));
                         }
                         prov = self.mask(expected, p).inner();
-                        if Self::is_custom(expected) {
-                            // Payload रूपम्/जाति : copie allouée sur la Data Stack.
-                            prov = prov.join(Prov::fresh(level));
-                        }
                     }
                     (None, None) => {}
                     (Some(expected), None) => {

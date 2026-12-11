@@ -761,20 +761,6 @@ int64_t* agni_promote_clone_array(int64_t* arr, uint64_t elem_size, uint64_t ent
     return (int64_t*)res;
 }
 
-void* agni_promote_clone_blob(const void* ptr, uint64_t bytes, uint64_t entry_top) {
-    if (!ptr || bytes == 0) {
-        return (void*)ptr;
-    }
-    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
-    const char* v = (const char*)ptr;
-    if (v >= common->base && v < common->base + entry_top) {
-        return (void*)ptr;
-    }
-    void* res = agni_stack_alloc(bytes);
-    memcpy(res, ptr, bytes);
-    return res;
-}
-
 void agni_promote_finish(uint64_t entry_top, uint64_t stage_base) {
     AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
     if (stage_base < entry_top || stage_base > common->top) {

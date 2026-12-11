@@ -317,12 +317,15 @@ impl CodeGen {
             full_ll.push('\n');
         }
 
-        // Déclarations des types d'énumérations (जाति) : { tag, payload }
+        // Déclarations des types d'énumérations (जाति) : { i64, P } ou { i64 }
         for e in &program.enums {
-            full_ll.push_str(&format!(
-                "{} = type {{ i64, i64 }}\n",
-                enum_type_name(&qname(e.namespace.as_deref(), &e.name))
-            ));
+            let e_key = qname(e.namespace.as_deref(), &e.name);
+            let zone_llvm = self.enum_zone_llvm(&e_key)?;
+            let body = match zone_llvm {
+                Some(z) => format!("type {{ i64, {} }}", z),
+                None => "type { i64 }".to_string(),
+            };
+            full_ll.push_str(&format!("{} = {}\n", enum_type_name(&e_key), body));
         }
         if !program.enums.is_empty() {
             full_ll.push('\n');
@@ -457,6 +460,48 @@ impl CodeGen {
                 )
             })
         }
+    }
+
+    fn enum_zone_llvm(&self, enum_name: &str) -> Result<Option<String>, Diag> {
+        let e = self
+            .enum_map
+            .get(explicit_global(enum_name))
+            .ok_or_else(|| format!("जाति inconnue '{}'", enum_name))?;
+        let payloads: Vec<Option<Type>> = e.variants.iter().map(|v| v.payload_ty.clone()).collect();
+        let resolver = |name: &str| self.custom_def(name);
+        let zone = crate::ty::enum_payload_zone(&payloads, &resolver).map_err(Diag::from)?;
+        Ok(zone.ty.map(|t| self.llvm_type(&t)))
+    }
+
+    /// Retourne le pointeur typé (`<payload_ty>*`) vers la zone de payload
+    /// d'une `जाति` à `enum_ptr` (toujours via un `bitcast` depuis le type
+    /// de zone du plus grand payload).
+    fn emit_enum_payload_ptr(
+        &mut self,
+        enum_name: &str,
+        enum_ty_str: &str,
+        enum_ptr: &str,
+        payload_ty: &Type,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        let zone_llvm = self.enum_zone_llvm(enum_name)?.ok_or_else(|| {
+            format!(
+                "Erreur interne : la जाति '{}' n'a pas de zone de payload",
+                enum_name
+            )
+        })?;
+        let zone_ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
+            zone_ptr, enum_ty_str, enum_ty_str, enum_ptr
+        ));
+        let payload_llvm = self.llvm_type(payload_ty);
+        let typed_ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = bitcast {}* {} to {}*\n",
+            typed_ptr, zone_llvm, zone_ptr, payload_llvm
+        ));
+        Ok(typed_ptr)
     }
 
     /// Taille (en octets) et alignement naturel (en octets) d'un type, pour
@@ -1973,20 +2018,16 @@ impl CodeGen {
             Type::Tuple(ts) => ts.iter().any(|t| self.ty_holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
                 if let Some(e) = self.enum_map.get(name) {
-                    // Un payload rangé par pointeur dans le créneau vit sur la
-                    // Data Stack et doit être recopié au retour : une tranche
-                    // (descripteur `{ pointeur, longueur }`) comme une रूपम् /
-                    // जाति, un tableau fixe ou un n-uplet.
-                    return e.variants.iter().any(|v| match &v.payload_ty {
-                        Some(
-                            Type::Custom(_)
-                            | Type::FixedArray(_, _)
-                            | Type::Slice(_)
-                            | Type::Tuple(_),
-                        ) => true,
-                        Some(t) => self.ty_holds_ds_rec(t, visiting),
-                        None => false,
+                    if !visiting.insert(name.clone()) {
+                        return false;
+                    }
+                    let res = e.variants.iter().any(|v| {
+                        v.payload_ty
+                            .as_ref()
+                            .is_some_and(|t| self.ty_holds_ds_rec(t, visiting))
                     });
+                    visiting.remove(name);
+                    return res;
                 }
                 if let Some(s) = self.struct_map.get(name) {
                     if !visiting.insert(name.clone()) {
@@ -2038,7 +2079,7 @@ impl CodeGen {
                     }
                     body.push_str("  ret void\n");
                 } else if let Some(e) = self.enum_map.get(name).cloned() {
-                    self.emit_promote_enum_body(&ty_llvm, &e, &mut body)?;
+                    self.emit_promote_enum_body(name, &ty_llvm, &e, &mut body)?;
                 } else {
                     body.push_str("  ret void\n");
                 }
@@ -2204,6 +2245,7 @@ impl CodeGen {
 
     fn emit_promote_enum_body(
         &mut self,
+        enum_name: &str,
         ty_llvm: &str,
         e: &EnumDef,
         body: &mut String,
@@ -2222,10 +2264,7 @@ impl CodeGen {
         let mut arms: Vec<(usize, Type, String)> = Vec::new();
         for (v_idx, v) in e.variants.iter().enumerate() {
             if let Some(p_ty) = &v.payload_ty
-                && (matches!(
-                    p_ty,
-                    Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) | Type::Tuple(_)
-                ) || self.ty_holds_ds(p_ty))
+                && self.ty_holds_ds(p_ty)
             {
                 arms.push((v_idx, p_ty.clone(), self.new_label("prom.earm")));
             }
@@ -2246,81 +2285,14 @@ impl CodeGen {
         }
         for (_, p_ty, arm_lbl) in arms {
             body.push_str(&format!("{}:\n", arm_lbl));
-            let slot_ptr = self.new_reg();
+            let p_ptr = self.emit_enum_payload_ptr(enum_name, ty_llvm, "%arg.ptr", &p_ty, body)?;
+            let p_llvm = self.llvm_type(&p_ty);
+            let p_helper = self.ensure_promote_helper(&p_ty)?;
             body.push_str(&format!(
-                "  {} = getelementptr inbounds {}, {}* %arg.ptr, i32 0, i32 1\n",
-                slot_ptr, ty_llvm, ty_llvm
+                "  call void {}({}* {}, i64 %arg.entry_top, i64 %arg.delta)\n",
+                p_helper, p_llvm, p_ptr
             ));
-            match &p_ty {
-                Type::Shreni(_) => {
-                    let arr_slot = self.new_reg();
-                    body.push_str(&format!(
-                        "  {} = bitcast i64* {} to i64**\n",
-                        arr_slot, slot_ptr
-                    ));
-                    let p_helper = self.ensure_promote_helper(&p_ty)?;
-                    body.push_str(&format!(
-                        "  call void {}(i64** {}, i64 %arg.entry_top, i64 %arg.delta)\n",
-                        p_helper, arr_slot
-                    ));
-                    body.push_str(&format!("  br label %{}\n", lbl_done));
-                }
-                Type::Custom(_) | Type::FixedArray(_, _) | Type::Slice(_) | Type::Tuple(_) => {
-                    let (p_bytes, _) = self.layout_size_and_align(&p_ty)?;
-                    if p_bytes == 0 {
-                        body.push_str(&format!("  br label %{}\n", lbl_done));
-                        continue;
-                    }
-                    let old_i64 = self.new_reg();
-                    body.push_str(&format!(
-                        "  {} = load i64, i64* {}, align 8\n",
-                        old_i64, slot_ptr
-                    ));
-                    let old_i8 = self.new_reg();
-                    body.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", old_i8, old_i64));
-                    let cloned_i8 = self.new_reg();
-                    body.push_str(&format!(
-                        "  {} = call i8* @agni_promote_clone_blob(i8* {}, i64 {}, i64 %arg.entry_top)\n",
-                        cloned_i8, old_i8, p_bytes
-                    ));
-                    let changed = self.new_reg();
-                    body.push_str(&format!(
-                        "  {} = icmp ne i8* {}, {}\n",
-                        changed, cloned_i8, old_i8
-                    ));
-                    let lbl_bclone = self.new_label("prom.eblob");
-                    body.push_str(&format!(
-                        "  br i1 {}, label %{}, label %{}\n{}:\n",
-                        changed, lbl_bclone, lbl_done, lbl_bclone
-                    ));
-                    if self.ty_holds_ds(&p_ty) {
-                        let p_llvm = self.llvm_type(&p_ty);
-                        let p_helper = self.ensure_promote_helper(&p_ty)?;
-                        let cloned_typed = self.new_reg();
-                        body.push_str(&format!(
-                            "  {} = bitcast i8* {} to {}*\n",
-                            cloned_typed, cloned_i8, p_llvm
-                        ));
-                        body.push_str(&format!(
-                            "  call void {}({}* {}, i64 %arg.entry_top, i64 %arg.delta)\n",
-                            p_helper, p_llvm, cloned_typed
-                        ));
-                    }
-                    let c_int = self.new_reg();
-                    body.push_str(&format!(
-                        "  {} = ptrtoint i8* {} to i64\n",
-                        c_int, cloned_i8
-                    ));
-                    let f_int = self.new_reg();
-                    body.push_str(&format!("  {} = sub i64 {}, %arg.delta\n", f_int, c_int));
-                    body.push_str(&format!(
-                        "  store i64 {}, i64* {}, align 8\n",
-                        f_int, slot_ptr
-                    ));
-                    body.push_str(&format!("  br label %{}\n", lbl_done));
-                }
-                _ => body.push_str(&format!("  br label %{}\n", lbl_done)),
-            }
+            body.push_str(&format!("  br label %{}\n", lbl_done));
         }
         body.push_str(&format!("{}:\n  ret void\n", lbl_done));
         Ok(())
@@ -3063,19 +3035,19 @@ impl CodeGen {
                             )
                         })?;
                         if var_name != "_" {
-                            let payload_ptr = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
-                                payload_ptr, enum_ty_str, enum_ty_str, scrut_val
-                            ));
-                            let raw = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = load i64, i64* {}, align 8\n",
-                                raw, payload_ptr
-                            ));
-                            let val = self.emit_from_slot(&raw, payload_ty, out)?;
                             let slot = self.alloca(payload_ty);
-                            self.store_value(payload_ty, &val, &slot, out)?;
+                            let (p_size, _) = self.layout_size_and_align(payload_ty)?;
+                            if p_size > 0 {
+                                let payload_ptr = self.emit_enum_payload_ptr(
+                                    &enum_name,
+                                    &enum_ty_str,
+                                    &scrut_val,
+                                    payload_ty,
+                                    out,
+                                )?;
+                                let val = self.load_value(payload_ty, &payload_ptr, out);
+                                self.store_value(payload_ty, &val, &slot, out)?;
+                            }
                             arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
                         }
                     }
@@ -4484,7 +4456,7 @@ impl CodeGen {
                         )
                     })?;
 
-                let payload_val = match payload {
+                let payload_info = match payload {
                     Some(p) => {
                         // Conversion vers le type déclaré du payload (étape 11 :
                         // un littéral de chaîne y devient un tableau d'octets).
@@ -4496,15 +4468,15 @@ impl CodeGen {
                             Some(pt) => {
                                 let (val, _) =
                                     self.generate_expr_for_target(p, &pt, locals, out)?;
-                                self.emit_to_slot(&val, &pt, out)?
+                                Some((val, pt))
                             }
                             None => {
                                 let (val, ty) = self.generate_expr(p, locals, out)?;
-                                self.emit_to_slot(&val, &ty, out)?
+                                Some((val, ty))
                             }
                         }
                     }
-                    None => "0".to_string(),
+                    None => None,
                 };
 
                 let e_ty = Type::Custom(enum_name.clone());
@@ -4519,15 +4491,19 @@ impl CodeGen {
                     "  store i64 {}, i64* {}, align 8\n",
                     v_idx, tag_ptr
                 ));
-                let payload_ptr = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1\n",
-                    payload_ptr, enum_ty_str, enum_ty_str, tmp
-                ));
-                out.push_str(&format!(
-                    "  store i64 {}, i64* {}, align 8\n",
-                    payload_val, payload_ptr
-                ));
+                if let Some((val, p_ty)) = payload_info {
+                    let (p_size, _) = self.layout_size_and_align(&p_ty)?;
+                    if p_size > 0 {
+                        let payload_ptr = self.emit_enum_payload_ptr(
+                            enum_name,
+                            &enum_ty_str,
+                            &tmp,
+                            &p_ty,
+                            out,
+                        )?;
+                        self.store_value(&p_ty, &val, &payload_ptr, out)?;
+                    }
+                }
                 Ok((tmp, e_ty))
             }
             ExprKind::Await(e) => {
@@ -5524,7 +5500,6 @@ declare i64 @agni_mark_depth()
 declare i64* @agni_array_promote(i64*, i64, i64, i64)
 declare i64 @agni_promote_begin(i64, i64)
 declare i64* @agni_promote_clone_array(i64*, i64, i64)
-declare i8* @agni_promote_clone_blob(i8*, i64, i64)
 declare void @agni_promote_finish(i64, i64)
 declare void @agni_bounds_check(i64, i64)
 declare i64* @agni_array_from_bytes(i8*, i64, i64)
@@ -6877,11 +6852,16 @@ mod tests {
         );
     }
 
-    // --- Étape 7 : les रूपम् d'une श्रेणी sont en ligne (taille réelle) ;
-    // les payloads de जाति gardent leur créneau i64 (copie Data Stack). ---
+    // --- Étape II : payloads de जाति en ligne à leur taille réelle (plus de
+    // créneau i64 ni de copie sur la Data Stack pour une जाति). ---
     #[test]
     fn test_struct_in_array_inline_enum_payload_in_slot() {
         let ir = ir_of(VALUES_SRC);
+        assert!(
+            ir.contains("%enum.opt = type { i64, %struct.In }"),
+            "zone du plus grand payload :\n{}",
+            ir
+        );
         let main = function_body(&ir, "@main(");
         // Tableau de structures : 16 octets par élément, GEP typé, pas de créneau.
         assert!(
@@ -6890,32 +6870,41 @@ mod tests {
             main
         );
         assert!(
-            !main.contains("ptrtoint %struct.In*"),
-            "pas de créneau pour les éléments de tableau :\n{}",
-            main
+            !ir.contains("ptrtoint %struct.In*") && !main.contains("inttoptr i64"),
+            "plus de pointeur caché ni de conversion créneau :\n{}",
+            ir
         );
-        // Lecture du payload struct d'une जाति : toujours via le créneau i64.
-        assert!(
-            main.contains("inttoptr i64 %r") && main.contains("to %struct.In*"),
-            "{}",
-            main
-        );
-        // Construction d'un payload struct (mko) : copie Data Stack + ptrtoint.
+        // Construction d'un payload struct (mko) : copie directe en ligne, pas de Data Stack.
         let mko = function_body(&ir, "@agni_f.mko(");
         assert!(
-            mko.contains("@agni_stack_alloc") && mko.contains("ptrtoint %struct.In* "),
+            !mko.contains("@agni_stack_alloc")
+                && !mko.contains("inttoptr i64")
+                && mko.contains("bitcast %struct.In* ")
+                && mko.contains("load %struct.In, %struct.In*"),
             "{}",
             mko
         );
-        assert!(main.contains("bitcast double 2.5 to i64"), "{}", main);
-        // Payload chaîne (étape 11) : littéral converti en tableau d'octets,
-        // rangé par ptrtoint du pointeur d'en-tête.
+        // Lecture du payload struct : bitcast de la zone puis copie directe.
         assert!(
-            main.contains("@agni_array_from_bytes"),
-            "conversion tranche->tableau :\n{}",
+            main.contains("bitcast %struct.In* ") && main.contains("to %struct.In*"),
+            "{}",
             main
         );
-        assert!(main.contains("ptrtoint i64* %r"), "{}", main);
+        // Payload flottant : stockage double direct après bitcast.
+        assert!(
+            main.contains("to double*") && main.contains("store double 2.5, double*"),
+            "{}",
+            main
+        );
+        // Payload chaîne (étape 11) : littéral converti en tableau d'octets,
+        // rangé directement comme `i64*` sans `ptrtoint`.
+        assert!(
+            main.contains("@agni_array_from_bytes")
+                && main.contains("to i64**")
+                && !main.contains("ptrtoint i64*"),
+            "conversion tranche->tableau en ligne :\n{}",
+            main
+        );
     }
 
     // --- Point 7 : retour par défaut bien typé ---
@@ -7798,9 +7787,9 @@ mod tests {
 
     #[test]
     fn test_enum_slice_payload_is_promoted() {
-        // Une जाति dont un payload est une tranche, retournée d'un क्षेत्र :
-        // le descripteur `{ pointeur, longueur }` vit sur la Data Stack et
-        // doit être recopié (16 octets), sinon il pend après le retour.
+        // Avec les payloads en ligne, une जाति à payload tranche `T[:]` ne
+        // copie plus de descripteur sur la Data Stack : aucune promotion
+        // n'est émise pour elle.
         let ir = generate_ir(
             r#"
         jati Texte { Contenu(u8[:]) }
@@ -7816,13 +7805,44 @@ mod tests {
             false,
         );
         assert!(
-            ir.contains("define internal void @agni_promote."),
-            "helper de promotion de la जाति :\n{ir}"
+            ir.contains("%enum.Texte = type { i64, { i8*, i64 } }"),
+            "{ir}"
         );
         assert!(
-            ir.contains("@agni_promote_clone_blob(i8* ")
-                && ir.contains("i64 16, i64 %arg.entry_top)"),
-            "recopie du descripteur de tranche :\n{ir}"
+            !ir.contains("define internal void @agni_promote."),
+            "aucune promotion nécessaire pour un payload T[:] en ligne :\n{ir}"
+        );
+        assert!(
+            !ir.contains("@agni_promote_clone_blob"),
+            "agni_promote_clone_blob supprimé :\n{ir}"
+        );
+
+        // En revanche, une जाति à payload `श्रेणी` reste promue via
+        // `@agni_promote_clone_array`, directement sur le champ de la zone.
+        let ir_arr = generate_ir(
+            r#"
+        jati Emballe { Liste(shreni[purnanka]), Vide }
+        karyam creer() -> Emballe {
+            kshetram {
+                mana a: shreni[purnanka] = [1, 2, 3] ;
+                pratigaccha Emballe::Liste(a) ;
+            }
+        }
+        karyam mukhyam() -> purnanka {
+            mana e = creer() ;
+            pariksha e {
+                Emballe::Liste(l) => { mudraya("%ld\n", l.dairghyam()); } ,
+                Emballe::Vide => {} ,
+            }
+            pratigaccha 0 ;
+        }
+        "#,
+            false,
+        );
+        assert!(
+            ir_arr.contains("define internal void @agni_promote.")
+                && ir_arr.contains("@agni_promote_clone_array("),
+            "promotion de payload श्रेणी :\n{ir_arr}"
         );
     }
 
@@ -7987,9 +8007,84 @@ mod tests {
         "#;
         let ir = generate_ir(code, false);
         assert!(ir.contains("@agni_promote_begin("), "{ir}");
-        assert!(ir.contains("@agni_promote_clone_blob("), "{ir}");
+        assert!(!ir.contains("@agni_promote_clone_blob"), "{ir}");
         assert!(ir.contains("@agni_promote_clone_array("), "{ir}");
         assert!(ir.contains("@agni_promote_finish("), "{ir}");
         assert!(ir.contains("define internal void @agni_promote.0("), "{ir}");
+    }
+
+    #[test]
+    fn test_inline_enum_ir_layout_and_forward_ref() {
+        // Types nommés, absence de zone pour `Rien`, pas d'allocation Data
+        // Stack pour un payload `रूपम्`, et `जाति` imbriquée citée avant sa
+        // déclaration.
+        let code = r#"
+        rupam Pt2 { x: purnanka, y: purnanka }
+        jati Rien { A, B }
+        jati Pt { P(Pt2), Nul }
+        jati Ext { Enveloppe(Inner), Autre(i64) }
+        jati Inner { Val(Pt2), Vide }
+
+        karyam fabrique() -> Pt {
+            pratigaccha Pt::P(Pt2 { x: 3, y: 4 }) ;
+        }
+        karyam mukhyam() -> purnanka {
+            mana r = Rien::A ;
+            mana p = fabrique() ;
+            mana ex = Ext::Enveloppe(Inner::Val(Pt2 { x: 1, y: 2 })) ;
+            pariksha r { Rien::A => {}, Rien::B => {} }
+            pariksha ex {
+                Ext::Enveloppe(inn) => {
+                    pariksha inn {
+                        Inner::Val(v) => { mudraya("%ld\n", v.x + v.y); },
+                        Inner::Vide => {}
+                    }
+                }
+                Ext::Autre(_) => {}
+            }
+            pariksha p {
+                Pt::P(v) => { pratigaccha v.x + v.y; },
+                Pt::Nul => { pratigaccha 0; },
+            }
+        }
+        "#;
+        let ir = generate_ir(code, false);
+        assert!(ir.contains("%enum.Rien = type { i64 }\n"), "{ir}");
+        assert!(
+            ir.contains("%enum.Pt = type { i64, %struct.Pt2 }\n"),
+            "{ir}"
+        );
+        assert!(
+            ir.contains("%enum.Ext = type { i64, %enum.Inner }\n"),
+            "{ir}"
+        );
+        assert!(
+            ir.contains("%enum.Inner = type { i64, %struct.Pt2 }\n"),
+            "{ir}"
+        );
+        assert!(
+            !ir.lines()
+                .any(|l| l.contains("%enum.Rien,") && l.contains("i32 0, i32 1")),
+            "aucun GEP 0,1 sur une जाति sans payload :\n{ir}"
+        );
+        let fabrique = function_body(&ir, "@agni_f.fabrique(");
+        assert!(!fabrique.contains("@agni_stack_alloc"), "{fabrique}");
+        if let Some(opt) = find_opt() {
+            let ll_path =
+                std::env::temp_dir().join(format!("agni_enum_fwd_{}.ll", std::process::id()));
+            std::fs::write(&ll_path, &ir).unwrap();
+            let out = std::process::Command::new(opt)
+                .args(["-passes=verify", "-disable-output"])
+                .arg(&ll_path)
+                .output()
+                .unwrap();
+            let _ = std::fs::remove_file(&ll_path);
+            assert!(
+                out.status.success(),
+                "LLVM verifier a refusé l'IR :\n{}\nstderr:\n{}",
+                ir,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
 }
