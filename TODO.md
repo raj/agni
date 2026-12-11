@@ -250,7 +250,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
 
 - [ ] `[P1/P2/P3]` **Généricité, Métaprogrammation, Contrôle Sémantique & BCE (Goose §15, §18, §19)** :
   - [x] `[P1]` **Généricité par monomorphisation complète** (`<T>` et paramètres polymorphes non typés spécialisés à la compilation, sans vtables).
-  - [ ] `[P2]` **Fonctions d'ordre supérieur sans closures sur tas (`विधिः` / `(x) => expr`)** : fonctions passées comme paramètres de spécialisation entièrement inlinées à la compilation.
+  - [x] `[P2]` **Fonctions d'ordre supérieur sans closures sur tas (`विधिः` / `(x) => expr`)** : fonctions et lambdas sans capture passées comme paramètres de spécialisation, soulevées en fonctions synthétiques à la monomorphisation. *(Captures et closures sur tas : restées hors vague 1.)*
   - [x] `[P2]` **Métaprogrammation à la spécialisation** : **`const if`** (branches non retenues ignorées au typage) et **`const for`** (itération sur `fields<T>`, variantes d'enum). *(Conditions constantes : littéraux, constantes globales, `sizeof` — spécialisation via `sizeof(T)` après monomorphisation.)*
   - [x] `[P2]` **Typage sensible au flux (*Flow-sensitive typing*)** : rétrécissement automatique (`T?` → `T&`) dans `यदि`, `यावत्`, `guard` et `assert`, étendu aux lieux de champs purs et à la propagation par copie, avec invalidation aux mutations de racine. *(Restent : indices, `परीक्ष`/variantes, propositions composées, aliasing inter-références.)*
   - [ ] `[P3]` **Types d'index (`u32 in tableau`) & contrat `checkfree`** : indices garantis dans les bornes d'un tableau non rétrécissable + passe d'**élimination des vérifications de bornes (BCE)** + erreur de compilation si un bounds-check subsiste dans une fonction `checkfree`.

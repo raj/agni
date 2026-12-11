@@ -800,6 +800,17 @@ p.translate(10) ;  <span class="cm">// geo::translate(&amp;p, 10) — mutation v
 
 <p>Le joker <code>_</code> ignore une valeur&nbsp;; les noms d'une même déconstruction doivent être distincts et ne s'annotonent pas (les types viennent de la signature). Un agrégat n'est pas une valeur de première classe&nbsp;: il ne se lie pas à une variable simple, ne s'utilise pas comme opérande, argument ou élément de <code>श्रेणी</code>. Les valeurs rendues sont limitées aux scalaires, aux <code>रूपम्</code> et aux <code>जाति</code> (N6)&nbsp;; une <code>श्रेणी</code> ou un <code>वाक्यम्</code> dans un retour multiple sera admis à l'étape 8. <code>मुख्यम्</code> et les poignées <code>प्रतिज्ञा</code> gardent un seul type de retour.</p>
 
+<p><strong>Fonctions comme valeurs (<code>vidhi</code>).</strong> Le type <code>विधिः</code> / <code>vidhi[T1, T2] -&gt; R</code> désigne une fonction&nbsp;: une fonction nommée s'y convertit implicitement, et une lambda <code>(params) =&gt; expr</code> (paramètres typés ou inférés du contexte) la produit. Les valeurs sont des pointeurs de fonctions pures — <strong>aucune capture</strong> en vague 1&nbsp;: une lambda ne voit que ses paramètres (et les constantes globales)&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> applique(f: vidhi[purnanka] -&gt; purnanka, v: purnanka) -&gt; purnanka {
+    pratigaccha f(v) + f(v + 1) ;
+}
+<span class="kw">mana</span> g: vidhi[purnanka] -&gt; purnanka = double ;
+<span class="kw">mana</span> i = applique((x) =&gt; x + 100, 1) ;     <span class="cm">// lambda inférée du paramètre</span>
+<span class="kw">mana</span> j = ((x: purnanka) =&gt; x * 3)(5) ;      <span class="cm">// appel immédiat : 15</span></code></pre>
+
+<p>Une variable <code>vidhi</code> s'appelle comme une fonction (&lt;code&gt;f(v)&lt;/code&gt; vérifié contre son type) ; les fonctions génériques acceptent des paramètres <code>vidhi[T] -&gt; T</code> spécialisés par la monomorphisation, comme les autres types.</p>
+
 <p>Le point d'entrée est <code>कार्यम् मुख्यम्()</code> (<code>karyam mukhyam()</code> ou <code>karyam main()</code>), de retour <code>पूर्णाङ्कः</code>. Une fonction qui ne rend rien retourne <code>शून्यम्</code>. Les appels imbriqués (<code>gunaya(gunaya(2, 3), 4)</code>) et la récursivité sont vérifiés statiquement (arité, types, existence).</p>
 
 <p><strong>Noms réservés.</strong> Une fonction utilisateur ne peut pas porter le nom d'une fonction native (<a href="#b">annexe B</a>), ni d'aucun de ses alias devanāgarī, latin ou anglais&nbsp;: <code>karyam vargamulam(x: dashamsha) -&gt; dashamsha</code> ou <code>कार्यम् सञ्चिका_पठ(…)</code> sont rejetés. La bibliothèque standard enveloppe donc les natives sous des noms préfixés (<code>मूल_सञ्चिका_पठ</code>, <code>file_read</code>…).</p>
@@ -1249,6 +1260,7 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <tr><td><code>स्थगितम्</code></td><td><code>defer</code></td><td><code>sthagitam</code></td><td>Bloc exécuté à toute sortie de portée</td></tr>
 <tr><td><code>गुप्त</code></td><td><code>gupta</code></td><td>—</td><td>Déclaration privée au fichier</td></tr>
 <tr><td><code>प्रकट</code></td><td><code>prakata</code></td><td><code>pub</code></td><td>Déclaration publique explicite</td></tr>
+<tr><td><code>विधिः</code></td><td><code>vidhi</code></td><td>—</td><td>Type fonction (<code>vidhi[T] -&gt; R</code>)</td></tr>
 <tr><td><code>जाति</code></td><td><code>jati</code></td><td>—</td><td>Enum / type algébrique</td></tr>
 <tr><td><code>परीक्ष</code></td><td><code>pariksha</code></td><td>—</td><td>Filtrage par motif</td></tr>
 <tr><td><code>क्षेत्रम्</code></td><td><code>kshetram</code></td><td><code>kshetra</code></td><td>Scope mémoire</td></tr>

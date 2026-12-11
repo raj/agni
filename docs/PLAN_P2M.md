@@ -42,4 +42,9 @@ de spécialisation, entièrement inlinées à la compilation.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan HOF (rempli en clôture, commit de base `a4579d9`).**
+>
+> - **Tests unitaires** : 286 → 289. **Fixtures ajoutées** : `run/hof_basic.ag`, `fail/hof_capture.ag`, `fail/hof_indirect_arity.ag`.
+> - **Livré** : type `vidhi[T] -> R` (pointeur `i8*` + bitcasts), fonctions nommées comme valeurs, lambdas sans capture soulevées en synthétiques par la monomorphisation (paramètres inférés du contexte `vidhi` ou annotés), appels indirects par variables et immédiats vérifiés contre le type du callee, paramètres `vidhi[T] -> T` génériques spécialisés.
+> - **Inattendus** : le masquage d'une fonction par une variable locale homonyme devait être respecté des deux côtés (l'exemple `parivartya.ag` — fonction et variable `गणकः` — l'a épinglé au codegen) ; les paramètres synthétiques `$T` des lambdas ne doivent pas passer par la substitution de la phase amont.
+> - **Reste** : captures de variables (closures), déduction du type d'une lambda sans contexte ni annotation.
