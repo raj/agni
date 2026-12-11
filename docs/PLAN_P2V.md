@@ -40,8 +40,13 @@ ici, en vague limitée aux duplications identifiables.
   migration), `fail/implicit_copy.ag`, `fail/implicit_copy_assign.ag` ;
   test unitaire typeur (refus déclaration/réaffectation, `copy()`
   accepté, appel accepté).
-- [ ] Docs : référence (sémantique de copie), TODO ligne 278, bilan.
+- [x] Docs : référence (sémantique de copie), TODO ligne 278, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan copie implicite (rempli en clôture, commit de base `93c2f2d`).**
+>
+> - **Tests unitaires** : 303 → 304. **Fixtures ajoutées** : `fail/implicit_copy.ag`, `fail/implicit_copy_assign.ag` ; migrées : `run/shreni_assign_in_scope.ag` (`copy()` explicite, sortie inchangée).
+> - **Livré** : refus au typage des déclarations/réaffectations `श्रेणी[T]`/`T[>..<]` depuis un lieu du même type (message dédié nommant `copy()`) ; littéraux, appels frais, conversions de famille, paramètres/retours/champs conservés. Aucun `.err` existant modifié : les tests A3/B14 concernés attendent désormais le refus de copie (leur scénario d'échappement via alias de déclaration n'existe plus).
+> - **Inattendus** : le refus initial visait aussi les conversions typées depuis un lieu (figé → `श्रेणी`), attrapé par les fixtures frozen/varint — restreint à l'égalité de type cible/source avant migration.
+> - **Reste** : copies implicites via champs de `रूपम्` et retours de lieux (poignées, hors recopie — à décider si une vague 2 du durcissement est voulue).

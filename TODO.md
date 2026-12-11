@@ -275,7 +275,7 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
   - [x] Promotion automatique au retour (`प्रतिगच्छ`) pour `श्रेणी` et `वाक्यम्` construits dans un `क्षेत्र`.
   - [x] Zéro annotation manuelle de durée de vie (`'a`, `Pin`, `Arc<Mutex<...>>`).
   - [x] `[P1]` **Promotion / construction directe des `रूपम्` et `जाति`** contenant des champs Data Stack lors d'un retour depuis un `क्षेत्र`.
-  - [ ] `[P2]` **Sémantique explicite de copie** : interdire la copie implicite $O(n)$ des conteneurs redimensionnables (`T[>..]`) à l'affectation — exiger un `copy()` / `प्रतिलिपि()` explicite. *(`copy()` profond livré ; le bannissement de la copie implicite reste à décider — rupture de sémantique répandue, à traiter en vague dédiée.)*
+  - [x] `[P2]` **Sémantique explicite de copie** : interdire la copie implicite $O(n)$ des conteneurs redimensionnables (`T[>..]`) à l'affectation — exiger un `copy()` / `प्रतिलिपि()` explicite. *(Vague 1 : refus des déclarations/réaffectations `श्रेणी`/`T[>..<]` depuis un lieu du même type ; paramètres, retours, champs et conversions de famille restent des poignées/copies typées.)*
 - [ ] `[P1/P2]` **Disposition mémoire plate et contiguë (*Inline / Flat Layout*)** :
   - [x] Organisation contiguë de base des chaînes et tableaux (`श्रेणी`) + `योजय` et littéral `[]` typé.
   - [x] `[P1]` **Suppression des créneaux uniformes de 8 octets (`i64*`) et des pointeurs cachés** (`emit_to_slot` / `copy_to_data_stack`) : stocker éléments de tableaux, champs de structures, payloads d'enums et captures de tâches directement empaquetés à leur taille et alignement réels en ligne.
