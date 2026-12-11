@@ -1,0 +1,6 @@
+// PLAN_P2Q — `pop` sur un tableau figé : refusé au typage.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[] = [1, 2];
+    mana x = b.pop();
+    pratigaccha 0;
+}

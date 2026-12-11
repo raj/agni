@@ -61,7 +61,11 @@ pub fn has_generics(program: &Program) -> bool {
 fn ty_has_generic(ty: &Type) -> bool {
     match ty {
         Type::TypeParam(_) | Type::Generic { .. } => true,
-        Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => ty_has_generic(e),
+        Type::Shreni(e)
+        | Type::FixedArray(e, _)
+        | Type::BoundedArray(e, _)
+        | Type::FrozenArray(e)
+        | Type::Slice(e) => ty_has_generic(e),
         Type::Ref { pointee, .. } => ty_has_generic(pointee),
         Type::Vidhi { params, ret } => params.iter().any(ty_has_generic) || ty_has_generic(ret),
         Type::Tuple(ts) => ts.iter().any(ty_has_generic),
@@ -233,6 +237,7 @@ pub fn type_key(ty: &Type) -> String {
         Type::Shreni(e) => format!("{}[>..]", type_key(e)),
         Type::FixedArray(e, k) => format!("{}[{}]", type_key(e), k),
         Type::BoundedArray(e, k) => format!("{}[..{}]", type_key(e), k),
+        Type::FrozenArray(e) => format!("{}[]", type_key(e)),
         Type::Slice(e) => format!("{}[:]", type_key(e)),
         Type::Vidhi { params, ret } => format!(
             "vidhi[{}]->{}",
@@ -779,9 +784,11 @@ impl Mono {
                 }
                 Ok(())
             }
-            Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => {
-                self.prevalidate_type(e, active_tp)
-            }
+            Type::Shreni(e)
+            | Type::FixedArray(e, _)
+            | Type::BoundedArray(e, _)
+            | Type::FrozenArray(e)
+            | Type::Slice(e) => self.prevalidate_type(e, active_tp),
             Type::Ref { pointee, .. } => self.prevalidate_type(pointee, active_tp),
             Type::Tuple(ts) => ts
                 .iter()
@@ -880,6 +887,8 @@ impl Mono {
             }
             Type::Shreni(e)
             | Type::FixedArray(e, _)
+            | Type::BoundedArray(e, _)
+            | Type::FrozenArray(e)
             | Type::Slice(e)
             | Type::Ref { pointee: e, .. } => 1 + self.type_complexity(e),
             Type::Tuple(ts) => 1 + ts.iter().map(|t| self.type_complexity(t)).sum::<usize>(),
@@ -919,6 +928,10 @@ impl Mono {
             Type::FixedArray(e, k) => {
                 Type::FixedArray(Box::new(self.instantiate_type(e, subst)?), *k)
             }
+            Type::BoundedArray(e, k) => {
+                Type::BoundedArray(Box::new(self.instantiate_type(e, subst)?), *k)
+            }
+            Type::FrozenArray(e) => Type::FrozenArray(Box::new(self.instantiate_type(e, subst)?)),
             Type::Slice(e) => Type::Slice(Box::new(self.instantiate_type(e, subst)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -1381,6 +1394,10 @@ impl Mono {
             Type::FixedArray(e, k) => {
                 Type::FixedArray(Box::new(self.subst_type_rec(*e, subst)?), k)
             }
+            Type::BoundedArray(e, k) => {
+                Type::BoundedArray(Box::new(self.subst_type_rec(*e, subst)?), k)
+            }
+            Type::FrozenArray(e) => Type::FrozenArray(Box::new(self.subst_type_rec(*e, subst)?)),
             Type::Slice(e) => Type::Slice(Box::new(self.subst_type_rec(*e, subst)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -3142,6 +3159,10 @@ impl Mono {
             Type::FixedArray(e, k) => {
                 Type::FixedArray(Box::new(self.partial_subst(e, bindings)), *k)
             }
+            Type::BoundedArray(e, k) => {
+                Type::BoundedArray(Box::new(self.partial_subst(e, bindings)), *k)
+            }
+            Type::FrozenArray(e) => Type::FrozenArray(Box::new(self.partial_subst(e, bindings))),
             Type::Slice(e) => Type::Slice(Box::new(self.partial_subst(e, bindings))),
             Type::Ref {
                 pointee,
@@ -3186,10 +3207,22 @@ impl Mono {
             return;
         }
         match (pattern, actual) {
-            (Type::Shreni(p), Type::Shreni(a) | Type::Slice(a) | Type::FixedArray(a, _))
-            | (Type::Slice(p), Type::Slice(a) | Type::Shreni(a) | Type::FixedArray(a, _)) => {
-                self.unify_type(p, a, is_lit, bindings)
-            }
+            (
+                Type::Shreni(p) | Type::FrozenArray(p),
+                Type::Shreni(a)
+                | Type::FrozenArray(a)
+                | Type::Slice(a)
+                | Type::FixedArray(a, _)
+                | Type::BoundedArray(a, _),
+            )
+            | (
+                Type::Slice(p),
+                Type::Slice(a)
+                | Type::Shreni(a)
+                | Type::FrozenArray(a)
+                | Type::FixedArray(a, _)
+                | Type::BoundedArray(a, _),
+            ) => self.unify_type(p, a, is_lit, bindings),
             (Type::FixedArray(p, k1), Type::FixedArray(a, k2)) if k1 == k2 => {
                 self.unify_type(p, a, is_lit, bindings)
             }
@@ -3303,7 +3336,11 @@ fn deref_type(ty: &Type) -> Type {
 
 fn elem_type_of(ty: &Type) -> Option<Type> {
     match ty {
-        Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => Some((**e).clone()),
+        Type::Shreni(e)
+        | Type::FixedArray(e, _)
+        | Type::BoundedArray(e, _)
+        | Type::FrozenArray(e)
+        | Type::Slice(e) => Some((**e).clone()),
         _ => None,
     }
 }

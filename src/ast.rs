@@ -28,6 +28,10 @@ pub enum Type {
     /// Tableau à capacité bornée `T[..k]` (P2 vague 9) : `k` éléments en
     /// ligne précédés d'une longueur `i64` en en-tête.
     BoundedArray(Box<Type>, u64),
+    /// Tableau figé `T[]` (P2 vague 10) : dimensionné à la construction
+    /// puis longueur fixe ; poignée `i64*` vers `[len][éléments…]`
+    /// exactement dimensionné sur la pile de données (comme `श्रेणी`).
+    FrozenArray(Box<Type>),
     /// Référence `T&` / `const T&` (étape 9) : pointeur vers le stockage du
     /// type désigné (`pointee`), accès transparent, racine = variable hôte.
     Ref {
@@ -154,6 +158,7 @@ impl std::fmt::Display for Type {
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
             Type::FixedArray(elem, k) => write!(f, "{}[{}]", elem, k),
             Type::BoundedArray(elem, k) => write!(f, "{}[..{}]", elem, k),
+            Type::FrozenArray(elem) => write!(f, "{}[]", elem),
             Type::Ref {
                 pointee,
                 is_const,

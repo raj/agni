@@ -282,8 +282,14 @@ impl Names {
                 }
             }
             Type::Shreni(elem) => Type::Shreni(Box::new(self.expand(elem, ns, tp, path)?)),
+            Type::FrozenArray(elem) => {
+                Type::FrozenArray(Box::new(self.expand(elem, ns, tp, path)?))
+            }
             Type::FixedArray(elem, k) => {
                 Type::FixedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
+            }
+            Type::BoundedArray(elem, k) => {
+                Type::BoundedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
             }
             Type::Ref {
                 pointee,

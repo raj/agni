@@ -270,7 +270,11 @@ impl Type {
 pub fn is_u8_family(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) | Type::BoundedArray(e, _)
+        Type::Shreni(e)
+        | Type::Slice(e)
+        | Type::FixedArray(e, _)
+        | Type::BoundedArray(e, _)
+        | Type::FrozenArray(e)
             if matches!(**e, Type::Int(IntKind::U8))
     )
 }
@@ -361,9 +365,12 @@ fn layout_size_and_align_rec(
             FloatKind::F64 => Ok((8, 8)),
         },
         Type::Satyam => Ok((1, 1)),
-        Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } | Type::Vidhi { .. } => {
-            Ok((8, 8))
-        }
+        Type::Nadi
+        | Type::Shreni(_)
+        | Type::FrozenArray(_)
+        | Type::Pratijna
+        | Type::Ref { .. }
+        | Type::Vidhi { .. } => Ok((8, 8)),
         Type::Custom(name) => {
             if visiting.iter().any(|n| n == name) {
                 return Err(format!("type récursif par valeur : '{}'", name));
@@ -442,6 +449,7 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             Type::Satyam => Ok(Some(1)),
             Type::Nadi
             | Type::Shreni(_)
+            | Type::FrozenArray(_)
             | Type::Pratijna
             | Type::Ref { .. }
             | Type::Vidhi { .. } => Ok(Some(8)),

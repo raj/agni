@@ -1617,7 +1617,9 @@ impl TypeChecker {
                     ))
                 }
             }
-            Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
+            Type::Shreni(elem) | Type::FrozenArray(elem) => {
+                self.validate_type(elem, TypePos::Element, ctx)
+            }
             Type::FixedArray(elem, _) | Type::BoundedArray(elem, _) => {
                 self.validate_type(elem, TypePos::Element, ctx)?;
                 // Un tableau fixe/borné est alloué en ligne : refuser les
@@ -2625,7 +2627,7 @@ impl TypeChecker {
 
     fn holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
-            Type::Shreni(_) => true,
+            Type::Shreni(_) | Type::FrozenArray(_) => true,
             // Une référence pointe vers un stockage qui meurt avec sa racine :
             // pour le masquage de provenance, elle « tient » toujours de la
             // pile (native ou données) de son hôte.
@@ -2861,25 +2863,44 @@ impl TypeChecker {
         match (expected, actual) {
             (
                 Type::Slice(ee),
-                Type::Shreni(ae) | Type::FixedArray(ae, _) | Type::BoundedArray(ae, _),
+                Type::Shreni(ae)
+                | Type::FixedArray(ae, _)
+                | Type::BoundedArray(ae, _)
+                | Type::FrozenArray(ae),
             ) => {
                 return ee == ae;
             }
             (
                 Type::Shreni(ee),
-                Type::Slice(ae) | Type::FixedArray(ae, _) | Type::BoundedArray(ae, _),
+                Type::Slice(ae)
+                | Type::FixedArray(ae, _)
+                | Type::BoundedArray(ae, _)
+                | Type::FrozenArray(ae),
+            ) => {
+                return ee == ae;
+            }
+            (
+                Type::FrozenArray(ee),
+                Type::Slice(ae)
+                | Type::FixedArray(ae, _)
+                | Type::BoundedArray(ae, _)
+                | Type::Shreni(ae)
+                | Type::FrozenArray(ae),
             ) => {
                 return ee == ae;
             }
             (
                 Type::BoundedArray(ee, _),
-                Type::Slice(ae) | Type::FixedArray(ae, _) | Type::Shreni(ae),
+                Type::Slice(ae)
+                | Type::FixedArray(ae, _)
+                | Type::Shreni(ae)
+                | Type::FrozenArray(ae),
             ) => {
                 return ee == ae;
             }
             _ => {}
         }
-        if matches!(expected, Type::Shreni(_))
+        if matches!(expected, Type::Shreni(_) | Type::FrozenArray(_))
             && matches!(expr.kind(), ExprKind::ArrayLit(elements) if elements.is_empty())
         {
             return true;
@@ -2957,7 +2978,8 @@ impl TypeChecker {
                 Type::Shreni(e)
                 | Type::FixedArray(e, _)
                 | Type::Slice(e)
-                | Type::BoundedArray(e, _) => (**e).clone(),
+                | Type::BoundedArray(e, _)
+                | Type::FrozenArray(e) => (**e).clone(),
                 _ => return self.check_expr(expr, env, cx),
             };
             let (count_ty, _) = self.check_expr(count, env, cx)?;
@@ -3020,7 +3042,8 @@ impl TypeChecker {
             Type::Shreni(e)
             | Type::FixedArray(e, _)
             | Type::Slice(e)
-            | Type::BoundedArray(e, _) => &**e,
+            | Type::BoundedArray(e, _)
+            | Type::FrozenArray(e) => &**e,
             _ => return self.check_expr(expr, env, cx),
         };
         let ExprKind::ArrayLit(elements) = expr.kind() else {
@@ -3367,6 +3390,8 @@ impl TypeChecker {
                             info.ty,
                             Type::Custom(_)
                                 | Type::FixedArray(_, _)
+                                | Type::BoundedArray(_, _)
+                                | Type::FrozenArray(_)
                                 | Type::Shreni(_)
                                 | Type::Tuple(_)
                                 | Type::Shunyam
@@ -4126,7 +4151,7 @@ impl TypeChecker {
                     );
                 }
                 let elem_ty = match arr_ty {
-                    Type::Shreni(elem_ty) => *elem_ty,
+                    Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => *elem_ty,
                     Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => *elem_ty,
                     Type::Slice(elem_ty) => *elem_ty,
                     other => {
@@ -4456,7 +4481,7 @@ impl TypeChecker {
                     );
                 }
                 let elem_ty = match arr_ty {
-                    Type::Shreni(elem_ty) => *elem_ty,
+                    Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => *elem_ty,
                     Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => *elem_ty,
                     Type::Slice(elem_ty) => *elem_ty,
                     other => {
@@ -4642,7 +4667,7 @@ impl TypeChecker {
                             t => t.clone(),
                         };
                         match ty {
-                            Type::Shreni(elem) => {
+                            Type::Shreni(elem) | Type::FrozenArray(elem) => {
                                 let p = self.mask(&elem, prov.inner());
                                 (*elem, p)
                             }
@@ -5039,7 +5064,10 @@ impl TypeChecker {
                     let promotable = !self.ty_contains_view(&ret_type)
                         && matches!(
                             &ret_type,
-                            Type::Shreni(_) | Type::Custom(_) | Type::FixedArray(_, _)
+                            Type::Shreni(_)
+                                | Type::FrozenArray(_)
+                                | Type::Custom(_)
+                                | Type::FixedArray(_, _)
                         );
                     if !promotable {
                         let mut diag = Diag::error(format!(
@@ -5081,7 +5109,10 @@ impl TypeChecker {
     fn ty_contains_view_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
             Type::Ref { .. } | Type::Slice(_) => true,
-            Type::Shreni(e) | Type::FixedArray(e, _) => self.ty_contains_view_rec(e, visiting),
+            Type::Shreni(e)
+            | Type::FixedArray(e, _)
+            | Type::BoundedArray(e, _)
+            | Type::FrozenArray(e) => self.ty_contains_view_rec(e, visiting),
             Type::Tuple(ts) => ts.iter().any(|t| self.ty_contains_view_rec(t, visiting)),
             Type::Custom(name) => {
                 if !visiting.insert(name.clone()) {
@@ -5127,7 +5158,7 @@ impl TypeChecker {
             && (v.hi == 0 || !self.ty_contains_view(ty))
             && matches!(
                 ty,
-                Type::Shreni(_) | Type::Custom(_) | Type::FixedArray(_, _)
+                Type::Shreni(_) | Type::FrozenArray(_) | Type::Custom(_) | Type::FixedArray(_, _)
             );
         if copied {
             return Ok(());
@@ -5968,6 +5999,7 @@ impl TypeChecker {
             | Type::Slice(elem)
             | Type::FixedArray(elem, _)
             | Type::BoundedArray(elem, _)
+            | Type::FrozenArray(elem)
             | Type::Ref { pointee: elem, .. } => self.check_size_of(elem),
             Type::TypeParam(n) => Err(format!(
                 "मात्रा (sizeof) : paramètre de type '{}' non spécialisé",
@@ -6353,7 +6385,7 @@ ExprKind::ArrayLit(elements) => {
                 } = index.kind()
                 {
                     let elem_ty = match &arr_ty {
-                        Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) | Type::BoundedArray(e, _) => (**e).clone(),
+                        Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) | Type::BoundedArray(e, _) | Type::FrozenArray(e) => (**e).clone(),
                         other => {
                             return Err(format!(
                                 "Impossible de trancher un type qui n'est pas un tableau : '{}'",
@@ -6391,7 +6423,7 @@ ExprKind::ArrayLit(elements) => {
                     ));
                 }
                 match arr_ty {
-                    Type::Shreni(elem_ty) => {
+                    Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => {
                         let p = self.mask(&elem_ty, arr_prov.inner());
                         Ok((*elem_ty, p))
                     }
@@ -7257,6 +7289,33 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         match &obj_ty {
+            Type::FrozenArray(_) => {
+                // Figé (P2 vague 10) : longueur fixée à la construction —
+                // len/cap lisibles, toute mutation de longueur refusée.
+                if is_len_method(method) || is_cap_method(method) {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "La méthode '{}' sur un tableau figé T[] n'attend aucun argument",
+                            method
+                        ));
+                    }
+                    return Ok((Type::Int(IntKind::I64), Prov::NONE));
+                }
+                if is_push_method(method)
+                    || is_pop_method(method)
+                    || is_clear_method(method)
+                    || is_resize_method(method)
+                {
+                    return Err(format!(
+                        "Erreur de typage : la méthode '{}' est impossible sur un tableau figé T[] (longueur fixée à la construction) ; pour un tableau à longueur variable, utilisez une श्रेणी (T[>..]) ou un borné T[..k]",
+                        method
+                    ));
+                }
+                Err(format!(
+                    "Méthode inconnue '{}' sur un tableau figé T[]",
+                    method
+                ))
+            }
             Type::Shreni(elem_ty) | Type::BoundedArray(elem_ty, _) => {
                 // Borné (P2 vague 9) : mêmes méthodes que la श्रेणi, mais
                 // stockage inline stable — pas d'exigence de pile propre
@@ -7669,7 +7728,9 @@ ExprKind::ArrayLit(elements) => {
     fn array_elem_of(ty: &Type) -> Option<Type> {
         match ty {
             Type::Ref { pointee, .. } => Self::array_elem_of(pointee),
-            Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => Some((**e).clone()),
+            Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) | Type::FrozenArray(e) => {
+                Some((**e).clone())
+            }
             _ => None,
         }
     }
@@ -7697,6 +7758,7 @@ ExprKind::ArrayLit(elements) => {
         fn result_type(ty: &Type) -> Type {
             match ty {
                 Type::Ref { pointee, .. } => result_type(pointee),
+                Type::FrozenArray(e) => Type::FrozenArray(e.clone()),
                 Type::Shreni(e)
                 | Type::FixedArray(e, _)
                 | Type::Slice(e)
@@ -7852,7 +7914,10 @@ ExprKind::ArrayLit(elements) => {
                         Type::Ref { pointee, .. } => (**pointee).clone(),
                         t => t.clone(),
                     };
-                    matches!(dt, Type::Shreni(_) | Type::FixedArray(_, _))
+                    matches!(
+                        dt,
+                        Type::Shreni(_) | Type::FixedArray(_, _) | Type::FrozenArray(_)
+                    )
                 }
                 ParamSpec::Utf8Family => {
                     let dt = match &t {
@@ -8213,7 +8278,7 @@ mod tests {
         match t {
             Type::Custom(n) if n == "NADI_T" => *t = Type::Nadi,
             Type::Custom(n) if n == "PRATIJNA_T" => *t = Type::Pratijna,
-            Type::Shreni(e) => subst_ty(e),
+            Type::Shreni(e) | Type::FrozenArray(e) => subst_ty(e),
             Type::Tuple(types) => types.iter_mut().for_each(subst_ty),
             _ => {}
         }
@@ -12520,5 +12585,37 @@ mod tests {
         )
         .unwrap_err();
         assert!(view.to_string().contains("rétrécit un conteneur"), "{view}");
+    }
+    #[test]
+    fn test_frozen_array_typing() {
+        // Littéral, écriture d'élément, len/cap, conversions ; refus
+        // dédié de push/pop/clear/resize sur un figé.
+        let ok = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                mana b: purnanka[] = [10, 20];
+                b[0] = 1;
+                parivartya v: shreni[purnanka] = b;
+                mana c: purnanka[] = v;
+                pratigaccha b.dairghyam() + b.cap() + c[0];
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        for (prog, method) in [
+            ("b.yojaya(3);", "yojaya"),
+            ("mana x = b.pop();", "pop"),
+            ("b.clear();", "clear"),
+            ("b.resize(1);", "resize"),
+        ] {
+            let src = format!(
+                "karyam mukhyam() -> purnanka {{ mana b: purnanka[] = [1, 2]; {prog} pratigaccha 0; }}"
+            );
+            let err = parse_and_check(&src).unwrap_err();
+            assert!(
+                err.to_string().contains("tableau figé T[]"),
+                "{method}: {err}"
+            );
+        }
     }
 }

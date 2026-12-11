@@ -1,0 +1,6 @@
+// PLAN_P2Q — `योजय` sur un tableau figé : refusé au typage.
+karyam mukhyam() -> purnanka {
+    mana b: purnanka[] = [1, 2];
+    b.yojaya(3);
+    pratigaccha 0;
+}

@@ -453,7 +453,7 @@ impl CodeGen {
             Type::Satyam => "i1".to_string(),
             Type::Shunyam => "void".to_string(),
             Type::Custom(name) => self.custom_ty(name),
-            Type::Shreni(_) => "i64*".to_string(),
+            Type::Shreni(_) | Type::FrozenArray(_) => "i64*".to_string(),
             Type::FixedArray(elem, k) => format!("[{} x {}]", k, self.llvm_type(elem)),
             Type::BoundedArray(elem, k) => {
                 format!("{{ i64, [{} x {}] }}", k, self.llvm_type(elem))
@@ -500,6 +500,7 @@ impl CodeGen {
             Type::Int(_) | Type::Satyam => "0",
             Type::Float(_) => "0.0",
             Type::Shreni(_)
+            | Type::FrozenArray(_)
             | Type::Nadi
             | Type::Pratijna
             | Type::Ref { .. }
@@ -525,7 +526,11 @@ impl CodeGen {
                     Err(format!("type inconnu '{}' pour 'मात्रा' / 'विस्थापनम्'", name))
                 }
             }
-            Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => self.check_layout_known(e),
+            Type::Shreni(e)
+            | Type::Slice(e)
+            | Type::FixedArray(e, _)
+            | Type::BoundedArray(e, _)
+            | Type::FrozenArray(e) => self.check_layout_known(e),
             Type::Ref { pointee, .. } => self.check_layout_known(pointee),
             Type::Tuple(ts) => ts.iter().try_for_each(|t| self.check_layout_known(t)),
             Type::TypeParam(n) => Err(format!(
@@ -783,14 +788,15 @@ impl CodeGen {
             Type::Shreni(e)
             | Type::Slice(e)
             | Type::FixedArray(e, _)
-            | Type::BoundedArray(e, _) => (**e).clone(),
+            | Type::BoundedArray(e, _)
+            | Type::FrozenArray(e) => (**e).clone(),
             other => {
                 let _ = other;
                 Type::Int(IntKind::U8)
             }
         };
         match ty {
-            Type::Shreni(_) => {
+            Type::Shreni(_) | Type::FrozenArray(_) => {
                 let len = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -889,7 +895,7 @@ impl CodeGen {
     ) -> Result<(String, Type), Diag> {
         // (type d'élément, adresse de l'élément 0, longueur)
         let (elem_ty, data_ptr, len) = match &arr_ty {
-            Type::Shreni(elem) => {
+            Type::Shreni(elem) | Type::FrozenArray(elem) => {
                 let len = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -1029,13 +1035,32 @@ impl CodeGen {
         target: &Type,
         out: &mut String,
     ) -> Option<Result<String, Diag>> {
-        let (Type::Shreni(te), Type::Slice(_) | Type::FixedArray(_, _) | Type::BoundedArray(_, _)) =
-            (target, val_ty)
-        else {
-            return None;
+        // Cible `श्रेणी` (sources non-श्रेणी : identité sinon) ou cible
+        // figée `T[]` (toute source de la famille, copie exacte).
+        let te = match (target, val_ty) {
+            (
+                Type::Shreni(te),
+                Type::Slice(_)
+                | Type::FixedArray(_, _)
+                | Type::BoundedArray(_, _)
+                | Type::FrozenArray(_),
+            ) => te,
+            (
+                Type::FrozenArray(te),
+                Type::Slice(_)
+                | Type::FixedArray(_, _)
+                | Type::BoundedArray(_, _)
+                | Type::Shreni(_)
+                | Type::FrozenArray(_),
+            ) => te,
+            _ => return None,
         };
         let val_elem = match val_ty {
-            Type::Slice(e) | Type::FixedArray(e, _) | Type::BoundedArray(e, _) => (**e).clone(),
+            Type::Slice(e)
+            | Type::FixedArray(e, _)
+            | Type::BoundedArray(e, _)
+            | Type::Shreni(e)
+            | Type::FrozenArray(e) => (**e).clone(),
             _ => return None,
         };
         if **te != val_elem {
@@ -1330,7 +1355,7 @@ impl CodeGen {
                     out.push_str(&format!("{}:\n", end_lbl));
                     return Ok((slot, target));
                 }
-                Type::Shreni(elem_ty) => {
+                Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => {
                     let (val, _) =
                         self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
                     return Ok((val, target));
@@ -1381,7 +1406,7 @@ impl CodeGen {
                 }
                 // `shreni[u8] = [1, 2, 3]` : les éléments prennent le type
                 // attendu au lieu de celui, plus large, du premier littéral.
-                Type::Shreni(elem_ty) => {
+                Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => {
                     let (val, _) =
                         self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
                     return Ok((val, target));
@@ -1407,24 +1432,33 @@ impl CodeGen {
                 Type::Shreni(e)
                 | Type::Slice(e)
                 | Type::FixedArray(e, _)
-                | Type::BoundedArray(e, _) => Some((**e).clone()),
+                | Type::BoundedArray(e, _)
+                | Type::FrozenArray(e) => Some((**e).clone()),
                 _ => None,
             }
         };
         if let Type::Slice(te) = &target
             && matches!(
                 val_ty,
-                Type::Shreni(_) | Type::FixedArray(_, _) | Type::BoundedArray(_, _)
+                Type::Shreni(_)
+                    | Type::FixedArray(_, _)
+                    | Type::BoundedArray(_, _)
+                    | Type::FrozenArray(_)
             )
             && fam_elem(&val_ty).as_ref() == Some(te)
         {
             return self.generate_slice_creation(val, val_ty, None, None, false, locals, out);
         }
-        let converted = if matches!(target, Type::Shreni(_))
+        let converted = if matches!(target, Type::Shreni(_) | Type::FrozenArray(_))
             && matches!(
                 val_ty,
-                Type::Slice(_) | Type::FixedArray(_, _) | Type::BoundedArray(_, _)
+                Type::Slice(_)
+                    | Type::FixedArray(_, _)
+                    | Type::BoundedArray(_, _)
+                    | Type::FrozenArray(_)
+                    | Type::Shreni(_)
             )
+            && val_ty != target
             && fam_elem(&val_ty).is_some()
         {
             self.try_shreni_convert(val.clone(), &val_ty, &target, out)
@@ -1442,7 +1476,7 @@ impl CodeGen {
             let elem_ty = (**elem_ty).clone();
             let cap = *cap;
             let (src_base, src_len) = match &val_ty {
-                Type::Shreni(e) => {
+                Type::Shreni(e) | Type::FrozenArray(e) => {
                     let len = self.new_reg();
                     out.push_str(&format!(
                         "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -2425,7 +2459,7 @@ impl CodeGen {
         //    niveau d'entrée (fast path pour श्रेणी scalaire, promotion
         //    récursive en 2 phases pour रूपम् / जाति / composites DS).
         let fast_scalar_shreni = match &ret_type {
-            Type::Shreni(elem_ty) if !self.ty_holds_ds(elem_ty) => {
+            Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) if !self.ty_holds_ds(elem_ty) => {
                 let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
                 Some(elem_size)
             }
@@ -2514,7 +2548,7 @@ impl CodeGen {
 
     fn ty_holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
-            Type::Shreni(_) => true,
+            Type::Shreni(_) | Type::FrozenArray(_) => true,
             // Une tranche en elle-même n'exige rien : sa valeur se recopie
             // telle quelle, et le typeur refuse qu'elle vise un stockage
             // local. Seul un payload de जाति en demande la promotion.
@@ -2568,7 +2602,9 @@ impl CodeGen {
         let mut body = String::new();
 
         match ty {
-            Type::Shreni(elem_ty) => self.emit_promote_shreni_body(elem_ty, &mut body)?,
+            Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => {
+                self.emit_promote_shreni_body(elem_ty, &mut body)?
+            }
             Type::FixedArray(elem_ty, k) => {
                 self.emit_promote_fixed_body(&ty_llvm, elem_ty, *k, &mut body)?
             }
@@ -3277,7 +3313,7 @@ impl CodeGen {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
                 let (elem_ty, fixed_container) = match &arr_ty {
-                    Type::Shreni(e) => ((**e).clone(), None),
+                    Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
@@ -3383,7 +3419,7 @@ impl CodeGen {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
                 let (elem_ty, fixed_container) = match &arr_ty {
-                    Type::Shreni(e) => ((**e).clone(), None),
+                    Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
@@ -4223,7 +4259,7 @@ impl CodeGen {
                 let (iv, it) = self.generate_expr(iter, locals, out)?;
                 let (iv, it) = self.deref_if_ref(iv, &it, out);
                 match it {
-                    Type::Shreni(elem) => {
+                    Type::Shreni(elem) | Type::FrozenArray(elem) => {
                         let len = self.new_reg();
                         out.push_str(&format!(
                             "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -5484,7 +5520,7 @@ impl CodeGen {
                         let (_, len) = self.slice_field_ptrs(&obj_val, elem, out);
                         return Ok((len, Type::Int(IntKind::I64)));
                     }
-                    if let Type::Shreni(_) = obj_ty {
+                    if let Type::Shreni(_) | Type::FrozenArray(_) = obj_ty {
                         let len_reg = self.new_reg();
                         out.push_str(&format!(
                             "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -5507,6 +5543,14 @@ impl CodeGen {
                         Type::Slice(elem) => {
                             let (_, len) = self.slice_field_ptrs(&obj_val, elem, out);
                             return Ok((len, Type::Int(IntKind::I64)));
+                        }
+                        Type::FrozenArray(_) => {
+                            let len_reg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = call i64 @agni_array_len(i64* {})\n",
+                                len_reg, obj_val
+                            ));
+                            return Ok((len_reg, Type::Int(IntKind::I64)));
                         }
                         Type::Shreni(elem_ty) => {
                             let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
@@ -5794,7 +5838,7 @@ impl CodeGen {
                     );
                 }
                 let (elem_ty, fixed_container) = match &arr_ty {
-                    Type::Shreni(e) => ((**e).clone(), None),
+                    Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
@@ -6945,7 +6989,7 @@ impl CodeGen {
         let (val, ty) = self.generate_expr(expr, locals, out)?;
         let (val, ty) = self.deref_if_ref(val, &ty, out);
         match &ty {
-            Type::Shreni(elem) => {
+            Type::Shreni(elem) | Type::FrozenArray(elem) => {
                 let len = self.new_reg();
                 out.push_str(&format!(
                     "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -6983,6 +7027,15 @@ impl CodeGen {
             Type::Ref { .. } => {
                 let (v, t) = self.deref_if_ref(val, ty, out);
                 self.generate_deep_copy(v, &t, _locals, out)
+            }
+            Type::FrozenArray(elem) => {
+                let (arr, _) = self.generate_deep_copy(
+                    val,
+                    &Type::Shreni(Box::new((**elem).clone())),
+                    _locals,
+                    out,
+                )?;
+                Ok((arr, ty.clone()))
             }
             Type::Shreni(elem) => {
                 let elem = (**elem).clone();
@@ -7716,6 +7769,7 @@ fn llvm_align(ty: &Type) -> usize {
         Type::Float(FloatKind::F32) => 4,
         Type::FixedArray(elem, _) => llvm_align(elem),
         Type::BoundedArray(elem, _) => llvm_align(elem).max(8),
+        Type::FrozenArray(_) => 8,
         _ => 8,
     }
 }

@@ -1,0 +1,38 @@
+// PLAN_P2Q — tableaux figés `T[]` : longueur fixée à la construction,
+// contenu mutable, conversions de famille, champ, paramètre/retour
+// (promotion), tranche, itération et `copy()`.
+rupam PanierF { items: purnanka[] }
+karyam fabriquer(n: purnanka) -> purnanka[] {
+    mana b: purnanka[] = [7; n];
+    pratigaccha b;
+}
+karyam somme(b: purnanka[]) -> purnanka {
+    parivartya s = 0;
+    prati v anu b { s = s + v; }
+    pratigaccha s;
+}
+karyam mukhyam() -> purnanka {
+    mana b: purnanka[] = [10, 20, 30];
+    b[1] = 25;
+    mudraya("%ld %ld %ld\n", b.dairghyam(), b.cap(), b[1]);
+    mana s = b[0..2];
+    parivartya somme_totale = 0;
+    prati v anu b { somme_totale = somme_totale + v; }
+    mudraya("%ld %ld %ld\n", s[1], somme_totale, somme(fabriquer(3)));
+    parivartya v: shreni[purnanka] = [1, 2];
+    v.yojaya(3);
+    mana g: purnanka[] = v;
+    mana h: shreni[purnanka] = g;
+    mana fixe: purnanka[2] = [9, 8];
+    mana gf: purnanka[] = fixe;
+    mana borne: purnanka[..4] = gf;
+    mudraya("%ld %ld %ld %ld %ld\n", g.dairghyam(), h.dairghyam(), gf[1], borne.dairghyam(), borne[0]);
+    mana p = PanierF { items: [5, 6] };
+    p.items[0] = 50;
+    mana sl: purnanka[:] = p.items;
+    mana c = copy(g);
+    c[0] = 99;
+    mana vide: purnanka[] = [];
+    mudraya("%ld %ld %ld %ld\n", p.items[0], sl[1], g[0] + c[0], vide.dairghyam());
+    pratigaccha 0;
+}

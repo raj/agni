@@ -1402,6 +1402,11 @@ impl Parser {
                 ty = Type::BoundedArray(Box::new(ty), n);
                 continue;
             }
+            if self.match_token(&TokenKind::RBracket) {
+                // `T[]` (P2 vague 10) : tableau figé à la construction.
+                ty = Type::FrozenArray(Box::new(ty));
+                continue;
+            }
             let n = match self.peek_kind().clone() {
                 TokenKind::IntLit(v) if v >= 0 => Some(v as u64),
                 TokenKind::IntLitU64(v) => Some(v),

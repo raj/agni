@@ -31,14 +31,14 @@ puis figé**, en-tête `len` inline.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Type `FrozenArray` : layout (`ty.rs`), parseur suffixe `[]`,
+- [x] Type `FrozenArray` : layout (`ty.rs`), parseur suffixe `[]`,
   validation, conversions (`compatible`, `holds_ds`, littéraux),
   résolution et monomorphisation.
-- [ ] Typeur : indexation, itération, méthodes (`len`/`cap`,
+- [x] Typeur : indexation, itération, méthodes (`len`/`cap`,
   refus dédié de `push`/`pop`/`clear`/`resize`).
-- [ ] Codegen : poignée `i64*`, création exacte, conversions de
+- [x] Codegen : poignée `i64*`, création exacte, conversions de
   famille, tranches/itérration/`u8`, promotion, `copy()`.
-- [ ] Fixtures : `run/frozen_array.ag` (littéral, répétition à compte
+- [x] Fixtures : `run/frozen_array.ag` (littéral, répétition à compte
   runtime, conversion depuis `श्रेणी`, tranche, itération, écriture
   d'élément), `fail/` (`push` refusé, `pop` refusé), test unitaire
   typeur.
