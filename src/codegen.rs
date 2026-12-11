@@ -1272,139 +1272,6 @@ impl CodeGen {
         }
     }
 
-    /// Copie une रूपम् / जाति sur la Data Stack (agni_stack_alloc) et renvoie
-    /// le pointeur typé de la copie (stockage dans un créneau i64).
-    fn copy_to_data_stack(&mut self, name: &str, src: &str, out: &mut String) -> String {
-        let ty_str = self.custom_ty(name);
-        let size_ptr = self.new_reg();
-        out.push_str(&format!(
-            "  {} = getelementptr {}, {}* null, i32 1\n",
-            size_ptr, ty_str, ty_str
-        ));
-        let size = self.new_reg();
-        out.push_str(&format!(
-            "  {} = ptrtoint {}* {} to i64\n",
-            size, ty_str, size_ptr
-        ));
-        let raw = self.new_reg();
-        out.push_str(&format!(
-            "  {} = call i8* @agni_stack_alloc(i64 {})\n",
-            raw, size
-        ));
-        let dst = self.new_reg();
-        out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", dst, raw, ty_str));
-        self.emit_copy(&ty_str, src, &dst, out);
-        dst
-    }
-
-    /// Convertit une valeur Agni en créneau i64 (éléments de श्रेणी, payload
-    /// de जाति, environnement de tâche) : élargissement signé ou non pour les
-    /// entiers étroits, bitcast pour les flottants, zext pour les booléens,
-    /// ptrtoint pour les pointeurs, et pour une रूपम् / जाति un pointeur vers
-    /// une COPIE sur la Data Stack.
-    ///
-    /// Les bits bas sont conservés dans tous les cas : `emit_from_slot` retrouve
-    /// la valeur exacte.
-    fn emit_to_slot(&mut self, val: &str, ty: &Type, out: &mut String) -> Result<String, Diag> {
-        let r = self.new_reg();
-        match ty {
-            Type::Int(k) => {
-                if k.bits() == 64 {
-                    return Ok(val.to_string());
-                }
-                let op = if k.is_signed() { "sext" } else { "zext" };
-                out.push_str(&format!("  {} = {} {} {} to i64\n", r, op, k.llvm(), val));
-            }
-            Type::Float(FloatKind::F64) => {
-                out.push_str(&format!("  {} = bitcast double {} to i64\n", r, val));
-            }
-            Type::Float(FloatKind::F32) => {
-                let bits = self.new_reg();
-                out.push_str(&format!("  {} = bitcast float {} to i32\n", bits, val));
-                out.push_str(&format!("  {} = zext i32 {} to i64\n", r, bits));
-            }
-            Type::Satyam => out.push_str(&format!("  {} = zext i1 {} to i64\n", r, val)),
-            Type::Nadi | Type::Pratijna | Type::Shreni(_) | Type::Ref { .. } => {
-                let ty_str = self.llvm_type(ty);
-                out.push_str(&format!("  {} = ptrtoint {} {} to i64\n", r, ty_str, val));
-            }
-            Type::Custom(name) => {
-                let copy = self.copy_to_data_stack(name, val, out);
-                let ty_str = self.custom_ty(name);
-                out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", r, ty_str, copy));
-            }
-            Type::FixedArray(_, _) | Type::Slice(_) => {
-                // Comme une रूपम् : copie de l'agrégat sur la Data Stack.
-                let ty_str = self.llvm_type(ty);
-                let (size, _) = self.layout_size_and_align(ty)?;
-                let raw = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = call i8* @agni_stack_alloc(i64 {})\n",
-                    raw, size
-                ));
-                let dst = self.new_reg();
-                out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", dst, raw, ty_str));
-                self.emit_copy(&ty_str, val, &dst, out);
-                out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", r, ty_str, dst));
-            }
-            Type::Shunyam => {
-                return Err(
-                    "Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être stockée".to_string(),
-                );
-            }
-            Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => {
-                return Err(
-                    "Un agrégat de retours multiples ne peut pas être placé dans une श्रेणी"
-                        .to_string(),
-                );
-            }
-        }
-        Ok(r)
-    }
-
-    /// Lecture symétrique de `emit_to_slot` : pour une रूपम् / जाति, renvoie le
-    /// pointeur vers la valeur stockée (modifiable en place).
-    fn emit_from_slot(&mut self, raw: &str, ty: &Type, out: &mut String) -> Result<String, Diag> {
-        let r = self.new_reg();
-        match ty {
-            Type::Int(k) => {
-                if k.bits() == 64 {
-                    return Ok(raw.to_string());
-                }
-                out.push_str(&format!("  {} = trunc i64 {} to {}\n", r, raw, k.llvm()));
-            }
-            Type::Float(FloatKind::F64) => {
-                out.push_str(&format!("  {} = bitcast i64 {} to double\n", r, raw));
-            }
-            Type::Float(FloatKind::F32) => {
-                let bits = self.new_reg();
-                out.push_str(&format!("  {} = trunc i64 {} to i32\n", bits, raw));
-                out.push_str(&format!("  {} = bitcast i32 {} to float\n", r, bits));
-            }
-            Type::Satyam => out.push_str(&format!("  {} = trunc i64 {} to i1\n", r, raw)),
-            Type::Nadi
-            | Type::Pratijna
-            | Type::Shreni(_)
-            | Type::Custom(_)
-            | Type::Ref { .. }
-            | Type::Slice(_)
-            | Type::FixedArray(_, _) => {
-                let ty_str = self.llvm_param_type(ty);
-                out.push_str(&format!("  {} = inttoptr i64 {} to {}\n", r, raw, ty_str));
-            }
-            Type::Shunyam => {
-                return Err("Une valeur 'शून्यम्' (shunyam / vide) ne peut pas être lue".to_string());
-            }
-            Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => {
-                return Err(
-                    "Un agrégat de retours multiples ne peut pas être lu depuis une श्रेणी"
-                        .to_string(),
-                );
-            }
-        }
-        Ok(r)
-    }
-
     /// Conversion d'une condition (यदि / यावत्) en i1 : tout nombre non nul
     /// est vrai (NaN est faux pour un flottant).
     /// Accès transparent (étape 9) : si `ty` est une référence, charge le
@@ -2923,7 +2790,7 @@ impl CodeGen {
                     new_ptr, slot
                 ));
             }
-            // Champ de structure : le créneau du champ est déjà mis à jour par
+            // Champ de structure : l'emplacement du champ est déjà mis à jour par
             // `generate_shreni_push` (y compris en position d'expression).
             ExprKind::FieldAccess { .. } => {}
             other => {
@@ -3631,10 +3498,12 @@ impl CodeGen {
     }
 
     /// असमकालिक (asamakalika) : le corps devient une fonction `i8* (i8*)`
-    /// recevant un environnement (créneaux i64) des variables capturées PAR
-    /// VALEUR. Une रूपम् / जाति capturée est copiée sur la Data Stack du
-    /// parent (instantané ; valide car la tâche est jointe avant le rollback
-    /// de cette zone). Les प्रतिज्ञा ne sont jamais capturées.
+    /// recevant une structure littérale typée `{ T0, T1, ... }` (ou un tampon
+    /// de 8 octets sans capture) des variables capturées PAR VALEUR :
+    /// scalaires, pointeurs et agrégats (रूपम् / जाति / tranche / tableau fixe)
+    /// sont copiés en ligne dans cet environnement tas puis recopiés dans les
+    /// allocas de la tâche avant libération immédiate via `agni_env_free`.
+    /// Les प्रतिज्ञा ne sont jamais capturées.
     fn generate_async(
         &mut self,
         task_var: Option<&str>,
@@ -3654,6 +3523,15 @@ impl CodeGen {
         let mut slots: Vec<(String, Type)> = Vec::new();
         let mut name_slots: Vec<(String, usize)> = Vec::new();
         for (name, (addr, ty)) in captured {
+            if matches!(
+                ty,
+                Type::Shunyam | Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. }
+            ) {
+                return Err(format!(
+                    "Type non capturable dans une tâche 'असमकालिक' pour '{}'",
+                    name
+                ));
+            }
             let idx = match slots.iter().position(|(a, _)| a == addr) {
                 Some(i) => i,
                 None => {
@@ -3665,29 +3543,52 @@ impl CodeGen {
         }
 
         let env_raw = self.new_reg();
-        out.push_str(&format!(
-            "  {} = call i8* @agni_env_alloc(i64 {})\n",
-            env_raw,
-            slots.len().max(1) * 8
-        ));
-        let env_i64 = self.new_reg();
-        out.push_str(&format!(
-            "  {} = bitcast i8* {} to i64*\n",
-            env_i64, env_raw
-        ));
-        for (i, (addr, ty)) in slots.iter().enumerate() {
-            let val = self.load_value(ty, addr, out);
-            let raw = self.emit_to_slot(&val, ty, out)?;
-            let slot_ptr = self.new_reg();
+        let env_ty = if slots.is_empty() {
             out.push_str(&format!(
-                "  {} = getelementptr inbounds i64, i64* {}, i64 {}\n",
-                slot_ptr, env_i64, i
+                "  {} = call i8* @agni_env_alloc(i64 8)\n",
+                env_raw
+            ));
+            None
+        } else {
+            let field_tys: Vec<String> = slots.iter().map(|(_, ty)| self.llvm_type(ty)).collect();
+            let env_ty = format!("{{ {} }}", field_tys.join(", "));
+            let size_ptr = self.new_reg();
+            out.push_str(&format!(
+                "  {} = getelementptr {}, {}* null, i32 1\n",
+                size_ptr, env_ty, env_ty
+            ));
+            let raw_size = self.new_reg();
+            out.push_str(&format!(
+                "  {} = ptrtoint {}* {} to i64\n",
+                raw_size, env_ty, size_ptr
+            ));
+            let cmp = self.new_reg();
+            out.push_str(&format!("  {} = icmp slt i64 {}, 8\n", cmp, raw_size));
+            let alloc_size = self.new_reg();
+            out.push_str(&format!(
+                "  {} = select i1 {}, i64 8, i64 {}\n",
+                alloc_size, cmp, raw_size
             ));
             out.push_str(&format!(
-                "  store i64 {}, i64* {}, align 8\n",
-                raw, slot_ptr
+                "  {} = call i8* @agni_env_alloc(i64 {})\n",
+                env_raw, alloc_size
             ));
-        }
+            let env_typed = self.new_reg();
+            out.push_str(&format!(
+                "  {} = bitcast i8* {} to {}*\n",
+                env_typed, env_raw, env_ty
+            ));
+            for (i, (addr, ty)) in slots.iter().enumerate() {
+                let val = self.load_value(ty, addr, out);
+                let field_ptr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                    field_ptr, env_ty, env_ty, env_typed, i
+                ));
+                self.store_value(ty, &val, &field_ptr, out)?;
+            }
+            Some(env_ty)
+        };
 
         let task_name = format!("agni_task.{}", self.task_counter);
         self.task_counter += 1;
@@ -3698,34 +3599,24 @@ impl CodeGen {
             &Type::Int(IntKind::I64),
             body,
             |cg, t_locals, t_out| {
-                let env = cg.new_reg();
-                t_out.push_str(&format!("  {} = bitcast i8* %env to i64*\n", env));
-                let mut addrs = Vec::new();
-                for (i, (_, ty)) in slots.iter().enumerate() {
-                    let slot_ptr = cg.new_reg();
-                    t_out.push_str(&format!(
-                        "  {} = getelementptr inbounds i64, i64* {}, i64 {}\n",
-                        slot_ptr, env, i
-                    ));
-                    let raw = cg.new_reg();
-                    t_out.push_str(&format!(
-                        "  {} = load i64, i64* {}, align 8\n",
-                        raw, slot_ptr
-                    ));
-                    let val = cg.emit_from_slot(&raw, ty, t_out)?;
-                    let addr = match ty {
-                        // Pointeur vers la copie Data Stack : stockage de la variable
-                        Type::Custom(_) => val,
-                        _ => {
-                            let a = cg.alloca(ty);
-                            cg.store_value(ty, &val, &a, t_out)?;
-                            a
-                        }
-                    };
-                    addrs.push(addr);
-                }
-                for (name, idx) in &name_slots {
-                    t_locals.insert(name.clone(), (addrs[*idx].clone(), slots[*idx].1.clone()));
+                if let Some(env_ty) = env_ty.as_ref() {
+                    let env = cg.new_reg();
+                    t_out.push_str(&format!("  {} = bitcast i8* %env to {}*\n", env, env_ty));
+                    let mut addrs = Vec::new();
+                    for (i, (_, ty)) in slots.iter().enumerate() {
+                        let field_ptr = cg.new_reg();
+                        t_out.push_str(&format!(
+                            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
+                            field_ptr, env_ty, env_ty, env, i
+                        ));
+                        let val = cg.load_value(ty, &field_ptr, t_out);
+                        let a = cg.alloca(ty);
+                        cg.store_value(ty, &val, &a, t_out)?;
+                        addrs.push(a);
+                    }
+                    for (name, idx) in &name_slots {
+                        t_locals.insert(name.clone(), (addrs[*idx].clone(), slots[*idx].1.clone()));
+                    }
                 }
                 // L'environnement (heap) est déballé : libération immédiate
                 t_out.push_str("  call void @agni_env_free(i8* %env)\n");
@@ -6944,43 +6835,64 @@ mod tests {
             "{}",
             task
         );
-        // Lecture symétrique des créneaux selon le type capturé
+        let env_ty = "{ i64*, i1, i8*, %enum.E, double, %struct.P, { i8*, i64 } }";
+        // Parent : structure littérale typée, taille via GEP null (>= 8), pas de créneau ni Data Stack
         assert!(
-            task.contains(" to double"),
-            "dashamsha : bitcast :\n{}",
-            task
-        );
-        assert!(
-            task.contains(" = trunc i64 %r"),
-            "satyam : trunc :\n{}",
-            task
-        );
-        assert!(
-            task.contains(" to i8*"),
-            "vakyam / nadi : inttoptr :\n{}",
-            task
-        );
-        assert!(task.contains(" to i64*"), "shreni : inttoptr :\n{}", task);
-        assert!(
-            task.contains(" to %struct.P*") && task.contains(" to %enum.E*"),
+            main.contains(&format!(
+                "getelementptr {}, {}* null, i32 1",
+                env_ty, env_ty
+            )),
             "{}",
-            task
+            main
+        );
+        assert!(main.contains("select i1"), "{}", main);
+        assert!(
+            !main.contains("getelementptr %struct.P, %struct.P* null, i32 1")
+                && !main.contains("getelementptr %enum.E, %enum.E* null, i32 1")
+                && !main.contains("agni_stack_alloc"),
+            "{}",
+            main
+        );
+        // Déballage typé dans la tâche avant agni_env_free, sans créneau i64
+        let unpack = task
+            .split("call void @agni_env_free")
+            .next()
+            .expect("agni_env_free absent");
+        assert!(
+            unpack.contains(&format!("bitcast i8* %env to {}*", env_ty)),
+            "{}",
+            unpack
+        );
+        assert!(
+            unpack.contains("alloca double")
+                && unpack.contains("alloca i1")
+                && unpack.contains("alloca i8*")
+                && unpack.contains("alloca i64*")
+                && unpack.contains("alloca %struct.P")
+                && unpack.contains("alloca %enum.E")
+                && unpack.contains("alloca { i8*, i64 }"),
+            "{}",
+            unpack
+        );
+        assert!(
+            unpack.contains("load %struct.P, %struct.P*")
+                && unpack.contains("store %struct.P %")
+                && unpack.contains("load %enum.E, %enum.E*")
+                && unpack.contains("store %enum.E %"),
+            "{}",
+            unpack
+        );
+        assert!(
+            !unpack.contains("inttoptr")
+                && !unpack.contains("trunc")
+                && !unpack.contains("bitcast i64"),
+            "plus de conversion de créneau au déballage :\n{}",
+            unpack
         );
         assert!(
             !task.contains("%var."),
             "registres uniques, pas de noms dérivés :\n{}",
             task
-        );
-        // Parent : copie Data Stack des रूपम् / जाति capturées (instantané)
-        assert!(
-            main.contains("getelementptr %struct.P, %struct.P* null, i32 1"),
-            "{}",
-            main
-        );
-        assert!(
-            main.contains("getelementptr %enum.E, %enum.E* null, i32 1"),
-            "{}",
-            main
         );
         // Corps de tâche : pratigaccha 3 → résultat i8* ; fin de corps → null
         assert!(
@@ -6995,25 +6907,69 @@ mod tests {
     fn test_async_captures_idam_in_method() {
         let ir = ir_of_program(&async_program());
         let m = function_body(&ir, "@agni_m.P.prakshepa(");
-        // idam (deux noms) capturé une seule fois, par copie Data Stack
-        assert_eq!(
-            m.matches("call i8* @agni_env_alloc(i64 16)").count(),
-            1,
-            "{}",
+        let env_ty = "{ i8*, %struct.P }";
+        // idam (deux noms) capturé une seule fois dans l'environnement typé { i8*, %struct.P }
+        assert_eq!(m.matches("call i8* @agni_env_alloc(").count(), 1, "{}", m);
+        assert!(
+            m.contains(&format!(
+                "getelementptr {}, {}* null, i32 1",
+                env_ty, env_ty
+            )),
+            "idam ne doit pas être dupliqué :\n{}",
             m
         );
-        assert!(
-            m.contains("load %struct.P, %struct.P* %arg.idam"),
+        assert_eq!(
+            m.matches("load %struct.P, %struct.P* %arg.idam").count(),
+            1,
             "copie de *idam :\n{}",
             m
         );
         let task = function_body(&ir, "@agni_task.0(");
-        assert!(task.contains(" to %struct.P*"), "{}", task);
+        assert!(
+            task.contains(&format!("bitcast i8* %env to {}*", env_ty))
+                && task.contains("alloca %struct.P"),
+            "{}",
+            task
+        );
         assert!(
             task.contains("call void @agni_nadi_send(i8* %r"),
             "{}",
             task
         );
+    }
+
+    #[test]
+    fn test_async_empty_and_narrow_capture_env_size() {
+        let src = r#"
+कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+    असमकालिक {
+        प्रतिगच्छ ;
+    }
+    मान b: सत्यम् = सत्यम् ;
+    असमकालिक {
+        मान c: सत्यम् = b ;
+    }
+    प्रतिगच्छ ० ;
+}
+"#;
+        let ir = ir_of(src);
+        let main = function_body(&ir, "@main(");
+        // Sans capture : allocation directe de 8 octets, aucun bitcast de struct
+        assert!(main.contains("call i8* @agni_env_alloc(i64 8)"), "{}", main);
+        // Capture étroite ({ i1 }) : taille bornée inférieurement à 8 octets via select
+        assert!(
+            main.contains("getelementptr { i1 }, { i1 }* null, i32 1")
+                && main.contains("icmp slt i64")
+                && main.contains("select i1"),
+            "{}",
+            main
+        );
+        let t0 = function_body(&ir, "@agni_task.0(");
+        assert!(t0.contains("call void @agni_env_free(i8* %env)"), "{}", t0);
+        assert!(!t0.contains("bitcast i8* %env"), "{}", t0);
+        let t1 = function_body(&ir, "@agni_task.1(");
+        assert!(t1.contains("bitcast i8* %env to { i1 }*"), "{}", t1);
+        assert_registers_local(&ir);
     }
 
     #[test]
