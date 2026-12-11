@@ -4516,6 +4516,35 @@ impl CodeGen {
                     return self.generate_shreni_push(object, args, locals, out);
                 }
                 let (obj_ptr, obj_ty) = self.generate_expr(object, locals, out)?;
+                // UFCS (P2 vague 3) : pas de méthode de la structure → la
+                // fonction de son espace de noms, receveur en premier
+                // argument (généré une seule fois ci-dessus).
+                if let Type::Custom(s_name) = &obj_ty
+                    && !self
+                        .method_map
+                        .contains_key(&(s_name.clone(), method.to_string()))
+                {
+                    let ns = split_ns_prefix(s_name).map(|(n, _)| n);
+                    let key = crate::resolve::qname(ns, method);
+                    if let Some(sig) = self.fn_sigs.get(&key).cloned()
+                        && !sig.params.is_empty()
+                    {
+                        let mut arg_parts = vec![format!(
+                            "{} {}",
+                            self.llvm_param_type(&sig.params[0]),
+                            obj_ptr
+                        )];
+                        arg_parts.extend(
+                            self.generate_args(args, &sig.params[1..], locals, out)?,
+                        );
+                        return Ok(self.emit_call(
+                            &function_symbol(&key),
+                            &sig.return_type,
+                            &arg_parts,
+                            out,
+                        ));
+                    }
+                }
                 self.generate_method_call(obj_ptr, obj_ty, method, args, locals, out)
             }
             ExprKind::Unary { op, expr } => {

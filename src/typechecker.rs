@@ -6213,6 +6213,107 @@ ExprKind::ArrayLit(elements) => {
         Ok(())
     }
 
+    /// Appel UFCS (P2 vague 3) : `receveur.f(args)` résolu vers la fonction
+    /// `f(receveur, args)` de l'espace de noms du type receveur, quand la
+    /// structure n'a pas de méthode `f`.
+    #[allow(clippy::too_many_arguments)]
+    fn check_ufcs_call(
+        &self,
+        object: &Expr,
+        receiver_ty: &Type,
+        obj_prov: Prov,
+        s_name: &str,
+        method: &str,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+        call_span: Span,
+    ) -> Result<(Type, Prov), Diag> {
+        let ns = s_name.split_once("::").map(|(n, _)| n);
+        let key = qname(ns, method);
+        let Some(sig) = self.functions.get(&key).cloned() else {
+            return Err(format!(
+                "Méthode inconnue '{}' sur la structure '{}'",
+                method, s_name
+            ));
+        };
+        if let Some(o) = self.fn_origin.get(&key) {
+            let o = *o;
+            self.check_visible(&o, cx.file, &format!("la fonction '{}'", key))?;
+        }
+        if sig.param_types.is_empty() {
+            return Err(format!(
+                "Appel UFCS '{}' impossible : la fonction '{}' ne prend aucun argument receveur",
+                method, key
+            ));
+        }
+        if args.len() + 1 != sig.param_types.len() {
+            return Err(format!(
+                "Nombre d'arguments incorrect pour l'appel UFCS '{}' : attendu {} (receveur inclus), trouvé {}",
+                method,
+                sig.param_types.len(),
+                args.len() + 1
+            ));
+        }
+        // Emprunt implicite du receveur-place vers un paramètre `T&`
+        // (comme `idam` pour les méthodes), avec la règle de constance
+        // de `&place` : un receveur immuable ne donne qu'un `const T&`.
+        let receiver_deref = match receiver_ty {
+            Type::Ref { pointee, .. } => (**pointee).clone(),
+            t => t.clone(),
+        };
+        let borrow_ok = match &sig.param_types[0] {
+            Type::Ref {
+                pointee,
+                is_const: pc,
+                ..
+            } => {
+                **pointee == receiver_deref
+                    && matches!(
+                        object.kind(),
+                        ExprKind::Variable(_)
+                            | ExprKind::FieldAccess { .. }
+                            | ExprKind::IndexAccess { .. }
+                    )
+                    && (*pc || !self.place_is_const(object, env, cx)?)
+            }
+            _ => false,
+        };
+        if !borrow_ok && !self.accepts(&sig.param_types[0], object, receiver_ty, env) {
+            return Err(format!(
+                "Incohérence de type pour l'appel UFCS '{}' : la fonction '{}' attend un receveur '{}', trouvé '{}'",
+                method, key, sig.param_types[0], receiver_ty
+            ));
+        }
+        let mut ds_args = Vec::new();
+        if self.holds_ds(&sig.param_types[0]) {
+            ds_args.push(self.mask(&sig.param_types[0], obj_prov));
+        }
+        for (i, (arg, expected_ty)) in args.iter().zip(sig.param_types.iter().skip(1)).enumerate() {
+            let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
+            if !self.accepts(expected_ty, arg, &actual_ty, env) {
+                return Err(Self::mismatch(
+                    expected_ty,
+                    arg,
+                    format!(
+                        "Incohérence de type pour l'argument {} de l'appel UFCS '{}' : attendu '{}', trouvé '{}'",
+                        i + 2,
+                        method,
+                        expected_ty,
+                        actual_ty
+                    ),
+                ));
+            }
+            if self.holds_ds(expected_ty) {
+                ds_args.push(p);
+            }
+        }
+        let summary = self.summary_of(&Callee::Func(key.clone()));
+        self.check_leaky_call(&summary, &ds_args, None, env, cx, &key, call_span)?;
+        let prov = self.call_result_prov(&sig.return_type, &summary, &ds_args, None, env.level);
+        Ok((sig.return_type.clone(), prov))
+    }
+
     fn check_method_call(
         &self,
         object: &Expr,
@@ -6229,6 +6330,7 @@ ExprKind::ArrayLit(elements) => {
         // est le désigné ; une référence constante n'admet que les lectures
         // (len) — pas de méthode (toutes mutent `idam` en Agni), pas de push.
         let is_ref = matches!(&obj_ty, Type::Ref { .. });
+        let receiver_ty = obj_ty.clone();
         let (obj_ty, const_ref) = match &obj_ty {
             Type::Ref {
                 pointee, is_const, ..
@@ -6543,15 +6645,21 @@ ExprKind::ArrayLit(elements) => {
             Type::Custom(s_name)
                 if self.structs.contains_key(s_name) || self.enums.contains_key(s_name) =>
             {
-                let m_info = self
-                    .methods
-                    .get(&(s_name.clone(), method.to_string()))
-                    .ok_or_else(|| {
-                        format!(
-                            "Méthode inconnue '{}' sur la structure '{}'",
-                            method, s_name
-                        )
-                    })?;
+                let m_info_opt = self.methods.get(&(s_name.clone(), method.to_string()));
+                if m_info_opt.is_none() {
+                    return self.check_ufcs_call(
+                        object,
+                        &receiver_ty,
+                        obj_prov,
+                        s_name,
+                        method,
+                        args,
+                        env,
+                        cx,
+                        call_span,
+                    );
+                }
+                let m_info = m_info_opt.unwrap();
                 {
                     let m_origin = m_info.origin;
                     let in_same_struct_method = matches!(&cx.kind, CtxKind::Method(s, _) if explicit_global(s) == explicit_global(s_name));
@@ -10977,5 +11085,42 @@ mod tests {
         )
         .unwrap_err();
         assert!(bad.to_string().contains("valeur par défaut"), "{bad}");
+    }
+    #[test]
+    fn test_ufcs_resolution() {
+        // UFCS valeur + emprunt & + précédence de la méthode ; receveur
+        // incompatible refusé avec le diagnostic dédié.
+        let ok = parse_and_check(
+            r#"
+            rupam Pt { x: purnanka, y: purnanka }
+            Pt sadhayati {
+                karyam double() -> purnanka { pratigaccha idam.x * 2; }
+            }
+            karyam somme(p: Pt) -> purnanka { pratigaccha p.x + p.y; }
+            karyam double(p: Pt) -> purnanka { pratigaccha 999; }
+            karyam bouge(p: Pt&, d: purnanka) -> shunyam { p.x = p.x + d; }
+            karyam mukhyam() -> purnanka {
+                parivartya p = Pt { x: 3, y: 4 };
+                mana s = p.somme();
+                mana d = p.double();
+                p.bouge(10);
+                pratigaccha s + d + p.x;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad = parse_and_check(
+            r#"
+            rupam Pt { x: purnanka }
+            rupam Autre { x: purnanka }
+            karyam somme(p: Pt) -> purnanka { pratigaccha p.x; }
+            karyam mukhyam() -> purnanka {
+                mana a = Autre { x: 1 };
+                pratigaccha a.somme();
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("attend un receveur"), "{bad}");
     }
 }

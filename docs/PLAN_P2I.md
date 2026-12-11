@@ -27,15 +27,15 @@ structure n'existe.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] Typeur : repli UFCS dans le bras `Custom` de `check_method_call`
+- [x] Plan (ce commit).
+- [x] Typeur : repli UFCS dans le bras `Custom` de `check_method_call`
   (vue du type du receveur avant déréférencement pour les `T&`).
-- [ ] Codegen : même résolution dans le bras `MethodCall`
+- [x] Codegen : même résolution dans le bras `MethodCall`
   (receveur généré une seule fois, paramètres `[receveur] + args`).
-- [ ] Fixtures : `run/ufcs.ag` (+ module `ufcs_lib/geo.ag` : fonction
+- [x] Fixtures : `run/ufcs.ag` (+ module `ufcs_lib/geo.ag` : fonction
   valeur, fonction `T&` mutante, précédence méthode), `fail/` receveur
   incompatible ; tests unitaires typeur.
-- [ ] Docs : § méthodes, TODO ligne 240, bilan.
+- [x] Docs : § méthodes, TODO ligne 240, bilan.
 
 ## Bilan
 

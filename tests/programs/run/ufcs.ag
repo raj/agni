@@ -1,0 +1,11 @@
+// PLAN_P2I — UFCS : `p.f(a)` vers `geo::f(p, a)` quand aucune méthode f
+// n'existe (la méthode prime : p.double() est la méthode, pas la fonction).
+aayaata "ufcs_lib/geo.ag";
+karyam mukhyam() -> purnanka {
+    parivartya p = geo::Pt { x: 3, y: 4 };
+    mana s = p.somme();
+    mana d = p.double();
+    p.translate(10);
+    mudraya("%ld %ld %ld\n", s, d, p.x);
+    pratigaccha 0;
+}

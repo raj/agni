@@ -1,0 +1,8 @@
+// PLAN_P2I — la fonction UFCS candidate n'accepte pas ce receveur.
+rupam Pt { x: purnanka }
+rupam Autre { x: purnanka }
+karyam somme(p: Pt) -> purnanka { pratigaccha p.x; }
+karyam mukhyam() -> purnanka {
+    mana a = Autre { x: 1 };
+    pratigaccha a.somme();
+}

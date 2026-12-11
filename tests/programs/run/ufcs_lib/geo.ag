@@ -1,0 +1,8 @@
+namespace geo;
+rupam Pt { x: purnanka, y: purnanka }
+sadhayati Pt {
+    karyam double() -> purnanka { pratigaccha idam.x * 2; }
+}
+karyam somme(p: Pt) -> purnanka { pratigaccha p.x + p.y; }
+karyam double(p: Pt) -> purnanka { pratigaccha 999; }
+karyam translate(p: Pt&, d: purnanka) -> shunyam { p.x = p.x + d; }
