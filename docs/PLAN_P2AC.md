@@ -44,9 +44,14 @@ Sous-processus = P3 explicite, hors vague.
   mkdir/exists/is_dir/remove dans un sous-répertoire temporaire
   du cwd puis nettoyage, read_dir comptage+présence, plateforme
   non-vide) — le harnais e2e épingle le cwd de fixture.
-- [ ] Docs : § stdlib, TODO ligne 344 annotée volet fait,
+- [x] Docs : § stdlib, TODO ligne 344 annotée volet fait,
   bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan module os (rempli en clôture, commit de base `de523be`).**
+>
+> - **Tests unitaires** : 309 inchangé ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/os_module.ag` (nettoyage complet du répertoire temporaire vérifié).
+> - **Livré** : env, plateforme, exists/is_dir/is_file/remove/mkdir, read_dir, E/S binaires sûrs aux NUL — builtins runtime pour les retours composites, extern libc pour le reste.
+> - **Inattendus** : les noms `agni_*` sont refusés en `extern` (garde anti-usurpation P2A) — `os_is_dir/is_file` sont donc des builtins plutôt que des extern ; `os_read_dir` construit son tableau par `agni_array_push` runtime (recopie arène sur pile commune, correct hors marques de scope).
+> - **Reste** : sous-processus (P3), métadonnées de fichiers, récursion de répertoires, `chdir`.

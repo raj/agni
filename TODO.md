@@ -341,7 +341,7 @@ Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builti
 - [ ] `[P2/P3]` **Modules systèmes, mathématiques & formats (parité 16 modules Goose)** :
   - [x] `[P2]` **`math`** complet : trigonométrie (`sin`, `cos`, `tan`, `atan2`…), `log`, `exp`, `floor`, `ceil`, `round`, `min`, `max`, `clamp`, constantes (`PI`, `E`, `TAU`), PRNG. *(Livré dans `std/ganita.ag` via `extern "m"` + wrappers Agni ; PRNG splitmix64 à état global par thread.)*
   - [ ] `[P3]` **`vec`** : vecteurs (`vec2`/`vec3`/`vec4`), matrices (`mat3`/`mat4`), quaternions.
-  - [ ] `[P2]` **`os`** complet : `args()`, variables d'environnement, exécution de sous-processus, fichiers/répertoires (`exists`, `remove`, `mkdir`, `read_dir`, E/S binaires), détection de plateforme. *(l'exécution de sous-processus est P3)*
+  - [x] `[P2]` **`os`** complet : `args()`, variables d'environnement, exécution de sous-processus, fichiers/répertoires (`exists`, `remove`, `mkdir`, `read_dir`, E/S binaires), détection de plateforme. *(Livré hors sous-processus (P3) : `os_env`, `os_exists/is_dir/is_file/remove/mkdir`, `os_read_dir`, `os_read_bytes/os_write_bytes`, `os_platform`.)*
   - [ ] `[P3]` **`binary`** (lecture/écriture binaire et endianness) & **`base64`**.
   - [ ] `[P3]` **`json`** (parseur/sérialiseur sans tas sur enums variables) & **`csv`**.
   - [ ] `[P3]` **`regex`** (moteur d'expressions régulières sans tas) & **`exception`** (helpers pour `return ... from`).
