@@ -234,10 +234,10 @@ karyam mukhyam() -> purnanka {
 
 **Étapes**
 
-1. [ ] Codegen : environnement typé, côté parent et côté tâche.
-2. [ ] Supprimer les trois fonctions des créneaux (variante R2 : les réduire au chemin indirect) ; mettre à jour les commentaires qui les citent.
-3. [ ] Réécrire `test_async_captures_all_types_by_value` : il fige les conversions de créneaux (`trunc i64 …`, `inttoptr i64 … to %struct.P*`) et le calcul de taille de la copie Data Stack (`getelementptr %struct.P, %struct.P* null, i32 1`). Les autres tests de captures doivent passer tels quels.
-4. [ ] `docs/reference.html`, section 13 : une `रूपम्` / `जाति` capturée est désormais copiée dans la tâche, et non lue sur la pile du parent.
+1. [x] Codegen : environnement typé, côté parent et côté tâche.
+2. [x] Supprimer les trois fonctions des créneaux (variante R2 : les réduire au chemin indirect) ; mettre à jour les commentaires qui les citent.
+3. [x] Réécrire `test_async_captures_all_types_by_value` : il fige les conversions de créneaux (`trunc i64 …`, `inttoptr i64 … to %struct.P*`) et le calcul de taille de la copie Data Stack (`getelementptr %struct.P, %struct.P* null, i32 1`). Les autres tests de captures doivent passer tels quels.
+4. [x] `docs/reference.html`, section 13 : une `रूपम्` / `जाति` capturée est désormais copiée dans la tâche, et non lue sur la pile du parent.
 
 **Pièges**
 
@@ -321,9 +321,9 @@ Indépendante du compilateur. Les livrables « rédaction » sont à relire par 
 - Limites restantes, appris : le tag reste `i64` (C2) ; `emit_to_slot` / `emit_from_slot` / `copy_to_data_stack` ne subsistent plus que pour les captures `असमकालिक` (traitées à l'étape III).
 
 **Étape III.**
-- Ce qui change pour l'utilisateur :
-- Tests :
-- Limites restantes, appris :
+- Ce qui change pour l'utilisateur : les captures d'une tâche `असमकालिक` sont désormais stockées dans une structure littérale LLVM typée `{ T0, T1, ... }` (ou un tampon de 8 octets sans capture) sans créneaux `i64` ni copie préalable sur la Data Stack du parent ; chaque variable capturée (`रूपम्`, `जाति`, tranche, tableau fixe ou scalaire) est recopiée dans un `alloca` de la tâche avant `agni_env_free`.
+- Tests : `cargo test` vert (258 unitaires, 10 CLI, 8 e2e, 5 API) ; `copy_to_data_stack`, `emit_to_slot` et `emit_from_slot` supprimés sans reliquat dans `src/` ; réécrit : `test_async_captures_all_types_by_value` ; ajusté : `test_async_captures_idam_in_method` (assertions `i64 16` et `inttoptr` remplacées par `{ i8*, %struct.P }`) ; ajouté : `test_async_empty_and_narrow_capture_env_size`.
+- Limites restantes, appris : plus aucun créneau `i64` ni pointeur Data Stack caché ne subsiste dans le compilateur ; note : `test_async_captures_idam_in_method` a été ajusté car `{ i8*, %struct.P }` mesure 24 octets (au lieu des 2 × 8 octets de créneaux), tout en conservant une seule capture d'`idam`.
 
 **Étape IV.**
 - Benchmarks et fuzz :
