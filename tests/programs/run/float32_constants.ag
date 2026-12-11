@@ -1,0 +1,13 @@
+// E2E : constantes flottantes en f32 — mêmes règles qu'à l'exécution. Un
+// littéral annoté f32 y est lu directement (un seul arrondi), et une valeur
+// déjà du type annoté est acceptée.
+nityam K: f32 = 0.1 ;
+nityam A: dashamsha = -1.5 ;
+nityam C: f32 = (-A) as f32 ;
+nityam Z: f32 = 0.1 as! f32 ;
+karyam mukhyam() -> purnanka {
+    mana a: f32 = 0.1 ;
+    mana c: f32 = (-A) as f32 ;
+    mudraya("%f %f %f %f %f\n", K, C, Z, a, c) ;
+    pratigaccha 0 ;
+}

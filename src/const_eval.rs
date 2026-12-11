@@ -195,6 +195,26 @@ pub fn coerce(v: ConstValue, target: &Type, expr: &Expr) -> Result<ConstValue, S
             }
             Ok(ConstValue::Int(*x, *k))
         }
+        // Déjà du type annoté (ex. `(-A) as f32`).
+        (Type::Float(k), ConstValue::Float { kind, .. }) if kind == k => Ok(v),
+        // Un littéral flottant prend le type annoté : il est lu directement
+        // dans la précision de ce type (pas de double arrondi), sans exiger
+        // qu'il y soit représentable exactement — comme `mana a: f32 = 0.1`
+        // à l'exécution. Il doit seulement y rester fini.
+        (Type::Float(_), ConstValue::Float { value, text, .. }) if literal => {
+            let converted = convert(v.clone(), target, false)?;
+            match &converted {
+                ConstValue::Float { value: single, .. }
+                    if value.is_finite() && !single.is_finite() =>
+                {
+                    Err(format!(
+                        "{} est hors limites pour le type '{}'",
+                        text, target
+                    ))
+                }
+                _ => Ok(converted),
+            }
+        }
         (Type::Float(_), ConstValue::Float { .. }) | (Type::Float(_), ConstValue::Int(..))
             if literal || ty::is_implicit(&v.ty(), target) =>
         {
@@ -753,6 +773,50 @@ mod tests {
                 text: "-1.5".into()
             }
         );
+    }
+
+    #[test]
+    fn float_constants_follow_the_runtime_rules() {
+        let f = |x: f32| f64::from(x);
+        // Un littéral annoté f32 prend ce type, lu directement dans cette
+        // précision (un seul arrondi), sans exiger une représentation exacte :
+        // comme `mana a: f32 = 0.1` à l'exécution.
+        assert_eq!(
+            last(&format!("nityam K: f32 = 0.1 ; {MAIN}")),
+            ConstValue::Float {
+                value: f(0.1),
+                kind: FloatKind::F32,
+                text: "0.1".into()
+            }
+        );
+        // Une valeur déjà du type annoté est acceptée (identité, comme pour
+        // les entiers).
+        assert_eq!(
+            last(&format!(
+                "nityam A: dashamsha = -1.5 ; nityam C: f32 = (-A) as f32 ; {MAIN}"
+            )),
+            ConstValue::Float {
+                value: 1.5,
+                kind: FloatKind::F32,
+                text: "1.5".into()
+            }
+        );
+        assert_eq!(
+            last(&format!("nityam Z: f32 = 0.1 as! f32 ; {MAIN}")),
+            ConstValue::Float {
+                value: f(0.1),
+                kind: FloatKind::F32,
+                text: "0.1".into()
+            }
+        );
+        // Un littéral hors limites reste refusé ; un cast vérifié qui perd
+        // des informations aussi.
+        assert!(
+            err(&format!("nityam X: f32 = 1e300 ; {MAIN}")).contains("hors limites"),
+            "{}",
+            err(&format!("nityam X: f32 = 1e300 ; {MAIN}"))
+        );
+        assert!(err(&format!("nityam X = 0.1 as f32 ; {MAIN}")).contains("perd"));
     }
 
     #[test]

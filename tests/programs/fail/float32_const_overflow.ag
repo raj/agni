@@ -1,0 +1,4 @@
+// Un littéral flottant au-delà de la plage de f32 est refusé en constante :
+// lu dans cette précision, il deviendrait infini.
+nityam X: f32 = 1e300 ;
+karyam mukhyam() -> purnanka { pratigaccha 0 ; }
