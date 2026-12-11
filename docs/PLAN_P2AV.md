@@ -34,8 +34,13 @@ externes versionnées. Périmètre de cette vague : registre
   `resolve_versioned_import_in`.
 - [x] CLI : sous-commande `fetch [--force]` ; test CLI registre
   temporaire → fetch → `agnic run` résout le paquet installé.
-- [ ] Docs : § Modules, TODO lignes 189/368 annotées, bilan.
+- [x] Docs : § Modules, TODO lignes 189/368 annotées, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan agnic fetch (rempli en clôture, commit de base `175b0a3`).**
+>
+> - **Tests unitaires** : 316 → 318 (+2 scan) ; CLI 12 → 13. Suite e2e/API verte.
+> - **Livré** : registre local + installation `.agni-packages` + repli de résolution, `--force`, erreurs paquet absent explicites.
+> - **Inattendus** : `resolve_versioned_import_in` teste l'existence (`Path::exists`) pour le repli — les tests purs existants restent verts car ni le chemin direct ni le installé n'existent alors.
+> - **Reste** : registre distant/réseau, fichier de verrouillage, résolution de plages (lignes 189/368 annotées, non cochées).

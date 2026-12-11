@@ -186,7 +186,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] `[P1]` **Opérateurs manquants** : NON logique `!`, assignations composées (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`), instructions `++` / `--`, retours multiples (`-> T1, T2` et déconstruction `mana q, ok = ... ;`). *(`!`, les assignations composées, `++` / `--` et les retours multiples sont faits)*
 - [ ] `[P1/P3]` **Espaces de noms & modules complets (Goose §21)** :
   - [x] `[P1]` **Espaces de noms (`namespace` & `ns::nom`)** : isoler les symboles importés par `आयात` au lieu de tout fusionner dans un espace global plat ; supporter la qualification explicite (`ns::symbole`, `::main`) et inline (`karyam image::filtrer(...)`).
-  - [ ] `[P3]` **Imports de paquets versionnés** : syntaxe `aayaata gfx from "repo@v1"`. *(Syntaxe et résolution locale livrées (`<source>/<nom>.ag`, version validée) ; registre/téléchargement (`agnic fetch`) restants.)*
+  - [ ] `[P3]` **Imports de paquets versionnés** : syntaxe `aayaata gfx from "repo@v1"`. *(Syntaxe, résolution locale et `agnic fetch` depuis un registre local livrés ; réseau distant restant.)*
 
 ---
 
@@ -366,7 +366,7 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 - [ ] `[P3]` **Formateur officiel (`agnic format`)** :
   - [x] `[P3]` Formater automatiquement les fichiers `.ag` selon un style canonique (Devanāgarī, Latin, dandas `।`/`॥` / `;`), en respectant les sauts de ligne intentionnels de l'auteur. *(Vague 1 livrée : indentation par accolades, CRLF, blancs, `--check` ; le reflow intra-ligne reste.)*
 - [ ] `[P3]` **Gestionnaire de paquets (`agnic fetch`)** :
-  - [ ] `[P3]` Résoudre et télécharger les dépendances externes versionnées déclarées dans les projets Agni.
+  - [x] `[P3]` Résoudre et télécharger les dépendances externes versionnées déclarées dans les projets Agni. *(Registre local livré : `agnic fetch [--force]`, installation sous `.agni-packages/` ; réseau distant restant.)*
 
 ---
 
