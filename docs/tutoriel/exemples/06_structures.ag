@@ -1,0 +1,18 @@
+// Chapitre 6 : structures (रूपम्), méthodes, valeurs par défaut de champs.
+rupam Pt {
+    x: purnanka,
+    y: purnanka = 100,
+}
+sadhayati Pt {
+    karyam va2() -> purnanka { pratigaccha idam.x * idam.x + idam.y * idam.y; }
+    karyam translate(dx: purnanka, dy: purnanka) -> shunyam {
+        idam.x = idam.x + dx;
+        idam.y = idam.y + dy;
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana p = Pt { x: 3 };
+    p.translate(3, 4);
+    mudraya("%ld %ld %ld\n", p.x, p.y, p.va2());
+    pratigaccha 0;
+}

@@ -1,0 +1,12 @@
+// Chapitre 7 : Option/Result et dictionnaire de la bibliothèque standard.
+aayaata "std/mula.ag";
+karyam mukhyam() -> purnanka {
+    mana d = dictionary_new<purnanka>();
+    d.update(1, 100);
+    d.update(2, 200);
+    mana total = d.lookup(1).unwrap_or(0) + d.lookup(2).unwrap_or(0) + d.lookup(3).unwrap_or(0);
+    mana msg: vakyam = "absent";
+    mana r: Result<purnanka, vakyam> = d.lookup(9).ok_or(msg);
+    mudraya("%ld %s\n", total, r.unwrap_err_or("?"));
+    pratigaccha 0;
+}

@@ -1,0 +1,14 @@
+// Chapitre 5 : la famille de tableaux — croissant, fixe, borné, tranches.
+karyam mukhyam() -> purnanka {
+    parivartya tas: shreni[purnanka] = [10, 20];
+    tas.yojaya(30);
+    mana fixe: purnanka[3] = [1, 2, 3];
+    parivartya borne: purnanka[..4] = [7, 8];
+    borne.yojaya(9);
+    mana dernier = borne.pop();
+    mana vue = tas[0..2];
+    parivartya somme: purnanka = 0;
+    prati v anu vue { somme = somme + v; }
+    mudraya("%ld %ld %ld %ld %ld\n", tas.dairghyam(), fixe[2], borne.dairghyam(), dernier, somme);
+    pratigaccha 0;
+}

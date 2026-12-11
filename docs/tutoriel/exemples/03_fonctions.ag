@@ -1,0 +1,12 @@
+// Chapitre 3 : fonctions, retours multiples, fonctions d'ordre supérieur.
+karyam double(x: purnanka) -> purnanka { pratigaccha x * 2; }
+karyam divmod(a: purnanka, b: purnanka) -> purnanka, purnanka {
+    pratigaccha a / b, a % b;
+}
+karyam mukhyam() -> purnanka {
+    mana q, r = divmod(17, 5);
+    mana dix = double(5);
+    mana fois_trois = ((x: purnanka) => x * 3)(dix);
+    mudraya("%ld %ld %ld %ld\n", q, r, dix, fois_trois);
+    pratigaccha 0;
+}

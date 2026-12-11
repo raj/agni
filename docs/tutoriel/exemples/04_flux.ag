@@ -1,0 +1,15 @@
+// Chapitre 4 : expressions conditionnelles, boucles, filtrage.
+jati Couleur { rouge, verte, bleue }
+karyam mukhyam() -> purnanka {
+    mana n: purnanka = 7;
+    mana mot: vakyam = yadi n > 5 { "grand" } anyatha { "petit" };
+    parivartya somme: purnanka = 0;
+    prati i anu 0..5 { somme = somme + i; }
+    mana code = pariksha Couleur::verte {
+        Couleur::rouge => 1,
+        Couleur::verte => 2,
+        Couleur::bleue => 3,
+    };
+    mudraya("%s %ld %ld\n", mot, somme, code);
+    pratigaccha 0;
+}

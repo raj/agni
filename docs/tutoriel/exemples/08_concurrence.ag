@@ -1,0 +1,27 @@
+// Chapitre 8 : tâche productrice et file typée consommée par le main.
+karyam mukhyam() -> purnanka {
+    mana q = queue_new<purnanka>(4);
+    mana t = asamakalika {
+        parivartya i: purnanka = 1;
+        yavat (i <= 3) {
+            queue_send(q, i * 10);
+            i = i + 1;
+        }
+        queue_close(q);
+        pratigaccha 0;
+    };
+    parivartya somme: purnanka = 0;
+    parivartya done: satyam = mithya;
+    yavat (!done) {
+        mana v: purnanka = queue_recv(q, -1);
+        yadi (v < 0) {
+            done = satyam;
+        }
+        anyatha {
+            somme = somme + v;
+        }
+    }
+    mana attente: purnanka = pratikshasva(t);
+    mudraya("somme=%ld attente=%ld\n", somme, attente);
+    pratigaccha 0;
+}

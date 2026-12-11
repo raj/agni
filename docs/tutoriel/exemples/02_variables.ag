@@ -1,0 +1,10 @@
+// Chapitre 2 : मान (immuable) / परिवर्त्य (mutable), types et casts.
+// En latin translitéré, les mêmes mots-clés s'écrivent mana/parivartya.
+karyam mukhyam() -> purnanka {
+    mana age: purnanka = 42;
+    parivartya compteur: u8 = 250;
+    compteur = compteur + 10;
+    mana grand: satyam = age > 40 && compteur == 4;
+    mudraya("%ld %ld %ld\n", age, compteur, grand);
+    pratigaccha 0;
+}

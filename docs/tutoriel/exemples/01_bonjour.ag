@@ -1,0 +1,6 @@
+// Chapitre 1 : compilez et lancez avec `agnic run 01_bonjour.ag`
+karyam mukhyam() -> purnanka {
+    mudraya("नमस्ते, अग्नि !\n");
+    print("age:", 20 + 22);
+    pratigaccha 0;
+}

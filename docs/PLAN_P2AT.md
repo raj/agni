@@ -25,8 +25,8 @@ formelle (ligne 387) reste hors vague.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `docs/tutoriel/exemples/*.ag` : les programmes des chapitres.
-- [ ] `docs/tutoriel.md` : texte + extraits/sorties générés depuis
+- [x] `docs/tutoriel/exemples/*.ag` : les programmes des chapitres.
+- [x] `docs/tutoriel.md` : texte + extraits/sorties générés depuis
   les fichiers, tous exécutés pour validation.
 - [ ] Référence § Compilation : lien vers le tutoriel ; TODO
   ligne 386 annotée, bilan.

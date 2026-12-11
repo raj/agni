@@ -1,0 +1,9 @@
+// Chapitre 9 : JSON sans tas — parser, accéder, resérialiser.
+aayaata "std/json.ag";
+karyam mukhyam() -> purnanka {
+    mana v = json_parse("{\"nom\": \"agni\", \"vals\": [1, 2, 3]}").unwrap_or(Json::nul);
+    mana vals = json_get(v, "vals").unwrap_or(Json::nul);
+    print(json_stringify(vals));
+    mudraya("%s %ld\n", json_as_str(json_get(v, "nom").unwrap_or(Json::nul)).unwrap_or("?"), json_parse("[1,").is_some());
+    pratigaccha 0;
+}
