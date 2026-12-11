@@ -104,6 +104,16 @@ pub fn format_source(src: &str) -> String {
             state = Scan::Normal;
         }
 
+        if matches!(state_at_start, Scan::Str | Scan::Chr) {
+            // Intérieur d'un littéral multi-lignes : conserver la ligne intacte
+            // (y compris les lignes vides et les espaces finaux).
+            out_lines.push(line.to_string());
+            prev_blank = false;
+            seen_any = true;
+            depth = (depth + net).max(0);
+            continue;
+        }
+
         if trimmed.is_empty() {
             if seen_any && !prev_blank {
                 out_lines.push(String::new());
@@ -114,8 +124,8 @@ pub fn format_source(src: &str) -> String {
         prev_blank = false;
         seen_any = true;
 
-        if matches!(state_at_start, Scan::BlockComment | Scan::Str | Scan::Chr) {
-            // Intérieur d'un bloc ou d'un littéral multi-lignes : intact.
+        if matches!(state_at_start, Scan::BlockComment) {
+            // Intérieur d'un commentaire bloc multi-lignes : intact.
             out_lines.push(trimmed_end.to_string());
         } else {
             let effective = (depth - i64::from(starts_close)).max(0);
@@ -126,6 +136,9 @@ pub fn format_source(src: &str) -> String {
 
     while out_lines.last().is_some_and(|l| l.is_empty()) {
         out_lines.pop();
+    }
+    if out_lines.is_empty() {
+        return String::new();
     }
     out_lines.join("\n") + "\n"
 }

@@ -7979,6 +7979,22 @@ impl CodeGen {
                 let base = self.emit_fixed_gep(&val, &ty, "0", false, out);
                 Ok((base, (**elem).clone(), k.to_string()))
             }
+            Type::BoundedArray(elem, _) => {
+                let b_ty = self.llvm_type(&ty);
+                let len_ptr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+                    len_ptr, b_ty, b_ty, val
+                ));
+                let len = self.new_reg();
+                out.push_str(&format!("  {} = load i64, i64* {}\n", len, len_ptr));
+                let base = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 1, i64 0\n",
+                    base, b_ty, b_ty, val
+                ));
+                Ok((base, (**elem).clone(), len))
+            }
             other => Err(format!(
                 "Erreur interne : famille de tableaux attendue pour memcpy/memset, trouvé '{}'",
                 other
@@ -8124,9 +8140,15 @@ impl CodeGen {
                 Ok((arr, Type::Shreni(Box::new(elem))))
             }
             Type::Custom(name) => {
+                let key = explicit_global(name);
+                if self.enum_map.contains_key(key) {
+                    let tmp = self.alloca(ty);
+                    self.store_value(ty, &val, &tmp, out)?;
+                    return Ok((tmp, ty.clone()));
+                }
                 let fields = self
                     .struct_map
-                    .get(explicit_global(name))
+                    .get(key)
                     .map(|info| info.fields.clone())
                     .ok_or_else(|| format!("Structure inconnue '{}'", name))?;
                 let tmp = self.alloca(ty);
@@ -8300,7 +8322,13 @@ impl CodeGen {
         let (fmt_val, fmt_ty) = self.generate_expr(fmt, locals, out)?;
         let (fmt_val, fmt_ty) = self.deref_if_ref(fmt_val, &fmt_ty, out);
         let fmt_ptr = if crate::ty::is_u8_family(&fmt_ty) {
-            self.u8_family_parts(&fmt_val, &fmt_ty, out).0
+            let (p, l) = self.u8_family_parts(&fmt_val, &fmt_ty, out);
+            let cstr = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call i8* @agni_bytes_to_cstr(i8* {}, i64 {})\n",
+                cstr, p, l
+            ));
+            cstr
         } else {
             fmt_val
         };
@@ -8312,7 +8340,7 @@ impl CodeGen {
         }
         let buf = self.new_reg();
         out.push_str(&format!(
-            "  {} = call i8* @agni_format({})\n",
+            "  {} = call i8* (i8*, ...) @agni_format({})\n",
             buf,
             parts.join(", ")
         ));
@@ -8368,14 +8396,14 @@ impl CodeGen {
         let mut call_parts = vec![format!("i8* {}", fmt_ptr)];
         call_parts.extend(parts);
         out.push_str(&format!(
-            "  {} = call i8* @agni_format({})\n",
+            "  {} = call i8* (i8*, ...) @agni_format({})\n",
             buf,
             call_parts.join(", ")
         ));
         let nl_idx = self.get_or_create_string("%s\n");
         let nl_ptr = self.new_reg();
         out.push_str(&format!(
-            "  {} = getelementptr inbounds [3 x i8], [3 x i8]* @str.{}, i32 0, i32 0\n",
+            "  {} = getelementptr inbounds [4 x i8], [4 x i8]* @str.{}, i32 0, i32 0\n",
             nl_ptr, nl_idx
         ));
         out.push_str(&format!(

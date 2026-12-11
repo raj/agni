@@ -685,6 +685,9 @@ int64_t* agni_varint_from_bytes(const uint8_t* p, int64_t len) {
 }
 
 int64_t* agni_varint_clone(int64_t* arr) {
+    if (!arr) {
+        return agni_varint_wrap(NULL, 0);
+    }
     int64_t len = agni_varint_len(arr);
     return agni_varint_wrap((const uint8_t*)arr + 10, len);
 }
@@ -729,7 +732,7 @@ int64_t* agni_varint_encode(uint64_t v) {
 }
 
 int64_t agni_varint_decode_bytes(const uint8_t* p, int64_t len, uint64_t* out) {
-    if (len <= 0 || !out) return 0;
+    if (!p || len <= 0 || !out) return 0;
     uint64_t v = 0;
     for (int i = 0; i < 10; i++) {
         if (i >= len) return 0;
@@ -757,7 +760,7 @@ int64_t* agni_f64_bytes(double v, int64_t little_endian) {
 }
 
 int64_t agni_f64_from_bytes(const uint8_t* p, int64_t len, int64_t offset, int64_t little_endian, double* out) {
-    if (!out || offset < 0 || offset + 8 > len) return 0;
+    if (!p || !out || offset < 0 || len < 8 || offset > len - 8) return 0;
     uint64_t bits = 0;
     for (int i = 0; i < 8; i++) {
         int shift = little_endian ? i * 8 : (7 - i) * 8;
@@ -934,7 +937,7 @@ int64_t agni_array_cap(int64_t* arr, uint64_t elem_size) {
     if (elem_size == 0) return arr[0];
     uint64_t arr_off = 0;
     AgniStack* st = agni_array_stack_of(arr, &arr_off);
-    if (!st) return arr[0];
+    if (!st || st->top < arr_off + 8) return arr[0];
     uint64_t room = st->top - (arr_off + 8);
     return (int64_t)(room / elem_size);
 }
@@ -1199,6 +1202,14 @@ static void* agni_task_worker(void* raw_task) {
     agni_tasks = NULL;
     agni_tasks_cap = 0;
     agni_tasks_len = 0;
+    // Nettoyage des slots de globales thread-locaux
+    for (int gi = 0; gi < AGNI_GLOBAL_SLOTS; gi++) {
+        if (agni_global_slots[gi]) {
+            free(agni_global_slots[gi]);
+            agni_global_slots[gi] = NULL;
+        }
+    }
+    agni_globals_ran = 0;
     // Nettoyage de la pile de données thread-locale (mmap ou malloc)
     agni_stack_release();
     return NULL;
@@ -1309,11 +1320,14 @@ void* agni_tqueue_new(int64_t cap, int64_t elem_size) {
         agni_panic("queue_new : taille d'élément invalide");
     }
     uint64_t esz = elem_size == 0 ? 1 : (uint64_t)elem_size;
+    if ((uint64_t)cap > SIZE_MAX / esz) {
+        agni_panic("queue_new : taille de tampon hors limites");
+    }
     agni_tqueue_t* q = (agni_tqueue_t*)malloc(sizeof(agni_tqueue_t));
     if (!q) {
         agni_panic("queue_new : mémoire insuffisante");
     }
-    q->buffer = (uint8_t*)malloc((uint64_t)cap * esz);
+    q->buffer = (uint8_t*)malloc((size_t)((uint64_t)cap * esz));
     if (!q->buffer) {
         free(q);
         agni_panic("queue_new : mémoire insuffisante");
@@ -1340,7 +1354,7 @@ void agni_tqueue_send(void* qptr, const void* val) {
         pthread_mutex_unlock(&q->mutex);
         agni_panic("Envoi sur une file fermée (queue_send)");
     }
-    memcpy(q->buffer + q->tail * q->elem_size, val, (size_t)q->elem_size);
+    memcpy(q->buffer + (size_t)q->tail * (size_t)q->elem_size, val, (size_t)q->elem_size);
     q->tail = (q->tail + 1) % q->capacity;
     q->count++;
     pthread_cond_signal(&q->not_empty);
@@ -1357,7 +1371,7 @@ int64_t agni_tqueue_recv(void* qptr, void* out) {
         pthread_mutex_unlock(&q->mutex);
         return 0;
     }
-    memcpy(out, q->buffer + q->head * q->elem_size, (size_t)q->elem_size);
+    memcpy(out, q->buffer + (size_t)q->head * (size_t)q->elem_size, (size_t)q->elem_size);
     q->head = (q->head + 1) % q->capacity;
     q->count--;
     pthread_cond_signal(&q->not_full);
@@ -1372,7 +1386,7 @@ int64_t agni_tqueue_try_recv(void* qptr, void* out) {
         pthread_mutex_unlock(&q->mutex);
         return 0;
     }
-    memcpy(out, q->buffer + q->head * q->elem_size, (size_t)q->elem_size);
+    memcpy(out, q->buffer + (size_t)q->head * (size_t)q->elem_size, (size_t)q->elem_size);
     q->head = (q->head + 1) % q->capacity;
     q->count--;
     pthread_cond_signal(&q->not_full);
@@ -1606,7 +1620,7 @@ int64_t* agni_os_read_bytes(const char* path) {
 
 // Écriture binaire par longueur explicite ; 1 si tout est écrit.
 int64_t agni_os_write_bytes(const char* path, const uint8_t* data, int64_t len) {
-    if (!path || len < 0) return 0;
+    if (!path || len < 0 || (len > 0 && !data)) return 0;
     FILE* f = fopen(path, "wb");
     if (!f) return 0;
     size_t put = len > 0 ? fwrite(data, 1, (size_t)len, f) : 0;

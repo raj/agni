@@ -109,9 +109,13 @@ fn resolve_versioned_import_in(
             "version invalide '{version}' dans l'import versionné '{source}' : attendu v<chiffres>(.<chiffres>)* (ex. v1, 1.2.3)"
         ));
     }
-    if repo.is_empty() {
+    if repo.is_empty()
+        || Path::new(repo).is_absolute()
+        || repo.contains("..")
+        || repo.contains('\\')
+    {
         return std::result::Result::Err(format!(
-            "import versionné invalide : source vide avant '@' dans '{source}'"
+            "import versionné invalide : source '{repo}' non autorisée dans '{source}'"
         ));
     }
     if repo.ends_with(".ag") {

@@ -17,7 +17,11 @@ karyam slice_pool_new<T>() -> SlicePool<T> {
 
 साधयति SlicePool<T> {
     karyam alloc_slice(count: purnanka, fill: T) -> T[:] {
-        parivartya need: purnanka = idam.used + count;
+        parivartya c: purnanka = count;
+        yadi (c < 0) {
+            c = 0;
+        }
+        parivartya need: purnanka = idam.used + c;
         yadi (idam.buf.dairghyam() < need) {
             parivartya newcap: purnanka = idam.buf.dairghyam();
             yadi (newcap < 8) {
@@ -30,12 +34,12 @@ karyam slice_pool_new<T>() -> SlicePool<T> {
         }
         parivartya start: purnanka = idam.used;
         parivartya i: purnanka = start;
-        yavat (i < start + count) {
+        yavat (i < start + c) {
             idam.buf[i] = fill;
             i = i + 1;
         }
-        idam.used = idam.used + count;
-        pratigaccha idam.buf[start..start + count];
+        idam.used = idam.used + c;
+        pratigaccha idam.buf[start..start + c];
     }
 
     karyam reset() -> shunyam {

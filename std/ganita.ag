@@ -139,5 +139,8 @@ karyam ganita_random_float() -> dashamsha {
 }
 
 karyam ganita_random_int(bound: purnanka) -> purnanka {
+    yadi (bound <= 0) {
+        pratigaccha 0;
+    }
     pratigaccha (ganita_prng_next() % (bound as u64)) as purnanka;
 }

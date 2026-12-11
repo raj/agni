@@ -427,7 +427,11 @@ fn layout_size_and_align_rec(
                 .checked_mul(*k)
                 .and_then(|n| data_off.checked_add(n))
                 .ok_or_else(|| "taille de tableau borné débordante".to_string())?;
-            Ok((total.div_ceil(align) * align, align))
+            let size = total
+                .div_ceil(align)
+                .checked_mul(align)
+                .ok_or_else(|| "taille de tableau borné débordante".to_string())?;
+            Ok((size, align))
         }
         Type::Shunyam => Err("'शून्यम्' n'a pas de taille".to_string()),
         Type::Tuple(_) => Err("un retour multiple n'a pas de taille".to_string()),
@@ -547,11 +551,17 @@ fn layout_struct_rec(
     let mut max_align = 1u64;
     for (_, fty) in fields {
         let (fsize, falign) = layout_size_and_align_rec(fty, custom, visiting)?;
-        offset = offset.div_ceil(falign) * falign;
+        offset = offset
+            .div_ceil(falign)
+            .checked_mul(falign)
+            .and_then(|o| o.checked_add(fsize))
+            .ok_or_else(|| "taille de structure débordante".to_string())?;
         max_align = max_align.max(falign);
-        offset += fsize;
     }
-    let size = offset.div_ceil(max_align) * max_align;
+    let size = offset
+        .div_ceil(max_align)
+        .checked_mul(max_align)
+        .ok_or_else(|| "taille de structure débordante".to_string())?;
     Ok((size, max_align))
 }
 

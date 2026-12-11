@@ -23,7 +23,7 @@ karyam binary_search<T>(a: shreni[T], key: T) -> purnanka {
     parivartya lo: purnanka = 0;
     parivartya hi: purnanka = a.dairghyam() - 1;
     yavat (lo <= hi) {
-        parivartya mid: purnanka = (lo + hi) / 2;
+        parivartya mid: purnanka = lo + (hi - lo) / 2;
         yadi (a[mid] == key) {
             pratigaccha mid;
         }

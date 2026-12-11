@@ -68,33 +68,60 @@ karyam dictionary_new<V>() -> Dictionary<V> {
                 parivartya old_cap: purnanka = idam.capacity();
                 parivartya new_cap: purnanka = old_cap * 2;
                 idam.cles.resize(new_cap);
-                idam.vals.resize(new_cap);
+                idam.vals.resize(new_cap + 1);
                 idam.etats.resize(new_cap);
                 parivartya mask0: purnanka = new_cap - 1;
+                parivartya m0: purnanka = 0;
+                yavat (m0 < old_cap) {
+                    yadi (idam.etats[m0] == 1) {
+                        idam.etats[m0] = 3;
+                    }
+                    anyatha {
+                        idam.etats[m0] = 0;
+                    }
+                    m0 = m0 + 1;
+                }
                 parivartya i0: purnanka = 0;
                 yavat (i0 < old_cap) {
-                    yadi (idam.etats[i0] == 1) {
-                        mana k0: purnanka = idam.cles[i0];
+                    yavat (idam.etats[i0] == 3) {
+                        parivartya cur_k: purnanka = idam.cles[i0];
+                        idam.vals[new_cap] = idam.vals[i0];
                         idam.etats[i0] = 0;
-                        idam.n = idam.n - 1;
-                        parivartya start0: purnanka =
-                            (dictionary_hash(k0) & (mask0 as u64)) as purnanka;
-                        parivartya placed0: satyam = mithya;
-                        parivartya t0: purnanka = 0;
-                        yavat (!placed0 && t0 < new_cap) {
-                            parivartya j: purnanka = (start0 + t0) & mask0;
-                            yadi (idam.etats[j] == 0) {
-                                idam.vals[j] = idam.vals[i0];
-                                idam.cles[j] = k0;
-                                idam.etats[j] = 1;
-                                idam.n = idam.n + 1;
-                                placed0 = satyam;
+                        parivartya moving: satyam = satyam;
+                        yavat (moving) {
+                            parivartya start0: purnanka =
+                                (dictionary_hash(cur_k) & (mask0 as u64)) as purnanka;
+                            parivartya placed0: satyam = mithya;
+                            parivartya t0: purnanka = 0;
+                            yavat (!placed0 && t0 < new_cap) {
+                                parivartya j: purnanka = (start0 + t0) & mask0;
+                                yadi (idam.etats[j] == 0) {
+                                    idam.cles[j] = cur_k;
+                                    idam.vals[j] = idam.vals[new_cap];
+                                    idam.etats[j] = 1;
+                                    placed0 = satyam;
+                                    moving = mithya;
+                                }
+                                anyatha yadi (idam.etats[j] == 3) {
+                                    mana next_k: purnanka = idam.cles[j];
+                                    idam.cles[j] = cur_k;
+                                    idam.vals[i0] = idam.vals[j];
+                                    idam.vals[j] = idam.vals[new_cap];
+                                    idam.vals[new_cap] = idam.vals[i0];
+                                    idam.etats[j] = 1;
+                                    cur_k = next_k;
+                                    placed0 = satyam;
+                                }
+                                t0 = t0 + 1;
                             }
-                            t0 = t0 + 1;
+                            yadi (!placed0) {
+                                moving = mithya;
+                            }
                         }
                     }
                     i0 = i0 + 1;
                 }
+                idam.vals.resize(new_cap);
                 again = satyam;
             }
             anyatha {
@@ -277,33 +304,60 @@ karyam dictionary_str_new<V>() -> DictionaryStr<V> {
                 parivartya old_cap: purnanka = idam.capacity();
                 parivartya new_cap: purnanka = old_cap * 2;
                 idam.cles.resize(new_cap);
-                idam.vals.resize(new_cap);
+                idam.vals.resize(new_cap + 1);
                 idam.etats.resize(new_cap);
                 parivartya mask0: purnanka = new_cap - 1;
+                parivartya m0: purnanka = 0;
+                yavat (m0 < old_cap) {
+                    yadi (idam.etats[m0] == 1) {
+                        idam.etats[m0] = 3;
+                    }
+                    anyatha {
+                        idam.etats[m0] = 0;
+                    }
+                    m0 = m0 + 1;
+                }
                 parivartya i0: purnanka = 0;
                 yavat (i0 < old_cap) {
-                    yadi (idam.etats[i0] == 1) {
-                        mana k0: u8[:] = idam.cles[i0];
+                    yavat (idam.etats[i0] == 3) {
+                        parivartya cur_k: u8[:] = idam.cles[i0];
+                        idam.vals[new_cap] = idam.vals[i0];
                         idam.etats[i0] = 0;
-                        idam.n = idam.n - 1;
-                        parivartya start0: purnanka =
-                            (dictionary_str_hash(k0) & (mask0 as u64)) as purnanka;
-                        parivartya placed0: satyam = mithya;
-                        parivartya t0: purnanka = 0;
-                        yavat (!placed0 && t0 < new_cap) {
-                            parivartya j: purnanka = (start0 + t0) & mask0;
-                            yadi (idam.etats[j] == 0) {
-                                idam.vals[j] = idam.vals[i0];
-                                idam.cles[j] = k0;
-                                idam.etats[j] = 1;
-                                idam.n = idam.n + 1;
-                                placed0 = satyam;
+                        parivartya moving: satyam = satyam;
+                        yavat (moving) {
+                            parivartya start0: purnanka =
+                                (dictionary_str_hash(cur_k) & (mask0 as u64)) as purnanka;
+                            parivartya placed0: satyam = mithya;
+                            parivartya t0: purnanka = 0;
+                            yavat (!placed0 && t0 < new_cap) {
+                                parivartya j: purnanka = (start0 + t0) & mask0;
+                                yadi (idam.etats[j] == 0) {
+                                    idam.cles[j] = cur_k;
+                                    idam.vals[j] = idam.vals[new_cap];
+                                    idam.etats[j] = 1;
+                                    placed0 = satyam;
+                                    moving = mithya;
+                                }
+                                anyatha yadi (idam.etats[j] == 3) {
+                                    mana next_k: u8[:] = idam.cles[j];
+                                    idam.cles[j] = cur_k;
+                                    idam.vals[i0] = idam.vals[j];
+                                    idam.vals[j] = idam.vals[new_cap];
+                                    idam.vals[new_cap] = idam.vals[i0];
+                                    idam.etats[j] = 1;
+                                    cur_k = next_k;
+                                    placed0 = satyam;
+                                }
+                                t0 = t0 + 1;
                             }
-                            t0 = t0 + 1;
+                            yadi (!placed0) {
+                                moving = mithya;
+                            }
                         }
                     }
                     i0 = i0 + 1;
                 }
+                idam.vals.resize(new_cap);
                 again = satyam;
             }
             anyatha {

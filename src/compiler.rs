@@ -299,6 +299,18 @@ fn build(
         }
     }
     for lib in libs {
+        let valid_lib = !lib.is_empty()
+            && !lib.starts_with('-')
+            && !lib.starts_with('.')
+            && lib
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+        if !valid_lib {
+            return Err(Diag::from(format!(
+                "Nom de bibliothèque externe invalide : '{}'",
+                lib
+            )));
+        }
         gcc.arg(format!("-l{}", lib));
     }
     gcc.arg("-o").arg(output_bin);

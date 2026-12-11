@@ -38,7 +38,7 @@ karyam binary_i32_bytes(v: i32, little_endian: satyam) -> shreni[u8] {
 
 karyam binary_read_u64(b: vakyam, offset: purnanka, little_endian: satyam) -> Option<u64> {
     parivartya result: Option<u64> = option_none();
-    yadi (offset >= 0 && offset + 8 <= b.dairghyam()) {
+    yadi (offset >= 0 && b.dairghyam() >= 8 && offset <= b.dairghyam() - 8) {
         parivartya v: u64 = 0;
         parivartya i: purnanka = 0;
         yavat (i < 8) {
@@ -53,7 +53,7 @@ karyam binary_read_u64(b: vakyam, offset: purnanka, little_endian: satyam) -> Op
 
 karyam binary_read_u32(b: vakyam, offset: purnanka, little_endian: satyam) -> Option<u32> {
     parivartya result: Option<u32> = option_none();
-    yadi (offset >= 0 && offset + 4 <= b.dairghyam()) {
+    yadi (offset >= 0 && b.dairghyam() >= 4 && offset <= b.dairghyam() - 4) {
         parivartya v: u64 = 0;
         parivartya i: purnanka = 0;
         yavat (i < 4) {

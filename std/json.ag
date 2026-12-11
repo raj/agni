@@ -380,6 +380,8 @@ karyam json_quote(t: vakyam) -> vakyam {
             mana hexdigits: vakyam = "0123456789abcdef";
             out.yojaya(92);
             out.yojaya(117);
+            out.yojaya(48);
+            out.yojaya(48);
             out.yojaya(hexdigits[(b / 16) as purnanka]);
             out.yojaya(hexdigits[(b % 16) as purnanka]);
         }

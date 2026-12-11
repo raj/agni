@@ -73,7 +73,12 @@ fn read_message<R: BufRead>(input: &mut R) -> Option<String> {
             len = value.trim().parse().ok();
         }
     }
-    let mut buf = vec![0u8; len?];
+    const MAX_LSP_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+    let len = len?;
+    if len > MAX_LSP_MESSAGE_BYTES {
+        return None;
+    }
+    let mut buf = vec![0u8; len];
     input.read_exact(&mut buf).ok()?;
     String::from_utf8(buf).ok()
 }
@@ -447,8 +452,14 @@ fn receiver_struct_name(text: &str, receiver: &str) -> Option<String> {
             }
         } else if let Some(after_eq) = rest.strip_prefix('=') {
             let after_eq = after_eq.trim_start();
+            let consumed: usize = after_eq
+                .char_indices()
+                .take_while(|(_, c)| is_word_char(*c) || *c == ':')
+                .last()
+                .map(|(i, c)| i + c.len_utf8())
+                .unwrap_or(0);
             let name = capture_name(after_eq);
-            let tail = after_eq[name.len()..].trim_start();
+            let tail = after_eq[consumed..].trim_start();
             if !name.is_empty() && tail.starts_with('{') {
                 return Some(name);
             }
@@ -644,9 +655,12 @@ fn offset_at(text: &str, line: usize, character: usize) -> usize {
             line_start = idx + 1;
         }
     }
+    if cur_line < line {
+        return text.len();
+    }
     let mut units = 0usize;
     for (idx, ch) in text[line_start..].char_indices() {
-        if units >= character {
+        if units >= character || ch == '\n' {
             return line_start + idx;
         }
         units += ch.len_utf16();
@@ -656,7 +670,11 @@ fn offset_at(text: &str, line: usize, character: usize) -> usize {
 
 /// Position LSP `(ligne, colonne UTF-16)` d'un offset octet.
 fn byte_to_pos(text: &str, offset: usize) -> (usize, usize) {
-    let upto = &text[..offset.min(text.len())];
+    let mut off = offset.min(text.len());
+    while off > 0 && !text.is_char_boundary(off) {
+        off -= 1;
+    }
+    let upto = &text[..off];
     let line = upto.matches('\n').count();
     let line_start = upto.rfind('\n').map(|i| i + 1).unwrap_or(0);
     let character = upto[line_start..].chars().map(|c| c.len_utf16()).sum();
@@ -664,12 +682,15 @@ fn byte_to_pos(text: &str, offset: usize) -> (usize, usize) {
 }
 
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_alphanumeric() || c == '_' || matches!(c, '\u{0900}'..='\u{097F}')
 }
 
 /// Mot (identifiant bilingue) touchant `offset`, s'il y en a un.
 fn word_at(text: &str, offset: usize) -> Option<&str> {
-    let offset = offset.min(text.len());
+    let mut offset = offset.min(text.len());
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
     let expand = |center: usize| -> Option<&str> {
         let start = text[..center]
             .char_indices()

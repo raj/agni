@@ -39,10 +39,15 @@ pub fn collect_versioned_imports(tokens: &[Token]) -> Result<Vec<VersionedImport
                 && digits
                     .split('.')
                     .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
-            if !valid || repo.is_empty() {
+            let valid_repo = !repo.is_empty()
+                && !Path::new(repo).is_absolute()
+                && !repo.contains("..")
+                && !repo.contains('/')
+                && !repo.contains('\\');
+            if !valid || !valid_repo {
                 let tok = &tokens[i + 3];
                 return Err(format!(
-                    "version invalide '{version}' dans l'import versionné '{source}' à {}:{} : attendu v<chiffres>(.<chiffres>)*",
+                    "import versionné invalide '{source}' à {}:{} : nom de paquet ou version invalide (attendu <paquet>@v<chiffres>(.<chiffres>)*)",
                     tok.line, tok.col
                 ));
             }
@@ -78,7 +83,13 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         }
         let from = entry.path();
         let to = dst.join(&name);
-        if from.is_dir() {
+        let ft = entry
+            .file_type()
+            .map_err(|e| format!("type de {from:?} : {e}"))?;
+        if ft.is_symlink() {
+            return Err(format!("lien symbolique refusé dans le paquet : {from:?}"));
+        }
+        if ft.is_dir() {
             copy_recursive(&from, &to)?;
         } else {
             fs::copy(&from, &to).map_err(|e| format!("copie de {from:?} vers {to:?} : {e}"))?;

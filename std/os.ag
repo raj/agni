@@ -6,18 +6,18 @@
 // os_is_dir(path) / os_is_file(path) -> satyam.
 // Ci-dessous : existence, suppression et création via libc (extern).
 
-extern fn access(path: vakyam, mode: purnanka) -> purnanka;
-extern fn remove(path: vakyam) -> purnanka;
-extern fn mkdir(path: vakyam, mode: purnanka) -> purnanka;
+extern fn access(path: vakyam, mode: i32) -> i32;
+extern fn remove(path: vakyam) -> i32;
+extern fn mkdir(path: vakyam, mode: u32) -> i32;
 
 karyam os_exists(path: vakyam) -> satyam {
-    pratigaccha access(path, 0) == 0;
+    pratigaccha access(path, 0 as i32) == (0 as i32);
 }
 
 karyam os_remove(path: vakyam) -> purnanka {
-    pratigaccha remove(path);
+    pratigaccha remove(path) as purnanka;
 }
 
 karyam os_mkdir(path: vakyam) -> purnanka {
-    pratigaccha mkdir(path, 511);
+    pratigaccha mkdir(path, 511 as u32) as purnanka;
 }

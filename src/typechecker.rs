@@ -1857,7 +1857,9 @@ impl TypeChecker {
                         visit(tc, child, state, path)?;
                     }
                 }
-                Type::FixedArray(elem, _) => visit_ty(tc, elem, state, path)?,
+                Type::FixedArray(elem, _) | Type::BoundedArray(elem, _) => {
+                    visit_ty(tc, elem, state, path)?
+                }
                 Type::Tuple(elems) => {
                     for elem in elems {
                         visit_ty(tc, elem, state, path)?;
@@ -3625,7 +3627,7 @@ impl TypeChecker {
             Type::Ref { pointee, .. } => (**pointee).clone(),
             t => t.clone(),
         };
-        if matches!(ty, Type::FixedArray(_, _)) {
+        if matches!(ty, Type::FixedArray(_, _) | Type::BoundedArray(_, _)) {
             // Éléments en ligne dans le stockage du lieu lui-même.
             return self.place_dies_at_return(array, env, cx);
         }
@@ -4329,6 +4331,11 @@ impl TypeChecker {
                 let dest = StoreDest::new(target, object.span);
                 self.store_check(v, c, cx, env, expr.span, value_root.as_ref(), &dest)?;
                 Self::absorb_into_root(&root, v, env);
+                if let Some(r) = &root {
+                    env.invalidate_root(r);
+                } else {
+                    env.nonnull_places.clear();
+                }
                 Ok(())
             }
             StatementKind::IndexAssign { array, index, expr } => {
@@ -4839,13 +4846,27 @@ impl TypeChecker {
                     if rounds > 1000 {
                         return Err("Erreur interne du typeur : l'analyse d'échappement d'une boucle 'यावत्' n'a pas convergé".to_string());
                     }
-                    let before = env.provs();
+                    let before_provs = env.provs();
+                    let before_places = env.nonnull_places.clone();
+                    let before_flow: Vec<(String, bool, Option<Root>)> = env
+                        .vars
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.nonnull, v.root.clone()))
+                        .collect();
                     self.check_condition(cond, env, cx, "'यावत्' (tant que)")?;
                     let mut body_env = env.clone();
                     Self::refine_null(&mut body_env, cond, true);
                     self.check_block(body, &mut body_env, cx)?;
                     env.join_from(&body_env);
-                    if env.provs() == before {
+                    let after_flow: Vec<(String, bool, Option<Root>)> = env
+                        .vars
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.nonnull, v.root.clone()))
+                        .collect();
+                    if env.provs() == before_provs
+                        && env.nonnull_places == before_places
+                        && after_flow == before_flow
+                    {
                         break;
                     }
                 }
@@ -6798,21 +6819,24 @@ ExprKind::ArrayLit(elements) => {
             } => {
                 self.check_condition(cond, env, cx, "'यदि' (si)")?;
                 let mut then_env = env.clone();
+                let mut else_env = env.clone();
                 Self::refine_null(&mut then_env, cond, true);
                 let (then_ty, then_prov) = self.check_expr(then_branch, &mut then_env, cx)?;
                 let then_diverges = std::mem::take(&mut cx.diverges);
-                env.join_from(&then_env);
                 // Sans 'अन्यथा', un यदि ne rend pas de valeur.
                 let mut both_diverge = false;
                 let mut else_diverges = false;
                 let result = match else_branch {
-                    None => (Type::Shunyam, Prov::NONE),
+                    None => {
+                        env.join_from(&then_env);
+                        (Type::Shunyam, Prov::NONE)
+                    }
                     Some(else_branch) => {
-                        let mut else_env = env.clone();
                         Self::refine_null(&mut else_env, cond, false);
                         let (else_ty, else_prov) =
                             self.check_expr(else_branch, &mut else_env, cx)?;
                         else_diverges = std::mem::take(&mut cx.diverges);
+                        env.join_from(&then_env);
                         env.join_from(&else_env);
                         match (then_diverges, else_diverges) {
                             (true, true) => {
@@ -7405,7 +7429,12 @@ ExprKind::ArrayLit(elements) => {
                 ds_args.push(p);
             }
         }
-        let summary = Summary::default();
+        let summary = Summary {
+            fresh: true,
+            leak_fresh: true,
+            leak_args: true,
+            ..Summary::default()
+        };
         self.check_leaky_call(&summary, &ds_args, None, env, cx, "indirect", call_span)?;
         let prov = self.call_result_prov(&ret, &summary, &ds_args, None, env.level);
         Ok((ret, prov))
@@ -7485,7 +7514,19 @@ ExprKind::ArrayLit(elements) => {
         }
         let mut ds_args = Vec::new();
         if self.holds_ds(&sig.param_types[0]) {
-            ds_args.push(self.mask(&sig.param_types[0], obj_prov));
+            let eff_prov = if borrow_ok && !matches!(receiver_ty, Type::Ref { .. }) {
+                let c = self.place_storage(object, env, cx)?;
+                let dies = self.place_dies_at_return(object, env, cx)?;
+                Prov {
+                    hi: c,
+                    top: c,
+                    all: c,
+                    dies,
+                }
+            } else {
+                obj_prov
+            };
+            ds_args.push(self.mask(&sig.param_types[0], eff_prov));
         }
         for (i, (arg, expected_ty)) in args.iter().zip(sig.param_types.iter().skip(1)).enumerate() {
             let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
