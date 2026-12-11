@@ -7732,23 +7732,24 @@ mod tests {
             ir.contains("@agni_stack_set_top_id(i64 1,"),
             "restauration de pile propre :\n{ir}"
         );
-        // Paramètre श्रेणी : représentation commune (repli par recopie).
+        // Champ de रूपम् : représentation commune (repli par recopie).
         let ir2 = generate_ir(
             r#"
-        karyam g(a: shreni[purnanka]) -> i64 {
-            a.yojaya(9) ;
-            pratigaccha a[0] ;
+        rupam B { arr: shreni[purnanka] }
+        karyam g() -> i64 {
+            mana b = B { arr: [5] } ;
+            b.arr.yojaya(9) ;
+            pratigaccha b.arr[0] ;
         }
         karyam mukhyam() -> purnanka {
-            mana a: shreni[purnanka] = [5] ;
-            pratigaccha g(a) ;
+            pratigaccha g() ;
         }
         "#,
             false,
         );
         assert!(
             function_body(&ir2, "@agni_f.g(").contains("@agni_array_push(i64*"),
-            "push paramètre sur pile commune :\n{ir2}"
+            "push champ sur pile commune :\n{ir2}"
         );
     }
 

@@ -1,0 +1,10 @@
+// Reproducteur 1 de PLAN_P1B : push au travers d'une référence `T&` refusé.
+karyam ajoute(a: shreni[purnanka]&) {
+    a.yojaya(7) ;
+}
+karyam mukhyam() -> purnanka {
+    parivartya s: shreni[purnanka] = [1, 2, 3] ;
+    ajoute(&s) ;
+    s[0] = 99 ;
+    pratigaccha 0 ;
+}

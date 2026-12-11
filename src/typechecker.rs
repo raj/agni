@@ -4200,6 +4200,7 @@ impl TypeChecker {
         // Accès transparent au travers d'une référence (étape 9) : le receveur
         // est le désigné ; une référence constante n'admet que les lectures
         // (len) — pas de méthode (toutes mutent `idam` en Agni), pas de push.
+        let is_ref = matches!(&obj_ty, Type::Ref { .. });
         let (obj_ty, const_ref) = match &obj_ty {
             Type::Ref { pointee, is_const } => ((**pointee).clone(), *is_const),
             t => (t.clone(), false),
@@ -4239,68 +4240,74 @@ impl TypeChecker {
                             ),
                         ));
                     }
-                    let mut xp = self.mask(elem_ty, arg_prov);
-                    if Self::is_custom(elem_ty) {
-                        xp = xp.join(Prov::fresh(level));
-                    }
-                    // Étape 8 : le push sur une variable croissante locale
-                    // écrit sur SA pile, qui vit au niveau de la variable —
-                    // sinon, extension au sommet de la pile commune : le
-                    // résultat vit au niveau courant.
-                    let container_level = if let ExprKind::Variable(n) = object.kind() {
-                        env.vars
-                            .get(n)
-                            .filter(|i| i.growable)
-                            .map(|i| i.decl)
-                            .unwrap_or(level)
-                    } else {
-                        level
-                    };
-                    let new_prov = Prov {
-                        hi: container_level.max(obj_prov.hi).max(xp.hi),
-                        top: container_level,
-                        all: container_level.min(obj_prov.all).min(xp.all),
-                        dies: obj_prov.dies,
-                    };
-                    // Le pointeur étendu est réécrit dans son conteneur
-                    // d'origine : c'est un stockage dans `object`.
                     let root = Self::place_root(object);
                     if root.is_some() {
                         self.check_not_captured(&root, env, "योजय / push")?;
                     }
+                    let mut xp = self.mask(elem_ty, arg_prov);
+                    if Self::is_custom(elem_ty) {
+                        xp = xp.join(Prov::fresh(level));
+                    }
                     match object.kind() {
                         ExprKind::Variable(obj_name) => {
-                            let (decl, growable) = env
-                                .vars
-                                .get(obj_name)
-                                .map(|i| (i.decl, i.growable))
-                                .unwrap_or((level, false));
-                            if decl < level && !growable {
+                            if is_ref {
                                 return Err(format!(
-                                    "Incohérence d'échappement : la méthode '{}' (योजय / push) étend la श्रेणी '{}' déclarée hors du क्षेत्र courant, et l'extension serait libérée au rollback de la sortie du bloc ; déclarez la श्रेणी dans le क्षेत्र, ou effectuez le push hors du क्षेत्र",
-                                    method, obj_name
+                                    "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est une référence : le tableau quitterait sa pile propre. Étendez la variable visée depuis la fonction où elle est déclarée",
+                                    obj_name
                                 ));
                             }
-                            if growable {
-                                // L'élément poussé doit survivre au niveau de
-                                // la variable (sa pile propre ne le protège pas
-                                // des références internes à la Data Stack).
-                                self.store_check(
-                                    xp,
-                                    decl,
-                                    cx,
-                                    &format!("l'élément poussé dans '{}'", obj_name),
-                                    None,
-                                )?;
-                            }
+                            let decl = env
+                                .vars
+                                .get(obj_name)
+                                .filter(|i| i.growable)
+                                .map(|i| i.decl)
+                                .ok_or_else(|| {
+                                    format!(
+                                        "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est un paramètre (ou une variable non croissante) : le tableau serait recopié et les références à ses éléments deviendraient fausses. Copiez-le dans une variable locale et étendez celle-ci",
+                                        obj_name
+                                    )
+                                })?;
+                            // Le push sur une variable croissante locale écrit
+                            // sur SA pile, qui vit au niveau de la variable.
+                            let new_prov = Prov {
+                                hi: decl.max(obj_prov.hi).max(xp.hi),
+                                top: decl,
+                                all: decl.min(obj_prov.all).min(xp.all),
+                                dies: obj_prov.dies,
+                            };
+                            // L'élément poussé doit survivre au niveau de la
+                            // variable (sa pile propre ne le protège pas des
+                            // références internes à la Data Stack).
+                            self.store_check(
+                                xp,
+                                decl,
+                                cx,
+                                &format!("l'élément poussé dans '{}'", obj_name),
+                                None,
+                            )?;
                             if let Some(info) = env.vars.get_mut(obj_name) {
                                 info.prov = new_prov;
                             }
+                            return Ok((obj_ty.clone(), new_prov));
                         }
                         ExprKind::FieldAccess {
                             object: inner,
                             field,
                         } => {
+                            if is_ref {
+                                return Err(format!(
+                                    "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est une référence : le tableau quitterait sa pile propre. Étendez la variable visée depuis la fonction où elle est déclarée",
+                                    field
+                                ));
+                            }
+                            // Un champ de रूपम् vit sur la pile commune : son
+                            // résultat vit au niveau courant.
+                            let new_prov = Prov {
+                                hi: level.max(obj_prov.hi).max(xp.hi),
+                                top: level,
+                                all: level.min(obj_prov.all).min(xp.all),
+                                dies: obj_prov.dies,
+                            };
                             let c = self.place_storage(inner, env, cx)?;
                             self.store_check(
                                 new_prov,
@@ -4313,21 +4320,21 @@ impl TypeChecker {
                                 None,
                             )?;
                             Self::absorb_into_root(&root, new_prov, env);
+                            return Ok((obj_ty.clone(), new_prov));
                         }
-                        ExprKind::IndexAccess { array, .. } => {
-                            let (_, ap) = self.check_expr(array, env, cx)?;
-                            self.store_check(
-                                new_prov,
-                                ap.top.min(level),
-                                cx,
-                                &format!("l'élément de श्रेणी étendu par '{}' (योजय / push)", method),
-                                None,
-                            )?;
-                            Self::absorb_into_root(&root, new_prov, env);
+                        ExprKind::IndexAccess { .. } => {
+                            return Err(
+                                "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; un élément de tableau ou de tranche serait recopié. Construisez le tableau complet dans une variable locale avant de le ranger"
+                                    .to_string(),
+                            );
                         }
-                        _ => {}
+                        _ => {
+                            return Err(
+                                "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; une valeur temporaire ne peut pas être étendue. Affectez-la d'abord à une variable"
+                                    .to_string(),
+                            );
+                        }
                     }
-                    return Ok((obj_ty.clone(), new_prov));
                 }
                 Err(format!("Méthode inconnue '{}' sur le type श्रेणी", method))
             }
@@ -5050,7 +5057,7 @@ mod tests {
               kshetram { m[0].push(2); }
               pratigaccha 0;
             }"#,
-            &[ESC],
+            &["योजय", "élément de tableau"],
         );
         err(
             r#"karyam mukhyam() -> purnanka {
@@ -6244,6 +6251,104 @@ mod tests {
     }
 
     #[test]
+    fn test_yojaya_rejected_targets_and_allowed_fields() {
+        // 1. Paramètre (et variable de boucle / non croissante)
+        let err_param = parse_and_check(
+            r#"
+            karyam f(a: shreni[purnanka]) { a.yojaya(1) ; }
+            karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            err_param.contains("paramètre"),
+            "refus paramètre : {}",
+            err_param
+        );
+
+        let err_loop = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                mana m: shreni[shreni[purnanka]] = [[1]] ;
+                prati x anu m { x.push(2) ; }
+                pratigaccha 0 ;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            err_loop.contains("variable non croissante"),
+            "refus boucle : {}",
+            err_loop
+        );
+
+        // 2. Référence `T&`
+        let err_ref = parse_and_check(
+            r#"
+            karyam ajoute(a: shreni[purnanka]&) { a.yojaya(7) ; }
+            karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            err_ref.contains("référence"),
+            "refus référence : {}",
+            err_ref
+        );
+
+        // 3. Élément d'un tableau ou d'une tranche
+        let err_elem = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                mana m: shreni[shreni[purnanka]] = [[1]] ;
+                m[0].योजय(2) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            err_elem.contains("élément de tableau ou de tranche"),
+            "refus élément : {}",
+            err_elem
+        );
+
+        // 4. Valeur temporaire
+        let err_temp = parse_and_check(
+            r#"
+            karyam mk() -> shreni[purnanka] { pratigaccha [1] ; }
+            karyam mukhyam() -> purnanka {
+                mk().yojaya(2) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            err_temp.contains("valeur temporaire"),
+            "refus temporaire : {}",
+            err_temp
+        );
+
+        // Champ d'une रूपम् locale et `idam.items` dans une méthode : permis.
+        let ok = parse_and_check(
+            r#"
+            rupam Boite { items: shreni[purnanka] }
+            sadhayati Boite {
+                karyam ajoute(n: purnanka) { idam.items.yojaya(n) ; }
+            }
+            karyam mukhyam() -> purnanka {
+                mana b = Boite { items: [1] } ;
+                b.items.yojaya(2) ;
+                b.ajoute(3) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+
+    #[test]
     fn test_kshetram_scope_memory() {
         let code = r#"
         कार्यम् मुख्यम्() -> पूर्णाङ्कः {
@@ -6760,8 +6865,7 @@ mod tests {
         let ok = parse_and_check(code);
         assert!(ok.is_ok(), "{}", ok.unwrap_err());
 
-        // Mais le push sur un paramètre श्रेणी (pile commune) depuis un
-        // क्षेत्र reste refusé.
+        // Le push sur un paramètre श्रेणी est refusé directement à la compilation.
         let code_param = r#"
         कार्यम् f(बाह्य: श्रेणी[पूर्णाङ्कः]) -> पूर्णाङ्कः {
             क्षेत्र {
@@ -6773,9 +6877,27 @@ mod tests {
         "#;
         let err = parse_and_check(code_param).unwrap_err();
         assert!(
-            err.contains("योजय") && err.contains("Incohérence d'échappement"),
+            err.contains("योजय") && err.contains("paramètre"),
             "message: {}",
             err
+        );
+        // Mais le push sur un champ de रूपम् (pile commune) déclaré hors du
+        // क्षेत्र courant reste refusé pour échappement.
+        let code_field = r#"
+        रूपम् B { arr: श्रेणी[पूर्णाङ्कः] }
+        कार्यम् मुख्यम्() -> पूर्णाङ्कः {
+            मान b = B { arr: [१] } ;
+            क्षेत्र {
+                b.arr.योजय(३) ;
+            }
+            प्रतिगच्छ ० ;
+        }
+        "#;
+        let err_field = parse_and_check(code_field).unwrap_err();
+        assert!(
+            err_field.contains("योजय") && err_field.contains("Incohérence d'échappement"),
+            "message: {}",
+            err_field
         );
     }
 

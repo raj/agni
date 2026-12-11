@@ -33,10 +33,10 @@ karyam mukhyam() -> purnanka {
     shabdah.yojaya("jvala");
     mudraya("[4] shabdah[2] = %s (dairghata = %ld)\n", shabdah[2], shabdah.dairghyam());
 
-    // 5. antah_shreni (Tableaux imbriqués + push avec réécriture de case)
+    // 5. antah_shreni (Tableaux imbriqués : construire la श्रेणी interne avant de la ranger)
     mana antah_shreni = [10, 20];
+    antah_shreni.yojaya(30);
     mana bahya_shreni = [antah_shreni];
-    bahya_shreni[0].yojaya(30);
     mudraya("[5] bahya_shreni[0] = [%ld, %ld, %ld]\n", bahya_shreni[0][0], bahya_shreni[0][1], bahya_shreni[0][2]);
 
     // 6. sankalanam (Passage de tableau en paramètre de fonction)
