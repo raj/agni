@@ -24,16 +24,16 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 
 | Domaine | État actuel d'Agni | Niveau Goose cible |
 | :--- | :--- | :--- |
-| **Piles de données** | 1 pile commune de 64 Mo/thread (`mmap` + repli `malloc`) + une pile dédiée par variable croissante (`T[>..]`) ; `malloc` encore présent pour tâches/canaux/env/`getline` | $N$ piles par thread assignées statiquement, réservations virtuelles multi-Go à la demande, **0 `malloc` dans le runtime** |
-| **Disposition mémoire** | Empaquetage **plat et contigu** en ligne (éléments de `श्रेणी`, champs de `रूपम्`, payloads de `जाति` et captures `असमकालिक` sans créneaux `i64`) | Stockage **plat et contigu sans pointeurs cachés**, éléments empaquetés à leur taille réelle |
+| **Piles de données** | 1 pile commune de 64 Mo/thread (`mmap` + repli `malloc`) + une pile dédiée par variable croissante (`T[>..]`/`T[>..<]`) ; `malloc` encore présent pour tâches/canaux/env/`getline` | $N$ piles par thread assignées statiquement, réservations virtuelles multi-Go à la demande, **0 `malloc` dans le runtime** |
+| **Disposition mémoire** | Empaquetage **plat et contigu** en ligne (éléments de `श्रेणी`, champs de `रूपम्`, payloads de `जाति` et captures `असमकालिक` sans créneaux `i64`) ; longueurs `u8[varint]` en ligne | Stockage **plat et contigu sans pointeurs cachés**, éléments empaquetés à leur taille réelle |
 | **Tableaux & tranches** | Famille complète : `T[k]`, `T[]`, `T[..k]`, `T[..]`, `T[>..]` (= `श्रेणी[T]`, croissant uniquement), `T[>..<]` (croissant-rétrécissant) et tranches zéro-copie `T[:]` | Famille complète (`T[k]`, `T[]`, `T[..k]`, `T[..]`, `T[>..]`, `T[>..<]`) + tranches zéro-copie `T[:]` |
-| **Références & durées de vie** | `T&`, `const T&`, `.=`, `.==`, déréférencement transparent, inférence racines / dépôts / droits d'écriture (§9.5, substitution au site d'appel), diagnostics racine ↔ destination (P2 vague 1) et références optionnelles `T?` à coût nul avec rétrécissement statique de vague 1 (P2 vague 2) ; reste le typage sensible au flux général | Références transparentes `T&`, `.=`, optionnels `T?`, inférence globale de racines/stores, références relatives `T&<u32>` |
-| **Types scalaires & mutabilité** | `i8..u64`, `f32`, `f64`, `satyam`, `vakyam` ; `मान` immuable / `परिवर्त्य` mutable ; manque `varint` | `i8..i64`, `u8..u64`, `f32`, `f64`, `varint`, `bool` ; `मान` immuable vs mutable explicite (`परिवर्त्य`) |
-| **Enums & sérialisation** | `जाति` en ligne à taille fixe (tag `i64` + payload max, sans récursivité par valeur) | Enums en mode **fixe** et **variable (`Jati..`)**, `u8[varint]` inline, sérialisation brute + `validate` |
-| **Contrôle de flux & erreurs** | Langage à expressions (blocs, `यदि`, `परीक्ष`), `for` + intervalles, `assert` ; manquent `defer`, `guard`, `return ... from` | Orienté **expressions**, `for`, `defer`, `guard`, `assert` (BCE), typage sensible au flux, `return ... from` |
-| **Généricité & métaprog.** | Monomorphe uniquement (sauf `श्रेणी[T]`), traits `धर्म`/`साधयति` | Monomorphisation `<T>`, `const if` / `const for`, fonctions d'ordre supérieur inlinées, UFCS, `case fn`, `checkfree` + types d'index |
-| **Concurrence** | Tâches structurées + `नाडी` limité à `i64` | Contextes travailleurs isolés + files typées `queue<T>` pour toute valeur plate via `memcpy` |
-| **FFI, Stdlib & Outillage** | 4 petits modules `std/`, `llc`+`gcc` sur disque, LSP prototype statique (`lsp/mukhyam.ag`) | `extern fn`/`export fn`, `run` instantané en mémoire, 16 modules stdlib (`dictionary`, `json`, `regex`, pools…), `format`, vrai LSP |
+| **Références & durées de vie** | `T&`, `const T&`, `.=`, `.==`, déréférencement transparent, inférence racines / dépôts / droits d'écriture (§9.5, substitution au site d'appel), diagnostics racine ↔ destination (P2 vague 1), références optionnelles `T?` à coût nul et typage sensible au flux étendu aux champs purs (P2 vagues 2 et 6) ; restent indices, motifs et propositions composées, références relatives `T&<u32>` | Références transparentes `T&`, `.=`, optionnels `T?`, inférence globale de racines/stores, références relatives `T&<u32>` |
+| **Types scalaires & mutabilité** | `i8..u64`, `f32`, `f64`, `satyam`, `vakyam`, `varint` (scalaire non signé + `u8[varint]`) ; `मान` immuable / `परिवर्त्य` mutable ; stockage compact inline `varint` restant (P3) | `i8..i64`, `u8..u64`, `f32`, `f64`, `varint`, `bool` ; `मान` immuable vs mutable explicite (`परिवर्त्य`) |
+| **Enums & sérialisation** | `जाति` en ligne à taille fixe (tag `i64` + payload max) ; `Json` récursif sans tas dans `std/json.ag` ; enums variables et sérialisation `validate` restants | Enums en mode **fixe** et **variable (`Jati..`)**, `u8[varint]` inline, sérialisation brute + `validate` |
+| **Contrôle de flux & erreurs** | Langage à expressions (blocs, `यदि`, `परीक्ष`), `for` + intervalles, `assert`, `guard`, `defer` ; manque `return ... from` (BCE restant) | Orienté **expressions**, `for`, `defer`, `guard`, `assert` (BCE), typage sensible au flux, `return ... from` |
+| **Généricité & métaprog.** | Monomorphisation `<T>` complète, traits `धर्म`/`साधयति`, UFCS, `const if`/`const for`, HOF `vidhi` ; manquent `case fn`, types d'index + `checkfree`/BCE | Monomorphisation `<T>`, `const if` / `const for`, fonctions d'ordre supérieur inlinées, UFCS, `case fn`, `checkfree` + types d'index |
+| **Concurrence** | Tâches structurées (résultat `i64` pour l'instant) + canal `नाडी` i64 + **files typées `नाडी[T]` livrées** ; restent tâches typées `प्रतिज्ञा<T>` et contextes isolés | Contextes travailleurs isolés + files typées `queue<T>` pour toute valeur plate via `memcpy` |
+| **FFI, Stdlib & Outillage** | 14 modules `std/` (io, ganita+math, vyavastha, vakya, vikalpa, dictionnaire, algo, os, binary, vec, json, csv, regex, pool), `llc`+`gcc` sur disque, `extern fn` vague 1, vrai LSP `agnic lsp` (diagnostics, incrémental, hover/références/complétion) ; restent `export fn`, JIT en mémoire, `format`, export des racines LSP | `extern fn`/`export fn`, `run` instantané en mémoire, 16 modules stdlib (`dictionary`, `json`, `regex`, pools…), `format`, vrai LSP |
 
 ---
 
@@ -65,7 +65,7 @@ Plan d'implémentation détaillé (étapes, pièges, critères d'acceptation, é
 
 | Tâche | Pourquoi | Phase |
 | :--- | :--- | :--- |
-| ◐ CI GitHub Actions : build + tests sous Linux | Le dépôt n'avait aucune CI ; il compte plus de 200 tests et 76 programmes de référence, et la suite annonce des refactors profonds. | 8 |
+| ◐ CI GitHub Actions : build + tests sous Linux | Le dépôt n'avait aucune CI ; il compte plus de 300 tests unitaires et 280 programmes de référence (`run/`+`fail/`+`panic/`), et la suite annonce des refactors profonds. | 8 |
 | ◐ Fuzzing lexer / parser (`cargo-fuzz`) | Le frontend va beaucoup grossir ; un crash sur une entrée invalide doit être détecté en continu. Quasi gratuit une fois la CI en place. | 8 |
 | ✔ Benchmarks : seulement une base de référence | À mesurer avant la disposition plate, les piles multiples et l'élimination des vérifications de bornes, sinon leurs gains seront invérifiables. | 8 |
 | ✔ Entiers `i8…u64`, `f32`, transtypages `as` / `as!`, littéraux adaptés au type attendu, `--debug` sur toutes les largeurs | Plus gros déblocage du document (environ 15 tâches) : `varint`, littéraux caractère, chaînes `u8`, `T[k]`, disposition plate, `extern fn`, `vec`, `binary`, sérialisation. | 2 et 3 |
@@ -118,15 +118,15 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 
 ### P3 — écosystème et long terme
 
-- **Unicode** : normalisation NFC / NFD, ligatures et consonnes conjointes (Phase 1).
+- **Unicode** : NFC livrée au lexing (Phase 1) ; restent NFD, ligatures et consonnes conjointes.
 - **Multi-écritures** : jeux de mots-clés configurables au-delà du Devanāgarī et du latin (tamoul, bengali, arabe, créole mauricien…), le langage célébrant la diversité des langues (Phase 1).
 - **Sérialisation** : enums variables `Jati..`, champs `u8[varint]` inline, `validate` et le `--debug` associé (Phases 2 et 3).
 - **Avancé** : références relatives `T&<u32>`, `root struct`, alignement contrôlé, `case fn`, types d'index + `checkfree` + élimination des vérifications de bornes, `return … from`, `recursive fn`, code mort (Phase 2).
 - **Backend** : `export fn` et `--shared`, implémentation du JIT (Phase 5).
 - **Concurrence** : contextes travailleurs isolés (Phase 4).
-- **Stdlib** : `slot_pool<T>`, `slice_pool<T>`, `vec`, `binary`, `base64`, `json`, `csv`, `regex`, `exception`, `ffi`, sous-processus (Phase 6).
+- **Stdlib** : `slot_pool`/`slice_pool`, `vec` (+quaternions), `binary`/`base64`, `json`, `csv`, `regex` livrés ; restent aides `ffi`, `exception` dédié (`return … from`) et sous-processus (Phase 6).
 - **Écosystème** : `gfx`, `audio`, `physics`, `ui` (Phase 6).
-- **Outils** : `agnic format` (après stabilisation de la syntaxe), `agnic fetch`, imports versionnés (Phases 1 et 7).
+- **Outils** : `agnic format` (après stabilisation de la syntaxe), `agnic fetch` ; imports versionnés locaux livrés (Phases 1 et 7).
 - **Documentation** : spécification formelle (« The Agni Book ») (Phase 8).
 
 ### Ordre conseillé
@@ -153,7 +153,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] `[P1 ⚡]` Littéraux entiers hexadécimaux (`0xFF`, `0X...`) et séparateurs de lisibilité `_` (`1_000_000`, `0xFF_AA`).
   - [x] `[P1 ⚡]` Littéraux caractère (`'a'`, `'\n'`, `'\x1B'`) évalués en constante d'octet. *(nécessite `u8` (P0))*
   - [x] `[P1 ⚡]` Séquences d'échappement `\xNN` (octet hexadécimal sur 2 chiffres) et `\'` dans les littéraux.
-- [ ] `[P0/P1/P2]` **Diagnostics enrichis (Style Rust / Clang)** :
+- [x] `[P0/P1/P2]` **Diagnostics enrichis (Style Rust / Clang)** :
   - [x] `[P0]` Intégrer une bibliothèque de diagnostics visuels (ex: `miette` ou `codespan-reporting`).
   - [x] `[P1]` Afficher des extraits du code source avec pointeurs colorés (`^^^`), numéro de ligne, colonne et suggestions de correction (« *Vouliez-vous dire प्रतिगच्छ ?* »).
   - [x] `[P2]` Expliciter clairement la variable **racine d'origine** vs la **destination** lors d'une erreur de durée de vie. *(Le volet rétrécissement suit la monomorphisation par racine, Phase 3.)*
@@ -166,7 +166,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] Structures / Enregistrements (`संरचना` / `sanrachana` ou `रूपम्` / `rupam`).
   - [x] Tableaux dynamiques de base (`श्रेणी` / `shreni`).
   - [x] Système de modules et d'imports de fichiers (`आयात` / `aayaata` = `import`).
-- [ ] `[P1/P2]` **Famille complète des tableaux (`श्रेणी`), tranches & syntaxe associée (Goose §5-7)** :
+- [x] `[P1/P2]` **Famille complète des tableaux (`श्रेणी`), tranches & syntaxe associée (Goose §5-7)** :
   - [x] `[P1]` `T[k]` : tableau de **taille fixe** connue à la compilation (0 octet de métadonnée, inline sur pile d'appel ou dans une `रूपम्`).
   - [x] `[P2]` `T[]` : tableau **dimensionné à la construction puis figé** (allocation exactement dimensionnée sur la pile de données ; en-tête `len` i64 en vague 1).
   - [x] `[P2]` `T[..k]` : tableau à **capacité maximale statique $k$** et longueur variable (stockage inline sans Data Stack). *(En-tête `{len, [k × T]}` ; push borné par panic, rétrécissements par en-tête avec blocage des vues.)*
@@ -206,7 +206,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [x] Émission de messages d'erreurs de typage explicites en français avec position.
   - [x] `[P2]` Exportation des informations de types et racines vers `agnic lsp` (hover, autocomplétion contextuelle, go-to-definition, refactoring). *(Vagues 1-2 : diagnostics réels, sync incrémentale, hover par mot-clé/déclaration/variable annotée, définition et références par motif, complétion contextuelle de champs ; export des racines du typeur et refactoring restent.)*
 
-- [ ] `[P0/P1/P2]` **Types primitifs & scalaires complets (Goose §3, §6)** :
+- [x] `[P0/P1/P2]` **Types primitifs & scalaires complets (Goose §3, §6)** : *(stockage compact inline `varint` renvoyé à la ligne 245, P3)*
   - [x] `पूर्णाङ्कः` / `purnanka` (`i64`) et `दशांशः` / `dashamsha` (`f64`).
   - [x] `[P0]` Entiers dimensionnés signés & non-signés : `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` (wrapping modulaire garanti $2^n$ sur les non-signés dans tous les modes) et flottant `f32`.
   - [x] `[P2]` Entier à longueur variable **`varint`** (encodage LEB128 sur 1 à 10 octets) utilisable en champs et longueurs de tableaux inline (`u8[varint]`). *(Scalaire `varint` non signé + `varint_encodage`/`varint_decodage` explicites ; stockage 8 octets en valeur en vague 1 — le stockage compact inline reste à la ligne 245.)*
@@ -218,7 +218,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [x] `[P0]` Transtypages explicites complets **`as`** (vérifié contre la perte de plage en `--debug`) et **`as!`** (troncature/réinterprétation non vérifiée).
   - [x] `[P0]` Décalages `<<` / `>>` acceptant un compteur de type entier quelconque (masqué à la largeur de gauche) et ordre d'évaluation strict **gauche-à-droite**. *(compteur de tout type entier converti et masqué à la largeur de l'opérande gauche, pour toutes les largeurs)*
 
-- [ ] `[P0/P1/P2]` **Déclarations, Immutabilité & Portées (Goose §2)** :
+- [x] `[P0/P1/P2]` **Déclarations, Immutabilité & Portées (Goose §2)** :
   - [x] `[P0]` **Immutabilité par défaut réelle** : rendre les variables déclarées avec `मान` (`let`) immuables à la compilation et implémenter le mot-clé explicite pour les variables mutables (`परिवर्त्य` / `var`).
   - [x] `[P1 ⚡]` **Constantes & alias** : `const` / `नित्यम्` (évaluation vérifiée à la compilation) et `type Nom = T` (alias de types).
   - [x] `[P2]` **Globales** : `global` (variables globales par contexte de thread). *(Slot TLS par thread, initialisation une fois par thread — main et tâches isolés.)*
@@ -226,14 +226,14 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
 - [ ] `[P1/P2/P3]` **Références transparentes, optionnelles, racines & pools (Goose §10, §11, §12, §14)** :
   - [x] `[P1]` **Références typées (`T&`, `const T&`)** : déréférencement transparent (`r.champ` sans `*` ni `->`), opérateur de liaison/redirection **`.=`** et comparaison d'identité **`.==`**.
   - [x] `[P2]` **Références optionnelles nullables (`T?`)** à coût nul (`null` = adresse `0`), inutilisables sans rétrécissement statique préalable. *(Vague 1 livrée : suffixe `?`, littéral `null`, preuve de non-nullité par initialisation/`.=` et tests `== null`/`!= null` — variables seulement ; champs et typage sensible au flux général → ligne suivante.)*
-  - [ ] `[P2]` **Vérificateur complet de durées de vie sans annotations (`'a` inexistant)** :
+  - [x] `[P2]` **Vérificateur complet de durées de vie sans annotations (`'a` inexistant)** :
     - [x] `[P2]` Inférence statique des **racines (*roots*)**, **dépôts (*stores*)** et **droits d'écriture (*writability*)** pour chaque référence et tranche. *(Monomorphisation des fonctions par racine → Phase 3 : sans consommateur tant que le codegen ne spécialise pas par dépôt.)*
     - [x] `[P2]` Résolution de racine lors de l'extraction d'une référence depuis un conteneur (évaluation des variables candidates en portée selon la spécification Goose §9.5) : résolution transitive, substitution des racines rendues au site d'appel (`Arg(k)` / `इदम्`), documentée dans la référence (« Racines et extraction »).
     - [x] `[P2]` Autoriser l'aliasing multiple (zéro borrow checker exclusif à la Rust) tout en bloquant statiquement les références survivant à leur racine. *(Blocage au rétrécissement → avec `.pop()` / `.resize()`, Phase 3.)*
   - [ ] `[P3]` **Références relatives compactes (`T&<u32>`, `T&<i16>`, 1 / 2 / 4 octets)** : pointeurs relatifs typés et bornés (auto-relatifs au champ ou relatifs à un pool `T&<u32 in pool>`).
   - [ ] `[P3]` **Structures racines (`root struct`)** pouvant héberger plusieurs tableaux `T[>..]` indépendants côte à côte.
 
-- [ ] `[P1/P2/P3]` **Modélisation Orientée Valeur, Traits/UFCS & Visibilité** :
+- [x] `[P1/P2/P3]` **Modélisation Orientée Valeur, Traits/UFCS & Visibilité** : *(alignement contrôlé : P3, ligne 239)*
   - [x] Structures (`रूपम्` / `rupam`), traits (`धर्मः` / `dharma`), implémentations (`साधयति` / `sadhayati`), instance courante (`इदम्` / `idam`).
   - [x] `[P2]` **Visibilité & Encapsulation** : `गुप्त` / `gupta` (privé) et `प्रकट` / `prakata` / `pub` (public) sur fonctions, structures, champs et constantes. *(Privé = même fichier ; champs et méthodes privés aussi accessibles aux méthodes de la même structure.)*
   - [x] `[P1/P2/P3]` **Compléments `रूपम्`** : valeurs par défaut des champs, `रूपम्<T>` génériques, `sizeof`, `offsetof` faits ; contrôle d'alignement : P3. *(Défauts vérifiés et évalués au site d'instanciation ; tâches async interdites en défaut en vague 1.)*
@@ -270,13 +270,13 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
   - [ ] `[P2]` **Champs `श्रेणी` d'une `रूपम्` : pile propre et sémantique de copie** : recopie encore possible sur `agni_array_push` quand le champ n'est pas au sommet de la pile commune ; leur attribuer une pile dédiée ou redéfinir la copie d'une `रूपम्` à champ croissant.
   - [ ] `[P2]` **Garde interprocédurale références ↔ `योजय`** : une méthode qui étend `idam.items` ne voit pas aujourd'hui une référence ou tranche prise par l'appelant sur ce champ.
   - [ ] `[P2]` **Élimination totale de `malloc` / `realloc` / `free` dans [`runtime/runtime.c`](runtime/runtime.c)** : remplacer la réserve fixe de 64 Mo + repli `malloc` par des réservations d'espace d'adressage virtuel multi-Go (`mmap` / `VirtualAlloc`) allouées à la demande par l'OS, et supprimer les `malloc` résiduels (`agni_env_alloc`, `agni_task_spawn`, `agni_nadi_new`, `agni_patha_pankti`).
-- [ ] `[P1/P2]` **Sécurité mémoire inférée sans annotations** :
+- [x] `[P1/P2]` **Sécurité mémoire inférée sans annotations** :
   - [x] Analyse d'échappement statique (*Escape Analysis*) avec fraîcheur interprocédurale par point fixe.
   - [x] Promotion automatique au retour (`प्रतिगच्छ`) pour `श्रेणी` et `वाक्यम्` construits dans un `क्षेत्र`.
   - [x] Zéro annotation manuelle de durée de vie (`'a`, `Pin`, `Arc<Mutex<...>>`).
   - [x] `[P1]` **Promotion / construction directe des `रूपम्` et `जाति`** contenant des champs Data Stack lors d'un retour depuis un `क्षेत्र`.
   - [x] `[P2]` **Sémantique explicite de copie** : interdire la copie implicite $O(n)$ des conteneurs redimensionnables (`T[>..]`) à l'affectation — exiger un `copy()` / `प्रतिलिपि()` explicite. *(Vague 1 : refus des déclarations/réaffectations `श्रेणी`/`T[>..<]` depuis un lieu du même type ; paramètres, retours, champs et conversions de famille restent des poignées/copies typées.)*
-- [ ] `[P1/P2]` **Disposition mémoire plate et contiguë (*Inline / Flat Layout*)** :
+- [x] `[P1/P2]` **Disposition mémoire plate et contiguë (*Inline / Flat Layout*)** :
   - [x] Organisation contiguë de base des chaînes et tableaux (`श्रेणी`) + `योजय` et littéral `[]` typé.
   - [x] `[P1]` **Suppression des créneaux uniformes de 8 octets (`i64*`) et des pointeurs cachés** (`emit_to_slot` / `copy_to_data_stack`) : stocker éléments de tableaux, champs de structures, payloads d'enums et captures de tâches directement empaquetés à leur taille et alignement réels en ligne.
   - [x] `[P2]` **Opérations manquantes sur tableaux & règles de rétrécissement** : `.pop()`, `.clear()`, `.resize()`, `.cap` livrés avec blocage statique lorsqu'une référence ou tranche créée avant vise le conteneur dans la même fonction. *(La réaffectation de tableau complet garde sa sémantique « vue figée » documentée — pas de blocage ajouté.)*
@@ -322,17 +322,17 @@ Exploiter toute la puissance de LLVM tout en offrant la fluidité d'interopérab
 
 ## Phase 6 : Bibliothèque Standard (*Mūla* / मूल)
 
-Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builtins de la bibliothèque standard de Goose.
+*Mūla* compte **14 modules** livrés (`io`, `ganita`+math, `vyavastha`, `vakya`, `vikalpa`, `dictionnaire`, `algo`, `os`, `binary`, `vec`, `json`, `csv`, `regex`, `pool`) sur les 16 visés — restent les aides `ffi`/`exception` dédiées, les formats multimédias et les sous-processus.
 
 - [x] **Noyau initial (`std/mula.ag`)** :
   - [x] [`std/io.ag`](std/io.ag) : `सञ्चिका_पठ` / `file_read`, `सञ्चिका_लिख` / `file_write`, `पठ_पङ्क्ति` / `read_line`.
   - [x] [`std/ganita.ag`](std/ganita.ag) : `वर्गमूलम्` / `ganita_sqrt`, `घातम्` / `ganita_pow`, `परममूल्यम्` / `ganita_abs`.
   - [x] [`std/vyavastha.ag`](std/vyavastha.ag) : `मूल_कालः` / `vyavastha_time_ms`, `मूल_विश्राम` / `vyavastha_sleep`, `मूल_समर्पण` / `vyavastha_yield`.
   - [x] [`std/vakya.ag`](std/vakya.ag) : `वाक्य_माप` / `string_len`, `वाक्य_सहित` / `string_contains`, `वाक्य_अङ्क` / `int_to_string`, `==` / `!=`.
-- [ ] `[P1/P2]` **Fonctions intégrées (Builtins Goose §25)** :
-  - [ ] `[P2]` `print(...)` / `मुद्रय_सर्वम्(...)` multi-arguments typés sans chaîne de format `printf`, et `format(...)` écrivant dans un builder `u8[>..]`.
-  - [ ] `[P1/P2]` `assert(...)`, `copy()`, `memcpy()`, `memset()`, `sizeof()`, `offsetof()`, `.pop()`, `.clear()`, `.resize()`, `.cap`. *(`assert`, `sizeof`, `offsetof`, `.pop()`, `.clear()`, `.resize()`, `.cap`, `copy`, `memcpy`, `memset`, `format`, `print` : faits)*
-- [ ] `[P2]` **Noyau `std` & `vakya` complet sur tranches `u8[:]`** :
+- [x] `[P1/P2]` **Fonctions intégrées (Builtins Goose §25)** :
+  - [x] `[P2]` `print(...)` / `मुद्रय_सर्वम्(...)` multi-arguments typés sans chaîne de format `printf`, et `format(...)` écrivant dans un builder `u8[>..]`. *(P2 vague O)*
+  - [x] `[P1/P2]` `assert(...)`, `copy()`, `memcpy()`, `memset()`, `sizeof()`, `offsetof()`, `.pop()`, `.clear()`, `.resize()`, `.cap`. *(`assert`, `sizeof`, `offsetof`, `.pop()`, `.clear()`, `.resize()`, `.cap`, `copy`, `memcpy`, `memset`, `format`, `print` : faits)*
+- [x] `[P2]` **Noyau `std` & `vakya` complet sur tranches `u8[:]`** :
   - [x] `[P2]` `find`, `trim`, `split`, `words`, `join`, `replace`, `starts_with`, `ends_with`, `to_lower`, `to_upper`, `compare`. *(Livrés dans `std/vakya.ag` (API latine `string_*`, casse ASCII) ; casse Unicode et regex restent.)*
   - [x] `[P2]` Parsing non-paniquant (`parse_int`, `parse_float` retournant valeur + succès), formatage (`format_int`, `format_float`), `div_euclid`, `rem`, `sort`. *(Livrés en Agni pur : `string_parse_int/float` (valeur, succès), `string_format_int/float`, `ganita_div_euclid/rem_euclid`, `sort`/`binary_search` dans `std/algo.ag`.)*
 - [ ] `[P2/P3]` **Structures de données & allocateurs spéciaux** :
@@ -359,8 +359,8 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
   - [x] Binaire natif `lsp/agni-lsp` compilé avec `-O3`, communication JSON-RPC 2.0 sur `stdin` / `stdout` (`initialize`, `shutdown`, `exit`).
   - [x] Complétion et hover statiques sur les mots-clés bilingues, extension VS Code ([`editors/vscode-agni`](editors/vscode-agni)).
 - [ ] `[P2]` **Serveur LSP complet (`agnic lsp`) branché sur le vrai compilateur** *(vagues 1-2 livrées : diagnostics réels, incrémental, hover/définition/références/complétion — voir ligne 207 ; reste l'export des types/racines du typeur et le refactoring)* :
-  - [ ] `[P2]` Remplacer les réponses JSON codées en dur (`id: 1`, `diagnostics: []`) par le lexer, le parser et le typechecker réels d'Agni.
-  - [ ] `[P2]` Implémenter `publishDiagnostics` en direct, *Hover* avec types et racines inférés, *Go to Definition*, *Find References* et autocomplétion contextuelle (champs, méthodes, modules importés, mots-clés bilingues).
+  - [x] `[P2]` Remplacer les réponses JSON codées en dur (`id: 1`, `diagnostics: []`) par le lexer, le parser et le typechecker réels d'Agni. *(Fait : `agnic lsp` Rust branché sur le frontend, vagues 1-2.)*
+  - [ ] `[P2]` Implémenter `publishDiagnostics` en direct, *Hover* avec types et racines inférés, *Go to Definition*, *Find References* et autocomplétion contextuelle (champs, méthodes, modules importés, mots-clés bilingues). *(publishDiagnostics réel, hover par mot-clé/déclaration/variable annotée, définition et références textuelles, complétion contextuelle champs/méthodes livrés ; restent types/racines inférés exportés, complétion des modules importés et refactoring.)*
 - [x] **Contrôle statique (`agnic check`)** :
   - [x] Commande `agnic check <fichier>` validant syntaxe, typage et échappement sans émission de binaire.
 - [ ] `[P3]` **Formateur officiel (`agnic format`)** :
@@ -430,15 +430,15 @@ Faire connaître Agni. Cette phase ne dépend d'aucun chantier du langage : elle
 
 ## Phase 10 : Auto-hébergement (`agnic` écrit en Agni)
 
-Réécrire le compilateur (environ 23 000 lignes de Rust : `typechecker.rs` et `codegen.rs` en font les deux tiers) en Agni, et qu'il se compile lui-même. Point favorable : `codegen.rs` produit l'IR LLVM **sous forme de texte** et ne lie aucune bibliothèque LLVM. Un compilateur en Agni n'a donc qu'à écrire des chaînes dans un `.ll`, puis à appeler `llc` et `gcc` comme aujourd'hui.
+Réécrire le compilateur (environ 42 000 lignes de Rust : `typechecker.rs` et `codegen.rs` en font les deux tiers) en Agni, et qu'il se compile lui-même. Point favorable : `codegen.rs` produit l'IR LLVM **sous forme de texte** et ne lie aucune bibliothèque LLVM. Un compilateur en Agni n'a donc qu'à écrire des chaînes dans un `.ll`, puis à appeler `llc` et `gcc` comme aujourd'hui.
 
 - [ ] `[P3]` **Prérequis du langage** (renvois vers les phases concernées) :
   - [x] Chaînes sur `u8` et tranches `T[:]` (lexer octet par octet sans recopie). *(P1, tâches 7 et 8)*
   - [x] Généricité `<T>` et `जाति<T>` (`Option` / `Result`) pour les listes de tokens et de nœuds et la propagation des erreurs. *(P1, tâche 9)*
   - [x] Disposition plate et promotion des `रूपम्` / `जाति` au retour d'un `क्षेत्र` (nœuds d'AST rendus par les fonctions du parser). *(P1, tâches 4 et 10)*
   - [ ] `dictionary<K, V>` à clés `u8[:]` (tables de symboles, de types, d'espaces de noms). *(Phase 6, P2)*
-  - [ ] `format()` / builders `u8[>..]` pour construire l'IR texte efficacement. *(Phase 6, P2)*
-  - [ ] `os` : arguments, fichiers, et lancement de `llc` / `gcc` (sous-processus, ou `extern fn` vers `posix_spawn`). *(Phases 5 et 6)*
+  - [x] `format()` / builders `u8[>..]` pour construire l'IR texte efficacement. *(Phase 6, P2 : `format()` typé livré en vague P2O ; les builders `u8[>..]` sont les `श्रेणी[u8]` ordinaires.)*
+  - [ ] `os` : arguments, fichiers, et lancement de `llc` / `gcc` (sous-processus, ou `extern fn` vers `posix_spawn`). *(Phases 5 et 6 — arguments et fichiers livrés (module `os`) ; lancement de processus restant.)*
   - [ ] Syntaxe considérée comme figée : chaque rupture coûtera alors une migration de tout le compilateur.
 - [ ] `[P3]` **Conception** :
   - [ ] AST et types en **arène** : nœuds stockés dans des `T[>..]` et désignés par des indices `u32`, ce qui évite les références récursives et colle au modèle par valeur d'Agni.
