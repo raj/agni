@@ -651,6 +651,10 @@ struct Env {
     vars: HashMap<String, VarInfo>,
     /// Niveau courant (1 = corps de fonction).
     level: usize,
+    /// Lieux de champs purs prouvés non nuls (P2 vague 2 du typage de
+    /// flot) : chemins `b.r` raffinés par un test `!= null`. Jointures en
+    /// intersection, invalidés aux mutations de leur racine.
+    nonnull_places: HashSet<FieldPath>,
 }
 
 impl Env {
@@ -669,6 +673,17 @@ impl Env {
                 };
             }
         }
+        // Lieux prouvés : intersection des deux états (la preuve ne survit
+        // qu'aux chemins qui la conservent toutes).
+        self.nonnull_places
+            .retain(|p| child.nonnull_places.contains(p));
+    }
+
+    /// Retire les lieux prouvés enracinés à `root` (mutation de la racine :
+    /// affectation complète, `.=`, appel de méthode sur la racine).
+    fn invalidate_root(&mut self, root: &str) {
+        self.nonnull_places
+            .retain(|p| !matches!(p.first(), Some(PathSeg::Root(r)) if r == root));
     }
 
     fn provs(&self) -> Vec<(String, Prov)> {
@@ -2064,6 +2079,7 @@ impl TypeChecker {
         let mut env = Env {
             vars: HashMap::new(),
             level: 1,
+            nonnull_places: HashSet::new(),
         };
         if let Some(s_name) = receiver {
             // इदम् pointe vers l'objet de l'appelant : stockage EXTERNE.
@@ -2238,9 +2254,14 @@ impl TypeChecker {
         usage: &str,
     ) -> Result<(), Diag> {
         if matches!(ty, Type::Ref { optional: true, .. }) {
-            if let ExprKind::Variable(name) = expr.kind()
-                && env.vars.get(name).is_some_and(|i| i.nonnull)
-            {
+            let proven = match expr.kind() {
+                ExprKind::Variable(name) => env.vars.get(name).is_some_and(|i| i.nonnull),
+                ExprKind::FieldAccess { .. } => {
+                    Self::pure_place_path(expr).is_some_and(|p| env.nonnull_places.contains(&p))
+                }
+                _ => false,
+            };
+            if proven {
                 return Ok(());
             }
             let detail = match expr.kind() {
@@ -2248,7 +2269,10 @@ impl TypeChecker {
                     "la référence optionnelle '{}' peut valoir null ici",
                     name
                 ),
-                _ => "cette expression optionnelle ne peut pas être rétrécie (une variable est requise en vague 1)".to_string(),
+                ExprKind::FieldAccess { .. } => {
+                    "cette référence de champ optionnelle peut valoir null ici".to_string()
+                }
+                _ => "cette expression optionnelle ne peut pas être rétrécie (une variable ou un lieu de champ pur est requis)".to_string(),
             };
             return Err(format!(
                 "Erreur de typage : référence optionnelle possiblement nulle utilisée pour {} — {} ; rétrécissez-la d'abord (test '!= null', sortie abrupte sur '== null', ou affectation '.=' non nulle)",
@@ -2269,6 +2293,9 @@ impl TypeChecker {
             Type::Ref { optional: true, .. } => match expr.kind() {
                 ExprKind::RefOf(_) => true,
                 ExprKind::Variable(name) => env.vars.get(name).map(|i| i.nonnull).unwrap_or(false),
+                ExprKind::FieldAccess { .. } => {
+                    Self::pure_place_path(expr).is_some_and(|p| env.nonnull_places.contains(&p))
+                }
                 _ => false,
             },
             _ => false,
@@ -2298,25 +2325,71 @@ impl TypeChecker {
         false
     }
 
-    /// Raffine l'état `nonnull` d'une variable d'après une condition
-    /// `x == null` / `x != null` (variable seule, vague 1) lue dans le
-    /// sens `cond_true` (branche vraie ou fausse d'un test).
+    /// Chemin d'un lieu de champs pur : chaîne de `FieldAccess` jusqu'à une
+    /// racine variable/`इदम्`, sans aucun indice (P2 vague 2, D1).
+    fn pure_place_path(expr: &Expr) -> Option<FieldPath> {
+        let mut segs = Vec::new();
+        // La racine doit ouvrir le chemin : on collecte les champs en
+        // remontant, puis on les rejoue dans l'ordre racine → feuille.
+        let mut chain: Vec<&str> = Vec::new();
+        let mut cur = expr;
+        loop {
+            match cur.kind() {
+                ExprKind::FieldAccess { object, field } => {
+                    chain.push(field);
+                    cur = object;
+                }
+                ExprKind::Variable(name) => {
+                    segs.push(PathSeg::Root(name.clone()));
+                    break;
+                }
+                ExprKind::Idam => {
+                    segs.push(PathSeg::Root(IDAM.to_string()));
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        for f in chain.iter().rev() {
+            segs.push(PathSeg::Field(f.to_string()));
+        }
+        Some(segs)
+    }
+
+    /// Raffine l'état `nonnull` d'après une condition `x == null` /
+    /// `x != null` lue dans le sens `cond_true` : variable (drapeau de flot)
+    /// ou lieu de champs pur (ensemble des lieux prouvés).
     fn refine_null(env: &mut Env, cond: &Expr, cond_true: bool) {
         let ExprKind::Binary { op, left, right } = cond.kind() else {
             return;
         };
         // `sense` : la condition vraie prouve-t-elle le non-null ?
-        let (name, sense) = match (left.kind(), right.kind(), op) {
-            (ExprKind::Variable(n), ExprKind::Null, BinOp::Ne | BinOp::RefNe) => (n, true),
-            (ExprKind::Variable(n), ExprKind::Null, BinOp::Eq | BinOp::RefEq) => (n, false),
-            (ExprKind::Null, ExprKind::Variable(n), BinOp::Ne | BinOp::RefNe) => (n, true),
-            (ExprKind::Null, ExprKind::Variable(n), BinOp::Eq | BinOp::RefEq) => (n, false),
+        let (place, sense) = match (left.kind(), right.kind(), op) {
+            (_, ExprKind::Null, BinOp::Ne | BinOp::RefNe) => (left, true),
+            (_, ExprKind::Null, BinOp::Eq | BinOp::RefEq) => (left, false),
+            (ExprKind::Null, _, BinOp::Ne | BinOp::RefNe) => (right, true),
+            (ExprKind::Null, _, BinOp::Eq | BinOp::RefEq) => (right, false),
             _ => return,
         };
-        if let Some(info) = env.vars.get_mut(name)
-            && matches!(info.ty, Type::Ref { optional: true, .. })
-        {
-            info.nonnull = sense == cond_true;
+        let proven = sense == cond_true;
+        match place.kind() {
+            ExprKind::Variable(name) => {
+                if let Some(info) = env.vars.get_mut(name)
+                    && matches!(info.ty, Type::Ref { optional: true, .. })
+                {
+                    info.nonnull = proven;
+                }
+            }
+            ExprKind::FieldAccess { .. } => {
+                if let Some(path) = Self::pure_place_path(place) {
+                    if proven {
+                        env.nonnull_places.insert(path);
+                    } else {
+                        env.nonnull_places.remove(&path);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -3331,6 +3404,9 @@ impl TypeChecker {
                 if let Some(i) = env.vars.get_mut(name) {
                     i.prov = v;
                 }
+                // La variable est réassignée en entier : les lieux prouvés
+                // enracinés en elle ne valent plus (P2 vague 2, D4).
+                env.invalidate_root(name);
                 Ok(())
             }
             StatementKind::RefAssign { name, expr } => {
@@ -3410,6 +3486,7 @@ impl TypeChecker {
                     i.root = new_root;
                     i.nonnull = new_nonnull;
                 }
+                env.invalidate_root(name);
                 Ok(())
             }
             StatementKind::FieldAssign {
@@ -4168,7 +4245,11 @@ impl TypeChecker {
                         )
                     })
                     .collect();
-                let mut task_env = Env { vars, level: 1 };
+                let mut task_env = Env {
+                    vars,
+                    level: 1,
+                    nonnull_places: HashSet::new(),
+                };
                 let mut task_cx = FnCtx {
                     kind: CtxKind::Task,
                     ret_type: Type::Int(IntKind::I64),
@@ -4230,6 +4311,9 @@ impl TypeChecker {
                         ty
                     ));
                 }
+                // La suite ne s'exécute que si la condition est vraie :
+                // raffinement de flot comme après un garde (P2 vague 2).
+                Self::refine_null(env, cond, true);
                 Ok(())
             }
             StatementKind::Expr(e) => {
@@ -5118,7 +5202,17 @@ impl TypeChecker {
                 method,
                 args,
                 ..
-            } => self.check_method_call(object, method, args, expr.span, env, cx),
+            } => {
+                let result = self.check_method_call(object, method, args, expr.span, env, cx);
+                // Une méthode peut muter les champs de son receveur : les
+                // lieux prouvés enracinés là tombent (P2 vague 2, D4).
+                if result.is_ok()
+                    && let Some(root) = Self::place_root(object)
+                {
+                    env.invalidate_root(&root);
+                }
+                result
+            }
                         ExprKind::RepeatLit { value, count } => {
                 let (first_ty, first_prov) = self.check_expr(value, env, cx)?;
                 let (count_ty, _) = self.check_expr(count, env, cx)?;
@@ -10513,5 +10607,45 @@ mod tests {
         )
         .unwrap_err();
         assert!(fixed.to_string().contains("tableau fixe"), "{fixed}");
+    }
+    #[test]
+    fn test_flow_field_and_assert_narrowing() {
+        // Champ rétréci par guard + assert qui rétrécit + copie : acceptés.
+        let ok = parse_and_check(
+            r#"
+            rupam Pt { v: purnanka }
+            rupam Boite { r: Pt? }
+            karyam lit(b: Boite&) -> purnanka {
+                guard (b.r != null) anyatha { pratigaccha -1; }
+                pratigaccha b.r.v;
+            }
+            karyam mukhyam() -> purnanka {
+                mana x = Pt { v: 41 };
+                mana b = Boite { r: &x };
+                parivartya r: Pt? = &x;
+                nishchayam(r != null);
+                mana q = r;
+                pratigaccha lit(&b) + r.v + q.v;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        // Appel de méthode sur la racine : le lieu prouvé tombe.
+        let inv = parse_and_check(
+            r#"
+            rupam Pt { v: purnanka }
+            rupam Boite { r: Pt? }
+            Boite sadhayati { karyam touche() -> shunyam { mudraya("t\n"); } }
+            karyam mukhyam() -> purnanka {
+                mana x = Pt { v: 1 };
+                mana b = Boite { r: &x };
+                nishchayam(b.r != null);
+                b.touche();
+                pratigaccha b.r.v;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(inv.to_string().contains("peut valoir null"), "{inv}");
     }
 }

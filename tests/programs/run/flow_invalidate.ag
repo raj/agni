@@ -1,0 +1,12 @@
+// PLAN_P2F — les lieux prouvés tombent aux mutations de leur racine :
+// assignation complète de la variable, puis nouveau test qui re-prouve.
+rupam Pt { v: purnanka }
+rupam Boite { r: Pt? }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 3 };
+    parivartya b = Boite { r: &x };
+    yadi (b.r != null) { mudraya("%ld\n", b.r.v); }
+    b = Boite { r: null };
+    yadi (b.r == null) { mudraya("nul\n"); } anyatha { mudraya("%ld\n", b.r.v); }
+    pratigaccha 0;
+}

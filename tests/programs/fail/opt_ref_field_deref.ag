@@ -1,4 +1,4 @@
-// PLAN_P2B III — vague 1 : pas de rétrécissement sur les champs ; un
+// PLAN_P2B III (mis à jour P2F) — champ optionnel non rétréci :
 // déréférencement au travers d'un champ optionnel est refusé.
 rupam Pt { v: purnanka }
 rupam Boite { r: Pt? }

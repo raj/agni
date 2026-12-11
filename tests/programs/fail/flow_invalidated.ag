@@ -1,0 +1,11 @@
+// PLAN_P2F — la preuve acquise par assert tombe à la réassignation
+// complète de la variable racine du lieu.
+rupam Pt { v: purnanka }
+rupam Boite { r: Pt? }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 1 };
+    parivartya b = Boite { r: &x };
+    nishchayam(b.r != null);
+    b = Boite { r: null };
+    pratigaccha b.r.v;
+}

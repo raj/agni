@@ -1,0 +1,9 @@
+// PLAN_P2F — `assert(r == null)` prouve que `r` EST nul ensuite :
+// le déréférencement est refusé (raffinement dans le mauvais sens).
+karyam mukhyam() -> purnanka {
+    parivartya x = 1;
+    parivartya r: purnanka? = &x;
+    nishchayam(r == null);
+    mudraya("%ld\n", r);
+    pratigaccha 0;
+}

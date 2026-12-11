@@ -1,0 +1,8 @@
+// PLAN_P2F — déréférencer un champ optionnel sans aucun test : refus.
+rupam Pt { v: purnanka }
+rupam Boite { r: Pt? }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 1 };
+    mana b = Boite { r: &x };
+    pratigaccha b.r.v;
+}

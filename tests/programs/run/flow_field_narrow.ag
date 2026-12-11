@@ -1,0 +1,18 @@
+// PLAN_P2F — rétrécissement sur lieux de champs purs, raffinement par
+// `निश्चयम्` (assert), propagation de la preuve par copie de variable.
+rupam Pt { v: purnanka }
+rupam Boite { r: Pt? }
+karyam lit(b: Boite&) -> purnanka {
+    guard (b.r != null) anyatha { pratigaccha -1; }
+    pratigaccha b.r.v;
+}
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 41 };
+    mana b = Boite { r: &x };
+    mana c = Boite { r: null };
+    parivartya r: Pt? = &x;
+    nishchayam(r != null);
+    mana q = r;
+    mudraya("%ld %ld %ld %ld\n", lit(&b), lit(&c), r.v, q.v);
+    pratigaccha 0;
+}

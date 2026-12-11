@@ -1149,6 +1149,12 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
         let target = target.clone();
+        // `null` contre une cible référence : le pointeur nul au type visé
+        // (le pseudo-type de generate_expr est un `i64*` qui ne convertit
+        // pas vers les désignés structurés).
+        if matches!(expr.kind(), ExprKind::Null) && matches!(target, Type::Ref { .. }) {
+            return Ok(("null".to_string(), target));
+        }
         if let ExprKind::RepeatLit { value, count } = expr.kind() {
             match &target {
                 Type::FixedArray(elem_ty, _) => {
