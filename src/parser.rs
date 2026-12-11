@@ -1482,6 +1482,15 @@ impl Parser {
                 if s == "const"
                     && matches!(
                         self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                        Some(TokenKind::Prati)
+                    ) =>
+            {
+                self.parse_const_for()
+            }
+            TokenKind::Ident(s)
+                if s == "const"
+                    && matches!(
+                        self.tokens.get(self.pos + 1).map(|t| &t.kind),
                         Some(TokenKind::Yadi)
                     ) =>
             {
@@ -1564,6 +1573,65 @@ impl Parser {
 
     /// `प्रति i अनु <itérable> { … }` : la variable est immuable et limitée au
     /// corps. L'itérable est un intervalle, un entier (0..n) ou une श्रेणी.
+    /// `const prati nom anu fields(T) { … }` / `variants(T)` (P2 vague 4) :
+    /// déroulée à la compilation par la monomorphisation.
+    fn parse_const_for(&mut self) -> Result<StatementKind, Diag> {
+        self.advance(); // consume 'const'
+        self.advance(); // consume 'prati'
+        let var_tok = self.advance().clone();
+        let var = match var_tok.kind {
+            TokenKind::Ident(n) => n,
+            other => {
+                return Err(format!(
+                    "Nom de variable attendu après 'const prati', trouvé {} à {}:{}",
+                    other, var_tok.line, var_tok.col
+                ));
+            }
+        };
+        self.expect(
+            &TokenKind::Anu,
+            "attendu 'अनु' (anu) après la variable du 'const prati'",
+        )?;
+        let src_tok = self.advance().clone();
+        let kind = match &src_tok.kind {
+            TokenKind::Ident(s) if s == "fields" => ConstForKind::Fields,
+            TokenKind::Ident(s) if s == "variants" => ConstForKind::Variants,
+            other => {
+                return Err(format!(
+                    "Source de 'const prati' attendue : 'fields(Type)' ou 'variants(Type)', trouvé {} à {}:{}",
+                    other, src_tok.line, src_tok.col
+                ));
+            }
+        };
+        self.expect(&TokenKind::LParen, "attendu '(' après 'fields'/'variants'")?;
+        let source_ty = self.parse_type()?;
+        self.expect(
+            &TokenKind::RParen,
+            "attendu ')' après le type source du 'const prati'",
+        )?;
+        self.expect(
+            &TokenKind::LBrace,
+            "attendu '{' pour ouvrir le corps du 'const prati'",
+        )?;
+        self.loop_depth += 1;
+        let mut body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            body.push(self.parse_statement()?);
+        }
+        self.loop_depth -= 1;
+        self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' pour fermer le corps du 'const prati'",
+        )?;
+        self.match_token(&TokenKind::Semicolon);
+        Ok(StatementKind::ConstFor {
+            var,
+            kind,
+            source_ty,
+            body,
+        })
+    }
+
     fn parse_for(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'prati'
         let var_tok = self.advance().clone();

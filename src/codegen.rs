@@ -2643,6 +2643,10 @@ impl CodeGen {
                     .push(body.clone());
                 Ok(false)
             }
+            StatementKind::ConstFor { .. } => Err(
+                "Erreur interne : const prati non expansé (la monomorphisation aurait dû le dérouler)"
+                    .to_string(),
+            ),
             StatementKind::Guard { cond, else_body } => {
                 // Condition vraie : on saute le bloc else ; fausse : on l'exécute
                 // (il sort toujours, vérifié par le typeur).
@@ -6041,6 +6045,7 @@ fn contains_async(stmts: &[Statement]) -> bool {
             expr_contains_async(cond) || contains_async(else_body)
         }
         StatementKind::Defer { body } => contains_async(body),
+        StatementKind::ConstFor { body, .. } => contains_async(body),
         StatementKind::Return(Some(e)) => expr_contains_async(e),
         StatementKind::Assert { cond, .. } => expr_contains_async(cond),
         StatementKind::Expr(e) => expr_contains_async(e),
@@ -6167,6 +6172,9 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
                 collect_names_in_block(else_body, names);
             }
             StatementKind::Defer { body } => {
+                collect_names_in_block(body, names);
+            }
+            StatementKind::ConstFor { body, .. } => {
                 collect_names_in_block(body, names);
             }
             StatementKind::For { iter, body, .. } => {

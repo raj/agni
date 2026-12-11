@@ -446,6 +446,17 @@ impl Names {
             S::Defer { body } => S::Defer {
                 body: self.stmts(body, ns, tp)?,
             },
+            S::ConstFor {
+                var,
+                kind,
+                source_ty,
+                body,
+            } => S::ConstFor {
+                var,
+                kind,
+                source_ty: self.type_of(&source_ty, ns, tp)?,
+                body: self.stmts(body, ns, tp)?,
+            },
             S::Return(e) => S::Return(e.map(|e| self.expr(e, ns, tp)).transpose()?),
             S::Assert { cond, line, col } => S::Assert {
                 cond: self.expr(cond, ns, tp)?,

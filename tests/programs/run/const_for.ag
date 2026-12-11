@@ -1,0 +1,17 @@
+// PLAN_P2J II — `const prati` déroulé à la compilation sur les noms de
+// champs (`fields`) et de variantes (`variants`), y compris via un
+// paramètre de type générique résolu à la monomorphisation.
+rupam Pt { x: purnanka, y: purnanka, cle: vakyam }
+jati Opt { asti(purnanka), nasti }
+karyam compte<T>(v: T) -> purnanka {
+    parivartya n = 0;
+    const prati nom anu fields(T) { n = n + 1; }
+    pratigaccha n;
+}
+karyam mukhyam() -> purnanka {
+    mana p = Pt { x: 1, y: 2, cle: "k" };
+    const prati nom anu fields(Pt) { mudraya("champ %s\n", nom); }
+    const prati v anu variants(Opt) { mudraya("variante %s\n", v); }
+    mudraya("%ld\n", compte(p));
+    pratigaccha 0;
+}

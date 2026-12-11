@@ -1,0 +1,6 @@
+// PLAN_P2J II — `fields()` exige une structure ; un scalaire est refusé
+// à l'expansion (monomorphisation).
+karyam mukhyam() -> purnanka {
+    const prati nom anu fields(purnanka) { mudraya("%s\n", nom); }
+    pratigaccha 0;
+}

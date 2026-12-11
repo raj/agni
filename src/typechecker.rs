@@ -813,6 +813,9 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                 StatementKind::Defer { body } => {
                     visit_stmts(body, pushes, views);
                 }
+                StatementKind::ConstFor { body, .. } => {
+                    visit_stmts(body, pushes, views);
+                }
                 StatementKind::ChanSend { channel, expr } => {
                     visit_expr(channel, pushes, views);
                     visit_expr(expr, pushes, views);
@@ -1001,6 +1004,7 @@ fn expr_has_task_launch(e: &Expr) -> bool {
         stmts.iter().any(|s| match s.kind() {
             StatementKind::Async { .. } => true,
             StatementKind::Scope(b) | StatementKind::Defer { body: b } => stmts_have(b),
+            StatementKind::ConstFor { body, .. } => stmts_have(body),
             StatementKind::While { cond, body } => expr_has_task_launch(cond) || stmts_have(body),
             StatementKind::For { iter, body, .. } => expr_has_task_launch(iter) || stmts_have(body),
             StatementKind::Guard { cond, else_body } => {
@@ -1120,6 +1124,9 @@ fn collect_container_views(stmts: &[Statement]) -> Vec<(FieldPath, usize)> {
                     visit_stmts(else_body, views);
                 }
                 StatementKind::Defer { body } => {
+                    visit_stmts(body, views);
+                }
+                StatementKind::ConstFor { body, .. } => {
                     visit_stmts(body, views);
                 }
                 StatementKind::ChanSend { channel, expr } => {
@@ -4328,6 +4335,10 @@ impl TypeChecker {
                 Self::refine_null(env, cond, true);
                 Ok(())
             }
+            StatementKind::ConstFor { .. } => Err(
+                "Erreur interne : const prati non expansé (la monomorphisation aurait dû le dérouler)"
+                    .to_string(),
+            ),
             StatementKind::While { cond, body } => {
                 // Itération jusqu'au point fixe des provenances (l'itération
                 // suivante voit l'état de fin de corps). Treillis fini : la
@@ -11222,5 +11233,32 @@ mod tests {
             bad.to_string().contains("constante à la compilation"),
             "{bad}"
         );
+    }
+    #[test]
+    fn test_const_for_expansion() {
+        // Déroulé fields sur type concret et via paramètre générique ;
+        // source scalaire refusée à l'expansion.
+        let ok = parse_and_check(
+            r#"
+            rupam Pt { x: purnanka, y: purnanka }
+            jati Opt { asti_stage, nasti }
+            karyam compte<T>(v: T) -> purnanka {
+                parivartya n = 0;
+                const prati nom anu fields(T) { mudraya("%s\n", nom); n = n + 1; }
+                pratigaccha n;
+            }
+            karyam mukhyam() -> purnanka {
+                mana p = Pt { x: 1, y: 2 };
+                const prati v anu variants(Opt) { mudraya("%s\n", v); }
+                pratigaccha compte(p);
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad = parse_and_check(
+            "karyam mukhyam() -> purnanka { const prati nom anu fields(purnanka) { mudraya(\"%s\\n\", nom); } pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("const prati"), "{bad}");
     }
 }

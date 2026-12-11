@@ -103,6 +103,7 @@ fn stmt_has_generic(s: &Statement) -> bool {
             expr_has_generic(cond) || else_body.iter().any(stmt_has_generic)
         }
         StatementKind::Defer { body } => body.iter().any(stmt_has_generic),
+        StatementKind::ConstFor { .. } => true,
         StatementKind::Return(e) => e.as_ref().is_some_and(expr_has_generic),
         StatementKind::Break | StatementKind::Continue => false,
     }
@@ -436,6 +437,8 @@ impl Mono {
                     p.ty = self.instantiate_type(&p.ty, &empty)?;
                 }
                 cf.return_type = self.instantiate_type(&cf.return_type, &empty)?;
+                // Déroule les `const prati` éventuels (subst vide).
+                self.subst_stmts(&mut cf.body, &empty)?;
                 let key = fn_key(&cf);
                 self.concrete_fns.insert(key.clone(), cf.clone());
                 self.order_fns.push(key.clone());
@@ -460,6 +463,7 @@ impl Mono {
                             p.ty = self.instantiate_type(&p.ty, &empty)?;
                         }
                         cm.return_type = self.instantiate_type(&cm.return_type, &empty)?;
+                        self.subst_stmts(&mut cm.body, &empty)?;
                         self.concrete_methods
                             .insert((owner_key.clone(), cm.name.clone()), cm.clone());
                         root_methods.push((owner_key.clone(), impl_block.trait_name.clone(), cm));
@@ -1378,71 +1382,165 @@ impl Mono {
     }
 
     fn subst_stmts(
-        &self,
-        stmts: &mut [Statement],
+        &mut self,
+        stmts: &mut Vec<Statement>,
         subst: &HashMap<String, Type>,
     ) -> Result<(), Diag> {
-        for s in stmts {
-            match &mut s.kind {
-                StatementKind::VarDecl { ty, init, .. } => {
-                    if let Some(t) = ty {
-                        self.subst_type_shallow(t, subst)?;
-                    }
-                    self.subst_expr(init, subst)?;
-                }
-                StatementKind::TupleDecl { init, .. }
-                | StatementKind::Assign { expr: init, .. }
-                | StatementKind::RefAssign { expr: init, .. }
-                | StatementKind::AssignOp { expr: init, .. }
-                | StatementKind::Assert { cond: init, .. }
-                | StatementKind::Expr(init) => self.subst_expr(init, subst)?,
-                StatementKind::FieldAssign { object, expr, .. }
-                | StatementKind::FieldAssignOp { object, expr, .. } => {
-                    self.subst_expr(object, subst)?;
-                    self.subst_expr(expr, subst)?;
-                }
-                StatementKind::IndexAssign { array, index, expr }
-                | StatementKind::IndexAssignOp {
-                    array, index, expr, ..
-                } => {
-                    self.subst_expr(array, subst)?;
-                    self.subst_expr(index, subst)?;
-                    self.subst_expr(expr, subst)?;
-                }
-                StatementKind::ChanSend { channel, expr } => {
-                    self.subst_expr(channel, subst)?;
-                    self.subst_expr(expr, subst)?;
-                }
-                StatementKind::Scope(b) | StatementKind::Async { body: b, .. } => {
-                    self.subst_stmts(b, subst)?;
-                }
-                StatementKind::For { iter, body, .. } => {
-                    self.subst_expr(iter, subst)?;
-                    self.subst_stmts(body, subst)?;
-                }
-                StatementKind::While { cond, body } => {
-                    self.subst_expr(cond, subst)?;
-                    self.subst_stmts(body, subst)?;
-                }
-                StatementKind::Guard { cond, else_body } => {
-                    self.subst_expr(cond, subst)?;
-                    self.subst_stmts(else_body, subst)?;
-                }
-                StatementKind::Defer { body } => {
-                    self.subst_stmts(body, subst)?;
-                }
-                StatementKind::Return(e) => {
-                    if let Some(e) = e {
-                        self.subst_expr(e, subst)?;
-                    }
-                }
-                StatementKind::Break | StatementKind::Continue => {}
+        let mut i = 0;
+        while i < stmts.len() {
+            if matches!(stmts[i].kind(), StatementKind::ConstFor { .. }) {
+                let stmt = stmts.remove(i);
+                let expanded = self.expand_const_for(stmt, subst)?;
+                let n = expanded.len();
+                stmts.splice(i..i, expanded);
+                i += n;
+                continue;
             }
+            self.subst_stmt(&mut stmts[i], subst)?;
+            i += 1;
         }
         Ok(())
     }
 
-    fn subst_expr(&self, expr: &mut Expr, subst: &HashMap<String, Type>) -> Result<(), Diag> {
+    /// Déroule un `const prati` (P2 vague 4) après substitution du type
+    /// source : une copie du corps par champ/variante, la variable liée
+    /// au nom littéral dans une portée par itération.
+    fn expand_const_for(
+        &mut self,
+        stmt: Statement,
+        subst: &HashMap<String, Type>,
+    ) -> Result<Vec<Statement>, Diag> {
+        let span = stmt.span;
+        let StatementKind::ConstFor {
+            var,
+            kind,
+            source_ty,
+            body,
+        } = stmt.kind
+        else {
+            unreachable!("expand_const_for appelé hors ConstFor")
+        };
+        let ty = self.instantiate_type(&source_ty, subst)?;
+        let Type::Custom(name) = &ty else {
+            return Err(Diag::error(format!(
+                "const prati : la source doit être une रूपम् (fields) ou une जाति (variants), trouvé '{}'",
+                ty
+            ))
+            .with_label(span, "source du const for"));
+        };
+        let base = name.split('<').next().unwrap_or(name.as_str());
+        let names: Vec<String> = match kind {
+            ConstForKind::Fields => {
+                let def = self
+                    .struct_templates
+                    .get(base)
+                    .or_else(|| self.concrete_structs.get(base))
+                    .ok_or_else(|| {
+                        Diag::error(format!(
+                            "const prati fields({}) : structure inconnue '{}'",
+                            name, name
+                        ))
+                    })?;
+                def.fields.iter().map(|f| f.name.clone()).collect()
+            }
+            ConstForKind::Variants => {
+                let def = self
+                    .enum_templates
+                    .get(base)
+                    .or_else(|| self.concrete_enums.get(base))
+                    .ok_or_else(|| {
+                        Diag::error(format!(
+                            "const prati variants({}) : जाति inconnue '{}'",
+                            name, name
+                        ))
+                    })?;
+                def.variants.iter().map(|v| v.name.clone()).collect()
+            }
+        };
+        let mut out = Vec::with_capacity(names.len());
+        for fname in names {
+            let mut iter_body = vec![Statement::new(
+                StatementKind::VarDecl {
+                    name: var.clone(),
+                    ty: Some(Type::Shreni(Box::new(Type::Int(IntKind::U8)))),
+                    init: Expr::from(ExprKind::StringLit(fname)),
+                    mutable: false,
+                },
+                span,
+            )];
+            let mut body_copy = body.clone();
+            self.subst_stmts(&mut body_copy, subst)?;
+            iter_body.extend(body_copy);
+            out.push(Statement::new(StatementKind::Scope(iter_body), span));
+        }
+        Ok(out)
+    }
+
+    fn subst_stmt(&mut self, s: &mut Statement, subst: &HashMap<String, Type>) -> Result<(), Diag> {
+        match &mut s.kind {
+            StatementKind::VarDecl { ty, init, .. } => {
+                if let Some(t) = ty {
+                    self.subst_type_shallow(t, subst)?;
+                }
+                self.subst_expr(init, subst)?;
+            }
+            StatementKind::TupleDecl { init, .. }
+            | StatementKind::Assign { expr: init, .. }
+            | StatementKind::RefAssign { expr: init, .. }
+            | StatementKind::AssignOp { expr: init, .. }
+            | StatementKind::Assert { cond: init, .. }
+            | StatementKind::Expr(init) => self.subst_expr(init, subst)?,
+            StatementKind::FieldAssign { object, expr, .. }
+            | StatementKind::FieldAssignOp { object, expr, .. } => {
+                self.subst_expr(object, subst)?;
+                self.subst_expr(expr, subst)?;
+            }
+            StatementKind::IndexAssign { array, index, expr }
+            | StatementKind::IndexAssignOp {
+                array, index, expr, ..
+            } => {
+                self.subst_expr(array, subst)?;
+                self.subst_expr(index, subst)?;
+                self.subst_expr(expr, subst)?;
+            }
+            StatementKind::ChanSend { channel, expr } => {
+                self.subst_expr(channel, subst)?;
+                self.subst_expr(expr, subst)?;
+            }
+            StatementKind::Scope(b) | StatementKind::Async { body: b, .. } => {
+                self.subst_stmts(b, subst)?;
+            }
+            StatementKind::For { iter, body, .. } => {
+                self.subst_expr(iter, subst)?;
+                self.subst_stmts(body, subst)?;
+            }
+            StatementKind::While { cond, body } => {
+                self.subst_expr(cond, subst)?;
+                self.subst_stmts(body, subst)?;
+            }
+            StatementKind::Guard { cond, else_body } => {
+                self.subst_expr(cond, subst)?;
+                self.subst_stmts(else_body, subst)?;
+            }
+            StatementKind::Defer { body } => {
+                self.subst_stmts(body, subst)?;
+            }
+            StatementKind::Return(e) => {
+                if let Some(e) = e {
+                    self.subst_expr(e, subst)?;
+                }
+            }
+            StatementKind::ConstFor { .. } => {
+                return Err(Diag::error(
+                    "erreur interne : const prati non expansé avant substitution",
+                ));
+            }
+            StatementKind::Break | StatementKind::Continue => {}
+        }
+        Ok(())
+    }
+
+    fn subst_expr(&mut self, expr: &mut Expr, subst: &HashMap<String, Type>) -> Result<(), Diag> {
         match &mut expr.kind {
             ExprKind::Cast {
                 expr: inner, ty, ..
@@ -1601,6 +1699,11 @@ impl Mono {
         let _span = diag::enter(stmt.span);
         let empty = HashMap::new();
         match &mut stmt.kind {
+            StatementKind::ConstFor { .. } => {
+                return Err(LowerErr::Diag(Diag::error(
+                    "erreur interne : const prati non expansé avant l'abaissement",
+                )));
+            }
             StatementKind::VarDecl {
                 name,
                 ty,

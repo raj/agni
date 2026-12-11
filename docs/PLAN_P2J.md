@@ -32,9 +32,9 @@ et boucles déroulées à la compilation sur les champs/variantes.
   morte ignorée), codegen (branche retenue), parcours.
 - [x] Fixtures `run/const_if.ag` (branche morte mal typée, `sizeof`,
   générique spécialisé), `fail/` condition non constante ; tests typeur.
-- [ ] `const prati` : AST/parseur, expansion en monomorphisation
+- [x] `const prati` : AST/parseur, expansion en monomorphisation
   (`fields`/`variants`, substitution par copie).
-- [ ] Fixtures `run/const_for.ag` (champs, variantes, générique),
+- [x] Fixtures `run/const_for.ag` (champs, variantes, générique),
   `fail/` source invalide.
 - [ ] Docs : référence (contrôle de flux), TODO ligne 254, bilan.
 

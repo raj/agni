@@ -457,6 +457,14 @@ pub struct MatchArm {
 }
 
 /// Nature d'une instruction. Voir [`Statement`], qui l'accompagne de sa position.
+/// Source d'un `const prati` : noms de champs d'une `रूपम्` ou noms de
+/// variantes d'une `जाति`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConstForKind {
+    Fields,
+    Variants,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum StatementKind {
     /// `मान x = e;` (immuable) ou `परिवर्त्य x = e;` (réassignable).
@@ -541,6 +549,15 @@ pub enum StatementKind {
     Guard {
         cond: Expr,
         else_body: Vec<Statement>,
+    },
+    /// `const prati nom anu fields(T) { … }` (P2 vague 4) : boucle déroulée
+    /// à la compilation sur les noms de champs (`fields`) ou de variantes
+    /// (`variants`) du type source ; expansée par la monomorphisation.
+    ConstFor {
+        var: String,
+        kind: ConstForKind,
+        source_ty: Type,
+        body: Vec<Statement>,
     },
     /// `स्थगितम् { … }` / `defer { … }` (P2 vague 4) : le corps enregistré
     /// s'exécute à toute sortie de la portée lexicale englobante (fin
