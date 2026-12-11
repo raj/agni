@@ -488,8 +488,65 @@ impl Prov {
     }
 }
 
+/// Racine d'une référence : la variable qui possède le stockage visé,
+/// exprimée dans le vocabulaire de la fonction courante.
+///
+/// Une variable de type référence ne possède pas son stockage : sa racine est
+/// celle de sa cible (posée à la création, propagée à la copie et à `r .= &x`).
+/// Pour un paramètre référence, la cible appartient à l'appelant : la racine
+/// est le paramètre lui-même côté fonction, et les résumés l'expriment comme
+/// `RetRoot::Arg(k)`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Root {
+    /// Variable de la fonction courante (paramètre ou locale).
+    Var(String),
+    /// `इदम्` : l'objet de l'appelant — dépôt de l'appelant.
+    Idam,
+}
+
+impl Root {
+    /// Niveau de vie du stockage possédé par la racine (0 = appelant).
+    ///
+    /// Une variable référence ou une tranche ne possède pas son stockage :
+    /// la provenance mémorisée dit où vit la cible. Une `श्रेणी` possède sa
+    /// pile propre quand elle est locale ; un paramètre `श्रेणी` ne fait que
+    /// désigner les données de l'appelant (provenance EXTERNNE). Tout le
+    /// reste (scalaire, `रूपम्`, tableau fixe) est embarqué dans l'alloca de
+    /// la variable.
+    fn level(&self, env: &Env) -> usize {
+        match self {
+            Root::Idam => 0,
+            Root::Var(v) => match env.vars.get(v) {
+                Some(info)
+                    if matches!(info.ty, Type::Ref { .. } | Type::Slice(_) | Type::Shreni(_)) =>
+                {
+                    info.prov.top
+                }
+                Some(info) => info.decl,
+                None => 0,
+            },
+        }
+    }
+
+    /// Le stockage possédé par la racine meurt-il au retour de la fonction ?
+    fn dies_at_return(&self, env: &Env) -> bool {
+        match self {
+            Root::Idam => false,
+            Root::Var(v) => match env.vars.get(v) {
+                Some(info)
+                    if matches!(info.ty, Type::Ref { .. } | Type::Slice(_) | Type::Shreni(_)) =>
+                {
+                    info.prov.dies
+                }
+                Some(info) => info.decl >= 1,
+                None => false,
+            },
+        }
+    }
+}
+
 /// Résumé interprocédural d'une fonction / méthode (calculé par point fixe).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Summary {
     /// Un 'प्रतिगच्छ' retourne une allocation faite par la fonction : un
     /// appel alloue au niveau courant de l'appelant.
@@ -525,6 +582,11 @@ struct VarInfo {
     growable: bool,
     /// Portée de la déclaration, pour « déclarée ici ».
     decl_span: Span,
+    /// Racine de la cible pour une variable de type référence (celle de la
+    /// cible, pas la variable elle-même). `None` : inconnue (p. ex. racine de
+    /// deux branches incompatibles après jointure) — les règles retombent
+    /// alors sur la provenance.
+    root: Option<Root>,
 }
 
 #[derive(Debug, Clone)]
@@ -543,6 +605,10 @@ impl Env {
                 && c.decl == info.decl
             {
                 info.prov = info.prov.join(c.prov);
+                info.root = match (&info.root, &c.root) {
+                    (Some(a), Some(b)) if a == b => Some(a.clone()),
+                    _ => None,
+                };
             }
         }
     }
@@ -1521,7 +1587,7 @@ impl TypeChecker {
     }
 
     fn summary_of(&self, callee: &Callee) -> Summary {
-        self.summaries.get(callee).copied().unwrap_or_default()
+        self.summaries.get(callee).cloned().unwrap_or_default()
     }
 
     fn check_callable_body(
@@ -1548,6 +1614,7 @@ impl TypeChecker {
                     mutable: false,
                     growable: false,
                     decl_span: Span::NONE,
+                    root: None,
                 },
             );
         }
@@ -1559,6 +1626,13 @@ impl TypeChecker {
             } else {
                 Prov::NONE
             };
+            // Un paramètre référence vise un objet de l'appelant : sa racine
+            // est le paramètre lui-même (les résumés l'expriment Arg(k)).
+            let root = if matches!(&p.ty, Type::Ref { .. }) {
+                Some(Root::Var(p.name.clone()))
+            } else {
+                None
+            };
             env.vars.insert(
                 p.name.clone(),
                 VarInfo {
@@ -1569,6 +1643,7 @@ impl TypeChecker {
                     mutable: true,
                     growable: false,
                     decl_span: Span::NONE,
+                    root,
                 },
             );
         }
@@ -1819,6 +1894,86 @@ impl TypeChecker {
         }
     }
 
+    /// Racine d'un emplacement (`&x`, `&b.v`, `&m[i]`), en résolvant au
+    /// travers des variables références : une variable référence vise le
+    /// stockage de sa cible, dont la racine est mémorisée. C'est la résolution
+    /// de racine à l'extraction (Goose §9.5) : remonter au propriétaire du
+    /// conteneur. `None` si la racine n'est pas exprimable (temporaire,
+    /// résultat d'appel, jointure de branches incompatibles).
+    fn resolve_root(place: &Expr, env: &Env) -> Option<Root> {
+        match place.kind() {
+            ExprKind::Variable(v) => match env.vars.get(v) {
+                Some(info) if matches!(info.ty, Type::Ref { .. }) => info.root.clone(),
+                _ => Some(Root::Var(v.clone())),
+            },
+            ExprKind::Idam => Some(Root::Idam),
+            ExprKind::FieldAccess { object, .. } => Self::resolve_root(object, env),
+            ExprKind::IndexAccess { array, .. } => Self::resolve_root(array, env),
+            _ => None,
+        }
+    }
+
+    /// Racines possibles d'une expression de type référence/tranche. Vide :
+    /// racine inconnue — les règles retombent alors sur la provenance, plus
+    /// conservatrice.
+    fn roots_of_expr(expr: &Expr, env: &Env, summaries: &HashMap<Callee, Summary>) -> Vec<Root> {
+        let _ = summaries;
+        match expr.kind() {
+            ExprKind::RefOf(inner) => Self::resolve_root(inner, env).into_iter().collect(),
+            ExprKind::Variable(v) => match env.vars.get(v) {
+                Some(info) if matches!(info.ty, Type::Ref { .. }) => {
+                    info.root.iter().cloned().collect()
+                }
+                Some(_) => vec![Root::Var(v.clone())],
+                None => Vec::new(),
+            },
+            ExprKind::Idam => vec![Root::Idam],
+            ExprKind::FieldAccess { object, .. } => Self::roots_of_expr(object, env, summaries),
+            ExprKind::IndexAccess { array, .. } => Self::roots_of_expr(array, env, summaries),
+            ExprKind::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let mut roots = Self::roots_of_expr(then_branch, env, summaries);
+                if roots.is_empty() {
+                    return Vec::new();
+                }
+                match else_branch {
+                    Some(e) => {
+                        let other = Self::roots_of_expr(e, env, summaries);
+                        if other.is_empty() {
+                            return Vec::new();
+                        }
+                        roots.extend(other);
+                        roots
+                    }
+                    None => Vec::new(),
+                }
+            }
+            ExprKind::Match { arms, .. } => {
+                let mut roots = Vec::new();
+                for arm in arms {
+                    let arm_roots = Self::roots_of_expr(&arm.body, env, summaries);
+                    if arm_roots.is_empty() {
+                        return Vec::new();
+                    }
+                    roots.extend(arm_roots);
+                }
+                roots
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Racine unique d'un ensemble de racines possibles (`None` si vide ou
+    /// multiple : la provenance prend alors le relais, conservatrice).
+    fn unique_root(mut roots: Vec<Root>) -> Option<Root> {
+        roots.sort();
+        roots.dedup();
+        if roots.len() == 1 { roots.pop() } else { None }
+    }
+
     /// Niveau de vie du stockage d'une valeur रूपम् désignée par `place`
     /// (là où l'on écrit pour `place.champ = v`).
     fn place_storage(&self, place: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<usize, Diag> {
@@ -1879,7 +2034,20 @@ impl TypeChecker {
         cx: &mut FnCtx,
     ) -> Result<bool, Diag> {
         Ok(match place.kind() {
-            ExprKind::Variable(v) => env.vars.get(v).map(|i| i.decl >= 1).unwrap_or(true),
+            ExprKind::Variable(v) => env
+                .vars
+                .get(v)
+                .map(|i| {
+                    if matches!(i.ty, Type::Ref { .. }) {
+                        // Une référence vise le stockage de sa cible : le
+                        // dépôt est celui de sa racine (provenance mémorisée),
+                        // pas l'alloca qui range la référence elle-même.
+                        i.prov.dies
+                    } else {
+                        i.decl >= 1
+                    }
+                })
+                .unwrap_or(true),
             ExprKind::Idam => false,
             ExprKind::FieldAccess { object, .. } => self.place_dies_at_return(object, env, cx)?,
             ExprKind::IndexAccess { array, .. } => self.container_dies_at_return(array, env, cx)?,
@@ -2023,7 +2191,7 @@ impl TypeChecker {
     /// objets transmis.
     fn check_leaky_call(
         &self,
-        summary: Summary,
+        summary: &Summary,
         args: &[Prov],
         receiver: Option<(Prov, usize)>,
         env: &Env,
@@ -2155,6 +2323,11 @@ impl TypeChecker {
                 };
                 let prov = self.mask(&var_ty, init_prov);
                 let growable = matches!(var_ty, Type::Shreni(_));
+                let root = if matches!(&var_ty, Type::Ref { .. }) {
+                    Self::unique_root(Self::roots_of_expr(init, env, &self.summaries))
+                } else {
+                    None
+                };
                 // Une variable croissante locale possède ses éléments sur sa
                 // pile propre, restaurée au retour de la fonction.
                 let prov = if growable { prov.dying() } else { prov };
@@ -2168,6 +2341,7 @@ impl TypeChecker {
                         mutable: *mutable,
                         growable,
                         decl_span: stmt.span,
+                        root,
                     },
                 );
                 Ok(())
@@ -2211,6 +2385,7 @@ impl TypeChecker {
                                 mutable: *mutable,
                                 growable: false,
                                 decl_span: stmt.span,
+                                root: None,
                             },
                         );
                     }
@@ -2356,7 +2531,15 @@ impl TypeChecker {
                         ),
                     ));
                 }
-                if expr_prov.hi > info.decl {
+                let new_root = Self::unique_root(Self::roots_of_expr(expr, env, &self.summaries));
+                // La racine, quand elle est connue, est plus précise que la
+                // provenance (qui joint tous les arguments d'un appel) : c'est
+                // elle qui décide de la survie de la référence.
+                let root_too_short = match &new_root {
+                    Some(root) => root.level(env) > info.decl,
+                    None => expr_prov.hi > info.decl,
+                };
+                if root_too_short {
                     let root_name = match expr.kind() {
                         ExprKind::RefOf(inner) => Self::place_root(inner),
                         _ => Self::place_root(expr),
@@ -2379,6 +2562,7 @@ impl TypeChecker {
                 }
                 if let Some(i) = env.vars.get_mut(name) {
                     i.prov = expr_prov;
+                    i.root = new_root;
                 }
                 Ok(())
             }
@@ -2947,6 +3131,7 @@ impl TypeChecker {
                             mutable: false,
                             growable: false,
                             decl_span: iter.span,
+                            root: None,
                         },
                     );
                     self.check_block(body, &mut body_env, cx)?;
@@ -2990,6 +3175,7 @@ impl TypeChecker {
                                 mutable: v.mutable,
                                 growable: false,
                                 decl_span: Span::NONE,
+                                root: v.root.clone(),
                             },
                         )
                     })
@@ -3014,6 +3200,7 @@ impl TypeChecker {
                             mutable: false,
                             growable: false,
                             decl_span: Span::NONE,
+                            root: None,
                         },
                     );
                 }
@@ -3189,7 +3376,13 @@ impl TypeChecker {
                 // LOCAL à la fonction serait pendante chez l'appelant —
                 // refusée (racine niveau >= 1). Les vues vers l'appelant
                 // (paramètres, idam, niveau 0) restent admises.
-                if (matches!(&ret_type, Type::Ref { .. } | Type::Slice(_)) && v.hi >= 1) {
+                let returned_roots = expr_opt
+                    .map(|e| Self::roots_of_expr(e, env, &self.summaries))
+                    .unwrap_or_default();
+                let root_dies = returned_roots.iter().any(|r| r.dies_at_return(env));
+                if matches!(&ret_type, Type::Ref { .. } | Type::Slice(_))
+                    && (v.hi >= 1 || root_dies)
+                {
                     let root_name = expr_opt.and_then(|e| match e.kind() {
                         ExprKind::RefOf(inner) => Self::place_root(inner),
                         _ => None,
@@ -3474,6 +3667,7 @@ impl TypeChecker {
                                         mutable: false,
                                         growable: false,
                                         decl_span: Span::NONE,
+                                        root: None,
                                     },
                                 );
                             }
@@ -4277,8 +4471,8 @@ impl TypeChecker {
                     }
                 }
                 let summary = self.summary_of(&Callee::Func(explicit_global(func).to_string()));
-                self.check_leaky_call(summary, &ds_args, None, env, cx, func)?;
-                let prov = self.call_result_prov(&sig.return_type, summary, &ds_args, None, level);
+                self.check_leaky_call(&summary, &ds_args, None, env, cx, func)?;
+                let prov = self.call_result_prov(&sig.return_type, &summary, &ds_args, None, level);
                 Ok((sig.return_type.clone(), prov))
             }
             ExprKind::EnumVariant {
@@ -4455,7 +4649,7 @@ impl TypeChecker {
     fn call_result_prov(
         &self,
         ret: &Type,
-        summary: Summary,
+        summary: &Summary,
         args: &[Prov],
         receiver: Option<Prov>,
         level: usize,
@@ -4730,7 +4924,7 @@ impl TypeChecker {
                     None
                 };
                 self.check_leaky_call(
-                    summary,
+                    &summary,
                     &ds_args,
                     receiver,
                     env,
@@ -4739,7 +4933,7 @@ impl TypeChecker {
                 )?;
                 let prov = self.call_result_prov(
                     &m_info.return_type,
-                    summary,
+                    &summary,
                     &ds_args,
                     receiver.map(|r| r.0),
                     level,
@@ -8587,5 +8781,83 @@ mod tests {
             "#,
         );
         assert!(ok_two.is_ok(), "{}", ok_two.unwrap_err());
+    }
+
+    #[test]
+    fn test_ref_roots_resolve_through_references() {
+        // R1 : une vue sur un champ au travers d'un paramètre référence vise
+        // l'objet de l'appelant — sa racine n'est pas le paramètre local.
+        // Elle doit pouvoir être rendue par la fonction.
+        let ok = parse_and_check(
+            r#"
+            rupam Boite { v: purnanka }
+            karyam g(b: Boite&) -> purnanka& {
+                pratigaccha &b.v ;
+            }
+            karyam mukhyam() -> purnanka {
+                mana b = Boite { v: 42 } ;
+                parivartya r = g(&b) ;
+                b.v = 99 ;
+                mudraya("%ld\n", r) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+
+    #[test]
+    fn test_ref_root_dies_at_caller_return() {
+        // R2 : la même vue rendue par un appel, mais enracinée dans une
+        // locale d'un क्षेत्र de l'appelant : elle ne peut pas sortir.
+        let err = parse_and_check(
+            r#"
+            rupam Boite { v: purnanka }
+            karyam g(b: Boite&) -> purnanka& {
+                pratigaccha &b.v ;
+            }
+            karyam f() -> purnanka& {
+                kshetram {
+                    mana b = Boite { v: 42 } ;
+                    pratigaccha g(&b) ;
+                }
+            }
+            karyam mukhyam() -> purnanka { pratigaccha 0 ; }
+            "#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("échappement") && err.contains("retour"),
+            "message inattendu : {err}"
+        );
+    }
+
+    #[test]
+    fn test_ref_root_tracked_through_copy_and_extraction() {
+        // Une copie de référence garde la racine de sa cible ; l'extraction
+        // d'un élément passe par la référence, pas par la variable copiée.
+        let ok = parse_and_check(
+            r#"
+            rupam Boite { v: purnanka }
+            sadhayati Boite {
+                karyam premier() -> purnanka& {
+                    pratigaccha &idam.v ;
+                }
+            }
+            karyam mukhyam() -> purnanka {
+                mana b = Boite { v: 7 } ;
+                parivartya s = Boite { v: 8 } ;
+                parivartya vue = s.premier() ;
+                parivartya copie = vue ;
+                parivartya r = &b.v ;
+                parivartya r2 = r ;
+                b.v = 11 ;
+                mudraya("%ld %ld %ld\n", copie, r2, r) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
     }
 }
