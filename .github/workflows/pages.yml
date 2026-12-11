@@ -1,0 +1,41 @@
+# Publication de la référence du langage (docs/reference.html) sur GitHub Pages.
+#
+# Prérequis (une seule fois, côté mainteneur) : Settings → Pages →
+# Build and deployment → Source : GitHub Actions. Le dépôt doit être public
+# (TODO.md, Phase 9 — prérequis avant de rendre le dépôt public).
+#
+# Le site ne contient que `docs/` : les liens de la référence vers le README,
+# le TODO et les exemples pointent vers le dépôt GitHub (URL absolues).
+
+name: Pages
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # Ne pas publier depuis les forks.
+    if: github.repository == 'raj/agni'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/
+      - id: deployment
+        uses: actions/deploy-pages@v4
