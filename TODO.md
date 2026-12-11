@@ -186,7 +186,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] `[P1]` **Opérateurs manquants** : NON logique `!`, assignations composées (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`), instructions `++` / `--`, retours multiples (`-> T1, T2` et déconstruction `mana q, ok = ... ;`). *(`!`, les assignations composées, `++` / `--` et les retours multiples sont faits)*
 - [ ] `[P1/P3]` **Espaces de noms & modules complets (Goose §21)** :
   - [x] `[P1]` **Espaces de noms (`namespace` & `ns::nom`)** : isoler les symboles importés par `आयात` au lieu de tout fusionner dans un espace global plat ; supporter la qualification explicite (`ns::symbole`, `::main`) et inline (`karyam image::filtrer(...)`).
-  - [ ] `[P3]` **Imports de paquets versionnés** : syntaxe `aayaata gfx from "repo@v1"`.
+  - [ ] `[P3]` **Imports de paquets versionnés** : syntaxe `aayaata gfx from "repo@v1"`. *(Syntaxe et résolution locale livrées (`<source>/<nom>.ag`, version validée) ; registre/téléchargement (`agnic fetch`) restants.)*
 
 ---
 

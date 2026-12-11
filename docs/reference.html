@@ -1099,7 +1099,7 @@ mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 
 <h2 id="s14"><span class="num">14.</span>Modules et stdlib (आयात, मूल)</h2>
 
-<p>L'import se fait avec <code>आयात</code> / <code>aayaata</code> / <code>import</code>, chemin entre guillemets. Les imports sont dédupliqués et les imports circulaires sont détectés&nbsp;:</p>
+<p>L'import se fait avec <code>आयात</code> / <code>aayaata</code> / <code>import</code>, chemin entre guillemets. Les imports sont dédupliqués et les imports circulaires sont détectés. Une forme versionnée locale existe aussi&nbsp;: <code>aayaata gfx from "verlib@v1";</code> résout <code>verlib/gfx.ag</code> relatif au fichier important (la version, validée syntaxiquement, est ignorée en résolution locale — pas encore de registre ni de téléchargement)&nbsp;:</p>
 
 <pre><code><span class="kw">aayaata</span> <span class="st">"std/mula.ag"</span> ;          <span class="cm">// bibliothèque standard</span>
 <span class="kw">aayaata</span> <span class="st">"outils/ganana.ag"</span> ;     <span class="cm">// relatif au fichier courant</span></code></pre>

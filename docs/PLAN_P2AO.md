@@ -30,9 +30,14 @@ de paquets. Périmètre de cette vague : résolution **locale**
   la version, résolution dédiée testable unitairement.
 - [x] Fixtures : `run/versioned_import.ag` (+ `verlib/gfx.ag`),
   `run/fail/versioned_import_bad.ag` (version invalide).
-- [ ] Docs : § Modules de la référence, TODO ligne 189 annotée,
+- [x] Docs : § Modules de la référence, TODO ligne 189 annotée,
   bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan imports versionnés (rempli en clôture, commit de base `a0b0dda`).**
+>
+> - **Tests unitaires** : 310 → 311. **Fixtures ajoutées** : `run/versioned_import.ag` (+ `verlib/gfx.ag`), `fail/versioned_import_bad.ag`.
+> - **Livré** : forme `nom from "source@version"` validée et résolue localement (`<source>/<nom>.ag`), déduplication/cycles inchangés.
+> - **Inattendus** : le `Err` de `diag` masque le prélude dans `parser.rs` — les erreurs du helper de résolution sont qualifiées `std::result::Result::Err`.
+> - **Reste** : `agnic fetch`, registre, résolution de plages de versions (ligne 189 annotée, non cochée).
