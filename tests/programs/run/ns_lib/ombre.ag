@@ -1,10 +1,20 @@
 namespace ombre ;
 nityam MAX = 2 ;
+// Homonyme global de type différent : la recherche doit porter sur le bon.
+nityam FACTEUR = 2 ;
 rupam Point { c: purnanka }
 karyam lire() -> purnanka { pratigaccha 2 ; }
 // `::Point` : le Point de l'espace global, pas celui d'ici.
 karyam point_global() -> ::Point { pratigaccha ::Point { g: 5 } ; }
 karyam point_local() -> Point { pratigaccha Point { c: 6 } ; }
+karyam identite<T>(x: T) -> T { pratigaccha x ; }
+// Depuis une fonction générique (corps abaissé par la monomorphisation).
+karyam genere() -> purnanka {
+    mana a = identite(::FACTEUR) ;
+    mana b = identite(FACTEUR) ;
+    mudraya("%f %ld\n", a, b) ;
+    pratigaccha 0 ;
+}
 karyam probe() -> purnanka {
     mana pg = point_global() ;
     mana pl = point_local() ;

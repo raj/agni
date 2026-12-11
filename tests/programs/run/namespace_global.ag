@@ -3,11 +3,13 @@
 // programme complet : un fichier importé trouve par `::nom` une déclaration
 // de l'importeura.
 nityam MAX = 1 ;
+nityam FACTEUR = 1.5 ;
 rupam Point { g: purnanka }
 karyam lire() -> purnanka { pratigaccha 1 ; }
 aayaata "ns_lib/ombre.ag" ;
 karyam mukhyam() -> purnanka {
     mudraya("%ld %ld\n", MAX, lire()) ;
     ombre::probe() ;
+    ombre::genere() ;
     pratigaccha 0 ;
 }

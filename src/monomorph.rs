@@ -1732,11 +1732,18 @@ impl Mono {
             ExprKind::StringLit(_) => Ok(Type::Slice(Box::new(Type::Int(IntKind::U8)))),
             ExprKind::BoolLit(_) => Ok(Type::Satyam),
             ExprKind::Variable(name) => {
+                // Même ordre de recherche que le typeur, l'évaluateur de
+                // constantes et le codegen : `::nom`, ou `ns::nom` déjà
+                // qualifié, ne cherche que dans l'espace global.
                 let global = explicit_global(name);
-                let qualified = qname(self.current_namespace.as_deref(), global);
-                if let Some(ty) = self
-                    .consts
-                    .get(&qualified)
+                let qualified = if name.starts_with("::") || global.contains("::") {
+                    None
+                } else {
+                    Some(qname(self.current_namespace.as_deref(), global))
+                };
+                if let Some(ty) = qualified
+                    .as_deref()
+                    .and_then(|k| self.consts.get(k))
                     .or_else(|| self.consts.get(global))
                 {
                     return Ok(ty.clone());
