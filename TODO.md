@@ -235,7 +235,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
 
 - [ ] `[P1/P2/P3]` **Modélisation Orientée Valeur, Traits/UFCS & Visibilité** :
   - [x] Structures (`रूपम्` / `rupam`), traits (`धर्मः` / `dharma`), implémentations (`साधयति` / `sadhayati`), instance courante (`इदम्` / `idam`).
-  - [ ] `[P2]` **Visibilité & Encapsulation** : `गुप्त` / `gupta` (privé) et `प्रकट` / `prakata` / `pub` (public) sur fonctions, structures, champs et constantes.
+  - [x] `[P2]` **Visibilité & Encapsulation** : `गुप्त` / `gupta` (privé) et `प्रकट` / `prakata` / `pub` (public) sur fonctions, structures, champs et constantes. *(Privé = même fichier ; champs et méthodes privés aussi accessibles aux méthodes de la même structure.)*
   - [ ] `[P1/P2/P3]` **Compléments `रूपम्`** : valeurs par défaut des champs, `रूपम्<T>` génériques, `sizeof`, `offsetof`, contrôle d'alignement. *(`sizeof`, `offsetof` et `रूपम्<T>` : faits ; valeurs par défaut : P2 ; contrôle d'alignement : P3)*
   - [ ] `[P2]` **UFCS (*Uniform Function Call Syntax*)** : résoudre `x.f(a)` vers `f(x, a)` dans l'espace de noms du type receveur.
 

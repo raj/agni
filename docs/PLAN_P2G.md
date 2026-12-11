@@ -29,16 +29,21 @@ champs et constantes.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] Jetons/AST/parseur (préfixes, estampillage), propagation dans la
+- [x] Plan (ce commit).
+- [x] Jetons/AST/parseur (préfixes, estampillage), propagation dans la
   monomorphisation (copie des origines des gabarits).
-- [ ] Typeur : registres, `check_visible`/`check_field_visible`, sites
+- [x] Typeur : registres, `check_visible`/`check_field_visible`, sites
   d'appel/init/champ/variante/constante/trait, `validate_type` par fichier.
-- [ ] Fixtures : `run/visibility.ag` (+ module `vis_lib/`) ;
+- [x] Fixtures : `run/visibility.ag` (+ module `vis_lib/`) ;
   `fail/` multi-fichiers (fonction privée, champ privé) ; tests unitaires
   inter-fichiers par fusion de programmes parsés.
-- [ ] Docs : § modules, annexe mots-clés, TODO ligne 238 ; suite ; bilan.
+- [x] Docs : § modules, annexe mots-clés, TODO ligne 238 ; suite ; bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan de la visibilité (rempli en clôture, commit de base `d38b117`).**
+>
+> - **Tests** : 304 → 305 (unitaires 279 → 280). **Fixtures ajoutées** : `run/visibility.ag` (+ module `vis_lib/secret.ag`), `fail/visibility_private_{fn,field}.ag` (+ module `vis_lib/pub2.ag`).
+> - **Livré** : préfixes `गुप्त`/`प्रकट` sur fonctions, méthodes, structures, जाति, traits, constantes, externes et champs ; `Origin { private, file }` estampillé par le parseur et propagé par la monomorphisation ; application aux appels, instanciations, champs, variantes, constantes, traits (conformité) et usages de types (validation par fichier).
+> - **Inattendus** : aucun bloquant ; l'injection du fichier courant par `Cell` dans le typeur évite de threader un paramètre dans les ~19 sites de validation.
+> - **Reste** : visibilité par espace de noms (aujourd'hui par fichier), blocs d'implémentation marqués, alias de types.

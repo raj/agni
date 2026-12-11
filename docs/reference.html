@@ -1028,6 +1028,13 @@ mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 
 <p>Les noms sont résolus <strong>une seule fois</strong>, sur le programme complet (imports compris)&nbsp;: un fichier importé peut ainsi désigner par <code>::nom</code> une déclaration globale de l'importeura.</p>
 
+<p><strong>Visibilité.</strong> Un préfixe <code>गुप्त</code> / <code>gupta</code> rend une déclaration <strong>privée à son fichier</strong> — fonctions, structures, <code>जाति</code>, traits, constantes et fonctions externes ne sont alors utilisables que depuis le fichier déclarant&nbsp;; <code>प्रकट</code> / <code>prakata</code> / <code>pub</code> marque le public explicite (le défaut, sans préfixe, est déjà public). Les <strong>champs</strong> et <strong>méthodes</strong> privés d'une structure sont en plus accessibles depuis les méthodes de cette même structure&nbsp;:</p>
+
+<pre><code><span class="cm">// module.ag</span>
+<span class="kw">गुप्त karyam</span> cache() -&gt; purnanka { pratigaccha 40; }
+<span class="kw">karyam</span> pubfn() -&gt; purnanka { pratigaccha cache() + 2; }
+<span class="cm">// importateur : secret::cache() → erreur ; secret::pubfn() → 42</span></code></pre>
+
 <p>La bibliothèque standard <strong>Mūla</strong> (मूल) regroupe mathématiques, chaînes, système et E/S fichiers. Chaque fonction existe en devanāgarī et en alias latin&nbsp;:</p>
 
 <table>
@@ -1191,6 +1198,8 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <tr><td><code>रिक्तम्</code></td><td><code>null</code></td><td>—</td><td>Littéral de référence optionnelle nulle (<code>T?</code>)</td></tr>
 <tr><td><code>रक्षा</code></td><td><code>guard</code></td><td><code>raksha</code></td><td>Garde à sortie abrupte obligatoire (<code>guard cond else { … }</code>)</td></tr>
 <tr><td><code>स्थगितम्</code></td><td><code>defer</code></td><td><code>sthagitam</code></td><td>Bloc exécuté à toute sortie de portée</td></tr>
+<tr><td><code>गुप्त</code></td><td><code>gupta</code></td><td>—</td><td>Déclaration privée au fichier</td></tr>
+<tr><td><code>प्रकट</code></td><td><code>prakata</code></td><td><code>pub</code></td><td>Déclaration publique explicite</td></tr>
 <tr><td><code>जाति</code></td><td><code>jati</code></td><td>—</td><td>Enum / type algébrique</td></tr>
 <tr><td><code>परीक्ष</code></td><td><code>pariksha</code></td><td>—</td><td>Filtrage par motif</td></tr>
 <tr><td><code>क्षेत्रम्</code></td><td><code>kshetram</code></td><td><code>kshetra</code></td><td>Scope mémoire</td></tr>
