@@ -42,12 +42,12 @@ en Rust dans `agnic` lui-même.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `src/lsp.rs` : framing, boucle, état des documents, handlers
+- [x] `src/lsp.rs` : framing, boucle, état des documents, handlers
   (initialize/shutdown/exit/didOpen/didChange/didClose/diagnostics/
   hover/definition/completion), conversions de positions UTF-16 ;
   `src/diag.rs` : exposer le nettoyage de position pour réemploi ;
   `agnic lsp` dans le CLI ; dépendance `serde_json`.
-- [ ] Tests : unitaires du handler (diagnostics réel sur source
+- [x] Tests : unitaires du handler (diagnostics réel sur source
   invalide puis corrigée, hover mot-clé et déclaration, définition,
   complétion après `.`) ; test CLI spawnant `agnic lsp`
   (initialize → didOpen → complétion → shutdown → exit, code 0).

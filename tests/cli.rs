@@ -390,3 +390,127 @@ fn toolchain_reports_llc_gcc_and_stdlib() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stdout).contains("introuvable"));
 }
+
+#[test]
+fn lsp_server_full_session() {
+    // Spawn `agnic lsp`, session framée complète : initialize → didOpen
+    // (source invalide : diagnostics réels) → didChange (corrigée) →
+    // hover → shutdown → exit (code 0).
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let w = Work::new("lsp");
+    let mut child = Command::new(AGNIC)
+        .arg("lsp")
+        .current_dir(w.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    fn frame(v: &serde_json::Value) -> Vec<u8> {
+        let body = v.to_string();
+        format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes()
+    }
+    fn read_frame(stdout: &mut impl Read) -> serde_json::Value {
+        let mut len = 0usize;
+        let mut byte = [0u8; 1];
+        // En-tête jusqu'à la ligne vide.
+        let mut header = Vec::new();
+        while !header.ends_with(b"\r\n\r\n") {
+            stdout.read_exact(&mut byte).unwrap();
+            header.push(byte[0]);
+        }
+        let text = String::from_utf8(header).unwrap();
+        for line in text.lines() {
+            if let Some((name, value)) = line.split_once(':')
+                && name.trim().eq_ignore_ascii_case("Content-Length")
+            {
+                len = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0u8; len];
+        stdout.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+    let uri = "file:///tmp/opencode/lsp_cli.ag";
+    let bad = "karyam mukhyam() -> purnanka { mana x: purnanka = \"hi\"; pratigaccha 0; }";
+    let good = "karyam mukhyam() -> purnanka { mana x: purnanka = 1; pratigaccha x; }";
+    for msg in [
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": bad}}}),
+    ] {
+        stdin.write_all(&frame(&msg)).unwrap();
+        stdin.flush().unwrap();
+    }
+    let init = read_frame(&mut stdout);
+    assert_eq!(init["id"], 1, "{init}");
+    assert_eq!(init["result"]["capabilities"]["hoverProvider"], true);
+    let diag = read_frame(&mut stdout);
+    assert_eq!(diag["method"], "textDocument/publishDiagnostics", "{diag}");
+    let diagnostics = diag["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{diag}");
+    assert!(
+        diagnostics[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Incohérence"),
+        "{diag}"
+    );
+    // Correction du document puis hover sur le mot-clé.
+    stdin
+        .write_all(&frame(
+            &serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": uri},
+                       "contentChanges": [{"text": good}]}}),
+        ))
+        .unwrap();
+    stdin.flush().unwrap();
+    let diag = read_frame(&mut stdout);
+    assert_eq!(
+        diag["params"]["diagnostics"].as_array().unwrap().len(),
+        0,
+        "{diag}"
+    );
+    stdin
+        .write_all(&frame(
+            &serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": uri},
+                       "position": {"line": 0, "character": 2}}}),
+        ))
+        .unwrap();
+    stdin.flush().unwrap();
+    let hover = read_frame(&mut stdout);
+    assert_eq!(hover["id"], 2, "{hover}");
+    assert!(
+        hover["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("fonction"),
+        "{hover}"
+    );
+    for msg in [
+        serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "exit"}),
+    ] {
+        stdin.write_all(&frame(&msg)).unwrap();
+        stdin.flush().unwrap();
+    }
+    let shutdown = read_frame(&mut stdout);
+    assert_eq!(shutdown["id"], 3, "{shutdown}");
+    assert!(shutdown["result"].is_null(), "{shutdown}");
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "code de sortie LSP : {status:?}");
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(stderr.is_empty(), "stderr du serveur LSP : {stderr}");
+}

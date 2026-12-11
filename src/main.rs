@@ -64,6 +64,10 @@ enum Commands {
 
     /// Diagnostique l'environnement : llc, gcc, bibliothèque standard
     Toolchain,
+
+    /// Serveur de langage LSP sur stdio (diagnostics réels, hover,
+    /// définition, complétion) branché sur le compilateur
+    Lsp,
 }
 
 fn main() {
@@ -115,6 +119,9 @@ fn main() {
                     exit(1);
                 }
             }
+        }
+        Commands::Lsp => {
+            exit(agni::lsp::serve());
         }
         Commands::Toolchain => {
             let (report, ok) = toolchain_report();

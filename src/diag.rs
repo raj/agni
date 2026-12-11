@@ -173,7 +173,9 @@ pub fn Err<T>(message: impl Into<Diag>) -> Result<T, Diag> {
 
 /// Retire d'un message une position finale `à ligne:colonne`, redondante avec
 /// l'en-tête du diagnostic. Seulement quand une annotation porte la position.
-fn strip_trailing_position(message: &str) -> String {
+/// Même nettoyage pour le serveur LSP (`src/lsp.rs`) : le message publié ne
+/// répète pas la position que la plage du diagnostic porte déjà.
+pub fn strip_trailing_position(message: &str) -> String {
     let Some(at) = message.rfind(" à ") else {
         return message.to_string();
     };

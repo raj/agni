@@ -1,0 +1,786 @@
+//! Serveur LSP `agnic lsp` (P2 vague 11, `docs/PLAN_P2R.md`) : JSON-RPC 2.0
+//! sur stdio, branché sur le vrai frontend — `publishDiagnostics` calculé
+//! par [`crate::frontend_str`], hover/définition/complétion sur le texte
+//! du document. Remplace les réponses codées en dur du prototype
+//! `lsp/mukhyam.ag` (qui reste comme témoin de dogfooding).
+//!
+//! Vague 1 : synchronisation complète des documents, hover par mot
+//! (mot-clé bilingue ou déclaration du document), définition par motif
+//! de déclaration, complétion mots-clés + déclarations (+ méthodes
+//! après `.`). Rien d'autre ne s'écrit sur stdout que le framing LSP.
+
+use crate::ast::{Program, Type};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write, stdin, stdout};
+use std::path::PathBuf;
+
+/// État du serveur : textes ouverts par URI, drapeau `shutdown`.
+#[derive(Default)]
+pub struct LspState {
+    docs: HashMap<String, String>,
+    shutdown: bool,
+}
+
+/// Boucle principale : lit les messages framés jusqu'à `exit` ou EOF.
+/// Renvoie le code de sortie (0 si `shutdown` a précédé `exit`/EOF).
+pub fn serve() -> i32 {
+    let stdin = stdin();
+    let mut input = BufReader::new(stdin.lock());
+    let mut output = stdout().lock();
+    let mut state = LspState::default();
+    loop {
+        let Some(raw) = read_message(&mut input) else {
+            return if state.shutdown { 0 } else { 1 };
+        };
+        let msg: Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(_) => {
+                let _ = write_message(
+                    &mut output,
+                    &json!({"jsonrpc": "2.0", "id": null,
+                            "error": {"code": -32700, "message": "JSON invalide"}}),
+                );
+                continue;
+            }
+        };
+        if msg.get("method").and_then(Value::as_str) == Some("exit") {
+            return if state.shutdown { 0 } else { 1 };
+        }
+        for response in state.handle(&msg) {
+            if write_message(&mut output, &response).is_err() {
+                return 1;
+            }
+        }
+    }
+}
+
+/// Lit un message framé (`Content-Length`) ; `None` sur EOF propre.
+fn read_message<R: BufRead>(input: &mut R) -> Option<String> {
+    let mut len: Option<usize> = None;
+    loop {
+        let mut line = String::new();
+        if input.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = trimmed.split_once(':')
+            && name.trim().eq_ignore_ascii_case("Content-Length")
+        {
+            len = value.trim().parse().ok();
+        }
+    }
+    let mut buf = vec![0u8; len?];
+    input.read_exact(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
+}
+
+/// Écrit un message framé sur la sortie.
+fn write_message<W: Write>(output: &mut W, msg: &Value) -> std::io::Result<()> {
+    let body = msg.to_string();
+    write!(output, "Content-Length: {}\r\n\r\n{}", body.len(), body)?;
+    output.flush()
+}
+
+impl LspState {
+    /// Traite un message JSON-RPC et rend les réponses/notifications à émettre.
+    pub fn handle(&mut self, msg: &Value) -> Vec<Value> {
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let id = msg.get("id").cloned();
+        let params = msg.get("params");
+        let respond = |result: Value| -> Vec<Value> {
+            match &id {
+                Some(id) => vec![json!({"jsonrpc": "2.0", "id": id, "result": result})],
+                None => Vec::new(),
+            }
+        };
+        match method {
+            "initialize" => respond(json!({
+                "capabilities": {
+                    "textDocumentSync": 1,
+                    "completionProvider": {"triggerCharacters": [".", ":"]},
+                    "hoverProvider": true,
+                    "definitionProvider": true
+                }
+            })),
+            "shutdown" => {
+                self.shutdown = true;
+                respond(Value::Null)
+            }
+            "textDocument/didOpen" => {
+                if let Some((uri, text)) = doc_opened(params) {
+                    self.docs.insert(uri.clone(), text.clone());
+                    return vec![diagnostics_notification(&uri, &text)];
+                }
+                Vec::new()
+            }
+            "textDocument/didChange" => {
+                let uri = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|t| t.get("uri"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let text = params
+                    .and_then(|p| p.get("contentChanges"))
+                    .and_then(Value::as_array)
+                    .and_then(|changes| changes.last())
+                    .and_then(|c| c.get("text"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                match (uri, text) {
+                    (Some(uri), Some(text)) => {
+                        self.docs.insert(uri.clone(), text.clone());
+                        vec![diagnostics_notification(&uri, &text)]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            "textDocument/didClose" => {
+                let uri = params
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|t| t.get("uri"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                match uri {
+                    Some(uri) => {
+                        self.docs.remove(&uri);
+                        vec![json!({
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/publishDiagnostics",
+                            "params": {"uri": uri, "diagnostics": []}
+                        })]
+                    }
+                    None => Vec::new(),
+                }
+            }
+            "textDocument/hover" => {
+                let result = self.hover(params);
+                respond(result)
+            }
+            "textDocument/definition" => {
+                let result = self.definition(params);
+                respond(result)
+            }
+            "textDocument/completion" => {
+                let result = self.completion(params);
+                respond(result)
+            }
+            _ => match &id {
+                Some(id) => vec![json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "error": {"code": -32601,
+                              "message": format!("méthode non supportée : {method}")}
+                })],
+                None => Vec::new(),
+            },
+        }
+    }
+
+    fn doc_at(&self, params: Option<&Value>) -> Option<(String, String, usize)> {
+        // (uri, texte, offset curseur) d'une demande portant une position.
+        let td = params?.get("textDocument")?;
+        let uri = td.get("uri")?.as_str()?.to_string();
+        let text = self.docs.get(&uri)?.clone();
+        let pos = params?.get("position")?;
+        let line = pos.get("line")?.as_u64()? as usize;
+        let character = pos.get("character")?.as_u64()? as usize;
+        let offset = offset_at(&text, line, character);
+        Some((uri, text, offset))
+    }
+
+    fn hover(&self, params: Option<&Value>) -> Value {
+        let Some((_uri, text, offset)) = self.doc_at(params) else {
+            return Value::Null;
+        };
+        let Some(word) = word_at(&text, offset) else {
+            return Value::Null;
+        };
+        let md = if let Some(doc) = keyword_doc(word) {
+            format!("### **{word}**\n\n{doc}")
+        } else if let Some(program) = parse_only(&text) {
+            match declaration_signature(&program, word) {
+                Some(sig) => format!("```agni\n{sig}\n```"),
+                None => return Value::Null,
+            }
+        } else {
+            return Value::Null;
+        };
+        json!({"contents": {"kind": "markdown", "value": md}})
+    }
+
+    fn definition(&self, params: Option<&Value>) -> Value {
+        let Some((uri, text, offset)) = self.doc_at(params) else {
+            return Value::Null;
+        };
+        let Some(word) = word_at(&text, offset) else {
+            return Value::Null;
+        };
+        let Some((start, end)) = find_declaration(&text, word) else {
+            return Value::Null;
+        };
+        let (sl, sc) = byte_to_pos(&text, start);
+        let (el, ec) = byte_to_pos(&text, end);
+        json!({
+            "uri": uri,
+            "range": {
+                "start": {"line": sl, "character": sc},
+                "end": {"line": el, "character": ec}
+            }
+        })
+    }
+
+    fn completion(&self, params: Option<&Value>) -> Value {
+        let Some((_uri, text, offset)) = self.doc_at(params) else {
+            return json!([]);
+        };
+        let before = &text[..offset.min(text.len())];
+        let mut items: Vec<Value> = Vec::new();
+        if before.trim_end().ends_with('.') {
+            for (label, detail) in ARRAY_METHODS {
+                items.push(json!({"label": label, "kind": 2, "detail": detail}));
+            }
+            return Value::Array(items);
+        }
+        for (label, detail) in KEYWORDS {
+            items.push(json!({"label": label, "kind": 14, "detail": detail}));
+        }
+        if let Some(program) = parse_only(&text) {
+            for f in &program.functions {
+                let sig = declaration_signature(&program, &f.name).unwrap_or_default();
+                items.push(json!({"label": f.name, "kind": 3, "detail": sig}));
+            }
+            for s in &program.structs {
+                items.push(json!({"label": s.name, "kind": 7,
+                    "detail": format!("rupam {}", s.name)}));
+            }
+            for e in &program.enums {
+                items.push(json!({"label": e.name, "kind": 7,
+                    "detail": format!("jati {}", e.name)}));
+            }
+            for c in &program.consts {
+                items.push(json!({"label": c.name, "kind": 21,
+                    "detail": "const"}));
+            }
+        }
+        Value::Array(items)
+    }
+}
+
+/// `(uri, texte)` d'un `didOpen`.
+fn doc_opened(params: Option<&Value>) -> Option<(String, String)> {
+    let td = params?.get("textDocument")?;
+    Some((
+        td.get("uri")?.as_str()?.to_string(),
+        td.get("text")?.as_str()?.to_string(),
+    ))
+}
+
+/// Notification `publishDiagnostics` calculée par le vrai frontend.
+fn diagnostics_notification(uri: &str, text: &str) -> Value {
+    let (name, base_dir) = uri_path(uri);
+    let diagnostics = match crate::frontend_str(text, &name, base_dir) {
+        Ok(_) => Vec::new(),
+        Err(diag) => {
+            let message = crate::diag::strip_trailing_position(&diag.message);
+            // Premier label exploitable du document principal (fichier 0) :
+            // ses offsets sont ceux du texte vérifié.
+            let usable = diag.labels.first().filter(|(span, _)| {
+                span.file == 0
+                    && span.end > span.start
+                    && span.end <= text.len()
+                    && text.is_char_boundary(span.start)
+                    && text.is_char_boundary(span.end)
+            });
+            let (range, message) = match usable {
+                Some((span, _)) => {
+                    let (sl, sc) = byte_to_pos(text, span.start);
+                    let (el, ec) = byte_to_pos(text, span.end.max(span.start + 1));
+                    (
+                        json!({"start": {"line": sl, "character": sc},
+                               "end": {"line": el, "character": ec}}),
+                        message,
+                    )
+                }
+                None => (
+                    json!({"start": {"line": 0, "character": 0},
+                           "end": {"line": 0, "character": 1}}),
+                    diag.message.clone(),
+                ),
+            };
+            vec![json!({
+                "range": range, "severity": 1, "source": "agnic",
+                "message": message
+            })]
+        }
+    };
+    json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {"uri": uri, "diagnostics": diagnostics}
+    })
+}
+
+/// `(nom de fichier, répertoire de base)` d'un URI `file://…` (sans
+/// décodage `%XX` en vague 1) ; tout autre URI garde le répertoire courant.
+fn uri_path(uri: &str) -> (String, Option<PathBuf>) {
+    match uri.strip_prefix("file://") {
+        Some(rest) => {
+            let path = PathBuf::from(rest);
+            let base = path.parent().map(PathBuf::from);
+            (rest.to_string(), base)
+        }
+        None => (uri.to_string(), None),
+    }
+}
+
+/// Parse seul (sans typage) : hover/complétion tolèrent un document en erreur.
+fn parse_only(text: &str) -> Option<Program> {
+    let tokens = crate::lexer::Lexer::named("document.ag", text)
+        .tokenize()
+        .ok()?;
+    crate::parser::Parser::new(tokens).parse_program().ok()
+}
+
+/// Signature lisible d'une déclaration du document portant `word`
+/// (fonction, méthode d'implémentation, structure, `जाति`).
+fn declaration_signature(program: &Program, word: &str) -> Option<String> {
+    fn params_text(params: &[crate::ast::Param]) -> String {
+        params
+            .iter()
+            .map(|p| match &p.ty {
+                Type::Shunyam => p.name.clone(),
+                t => format!("{}: {t}", p.name),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+    fn ret_text(ret: &Type) -> String {
+        if matches!(ret, Type::Shunyam) {
+            String::new()
+        } else {
+            format!(" -> {ret}")
+        }
+    }
+    for f in &program.functions {
+        if f.name == word || f.name.ends_with(&format!("::{word}")) {
+            return Some(format!(
+                "karyam {}({}){}",
+                f.name,
+                params_text(&f.params),
+                ret_text(&f.return_type)
+            ));
+        }
+    }
+    for imp in &program.impls {
+        for f in &imp.methods {
+            if f.name == word {
+                return Some(format!(
+                    "karyam {}.{}({}){}",
+                    imp.struct_name,
+                    f.name,
+                    params_text(&f.params),
+                    ret_text(&f.return_type)
+                ));
+            }
+        }
+    }
+    for s in &program.structs {
+        if s.name == word || s.name.ends_with(&format!("::{word}")) {
+            let fields: Vec<String> = s
+                .fields
+                .iter()
+                .map(|f| format!("{}: {}", f.name, f.ty))
+                .collect();
+            return Some(format!("rupam {} {{ {} }}", s.name, fields.join(", ")));
+        }
+    }
+    for e in &program.enums {
+        if e.name == word || e.name.ends_with(&format!("::{word}")) {
+            let variants: Vec<String> = e
+                .variants
+                .iter()
+                .map(|v| match &v.payload_ty {
+                    Some(t) => format!("{}({t})", v.name),
+                    None => v.name.clone(),
+                })
+                .collect();
+            return Some(format!("jati {} {{ {} }}", e.name, variants.join(", ")));
+        }
+    }
+    None
+}
+
+/// Offset octet d'une position LSP (ligne, colonne en unités UTF-16).
+fn offset_at(text: &str, line: usize, character: usize) -> usize {
+    let mut cur_line = 0usize;
+    let mut line_start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if cur_line == line {
+            break;
+        }
+        if ch == '\n' {
+            cur_line += 1;
+            line_start = idx + 1;
+        }
+    }
+    let mut units = 0usize;
+    for (idx, ch) in text[line_start..].char_indices() {
+        if units >= character {
+            return line_start + idx;
+        }
+        units += ch.len_utf16();
+    }
+    text.len()
+}
+
+/// Position LSP `(ligne, colonne UTF-16)` d'un offset octet.
+fn byte_to_pos(text: &str, offset: usize) -> (usize, usize) {
+    let upto = &text[..offset.min(text.len())];
+    let line = upto.matches('\n').count();
+    let line_start = upto.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let character = upto[line_start..].chars().map(|c| c.len_utf16()).sum();
+    (line, character)
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Mot (identifiant bilingue) touchant `offset`, s'il y en a un.
+fn word_at(text: &str, offset: usize) -> Option<&str> {
+    let offset = offset.min(text.len());
+    let expand = |center: usize| -> Option<&str> {
+        let start = text[..center]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| is_word_char(*c))
+            .last()
+            .map(|(i, _)| i)
+            .unwrap_or(center);
+        let end = text[center..]
+            .char_indices()
+            .find(|(_, c)| !is_word_char(*c))
+            .map(|(i, _)| center + i)
+            .unwrap_or(text.len());
+        let word = &text[start..end];
+        (!word.is_empty()).then_some(word)
+    };
+    expand(offset).or_else(|| {
+        // Curseur juste après le mot : replier sur le caractère précédent.
+        let prev = text[..offset].char_indices().last().map(|(i, _)| i)?;
+        expand(prev)
+    })
+}
+
+/// Plage octet `(début, fin)` de la déclaration de `word` dans le texte :
+/// occurrence complète précédée d'un mot-clé de déclaration, ou suivie de
+/// `(`, `{` ou `:` sur la même ligne. `None` si rien ne ressemble.
+fn find_declaration(text: &str, word: &str) -> Option<(usize, usize)> {
+    const DECL_KW: &[&str] = &[
+        "karyam",
+        "कार्यम्",
+        "rupam",
+        "रूपम्",
+        "sanrachana",
+        "संरचना",
+        "jati",
+        "जाति",
+        "const",
+        "नित्यम्",
+        "type",
+        "प्रकार",
+        "global",
+        "mana",
+        "मान",
+        "parivartya",
+        "परिवर्त्य",
+    ];
+    let mut best: Option<(usize, usize)> = None;
+    for (start, _) in text.match_indices(word) {
+        let end = start + word.len();
+        let before_ok = text.is_char_boundary(start) && {
+            let pre = text[..start].trim_end();
+            let pre_word: String = pre.chars().rev().take_while(|c| is_word_char(*c)).collect();
+            let pre_word: String = pre_word.chars().rev().collect();
+            DECL_KW.contains(&pre_word.as_str())
+        };
+        let after: String = text[end..].chars().take_while(|c| *c != '\n').collect();
+        let after_trim = after.trim_start();
+        let sig_ok = after_trim.starts_with('(')
+            || after_trim.starts_with('{')
+            || after_trim.starts_with(':');
+        if before_ok || sig_ok {
+            best = Some((start, end));
+            break;
+        }
+    }
+    best
+}
+
+/// Mots-clés complétés hors contexte `.` : `(étiquette, détail)`.
+const KEYWORDS: &[(&str, &str)] = &[
+    ("karyam", "fonction"),
+    ("कार्यम्", "fonction"),
+    ("mana", "variable immuable (मान)"),
+    ("मान", "variable immuable"),
+    ("parivartya", "variable mutable (परिवर्त्य)"),
+    ("परिवर्त्य", "variable mutable"),
+    ("pratigaccha", "return (प्रतिगच्छ)"),
+    ("प्रतिगच्छ", "return"),
+    ("yadi", "if (यदि)"),
+    ("यदि", "if"),
+    ("anyatha", "else (अन्यथा)"),
+    ("अन्यथा", "else"),
+    ("prati", "for … in … (प्रति)"),
+    ("प्रति", "for … in …"),
+    ("yavat", "while (यावत्)"),
+    ("यावत्", "while"),
+    ("pariksha", "match (परीक्ष)"),
+    ("परीक्ष", "match"),
+    ("rupam", "structure (रूपम्)"),
+    ("रूपम्", "structure"),
+    ("jati", "enum (जाति)"),
+    ("जाति", "enum"),
+    ("shreni", "tableau croissant (श्रेणी)"),
+    ("श्रेणी", "tableau croissant"),
+    ("kshetram", "scope (क्षेत्रम्)"),
+    ("क्षेत्रम्", "scope"),
+    ("guard", "garde à sortie abrupte"),
+    ("defer", "nettoyage en fin de portée"),
+    ("asamakalika", "tâche async (असमकालिक)"),
+    ("असमकालिक", "tâche async"),
+    ("nadi_new", "canal CSP (नाडी_नवीन)"),
+    ("नाडी_नवीन", "canal CSP"),
+    ("mudraya", "printf (मुद्रय)"),
+    ("मुद्रय", "printf"),
+    ("print", "affichage typé multi-arguments"),
+    ("format", "formatage vers une chaîne"),
+    ("copy", "copie profonde explicite"),
+    ("sizeof", "taille d'un type en octets"),
+];
+
+/// Méthodes proposées après `.` sur un tableau.
+const ARRAY_METHODS: &[(&str, &str)] = &[
+    ("dairghyam", "longueur courante"),
+    ("cap", "capacité"),
+    ("yojaya", "ajouter un élément en fin"),
+    ("pop", "retirer et rendre le dernier élément"),
+    ("clear", "vider le tableau"),
+    ("resize", "fixer la longueur (zéro-remplissage)"),
+];
+
+/// Documentation hover des mots-clés bilingues (héritée du prototype).
+fn keyword_doc(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "karyam" | "कार्यम्" => {
+            "Déclare une fonction bilingue typée en Agni.\n\n```agni\nkaryam double(x: purnanka) -> purnanka { pratigaccha x * 2; }\n```"
+        }
+        "mana" | "मान" => {
+            "Déclare une variable immuable (`मान`) ; `परिवर्त्य`/`parivartya` pour une variable mutable."
+        }
+        "parivartya" | "परिवर्त्य" => {
+            "Déclare une variable mutable, réassignable (`परिवर्त्य`)."
+        }
+        "pratigaccha" | "प्रतिगच्छ" => {
+            "Retourne une valeur depuis une fonction (`प्रतिगच्छ`)."
+        }
+        "yadi" | "यदि" => {
+            "Conditionnelle : `यदि (cond) { … } अन्यथा { … }` ; le langage est orienté expressions."
+        }
+        "anyatha" | "अन्यथा" => "Branche sinon d'une conditionnelle ou d'une garde.",
+        "prati" | "प्रति" => {
+            "Boucle `for` : `प्रति x अनu tableau { … }` ou sur un intervalle `a..b`."
+        }
+        "yavat" | "यावत्" => "Boucle `while` : `यावत् (cond) { … }`.",
+        "pariksha" | "परीक्ष" => {
+            "Filtrage par motifs sur scalaires, variantes de `जाति` et déconstruction de champs."
+        }
+        "rupam" | "रूपम्" => {
+            "Déclare une structure (`रूपम्`) à disposition plate en ligne."
+        }
+        "jati" | "जाति" => "Déclare un enum algébrique (`जाति`) à taille fixe, tagué.",
+        "shreni" | "श्रेणी" => {
+            "Tableau croissant `श्रेणी[T]` ≡ `T[>..]` : `योजय` en O(1) sur pile propre."
+        }
+        "kshetram" | "क्षेत्रम्" => {
+            "Scope de Data Stack : les allocations de la pile commune y sont libérées à la sortie."
+        }
+        "guard" | "रक्षा" => {
+            "`guard (cond) anyatha { … }` : exige une sortie abrupte dans `else`, déballe la suite."
+        }
+        "defer" => "Nettoyage déterministe exécuté à toute sortie de portée (LIFO).",
+        "asamakalika" | "असमकालिक" => {
+            "Lance une tâche concurrente jointe à la sortie du scope."
+        }
+        "nadi" | "नाडी" => "Canal CSP : `नाडी_नवीन(cap)`, `प्रेषय`, `स्वीकुरु`.",
+        "purnanka" | "पूर्णाङ्कः" => "Entier signé 64 bits.",
+        "satyam" | "सत्यम्" => {
+            "Booléen strict (`true`/`false`), court-circuit `&&`/`||`."
+        }
+        "vakyam" | "वाक्यम्" => "Chaîne UTF-8 : `श्रेणी[u8]` (`u8[>..]`).",
+        "mudraya" | "मुद्रय" => "`printf` typé : format C et arguments.",
+        "print" => "Affichage typé multi-arguments, spécifications inférées des types.",
+        "format" => "`format(fmt, …)` : résultat dans un builder `u8[>..]`.",
+        "copy" | "प्रतिलिपि" => {
+            "Copie profonde explicite (seule copie autorisée des conteneurs)."
+        }
+        "sizeof" | "मात्रा" => {
+            "`sizeof(T)` : taille en octets d'un type (disposition réelle)."
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state_with(uri: &str, text: &str) -> LspState {
+        let mut st = LspState::default();
+        st.docs.insert(uri.to_string(), text.to_string());
+        st
+    }
+
+    fn pos_of(text: &str, needle: &str, occurrence: usize) -> Value {
+        let mut start = 0usize;
+        for _ in 0..=occurrence {
+            start = text[start..].find(needle).unwrap() + start;
+        }
+        let offset = start + needle.len() / 2;
+        let (line, character) = byte_to_pos(text, offset);
+        json!({"line": line, "character": character})
+    }
+
+    #[test]
+    fn framing_round_trip() {
+        let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"});
+        let mut buf: Vec<u8> = Vec::new();
+        write_message(&mut buf, &msg).unwrap();
+        let mut reader = BufReader::new(std::io::Cursor::new(buf));
+        let raw = read_message(&mut reader).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), msg);
+        assert!(read_message(&mut reader).is_none());
+    }
+
+    #[test]
+    fn diagnostics_follow_open_and_change() {
+        let uri = "file:///tmp/opencode/lsp_diag.ag";
+        let bad = "karyam mukhyam() -> purnanka { mana x: purnanka = \"hi\"; pratigaccha 0; }\n";
+        let mut st = LspState::default();
+        let out = st.handle(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": bad}}
+        }));
+        assert_eq!(out.len(), 1);
+        let diags = &out[0]["params"]["diagnostics"];
+        assert_eq!(diags.as_array().unwrap().len(), 1, "{out:?}");
+        assert!(
+            diags[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Incohérence"),
+            "{out:?}"
+        );
+        // Correction : les diagnostics se vident.
+        let good = "karyam mukhyam() -> purnanka { mana x: purnanka = 1; pratigaccha x; }\n";
+        let out = st.handle(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": uri},
+                       "contentChanges": [{"text": good}]}
+        }));
+        assert_eq!(out[0]["params"]["diagnostics"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn hover_keyword_and_declaration() {
+        let text = "karyam double(x: purnanka) -> purnanka { pratigaccha x; }\n\
+                    karyam mukhyam() -> purnanka { pratigaccha double(1); }\n";
+        let uri = "file:///tmp/opencode/lsp_hover.ag";
+        let st = state_with(uri, text);
+        let hover = st.hover(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "karyam", 0)
+        })));
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("fonction"),
+            "{hover}"
+        );
+        let hover = st.hover(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "double", 1)
+        })));
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(value.contains("karyam double(x:"), "{value}");
+        assert!(value.contains("purnanka"), "{value}");
+    }
+
+    #[test]
+    fn definition_points_at_declaration() {
+        let text = "karyam double(x: purnanka) -> purnanka { pratigaccha x; }\n\
+                    karyam mukhyam() -> purnanka { pratigaccha double(1); }\n";
+        let uri = "file:///tmp/opencode/lsp_def.ag";
+        let st = state_with(uri, text);
+        let def = st.definition(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "double", 1)
+        })));
+        assert_eq!(def["uri"], uri);
+        assert_eq!(def["range"]["start"], json!({"line": 0, "character": 7}));
+    }
+
+    #[test]
+    fn completion_after_dot_lists_array_methods() {
+        let text = "karyam mukhyam() -> purnanka { mana b: purnanka[] = [1]; b. pratigaccha 0; }\n";
+        let uri = "file:///tmp/opencode/lsp_comp.ag";
+        let st = state_with(uri, text);
+        let dot = text.find("b.").unwrap() + 2;
+        let (line, character) = byte_to_pos(text, dot);
+        let items = st.completion(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": character}
+        })));
+        let labels: Vec<&str> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["label"].as_str())
+            .collect();
+        assert!(labels.contains(&"dairghyam"), "{labels:?}");
+        assert!(labels.contains(&"yojaya"), "{labels:?}");
+    }
+
+    #[test]
+    fn lifecycle_and_unknown_method() {
+        let mut st = LspState::default();
+        let out = st.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}));
+        assert_eq!(out[0]["id"], 1);
+        assert_eq!(
+            out[0]["result"]["capabilities"]["textDocumentSync"], 1,
+            "{out:?}"
+        );
+        let out = st.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "workspace/symbol"}));
+        assert_eq!(out[0]["error"]["code"], -32601);
+        let out = st.handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}));
+        assert!(out[0]["result"].is_null());
+        assert!(st.shutdown);
+    }
+
+    #[test]
+    fn word_and_position_conversions() {
+        let text = "मान x = १;\n";
+        // x commence à l'octet 10 (मान = 3 caractères, 9 octets, plus l'espace).
+        assert_eq!(word_at(text, 10), Some("x"));
+        assert_eq!(byte_to_pos(text, 10), (0, 4));
+        assert_eq!(
+            offset_at(text, 0, 4),
+            10,
+            "la colonne UTF-16 mappe l'offset octet"
+        );
+    }
+}
