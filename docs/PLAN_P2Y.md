@@ -43,9 +43,14 @@ complétion contextuelle des champs après `.`.
   changements séquentiels, références avec/sans déclaration,
   hover de variable annotée, complétion de champs après `.` sur
   receveur typé ; session CLI inchangée verte.
-- [ ] Docs : § LSP de la référence, TODO lignes 207/361 annotées
+- [x] Docs : § LSP de la référence, TODO lignes 207/361 annotées
   vague 2, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan LSP vague 2 (rempli en clôture, commit de base `77de0b1`).**
+>
+> - **Tests unitaires** : 305 → 309 (+4 dans `lsp`). Session CLI vague 1 inchangée et verte.
+> - **Livré** : sync incrémentale (ranges appliqués séquentiellement, clampés, repli complet), `textDocument/references` textuel avec exclusion de déclaration, hover des variables annotées, complétion champs/méthodes d'une structure déclarée pour un receveur typé.
+> - **Inattendus** : aucun écart de périmètre ; deux bugs de tests (positions au centre du mot) corrigés sans toucher au handler.
+> - **Reste** : export des types/racines inférés du typeur pour hover références exactes, refactoring/rename, références inter-fichiers.
