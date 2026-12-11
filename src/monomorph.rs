@@ -115,7 +115,9 @@ fn stmt_has_generic(s: &Statement) -> bool {
         }
         StatementKind::Defer { body } => body.iter().any(stmt_has_generic),
         StatementKind::ConstFor { .. } => true,
-        StatementKind::Return(e) => e.as_ref().is_some_and(expr_has_generic),
+        StatementKind::Return(e) | StatementKind::ReturnFrom { expr: e, .. } => {
+            e.as_ref().is_some_and(expr_has_generic)
+        }
         StatementKind::Break | StatementKind::Continue => false,
     }
 }
@@ -1643,7 +1645,7 @@ impl Mono {
             StatementKind::Defer { body } => {
                 self.subst_stmts(body, subst)?;
             }
-            StatementKind::Return(e) => {
+            StatementKind::Return(e) | StatementKind::ReturnFrom { expr: e, .. } => {
                 if let Some(e) = e {
                     self.subst_expr(e, subst)?;
                 }
@@ -2029,7 +2031,7 @@ impl Mono {
                 env.pop_scope();
                 res?;
             }
-            StatementKind::Return(opt) => {
+            StatementKind::Return(opt) | StatementKind::ReturnFrom { expr: opt, .. } => {
                 if let Some(e) = opt {
                     let expected = self.current_ret_type.clone();
                     if let (Some(Type::Tuple(ts)), ExprKind::TupleLit(items)) =

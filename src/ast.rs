@@ -647,6 +647,12 @@ pub enum StatementKind {
         body: Vec<Statement>,
     },
     Return(Option<Expr>),
+    /// Retour longue distance `प्रतिगच्छ expr from fn ;` (P3) : propage
+    /// directement `expr` vers le cadre de la fonction englobante `target`.
+    ReturnFrom {
+        expr: Option<Expr>,
+        target: String,
+    },
     // Contrôle de boucle 'यावत्' (while) — valides uniquement à l'intérieur
     // d'une boucle (garanti par le parser via loop_depth).
     Break,    // त्यज / tyaj / break

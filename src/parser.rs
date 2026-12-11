@@ -2886,12 +2886,30 @@ impl Parser {
     fn parse_return(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'pratigaccha'
         let mut exprs = Vec::new();
-        if !self.check(&TokenKind::Semicolon) {
+        let is_from = |p: &Self| matches!(p.peek_kind(), TokenKind::Ident(s) if s == "from");
+        if !self.check(&TokenKind::Semicolon) && !is_from(self) {
             exprs.push(self.parse_expr(0)?);
             while self.match_token(&TokenKind::Comma) {
                 exprs.push(self.parse_expr(0)?);
             }
         }
+        let target = if is_from(self) {
+            self.advance(); // consume 'from'
+            let tok = self.advance().clone();
+            let name = match tok.kind {
+                TokenKind::Mukhyam => "main".to_string(),
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Nom de fonction cible attendu après 'from' dans 'प्रतिगच्छ', trouvé {:?} à {}:{}",
+                        other, tok.line, tok.col
+                    ));
+                }
+            };
+            Some(name)
+        } else {
+            None
+        };
         self.expect(&TokenKind::Semicolon, "attendu ';' ou '॥' après return")?;
         let expr = match exprs.len() {
             0 => None,
@@ -2901,7 +2919,11 @@ impl Parser {
                 Some(Expr::new(ExprKind::TupleLit(exprs), span))
             }
         };
-        Ok(StatementKind::Return(expr))
+        if let Some(target) = target {
+            Ok(StatementKind::ReturnFrom { expr, target })
+        } else {
+            Ok(StatementKind::Return(expr))
+        }
     }
 
     // Parsing d'expressions par précédence (Pratt), alignée sur Rust, du plus

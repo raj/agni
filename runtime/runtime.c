@@ -249,6 +249,32 @@ static void agni_run_global_inits(void) {
     }
 }
 
+// Retour longue distance (`return E from fn`, P3) : discriminant thread-local
+// (0 = retour normal, >0 = identifiant de fonction cible) + tampon de valeur.
+static __thread int64_t agni_longret_target = 0;
+static __thread uint8_t agni_longret_buf[256];
+
+void agni_longret_set(int64_t target_id, const void* val, int64_t size) {
+    if (size < 0 || size > (int64_t)sizeof(agni_longret_buf)) {
+        agni_panic("retour longue distance : taille de valeur hors limites (> 256 octets)");
+    }
+    if (val && size > 0) {
+        memcpy(agni_longret_buf, val, (size_t)size);
+    }
+    agni_longret_target = target_id;
+}
+
+int64_t agni_longret_active(void) {
+    return agni_longret_target;
+}
+
+void agni_longret_take(void* out, int64_t size) {
+    if (out && size > 0 && size <= (int64_t)sizeof(agni_longret_buf)) {
+        memcpy(out, agni_longret_buf, (size_t)size);
+    }
+    agni_longret_target = 0;
+}
+
 void agni_init(void) {
     (void)agni_stack_get(AGNI_STACK_COMMON_ID);
     agni_run_global_inits();

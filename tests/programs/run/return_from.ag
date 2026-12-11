@@ -1,0 +1,26 @@
+// P3 — retour longue distance (`return E from fn`) à travers plusieurs cadres,
+// avec exécution des `defer` sur chaque cadre déroulé.
+karyam inner(x: purnanka) -> purnanka {
+    defer { mudraya("defer_inner\n"); }
+    yadi (x < 0) {
+        pratigaccha -99 from outer;
+    }
+    pratigaccha x * 2;
+}
+
+karyam mid(x: purnanka) -> purnanka {
+    defer { mudraya("defer_mid\n"); }
+    mana r: purnanka = inner(x);
+    pratigaccha r + 1;
+}
+
+karyam outer(x: purnanka) -> purnanka {
+    mana r: purnanka = mid(x);
+    pratigaccha r + 10;
+}
+
+karyam mukhyam() -> purnanka {
+    mudraya("ok=%ld\n", outer(5));
+    mudraya("err=%ld\n", outer(-1));
+    pratigaccha 0;
+}

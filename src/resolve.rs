@@ -498,6 +498,10 @@ impl Names {
                 body: self.stmts(body, ns, tp)?,
             },
             S::Return(e) => S::Return(e.map(|e| self.expr(e, ns, tp)).transpose()?),
+            S::ReturnFrom { expr, target } => S::ReturnFrom {
+                expr: expr.map(|e| self.expr(e, ns, tp)).transpose()?,
+                target: self.qualified(ns, &target, |n| self.functions.contains(n)),
+            },
             S::Assert { cond, line, col } => S::Assert {
                 cond: self.expr(cond, ns, tp)?,
                 line,

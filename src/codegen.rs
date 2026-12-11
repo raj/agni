@@ -173,6 +173,10 @@ pub struct CodeGen {
     extern_symbols: HashMap<String, String>,
     /// Symboles C des fonctions `export` (P3) : nom qualifié -> symbole C.
     export_symbols: HashMap<String, String>,
+    /// Retour longue distance (`return E from fn`, P3) : fonction cible -> id > 0.
+    longret_ids: HashMap<String, i64>,
+    /// Clé de la fonction en cours de génération (pour intercepter ses retours longue distance).
+    current_fn_key: Option<String>,
     /// Fonctions de tâches (corps असमकालिक), émises après les autres.
     aux_functions: String,
     /// Helpers de promotion récursive au retour (`type_key` -> nom `@agni_promote.N`).
@@ -233,6 +237,8 @@ impl CodeGen {
             fn_sigs: HashMap::new(),
             extern_symbols: HashMap::new(),
             export_symbols: HashMap::new(),
+            longret_ids: HashMap::new(),
+            current_fn_key: None,
             aux_functions: String::new(),
             promote_helpers: HashMap::new(),
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
@@ -320,6 +326,61 @@ impl CodeGen {
                     return_type: function.return_type.clone(),
                 },
             );
+        }
+        // 3a. Collecte des cibles de retour longue distance (`return E from fn`).
+        fn collect_longret_targets(stmts: &[Statement], out: &mut HashMap<String, i64>) {
+            for s in stmts {
+                match s.kind() {
+                    StatementKind::ReturnFrom { target, .. } => {
+                        let key = explicit_global(target).to_string();
+                        if !out.contains_key(&key) {
+                            let id = (out.len() as i64) + 1;
+                            out.insert(key, id);
+                        }
+                    }
+                    StatementKind::Scope(b)
+                    | StatementKind::While { body: b, .. }
+                    | StatementKind::For { body: b, .. }
+                    | StatementKind::Defer { body: b }
+                    | StatementKind::Guard { else_body: b, .. } => {
+                        collect_longret_targets(b, out);
+                    }
+                    StatementKind::Expr(e) => collect_longret_expr(e, out),
+                    StatementKind::VarDecl { init, .. }
+                    | StatementKind::TupleDecl { init, .. }
+                    | StatementKind::Assign { expr: init, .. } => collect_longret_expr(init, out),
+                    _ => {}
+                }
+            }
+        }
+        fn collect_longret_expr(e: &Expr, out: &mut HashMap<String, i64>) {
+            match e.kind() {
+                ExprKind::Block { stmts, .. } => collect_longret_targets(stmts, out),
+                ExprKind::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    collect_longret_expr(then_branch, out);
+                    if let Some(eb) = else_branch {
+                        collect_longret_expr(eb, out);
+                    }
+                }
+                ExprKind::Match { arms, .. } => {
+                    for arm in arms {
+                        collect_longret_expr(&arm.body, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for f in &program.functions {
+            collect_longret_targets(&f.body, &mut self.longret_ids);
+        }
+        for imp in &program.impls {
+            for m in &imp.methods {
+                collect_longret_targets(&m.body, &mut self.longret_ids);
+            }
         }
 
         // 3bis. Déclarations externes `extern fn` : mêmes signatures, mais
@@ -2674,6 +2735,7 @@ impl CodeGen {
 
     fn generate_function(&mut self, f: &Function) -> Result<String, Diag> {
         self.current_namespace = f.namespace.clone();
+        self.current_fn_key = Some(fn_key(f));
         let (signature, kind) = if f.name == "main" {
             (
                 "define i32 @main(i32 %argc, i8** %argv)".to_string(),
@@ -2737,6 +2799,66 @@ impl CodeGen {
     /// tâches) : calcul de la valeur, jointure des tâches, promotion ou
     /// restauration des क्षेत्र, `ret`. `val = None` : `pratigaccha ;` ou
     /// retour par défaut en fin de corps.
+    /// Après un appel utilisateur, vérifie le discriminant de retour longue
+    /// distance (`return E from fn`, P3) : intercepte si la fonction courante
+    /// est la cible, sinon déroule le cadre (avec `defer` et restauration).
+    fn emit_longret_check(&mut self, locals: &Locals, out: &mut String) -> Result<(), Diag> {
+        if self.longret_ids.is_empty() || self.ctx.kind == FnKind::Task {
+            return Ok(());
+        }
+        let lr = self.new_reg();
+        out.push_str(&format!("  {} = call i64 @agni_longret_active()\n", lr));
+        let active = self.new_reg();
+        out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", active, lr));
+        let handle_lbl = self.new_label("longret.handle");
+        let cont_lbl = self.new_label("longret.cont");
+        out.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n{}:\n",
+            active, handle_lbl, cont_lbl, handle_lbl
+        ));
+        let my_id = self
+            .current_fn_key
+            .as_deref()
+            .and_then(|k| self.longret_ids.get(k).copied());
+        let mut locals_copy = locals.clone();
+        if let Some(id) = my_id {
+            let is_me = self.new_reg();
+            out.push_str(&format!("  {} = icmp eq i64 {}, {}\n", is_me, lr, id));
+            let catch_lbl = self.new_label("longret.catch");
+            let unwind_lbl = self.new_label("longret.unwind");
+            out.push_str(&format!(
+                "  br i1 {}, label %{}, label %{}\n{}:\n",
+                is_me, catch_lbl, unwind_lbl, catch_lbl
+            ));
+            let ret_ty = self.ctx.ret_type.clone();
+            if ret_ty == Type::Shunyam {
+                out.push_str("  call void @agni_longret_take(i8* null, i64 0)\n");
+                self.emit_return(None, &mut locals_copy, out)?;
+            } else {
+                let size = self.layout_size_and_align(&ret_ty)?.0;
+                if size == 0 {
+                    out.push_str("  call void @agni_longret_take(i8* null, i64 0)\n");
+                    self.emit_return(None, &mut locals_copy, out)?;
+                } else {
+                    let slot = self.alloca(&ret_ty);
+                    let bc = self.new_reg();
+                    let ty_str = self.llvm_type(&ret_ty);
+                    out.push_str(&format!("  {} = bitcast {}* {} to i8*\n", bc, ty_str, slot));
+                    out.push_str(&format!(
+                        "  call void @agni_longret_take(i8* {}, i64 {})\n",
+                        bc, size
+                    ));
+                    let val = self.load_value(&ret_ty, &slot, out);
+                    self.emit_return(Some((val, ret_ty)), &mut locals_copy, out)?;
+                }
+            }
+            out.push_str(&format!("{}:\n", unwind_lbl));
+        }
+        self.emit_return(None, &mut locals_copy, out)?;
+        out.push_str(&format!("{}:\n", cont_lbl));
+        Ok(())
+    }
+
     fn emit_return(
         &mut self,
         val: Option<(String, Type)>,
@@ -3748,6 +3870,56 @@ impl CodeGen {
                     None => None,
                 };
                 self.emit_return(val, locals, out)?;
+                Ok(true)
+            }
+            StatementKind::ReturnFrom { expr, target } => {
+                let tkey = explicit_global(target).to_string();
+                if self.current_fn_key.as_deref() == Some(tkey.as_str()) {
+                    let ret_type = self.ctx.ret_type.clone();
+                    let val = match expr {
+                        Some(e) => Some(self.generate_expr_for_target(e, &ret_type, locals, out)?),
+                        None => None,
+                    };
+                    self.emit_return(val, locals, out)?;
+                    return Ok(true);
+                }
+                let target_id = *self.longret_ids.get(&tkey).ok_or_else(|| {
+                    format!("Erreur interne : cible de retour longue distance '{}' inconnue", target)
+                })?;
+                let target_ret_ty = self
+                    .fn_sigs
+                    .get(&tkey)
+                    .map(|s| s.return_type.clone())
+                    .ok_or_else(|| format!("Fonction cible '{}' inconnue", target))?;
+                if let Some(e) = expr {
+                    let (val, _) = self.generate_expr_for_target(e, &target_ret_ty, locals, out)?;
+                    let size = self.layout_size_and_align(&target_ret_ty)?.0;
+                    if size == 0 {
+                        out.push_str(&format!(
+                            "  call void @agni_longret_set(i64 {}, i8* null, i64 0)\n",
+                            target_id
+                        ));
+                    } else {
+                        let slot = self.alloca(&target_ret_ty);
+                        self.store_value(&target_ret_ty, &val, &slot, out)?;
+                        let bc = self.new_reg();
+                        let ty_str = self.llvm_type(&target_ret_ty);
+                        out.push_str(&format!(
+                            "  {} = bitcast {}* {} to i8*\n",
+                            bc, ty_str, slot
+                        ));
+                        out.push_str(&format!(
+                            "  call void @agni_longret_set(i64 {}, i8* {}, i64 {})\n",
+                            target_id, bc, size
+                        ));
+                    }
+                } else {
+                    out.push_str(&format!(
+                        "  call void @agni_longret_set(i64 {}, i8* null, i64 0)\n",
+                        target_id
+                    ));
+                }
+                self.emit_return(None, locals, out)?;
                 Ok(true)
             }
             StatementKind::Scope(stmts) => {
@@ -8033,12 +8205,14 @@ impl CodeGen {
                     return self.generate_extern_call(&symbol, &sig, args, locals, out);
                 }
                 let arg_parts = self.generate_args(args, &sig.params, locals, out)?;
-                Ok(self.emit_call(
+                let res = self.emit_call(
                     &format!("@{}", self.fn_symbol(func)),
                     &sig.return_type,
                     &arg_parts,
                     out,
-                ))
+                );
+                self.emit_longret_check(locals, out)?;
+                Ok(res)
             }
         }
     }
@@ -8741,6 +8915,9 @@ declare i64 @agni_anka_patha(i8*)
 declare double @agni_dashamsha_patha(i8*)
 declare i8* @agni_env_alloc(i64)
 declare void @agni_env_free(i8*)
+declare void @agni_longret_set(i64, i8*, i64)
+declare i64 @agni_longret_active()
+declare void @agni_longret_take(i8*, i64)
 ";
 
 fn is_push_method(m: &str) -> bool {
@@ -8786,10 +8963,15 @@ fn contains_async(stmts: &[Statement]) -> bool {
         }
         StatementKind::Defer { body } => contains_async(body),
         StatementKind::ConstFor { body, .. } => contains_async(body),
-        StatementKind::Return(Some(e)) => expr_contains_async(e),
+        StatementKind::Return(Some(e)) | StatementKind::ReturnFrom { expr: Some(e), .. } => {
+            expr_contains_async(e)
+        }
         StatementKind::Assert { cond, .. } => expr_contains_async(cond),
         StatementKind::Expr(e) => expr_contains_async(e),
-        StatementKind::Break | StatementKind::Continue | StatementKind::Return(None) => false,
+        StatementKind::Break
+        | StatementKind::Continue
+        | StatementKind::Return(None)
+        | StatementKind::ReturnFrom { expr: None, .. } => false,
     })
 }
 
@@ -8926,10 +9108,13 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
                 collect_names_in_block(body, names);
             }
             StatementKind::Assert { cond, .. } => collect_names_in_expr(cond, names),
-            StatementKind::Return(Some(e)) | StatementKind::Expr(e) => {
-                collect_names_in_expr(e, names)
-            }
-            StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+            StatementKind::Return(Some(e))
+            | StatementKind::ReturnFrom { expr: Some(e), .. }
+            | StatementKind::Expr(e) => collect_names_in_expr(e, names),
+            StatementKind::Return(None)
+            | StatementKind::ReturnFrom { expr: None, .. }
+            | StatementKind::Break
+            | StatementKind::Continue => {}
         }
     }
 }

@@ -1,0 +1,6 @@
+defer_inner
+defer_mid
+ok=21
+defer_inner
+defer_mid
+err=-99

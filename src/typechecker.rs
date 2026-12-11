@@ -747,6 +747,8 @@ struct Summary {
     /// ou appelant transitif) : refus conservateur si une vue de l'appelant
     /// vise un argument/receveur.
     unknown_mut: bool,
+    /// Fonctions cibles atteignables par retour longue distance (`return E from fn`).
+    long_returns: Vec<String>,
 }
 
 impl Summary {
@@ -766,6 +768,9 @@ impl Summary {
         self.shrink_fields.sort_unstable();
         self.shrink_fields.dedup();
         self.unknown_mut |= o.unknown_mut;
+        self.long_returns.extend(o.long_returns.iter().cloned());
+        self.long_returns.sort_unstable();
+        self.long_returns.dedup();
     }
 }
 
@@ -1023,10 +1028,16 @@ fn collect_field_pushes_and_views(
                     visit_expr(channel, pushes, shrinks, views);
                     visit_expr(expr, pushes, shrinks, views);
                 }
-                StatementKind::Return(Some(e)) => visit_expr(e, pushes, shrinks, views),
+                StatementKind::Return(Some(e))
+                | StatementKind::ReturnFrom { expr: Some(e), .. } => {
+                    visit_expr(e, pushes, shrinks, views)
+                }
                 StatementKind::Assert { cond, .. } => visit_expr(cond, pushes, shrinks, views),
                 StatementKind::Expr(e) => visit_expr(e, pushes, shrinks, views),
-                StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+                StatementKind::Return(None)
+                | StatementKind::ReturnFrom { expr: None, .. }
+                | StatementKind::Break
+                | StatementKind::Continue => {}
             }
         }
     }
@@ -1253,9 +1264,14 @@ fn expr_has_task_launch(e: &Expr) -> bool {
                     || expr_has_task_launch(index)
                     || expr_has_task_launch(expr)
             }
-            StatementKind::Return(Some(e)) | StatementKind::Expr(e) => expr_has_task_launch(e),
+            StatementKind::Return(Some(e))
+            | StatementKind::ReturnFrom { expr: Some(e), .. }
+            | StatementKind::Expr(e) => expr_has_task_launch(e),
             StatementKind::Assert { cond, .. } => expr_has_task_launch(cond),
-            StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => false,
+            StatementKind::Return(None)
+            | StatementKind::ReturnFrom { expr: None, .. }
+            | StatementKind::Break
+            | StatementKind::Continue => false,
         })
     }
     match e.kind() {
@@ -1358,10 +1374,14 @@ fn collect_container_views(stmts: &[Statement]) -> Vec<(FieldPath, usize)> {
                     visit_expr(channel, views);
                     visit_expr(expr, views);
                 }
-                StatementKind::Return(Some(e)) => visit_expr(e, views),
+                StatementKind::Return(Some(e))
+                | StatementKind::ReturnFrom { expr: Some(e), .. } => visit_expr(e, views),
                 StatementKind::Assert { cond, .. } => visit_expr(cond, views),
                 StatementKind::Expr(e) => visit_expr(e, views),
-                StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+                StatementKind::Return(None)
+                | StatementKind::ReturnFrom { expr: None, .. }
+                | StatementKind::Break
+                | StatementKind::Continue => {}
             }
         }
     }
@@ -2814,10 +2834,18 @@ impl TypeChecker {
                 }
             }
             if new == self.summaries {
-                return match round_err {
-                    Some(d) => Err(d),
-                    None => Ok(()),
-                };
+                if let Some(d) = round_err {
+                    return Err(d);
+                }
+                if let Some(main_sum) = self.summaries.get(&Callee::Func("main".to_string()))
+                    && let Some(uncaught) = main_sum.long_returns.first()
+                {
+                    return Err(format!(
+                        "Erreur de typage : retour longue distance vers '{}' non intercepté (aucun appelant '{}' sur la pile d'appels depuis 'मुख्यम्')",
+                        uncaught, uncaught
+                    ));
+                }
+                return Ok(());
             }
             self.summaries = new;
         }
@@ -3016,12 +3044,16 @@ impl TypeChecker {
                     | StatementKind::AssignOp { expr: init, .. }
                     | StatementKind::Assert { cond: init, .. }
                     | StatementKind::Expr(init) => dead_in_expr(init),
-                    StatementKind::Return(Some(e)) => dead_in_expr(e),
+                    StatementKind::Return(Some(e))
+                    | StatementKind::ReturnFrom { expr: Some(e), .. } => dead_in_expr(e),
                     _ => {}
                 }
                 if matches!(
                     stmt.kind(),
-                    StatementKind::Return(_) | StatementKind::Break | StatementKind::Continue
+                    StatementKind::Return(_)
+                        | StatementKind::ReturnFrom { .. }
+                        | StatementKind::Break
+                        | StatementKind::Continue
                 ) {
                     terminated = true;
                 }
@@ -5567,6 +5599,58 @@ impl TypeChecker {
                 }
                 self.check_return(expr_opt.as_ref(), env, cx)
             }
+            StatementKind::ReturnFrom { expr, target } => {
+                if cx.in_defer {
+                    return Err(
+                        "Erreur de typage : 'प्रतिगच्छ … from' est interdit dans un corps 'स्थगितम्' (defer)"
+                            .to_string(),
+                    );
+                }
+                if cx.is_task() {
+                    return Err(
+                        "Erreur de typage : 'प्रतिगच्छ … from' ne peut pas traverser une frontière de tâche 'असमकालिक'"
+                            .to_string(),
+                    );
+                }
+                let tkey = explicit_global(target).to_string();
+                let Some(sig) = self.functions.get(&tkey).cloned() else {
+                    return Err(format!(
+                        "Erreur de typage : retour longue distance vers la fonction inconnue '{}'",
+                        target
+                    ));
+                };
+                if let Some(e) = expr {
+                    let (actual_ty, _) = self.check_expr_as(e, &sig.return_type, env, cx)?;
+                    if !self.accepts(&sig.return_type, e, &actual_ty, env) {
+                        return Err(Self::mismatch(
+                            &sig.return_type,
+                            e,
+                            format!(
+                                "Incohérence de type pour le retour longue distance vers '{}' : attendu '{}', trouvé '{}'",
+                                target, sig.return_type, actual_ty
+                            ),
+                        ));
+                    }
+                    if self.holds_ds(&sig.return_type) {
+                        return Err(format!(
+                            "Erreur de typage : retour longue distance vers '{}' impossible pour le type '{}' (valeur Data Stack ou référence) ; utilisez un type plat (scalaire, रूपम्/जाति sans tableau redimensionnable)",
+                            target, sig.return_type
+                        ));
+                    }
+                } else if sig.return_type != Type::Shunyam {
+                    return Err(format!(
+                        "Erreur de typage : retour longue distance vers '{}' sans valeur, alors que '{}' attend '{}'",
+                        target, target, sig.return_type
+                    ));
+                }
+                let is_self = cx.self_name.as_deref() == Some(tkey.as_str())
+                    || (matches!(cx.kind, CtxKind::Main) && tkey == "main");
+                if !is_self && !cx.summary.long_returns.contains(&tkey) {
+                    cx.summary.long_returns.push(tkey);
+                    cx.summary.long_returns.sort_unstable();
+                }
+                Ok(())
+            }
             StatementKind::Scope(stmts) => {
                 // Entrée dans un क्षेत्र : niveau + 1 ; les déclarations du bloc
                 // disparaissent à la sortie (miroir du rollback de la Data Stack).
@@ -8101,6 +8185,17 @@ ExprKind::ArrayLit(elements) => {
         if summary.unknown_mut {
             cx.summary.unknown_mut = true;
         }
+        // Propagation des retours longue distance : tout `target` différent de
+        // la fonction courante remonte à l'appelant.
+        for t in &summary.long_returns {
+            let is_self = cx.self_name.as_deref() == Some(t.as_str())
+                || (matches!(cx.kind, CtxKind::Main) && t == "main");
+            if !is_self && !cx.summary.long_returns.contains(t) {
+                cx.summary.long_returns.push(t.clone());
+            }
+        }
+        cx.summary.long_returns.sort_unstable();
+        cx.summary.long_returns.dedup();
     }
 
     /// Garde interprocédurale références ↔ extension/rétrécissement : refuse
@@ -9473,7 +9568,7 @@ fn block_terminates(stmts: &[Statement]) -> bool {
 
 fn stmt_terminates(stmt: &Statement) -> bool {
     match stmt.kind() {
-        StatementKind::Return(_) => true,
+        StatementKind::Return(_) | StatementKind::ReturnFrom { .. } => true,
         // Un 'त्यज' ou un 'पुनः' ne poursuit pas l'exécution à cet endroit :
         // la suite de la branche est morte, comme après un retour.
         StatementKind::Break | StatementKind::Continue => true,

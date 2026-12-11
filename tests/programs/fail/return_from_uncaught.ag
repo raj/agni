@@ -1,0 +1,4 @@
+// P3 — retour longue distance non intercepté : `cible` n'est pas appelant.
+karyam cible() -> purnanka { pratigaccha 0; }
+karyam autre() -> purnanka { pratigaccha 42 from cible; }
+karyam mukhyam() -> purnanka { pratigaccha autre(); }
