@@ -28,9 +28,9 @@ Item P2 du TODO (ligne 342, volet math) : trigonométrie `sin`, `cos`,
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/ganita.ag` : bloc extern libm, wrappers `ganita_*`,
+- [x] `std/ganita.ag` : bloc extern libm, wrappers `ganita_*`,
   constantes, min/max/clamp i64+f64, PRNG splitmix64 global.
-- [ ] Fixture `run/ganita_math.ag` (valeurs trig/log exactes à
+- [x] Fixture `run/ganita_math.ag` (valeurs trig/log exactes à
   l'affichage `%f`, floor/ceil/round des négatifs, constantes,
   clamp, séquence PRNG déterministe vérifiée indépendamment).
 - [ ] Docs : § stdlib (lignes du tableau ganita), TODO ligne 342

@@ -45,3 +45,99 @@ karyam ganita_rem_euclid(a: purnanka, b: purnanka) -> purnanka {
     mana q, r = ganita_div_euclid(a, b);
     pratigaccha r;
 }
+
+// --- Trigonométrie, logarithmes, arrondis (libm via extern) ---
+
+extern "m" {
+    fn sin(x: dashamsha) -> dashamsha;
+    fn cos(x: dashamsha) -> dashamsha;
+    fn tan(x: dashamsha) -> dashamsha;
+    fn asin(x: dashamsha) -> dashamsha;
+    fn acos(x: dashamsha) -> dashamsha;
+    fn atan(x: dashamsha) -> dashamsha;
+    fn atan2(y: dashamsha, x: dashamsha) -> dashamsha;
+    fn sinh(x: dashamsha) -> dashamsha;
+    fn cosh(x: dashamsha) -> dashamsha;
+    fn tanh(x: dashamsha) -> dashamsha;
+    fn exp(x: dashamsha) -> dashamsha;
+    fn log(x: dashamsha) -> dashamsha;
+    fn log2(x: dashamsha) -> dashamsha;
+    fn log10(x: dashamsha) -> dashamsha;
+    fn floor(x: dashamsha) -> dashamsha;
+    fn ceil(x: dashamsha) -> dashamsha;
+    fn round(x: dashamsha) -> dashamsha;
+    fn fmod(x: dashamsha, y: dashamsha) -> dashamsha;
+}
+
+nityam PI = 3.141592653589793;
+nityam E = 2.718281828459045;
+nityam TAU = 6.283185307179586;
+
+karyam ganita_sin(x: dashamsha) -> dashamsha { pratigaccha sin(x); }
+karyam ganita_cos(x: dashamsha) -> dashamsha { pratigaccha cos(x); }
+karyam ganita_tan(x: dashamsha) -> dashamsha { pratigaccha tan(x); }
+karyam ganita_asin(x: dashamsha) -> dashamsha { pratigaccha asin(x); }
+karyam ganita_acos(x: dashamsha) -> dashamsha { pratigaccha acos(x); }
+karyam ganita_atan(x: dashamsha) -> dashamsha { pratigaccha atan(x); }
+karyam ganita_atan2(y: dashamsha, x: dashamsha) -> dashamsha { pratigaccha atan2(y, x); }
+karyam ganita_sinh(x: dashamsha) -> dashamsha { pratigaccha sinh(x); }
+karyam ganita_cosh(x: dashamsha) -> dashamsha { pratigaccha cosh(x); }
+karyam ganita_tanh(x: dashamsha) -> dashamsha { pratigaccha tanh(x); }
+karyam ganita_exp(x: dashamsha) -> dashamsha { pratigaccha exp(x); }
+karyam ganita_log(x: dashamsha) -> dashamsha { pratigaccha log(x); }
+karyam ganita_log2(x: dashamsha) -> dashamsha { pratigaccha log2(x); }
+karyam ganita_log10(x: dashamsha) -> dashamsha { pratigaccha log10(x); }
+karyam ganita_floor(x: dashamsha) -> dashamsha { pratigaccha floor(x); }
+karyam ganita_ceil(x: dashamsha) -> dashamsha { pratigaccha ceil(x); }
+karyam ganita_round(x: dashamsha) -> dashamsha { pratigaccha round(x); }
+karyam ganita_fmod(x: dashamsha, y: dashamsha) -> dashamsha { pratigaccha fmod(x, y); }
+
+// --- min / max / clamp ---
+
+karyam ganita_min_i64(a: purnanka, b: purnanka) -> purnanka {
+    pratigaccha yadi a < b { a } anyatha { b };
+}
+
+karyam ganita_max_i64(a: purnanka, b: purnanka) -> purnanka {
+    pratigaccha yadi a > b { a } anyatha { b };
+}
+
+karyam ganita_clamp_i64(v: purnanka, lo: purnanka, hi: purnanka) -> purnanka {
+    pratigaccha ganita_min_i64(ganita_max_i64(v, lo), hi);
+}
+
+karyam ganita_min_f64(a: dashamsha, b: dashamsha) -> dashamsha {
+    pratigaccha yadi a < b { a } anyatha { b };
+}
+
+karyam ganita_max_f64(a: dashamsha, b: dashamsha) -> dashamsha {
+    pratigaccha yadi a > b { a } anyatha { b };
+}
+
+karyam ganita_clamp_f64(v: dashamsha, lo: dashamsha, hi: dashamsha) -> dashamsha {
+    pratigaccha ganita_min_f64(ganita_max_f64(v, lo), hi);
+}
+
+// --- PRNG splitmix64 (état global par thread, déterministe) ---
+
+global parivartya ganita_prng_state: u64 = 0;
+
+karyam ganita_prng_seed(seed: u64) -> shunyam {
+    ganita_prng_state = seed;
+}
+
+karyam ganita_prng_next() -> u64 {
+    parivartya z: u64 = ganita_prng_state + (11400714819323198485 as u64);
+    ganita_prng_state = z;
+    z = (z ^ (z >> 30)) * (13787848793156543929 as u64);
+    z = (z ^ (z >> 27)) * (10723151780598845931 as u64);
+    pratigaccha z ^ (z >> 31);
+}
+
+karyam ganita_random_float() -> dashamsha {
+    pratigaccha ((ganita_prng_next() >> 11) as dashamsha) / 9007199254740992.0;
+}
+
+karyam ganita_random_int(bound: purnanka) -> purnanka {
+    pratigaccha (ganita_prng_next() % (bound as u64)) as purnanka;
+}

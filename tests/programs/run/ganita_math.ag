@@ -1,0 +1,13 @@
+// PLAN_P2AB — module math : trig/log libm via extern, floor/ceil/round,
+// constantes, min/max/clamp, PRNG splitmix64 déterministe (graine 42).
+aayaata "std/ganita.ag";
+karyam mukhyam() -> purnanka {
+    mudraya("%f %f %f %f\n", ganita_sin(0.0), ganita_cos(0.0), ganita_sin(PI / 2.0), ganita_atan2(1.0, 1.0));
+    mudraya("%f %f %f %f\n", ganita_log(E), ganita_log2(8.0), ganita_log10(1000.0), ganita_exp(0.0));
+    mudraya("%f %f %f %f %f\n", ganita_floor(-1.5), ganita_ceil(-1.5), ganita_round(2.5), ganita_round(-2.5), ganita_fmod(7.5, 2.0));
+    mudraya("%f %f %f\n", PI, E, TAU);
+    mudraya("%ld %ld %ld %f %f\n", ganita_min_i64(3, 7), ganita_max_i64(3, 7), ganita_clamp_i64(12, 0, 10), ganita_min_f64(1.5, 2.5), ganita_clamp_f64(-1.0, 0.0, 1.0));
+    ganita_prng_seed(42);
+    mudraya("%ld %ld %ld\n", ganita_random_int(100), ganita_random_int(100), ganita_random_int(100));
+    pratigaccha 0;
+}
