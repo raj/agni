@@ -1119,7 +1119,7 @@ queue_close(q) ;</code></pre>
 <li>un chemin absolu est utilisé tel quel.</li>
 </ul>
 
-<p>Il n'y a <strong>aucun repli sur le répertoire courant</strong>&nbsp;: un programme compile de la même façon quel que soit l'endroit d'où l'on lance <code>agnic</code>.</p>
+<p><code>agnic fetch &lt;fichier.ag&gt;</code> installe les paquets des imports versionnés depuis un registre local (<code>AGNI_PACKAGES_DIR</code>, défaut <code>&lt;dir&gt;/packages</code>) vers <code>&lt;dir&gt;/.agni-packages/</code> — la résolution y retombe quand le chemin direct n'existe pas. Il n'y a <strong>aucun repli sur le répertoire courant</strong>&nbsp;: un programme compile de la même façon quel que soit l'endroit d'où l'on lance <code>agnic</code>.</p>
 
 <p>Un fichier peut déclarer un <strong>espace de noms</strong> en tête (<code>namespace image ;</code> / <code>नामस्थानम्</code>)&nbsp;: ses déclarations y sont rangées, et un autre fichier les désigne qualifiées (<code>image::Pixel</code>, <code>image::lire()</code>, <code>image::MAX</code>). Dans un tel fichier, un nom nu désigne l'espace courant, puis l'espace global&nbsp;; un nom précédé de <code>::</code> (<code>::Point</code>, <code>::lire()</code>, <code>::MAX</code>) désigne <strong>l'espace global et lui seul</strong>, même si l'espace courant déclare un homonyme.</p>
 
