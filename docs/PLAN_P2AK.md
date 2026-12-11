@@ -27,9 +27,14 @@ via les fonctions d'ordre supérieur `vidhi` (P2 vague M).
 - [x] Fixture `run/option_combinators.ag` (map/filter/and_then/
   or_else sur présents et absents, lambdas et fonctions nommées,
   chaînes Result Ok/Err).
-- [ ] Docs : § stdlib (lignes Option/Result du tableau), TODO
+- [x] Docs : § stdlib (lignes Option/Result du tableau), TODO
   ligne 347 annotée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan combinateurs (rempli en clôture, commit de base `1a50853`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/option_combinators.ag`.
+> - **Livré** : `map`/`filter`/`and_then`/`or_else` sur Option, `map`/`map_err`/`and_then`/`or_else` sur Result, via `vidhi` monomorphisés.
+> - **Inattendus** : (1) l'inférence des paramètres de type de méthodes génériques depuis une fonction nommée ou une lambda n'existe pas — les appels précisent `map<purnanka>(...)` et les lambdas sont typées ; (2) le constructeur générique `option_some(f(v))` en corps de méthode générique inférait `Option<shunyam>` — construction directe `Option<U>::अस्ति(...)` utilisée ; (3) `or_else` d'Option prend un fallback valeur (les lambdas sans paramètre ne s'infèrent pas).
+> - **Reste** : `return ... from` et ses helpers dédiés (ligne 347 annotée, non cochée).
