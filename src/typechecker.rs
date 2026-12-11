@@ -756,6 +756,10 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                     visit_expr(cond, pushes, views);
                     visit_stmts(body, pushes, views);
                 }
+                StatementKind::Guard { cond, else_body } => {
+                    visit_expr(cond, pushes, views);
+                    visit_stmts(else_body, pushes, views);
+                }
                 StatementKind::ChanSend { channel, expr } => {
                     visit_expr(channel, pushes, views);
                     visit_expr(expr, pushes, views);
@@ -3687,6 +3691,24 @@ impl TypeChecker {
                     ))
                 }
             }
+            StatementKind::Guard { cond, else_body } => {
+                // `guard (cond) else { … }` (P2 vague 3) : le bloc else est
+                // vérifié sous la condition fausse et doit sortir ; la suite
+                // est vérifiée sous la condition vraie (rétrécissement).
+                self.check_condition(cond, env, cx, "'रक्षा' (guard)")?;
+                let mut else_env = env.clone();
+                Self::refine_null(&mut else_env, cond, false);
+                self.check_block(else_body, &mut else_env, cx)?;
+                if !block_terminates(else_body) {
+                    let mut diag = Diag::error(
+                        "Erreur de typage : le bloc 'else' d'un garde 'रक्षा' (guard) doit se terminer par une sortie abrupte — 'प्रतिगच्छ' (return), 'त्यज' (break) ou 'पुनः' (continue) — sinon l'exécution continuerait après le garde alors que sa condition est fausse",
+                    );
+                    diag = diag.with_label(stmt.span, "ce bloc doit sortir");
+                    return Err(diag);
+                }
+                Self::refine_null(env, cond, true);
+                Ok(())
+            }
             StatementKind::While { cond, body } => {
                 // Itération jusqu'au point fixe des provenances (l'itération
                 // suivante voit l'état de fin de corps). Treillis fini : la
@@ -5966,6 +5988,7 @@ fn stmt_terminates(stmt: &Statement) -> bool {
         StatementKind::While { cond, body } if matches!(cond.kind(), ExprKind::BoolLit(true)) => {
             !block_breaks(body)
         }
+        StatementKind::Guard { .. } => false,
         _ => false,
     }
 }
@@ -9894,5 +9917,45 @@ mod tests {
             "#,
         );
         assert!(plain.is_ok(), "{}", plain.unwrap_err());
+    }
+    #[test]
+    fn test_guard_divergence_and_narrowing() {
+        // Else sans sortie abrupte : refus dédié.
+        let e = parse_and_check(
+            "karyam mukhyam() -> purnanka { parivartya x = 1; guard (x > 0) anyatha { mudraya(\"x\\n\"); } pratigaccha x; }",
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("sortie abrupte"), "{e}");
+        // Déballage T? par guard + break de garde en boucle : acceptés.
+        let ok = parse_and_check(
+            r#"
+            karyam lit(r: purnanka?) -> purnanka {
+                guard (r != null) anyatha { pratigaccha -1; }
+                pratigaccha r + 1;
+            }
+            karyam mukhyam() -> purnanka {
+                parivartya i = 0;
+                yavat (i < 100) {
+                    i = i + 1;
+                    guard (i < 5) anyatha { tyaj; }
+                }
+                pratigaccha lit(null) + i;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        // Branche else affinée « fausse » : r y est nul, déréférencement refusé.
+        let neg = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya x = 1;
+                parivartya r: purnanka? = &x;
+                guard (r != null) anyatha { pratigaccha r + 1; }
+                pratigaccha 0;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(neg.to_string().contains("possiblement nulle"), "{neg}");
     }
 }

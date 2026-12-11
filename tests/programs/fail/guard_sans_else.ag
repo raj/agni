@@ -1,0 +1,5 @@
+// PLAN_P2C — le mot-clé else/anyatha est obligatoire après la condition.
+karyam mukhyam() -> purnanka {
+    guard (satyam) { pratigaccha 1; }
+    pratigaccha 0;
+}

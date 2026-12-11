@@ -1406,6 +1406,7 @@ impl Parser {
                 Ok(StatementKind::Expr(expr))
             }
             TokenKind::Yavat => self.parse_while(),
+            TokenKind::Guard => self.parse_guard(),
             TokenKind::Prati => self.parse_for(),
             // Bloc nu `{ … }` en instruction : sa valeur est ignorée, le `;`
             // est facultatif — sauf s'il est la valeur d'un bloc en expression.
@@ -2071,6 +2072,46 @@ impl Parser {
             ExprKind::Block { stmts, has_value },
             start.to(self.prev_span()),
         ))
+    }
+
+    /// `रक्षा (guard) (cond) anyatha { … }` (P2 vague 3) : garde à sortie
+    /// abrupte — le bloc `else` s'exécute quand la condition est fausse.
+    fn parse_guard(&mut self) -> Result<StatementKind, Diag> {
+        self.advance(); // consume 'रक्षा' / 'guard'
+        let has_paren = self.match_token(&TokenKind::LParen);
+        let cond = self.parse_expr(0)?;
+        if has_paren {
+            self.expect(
+                &TokenKind::RParen,
+                "attendu ')' après la condition du garde (guard)",
+            )?;
+        }
+        let is_else_ident = matches!(self.peek_kind(), TokenKind::Ident(s) if s == "else");
+        if self.match_token(&TokenKind::Anyatha)
+            || is_else_ident && {
+                self.advance();
+                true
+            }
+        {
+            // 'anyatha' / 'else' consommé
+        } else {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur à {}:{} : attendu 'अन्यथा' (else) après la condition du garde 'रक्षा' (guard)",
+                tok.line, tok.col
+            ));
+        }
+        self.expect(&TokenKind::LBrace, "attendu '{' pour le bloc else du garde")?;
+        let mut else_body = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            else_body.push(self.parse_statement()?);
+        }
+        self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' fermant le bloc else du garde",
+        )?;
+        self.match_token(&TokenKind::Semicolon);
+        Ok(StatementKind::Guard { cond, else_body })
     }
 
     fn parse_while(&mut self) -> Result<StatementKind, Diag> {
@@ -4155,5 +4196,28 @@ mod tests {
             }
         );
         assert_eq!(f.return_type, opt(false));
+    }
+    #[test]
+    fn test_parse_guard() {
+        // P2 vague 3 : formes latine, devanāgarī, else latin, cond nue.
+        let prog = parse_ok(
+            "karyam mukhyam() -> purnanka { guard (satyam) anyatha { pratigaccha 1; } pratigaccha 0; }",
+        );
+        assert!(matches!(
+            prog.functions[0].body[0].kind(),
+            StatementKind::Guard { .. }
+        ));
+        let prog = parse_ok(
+            "karyam mukhyam() -> purnanka { रक्षा mithya else { pratigaccha 1; } pratigaccha 0; }",
+        );
+        assert!(matches!(
+            prog.functions[0].body[0].kind(),
+            StatementKind::Guard { .. }
+        ));
+        // Sans else : refus de grammaire dédié.
+        let e = parse_err(
+            "karyam mukhyam() -> purnanka { guard (satyam) { pratigaccha 1; } pratigaccha 0; }",
+        );
+        assert!(e.contains("attendu 'अन्यथा' (else)"), "err={e}");
     }
 }

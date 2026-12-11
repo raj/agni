@@ -1,0 +1,5 @@
+// PLAN_P2C — une garde est une instruction, pas une expression.
+karyam mukhyam() -> purnanka {
+    mana x = guard (satyam) anyatha { pratigaccha 1; };
+    pratigaccha 0;
+}

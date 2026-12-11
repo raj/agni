@@ -1,0 +1,20 @@
+// PLAN_P2C — `रक्षा` (guard) : sortie anticipée sur condition fausse,
+// déballage d'une `T?` sur la suite, garde de boucle (continue/break).
+karyam lit(r: purnanka?) -> purnanka {
+    guard (r != null) anyatha { pratigaccha -1; }
+    pratigaccha r + 1;
+}
+karyam mukhyam() -> purnanka {
+    parivartya x = 41;
+    mana direct: purnanka? = &x;
+    parivartya i = 0;
+    parivartya s = 0;
+    yavat (i < 10) {
+        i = i + 1;
+        guard (i != 3) else { continue; }
+        s = s + i;
+        guard (i < 5) anyatha { tyaj; }
+    }
+    mudraya("%ld %ld %ld %ld %ld\n", lit(direct), lit(null), direct, s, i);
+    pratigaccha 0;
+}

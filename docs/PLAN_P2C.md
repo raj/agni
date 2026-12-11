@@ -4,7 +4,7 @@ Item P2 du TODO (ligne 181, Goose §16/§20) : la garde à sortie abrupte.
 
 ## Décisions
 
-- **D1. Syntaxe.** `guard (cond) anyatha { … }` — mot-clé `बाह्यम्`-like
+- **D1. Syntaxe.** `guard (cond) anyatha { … }` — mot-clé
   réservé : `रक्षा` / `raksha` / `guard` (nouveau jeton `Guard`).
   Parenthèses optionnelles comme pour `यदि` ; `else` (identifiant latin)
   accepté à la place de `anyatha`. Instruction seulement, jamais une
@@ -22,14 +22,14 @@ Item P2 du TODO (ligne 181, Goose §16/§20) : la garde à sortie abrupte.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] Jeton/parseur (`StatementKind::Guard`), typeur (divergence,
+- [x] Plan (ce commit).
+- [x] Jeton/parseur (`StatementKind::Guard`), typeur (divergence,
   raffinement des deux côtés), codegen, et tous les parcours
   (`visit_stmts`, monomorphisation, résolution, `contains_async`…).
-- [ ] Fixtures : `run/guard_basic.ag` (retour anticipé, garde de boucle
+- [x] Fixtures : `run/guard_basic.ag` (retour anticipé, garde de boucle
   avec break/continue, déballage `T?`), `run/guard_nested.ag` si utile ;
   `fail/` : else sans sortie abrupte, garde dans une expression.
-- [ ] Tests unitaires parseur/typeur.
+- [x] Tests unitaires parseur/typeur.
 - [ ] Docs : section de référence (contrôle de flux), annexe mots-clés,
   TODO ligne 181 cochée ; suite complète finale ; bilan ci-dessous.
 

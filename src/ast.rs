@@ -505,6 +505,14 @@ pub enum StatementKind {
         channel: Expr,
         expr: Expr,
     },
+    /// `रक्षा (guard) (cond) anyatha { else_body }` (P2 vague 3) : si la
+    /// condition est fausse, le bloc `else` s'exécute — il doit se terminer
+    /// par une sortie abrupte (return/break/continue), vérifié au typage ;
+    /// la condition vraie raffine la suite (rétrécissement `T?`).
+    Guard {
+        cond: Expr,
+        else_body: Vec<Statement>,
+    },
     While {
         cond: Expr,
         body: Vec<Statement>,

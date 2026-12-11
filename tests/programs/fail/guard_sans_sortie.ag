@@ -1,0 +1,6 @@
+// PLAN_P2C — le bloc else d'un guard doit sortir (return/break/continue).
+karyam mukhyam() -> purnanka {
+    parivartya x = 1;
+    guard (x > 0) anyatha { mudraya("negatif\n"); }
+    pratigaccha x;
+}

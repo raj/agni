@@ -2433,6 +2433,25 @@ impl CodeGen {
                 self.store_value(&dst_ty, &val, &dst, out)?;
                 Ok(false)
             }
+            StatementKind::Guard { cond, else_body } => {
+                // Condition vraie : on saute le bloc else ; fausse : on l'exécute
+                // (il sort toujours, vérifié par le typeur).
+                let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
+                let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
+                let else_lbl = self.new_label("guard.else");
+                let end_lbl = self.new_label("guard.end");
+                out.push_str(&format!(
+                    "  br i1 {}, label %{}, label %{}\n",
+                    cond_bool, end_lbl, else_lbl
+                ));
+                out.push_str(&format!("{}:\n", else_lbl));
+                let else_term = self.generate_block(else_body, locals, out)?;
+                if !else_term {
+                    out.push_str(&format!("  br label %{}\n", end_lbl));
+                }
+                out.push_str(&format!("{}:\n", end_lbl));
+                Ok(false)
+            }
             StatementKind::While { cond, body } => {
                 let cond_lbl = self.new_label("while.cond");
                 let body_lbl = self.new_label("while.body");
@@ -5603,6 +5622,9 @@ fn contains_async(stmts: &[Statement]) -> bool {
         } => expr_contains_async(array) || expr_contains_async(index) || expr_contains_async(expr),
         StatementKind::For { iter, body, .. } => expr_contains_async(iter) || contains_async(body),
         StatementKind::While { cond, body } => expr_contains_async(cond) || contains_async(body),
+        StatementKind::Guard { cond, else_body } => {
+            expr_contains_async(cond) || contains_async(else_body)
+        }
         StatementKind::Return(Some(e)) => expr_contains_async(e),
         StatementKind::Assert { cond, .. } => expr_contains_async(cond),
         StatementKind::Expr(e) => expr_contains_async(e),
@@ -5711,6 +5733,10 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
             StatementKind::While { cond, body } => {
                 collect_names_in_expr(cond, names);
                 collect_names_in_block(body, names);
+            }
+            StatementKind::Guard { cond, else_body } => {
+                collect_names_in_expr(cond, names);
+                collect_names_in_block(else_body, names);
             }
             StatementKind::For { iter, body, .. } => {
                 collect_names_in_expr(iter, names);
