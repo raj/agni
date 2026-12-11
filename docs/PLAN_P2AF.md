@@ -33,8 +33,13 @@ transformation affine usuelle).
 - [x] Fixture `run/vec_math.ag` (produit vectoriel/scalaire,
   norme 3-4-5, normalisation, translation Mat4 sur point et
   vecteur, identité et transposée).
-- [ ] Docs : § stdlib, TODO ligne 343 annotée tranche limitée, bilan.
+- [x] Docs : § stdlib, TODO ligne 343 annotée tranche limitée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan module vec (rempli en clôture, commit de base `1b1db9b`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/vec_math.ag`.
+> - **Livré** : Vec2/Vec3/Vec4 + cross, Mat4 row-major complet (identité, produit, transformations point/vecteur, transposée, trace).
+> - **Inattendus** : aucun — les champs tableaux fixes de `Mat4` et les méthodes mutantes par valeur fonctionnent tels quels.
+> - **Reste** : Mat2/Mat3, quaternions, variantes entières (ligne 343 annotée, non cochée).
