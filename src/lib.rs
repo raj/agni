@@ -34,4 +34,4 @@ pub mod ty;
 pub mod typechecker;
 pub mod unicode_nfc;
 
-pub use compiler::{compile_to_ir, frontend_str};
+pub use compiler::{compile_to_ir, frontend_str, frontend_str_with_symbols};

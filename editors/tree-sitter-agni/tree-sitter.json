@@ -1,0 +1,36 @@
+{
+  "grammars": [
+    {
+      "name": "agni",
+      "camelcase": "Agni",
+      "scope": "source.agni",
+      "path": ".",
+      "file-types": [
+        "ag",
+        "agni"
+      ],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Grammaire Tree-sitter pour le langage Agni (Devanāgarī et latin)",
+    "authors": [
+      {
+        "name": "Agni contributors"
+      }
+    ],
+    "links": {
+      "repository": "https://github.com/raj/agni"
+    }
+  },
+  "bindings": {
+    "c": true,
+    "go": true,
+    "node": true,
+    "python": true,
+    "rust": true,
+    "swift": true
+  }
+}

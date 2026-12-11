@@ -225,6 +225,7 @@ pub(crate) enum Builtin {
     QueueClose,
     QueueLen,
     QueueCapacity,
+    FormatFloatExact,
 }
 
 /// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
@@ -287,6 +288,7 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["queue_close"], Builtin::QueueClose),
     (&["queue_len"], Builtin::QueueLen),
     (&["queue_capacity"], Builtin::QueueCapacity),
+    (&["format_float_exact"], Builtin::FormatFloatExact),
 ];
 
 /// Recherche une fonction intégrée par n'importe lequel de ses noms ;
@@ -356,6 +358,7 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
         Builtin::VakyaAntarbhavati => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::VakyaTulana => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::VakyaSankhya => (vec![Ty(p)], RetSpec::Ty(v), true),
+        Builtin::FormatFloatExact => (vec![Ty(d.clone()), Ty(p)], RetSpec::Ty(v), true),
         // Spécialisés dans check_builtin_call (types polymorphes).
         Builtin::Copy
         | Builtin::Memcpy
@@ -698,6 +701,22 @@ enum RetRoot {
     Locale,
 }
 
+/// Racine d'un champ muté par un appelé, dans son vocabulaire : son
+/// argument `k` ou son receveur `इदम्` (garde interprocédurale P2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum MutRoot {
+    Arg(usize),
+    Idam,
+}
+
+/// Champ muté (`योजय` ou rétrécissement) d'un appelé : racine + suffixe de
+/// chemin après la racine (ex. `[Field("items")]` pour `idam.items`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct MutField {
+    root: MutRoot,
+    suffix: Vec<PathSeg>,
+}
+
 /// Résumé interprocédural d'une fonction / méthode (calculé par point fixe).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Summary {
@@ -713,6 +732,14 @@ struct Summary {
     /// Racines possibles des références/tranches rendues, triées et
     /// dédoublonnées. Vide : inconnues (conservateur au site d'appel).
     ret_roots: Vec<RetRoot>,
+    /// Champs étendus par `योजय` sur `idam`/paramètres (garde interprocédurale).
+    push_fields: Vec<MutField>,
+    /// Champs rétrécis (`pop`/`clear`/`resize`) sur `idam`/paramètres.
+    shrink_fields: Vec<MutField>,
+    /// Appelé inconnu pouvant muter ses arguments (appel indirect `vidhi`,
+    /// ou appelant transitif) : refus conservateur si une vue de l'appelant
+    /// vise un argument/receveur.
+    unknown_mut: bool,
 }
 
 impl Summary {
@@ -725,6 +752,13 @@ impl Summary {
         self.ret_roots.extend(o.ret_roots.iter().copied());
         self.ret_roots.sort_unstable();
         self.ret_roots.dedup();
+        self.push_fields.extend(o.push_fields.iter().cloned());
+        self.push_fields.sort_unstable();
+        self.push_fields.dedup();
+        self.shrink_fields.extend(o.shrink_fields.iter().cloned());
+        self.shrink_fields.sort_unstable();
+        self.shrink_fields.dedup();
+        self.unknown_mut |= o.unknown_mut;
     }
 }
 
@@ -732,6 +766,37 @@ impl Summary {
 enum Callee {
     Func(String),
     Method(String, String),
+}
+
+/// Racine exportée d'une variable référence/tranche (miroir public de [`Root`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SymbolRoot {
+    /// Variable racine dans la fonction courante (paramètre ou locale).
+    Var(String),
+    /// `इदम्` : l'objet de l'appelant.
+    Idam,
+}
+
+/// Symbole collecté par le typeur pour les outils (LSP) : une déclaration ou
+/// un usage de variable, avec son type — annoté ou inféré — et sa racine au
+/// point du programme concerné. Les spans sont des offsets octets `diag::Span`
+/// valides pour le source juste vérifié (`file == 0` pour le document principal).
+/// `decl_span == Span::NONE` : déclaration sans span source exploitable
+/// (paramètre, liaison de motif, globale…) — l'usage seul reste utilisable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolInfo {
+    pub name: String,
+    pub ty: Type,
+    pub mutable: bool,
+    /// Occurrence : span d'expression pour un usage, span d'instruction sinon.
+    pub span: Span,
+    /// Identité de la déclaration (`VarInfo::decl_span` au point considéré).
+    pub decl_span: Span,
+    /// Racine de la cible pour une référence/tranche ; `None` si inconnue.
+    pub root: Option<SymbolRoot>,
+    /// Fonction/méthode englobante (`FnCtx::label()`) : désambiguïse les
+    /// homonymes entre fonctions.
+    pub scope: String,
 }
 
 #[derive(Debug, Clone)]
@@ -821,7 +886,7 @@ enum CtxKind {
 
 /// Segment d'un chemin syntaxique d'un emplacement : la racine (variable ou
 /// `इदम्`), puis champs et indices.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum PathSeg {
     /// Racine de l'emplacement. Deux emplacements de racines différentes
     /// (`b1.items`, `b2.items`) sont des tableaux distincts : leurs chemins
@@ -862,73 +927,82 @@ fn extract_field_path(expr: &Expr) -> Option<FieldPath> {
 }
 
 /// Collecte, par parcours syntaxique du corps d'une fonction (tâches
-/// `असमकालिक` incluses), deux ensembles insensibles à l'ordre :
+/// `असमकालिक` incluses), trois ensembles insensibles à l'ordre :
 /// - `pushes` : chemins de champs `श्रेणी` cibles d'un `योजय` ;
+/// - `shrinks` : chemins de champs `श्रेणी` cibles d'un `pop`/`clear`/`resize` ;
 /// - `views` : chemins de champs `श्रेणी` dont un élément est visé par `&…[…]`
 ///   ou découpé en tranche (`…[a..b]`, `…[..]`, etc.).
-fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, HashSet<FieldPath>) {
+fn collect_field_pushes_and_views(
+    stmts: &[Statement],
+) -> (HashSet<FieldPath>, HashSet<FieldPath>, HashSet<FieldPath>) {
     fn visit_stmts(
         stmts: &[Statement],
         pushes: &mut HashSet<FieldPath>,
+        shrinks: &mut HashSet<FieldPath>,
         views: &mut HashSet<FieldPath>,
     ) {
         for s in stmts {
             match s.kind() {
                 StatementKind::VarDecl { init, .. } | StatementKind::TupleDecl { init, .. } => {
-                    visit_expr(init, pushes, views);
+                    visit_expr(init, pushes, shrinks, views);
                 }
                 StatementKind::Assign { expr, .. }
                 | StatementKind::RefAssign { expr, .. }
                 | StatementKind::AssignOp { expr, .. } => {
-                    visit_expr(expr, pushes, views);
+                    visit_expr(expr, pushes, shrinks, views);
                 }
                 StatementKind::FieldAssign { object, expr, .. }
                 | StatementKind::FieldAssignOp { object, expr, .. } => {
-                    visit_expr(object, pushes, views);
-                    visit_expr(expr, pushes, views);
+                    visit_expr(object, pushes, shrinks, views);
+                    visit_expr(expr, pushes, shrinks, views);
                 }
                 StatementKind::IndexAssign { array, index, expr }
                 | StatementKind::IndexAssignOp {
                     array, index, expr, ..
                 } => {
-                    visit_expr(array, pushes, views);
-                    visit_expr(index, pushes, views);
-                    visit_expr(expr, pushes, views);
+                    visit_expr(array, pushes, shrinks, views);
+                    visit_expr(index, pushes, shrinks, views);
+                    visit_expr(expr, pushes, shrinks, views);
                 }
                 StatementKind::Scope(body) | StatementKind::Async { body, .. } => {
-                    visit_stmts(body, pushes, views);
+                    visit_stmts(body, pushes, shrinks, views);
                 }
                 StatementKind::For { iter, body, .. } => {
-                    visit_expr(iter, pushes, views);
-                    visit_stmts(body, pushes, views);
+                    visit_expr(iter, pushes, shrinks, views);
+                    visit_stmts(body, pushes, shrinks, views);
                 }
                 StatementKind::While { cond, body } => {
-                    visit_expr(cond, pushes, views);
-                    visit_stmts(body, pushes, views);
+                    visit_expr(cond, pushes, shrinks, views);
+                    visit_stmts(body, pushes, shrinks, views);
                 }
                 StatementKind::Guard { cond, else_body } => {
-                    visit_expr(cond, pushes, views);
-                    visit_stmts(else_body, pushes, views);
+                    visit_expr(cond, pushes, shrinks, views);
+                    visit_stmts(else_body, pushes, shrinks, views);
                 }
                 StatementKind::Defer { body } => {
-                    visit_stmts(body, pushes, views);
+                    visit_stmts(body, pushes, shrinks, views);
                 }
                 StatementKind::ConstFor { body, .. } => {
-                    visit_stmts(body, pushes, views);
+                    visit_stmts(body, pushes, shrinks, views);
                 }
                 StatementKind::ChanSend { channel, expr } => {
-                    visit_expr(channel, pushes, views);
-                    visit_expr(expr, pushes, views);
+                    visit_expr(channel, pushes, shrinks, views);
+                    visit_expr(expr, pushes, shrinks, views);
                 }
-                StatementKind::Return(Some(e)) => visit_expr(e, pushes, views),
-                StatementKind::Assert { cond, .. } => visit_expr(cond, pushes, views),
-                StatementKind::Expr(e) => visit_expr(e, pushes, views),
+                StatementKind::Return(Some(e)) => visit_expr(e, pushes, shrinks, views),
+                StatementKind::Assert { cond, .. } => visit_expr(cond, pushes, shrinks, views),
+                StatementKind::Expr(e) => visit_expr(e, pushes, shrinks, views),
                 StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
             }
         }
     }
 
-    fn visit_expr(expr: &Expr, pushes: &mut HashSet<FieldPath>, views: &mut HashSet<FieldPath>) {
+    fn visit_expr(
+        expr: &Expr,
+        pushes: &mut HashSet<FieldPath>,
+        shrinks: &mut HashSet<FieldPath>,
+        views: &mut HashSet<FieldPath>,
+    ) {
         match expr.kind() {
             ExprKind::RefOf(inner) => {
                 // Tout `&…[…]` (y compris `&b.items[0].x`) crée une référence
@@ -948,7 +1022,7 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                         _ => break,
                     }
                 }
-                visit_expr(inner, pushes, views);
+                visit_expr(inner, pushes, shrinks, views);
             }
             ExprKind::IndexAccess { array, index } => {
                 if matches!(index.kind(), ExprKind::Range { .. })
@@ -956,8 +1030,8 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                 {
                     views.insert(path);
                 }
-                visit_expr(array, pushes, views);
-                visit_expr(index, pushes, views);
+                visit_expr(array, pushes, shrinks, views);
+                visit_expr(index, pushes, shrinks, views);
             }
             ExprKind::MethodCall {
                 object,
@@ -971,9 +1045,15 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                 {
                     pushes.insert(path);
                 }
-                visit_expr(object, pushes, views);
+                if (is_pop_method(method) || is_clear_method(method) || is_resize_method(method))
+                    && matches!(object.kind(), ExprKind::FieldAccess { .. })
+                    && let Some(path) = extract_field_path(object)
+                {
+                    shrinks.insert(path);
+                }
+                visit_expr(object, pushes, shrinks, views);
                 for arg in args {
-                    visit_expr(arg, pushes, views);
+                    visit_expr(arg, pushes, shrinks, views);
                 }
             }
             ExprKind::Cast { expr: e, .. }
@@ -981,46 +1061,46 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
             | ExprKind::Await(e)
             | ExprKind::ChanRecv(e)
             | ExprKind::FieldAccess { object: e, .. } => {
-                visit_expr(e, pushes, views);
+                visit_expr(e, pushes, shrinks, views);
             }
             ExprKind::StructInit { fields, .. } => {
                 for (_, f_expr) in fields {
-                    visit_expr(f_expr, pushes, views);
+                    visit_expr(f_expr, pushes, shrinks, views);
                 }
             }
             ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
                 for e in elems {
-                    visit_expr(e, pushes, views);
+                    visit_expr(e, pushes, shrinks, views);
                 }
             }
             ExprKind::RepeatLit { value, count } => {
-                visit_expr(value, pushes, views);
-                visit_expr(count, pushes, views);
+                visit_expr(value, pushes, shrinks, views);
+                visit_expr(count, pushes, shrinks, views);
             }
             ExprKind::Binary { left, right, .. } => {
-                visit_expr(left, pushes, views);
-                visit_expr(right, pushes, views);
+                visit_expr(left, pushes, shrinks, views);
+                visit_expr(right, pushes, shrinks, views);
             }
             ExprKind::Call { args, .. } => {
                 for arg in args {
-                    visit_expr(arg, pushes, views);
+                    visit_expr(arg, pushes, shrinks, views);
                 }
             }
             ExprKind::EnumVariant {
                 payload: Some(p), ..
             } => {
-                visit_expr(p, pushes, views);
+                visit_expr(p, pushes, shrinks, views);
             }
             ExprKind::Block { stmts, .. } => {
-                visit_stmts(stmts, pushes, views);
+                visit_stmts(stmts, pushes, shrinks, views);
             }
             ExprKind::Lambda { body, .. } => {
-                visit_expr(body, pushes, views);
+                visit_expr(body, pushes, shrinks, views);
             }
             ExprKind::CallValue { callee, args } => {
-                visit_expr(callee, pushes, views);
+                visit_expr(callee, pushes, shrinks, views);
                 for a in args {
-                    visit_expr(a, pushes, views);
+                    visit_expr(a, pushes, shrinks, views);
                 }
             }
             ExprKind::ConstIf {
@@ -1028,10 +1108,10 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                 then_branch,
                 else_branch,
             } => {
-                visit_expr(cond, pushes, views);
-                visit_expr(then_branch, pushes, views);
+                visit_expr(cond, pushes, shrinks, views);
+                visit_expr(then_branch, pushes, shrinks, views);
                 if let Some(e) = else_branch {
-                    visit_expr(e, pushes, views);
+                    visit_expr(e, pushes, shrinks, views);
                 }
             }
             ExprKind::If {
@@ -1039,24 +1119,24 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                 then_branch,
                 else_branch,
             } => {
-                visit_expr(cond, pushes, views);
-                visit_expr(then_branch, pushes, views);
+                visit_expr(cond, pushes, shrinks, views);
+                visit_expr(then_branch, pushes, shrinks, views);
                 if let Some(e) = else_branch {
-                    visit_expr(e, pushes, views);
+                    visit_expr(e, pushes, shrinks, views);
                 }
             }
             ExprKind::Match { expr: scrut, arms } => {
-                visit_expr(scrut, pushes, views);
+                visit_expr(scrut, pushes, shrinks, views);
                 for arm in arms {
-                    visit_expr(&arm.body, pushes, views);
+                    visit_expr(&arm.body, pushes, shrinks, views);
                 }
             }
             ExprKind::Range { start, end, .. } => {
                 if let Some(s) = start {
-                    visit_expr(s, pushes, views);
+                    visit_expr(s, pushes, shrinks, views);
                 }
                 if let Some(e) = end {
-                    visit_expr(e, pushes, views);
+                    visit_expr(e, pushes, shrinks, views);
                 }
             }
             ExprKind::Number(_)
@@ -1074,9 +1154,10 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
     }
 
     let mut pushes = HashSet::new();
+    let mut shrinks = HashSet::new();
     let mut views = HashSet::new();
-    visit_stmts(stmts, &mut pushes, &mut views);
-    (pushes, views)
+    visit_stmts(stmts, &mut pushes, &mut shrinks, &mut views);
+    (pushes, shrinks, views)
 }
 
 /// Chemin d'un conteneur depuis sa racine (variable/`इदम्` incluse, là où
@@ -1473,6 +1554,10 @@ pub struct TypeChecker {
     /// Résumés interprocéduraux (fraîcheur / fuite), indexés par fonction
     /// ou par (structure, méthode).
     summaries: HashMap<Callee, Summary>,
+    /// Symboles collectés pour les outils (export LSP, vague P2) : rempli
+    /// pendant la vérification, dédoublonné à l'export. L'intérieur est
+    /// muté via `RefCell` car `check_expr`/`check_statement` prennent `&self`.
+    symbols: std::cell::RefCell<Vec<SymbolInfo>>,
 }
 
 impl Default for TypeChecker {
@@ -1525,6 +1610,7 @@ impl TypeChecker {
             globals: HashMap::new(),
             cur_file: std::cell::Cell::new(0),
             summaries: HashMap::new(),
+            symbols: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -1537,7 +1623,18 @@ impl TypeChecker {
         }
     }
 
-    pub fn check_concrete(mut self, program: &Program) -> Result<(), Diag> {
+    pub fn check_concrete(self, program: &Program) -> Result<(), Diag> {
+        self.check_concrete_with_symbols(program).map(|_| ())
+    }
+
+    /// Comme [`TypeChecker::check_concrete`], mais rend en plus les symboles
+    /// collectés pendant la vérification (types inférés et racines, pour le
+    /// LSP). Les occurrences sont triées et dédoublonnées : la vérification
+    /// par point fixe revérifie les corps, seul le dernier passage compte.
+    pub fn check_concrete_with_symbols(
+        mut self,
+        program: &Program,
+    ) -> Result<Vec<SymbolInfo>, Diag> {
         self.register_types(program)?;
         self.check_recursive_types(program)?;
         self.validate_type_defs(program)?;
@@ -1550,7 +1647,20 @@ impl TypeChecker {
         self.register_globals(program)?;
         self.check_bodies_fixpoint(program)?;
         self.check_return_paths(program)?;
-        Ok(())
+        let mut syms = std::mem::take(&mut *self.symbols.borrow_mut());
+        syms.retain(|s| s.span.end > s.span.start);
+        syms.sort_by(|a, b| {
+            (a.span.start, a.span.end, &a.name, &a.scope).cmp(&(
+                b.span.start,
+                b.span.end,
+                &b.name,
+                &b.scope,
+            ))
+        });
+        syms.dedup_by(|later, earlier| {
+            later.span == earlier.span && later.name == earlier.name && later.scope == earlier.scope
+        });
+        Ok(syms)
     }
 
     // ---------------------------------------------------------------------
@@ -1667,15 +1777,30 @@ impl TypeChecker {
                     ))
                 }
             }
-            Type::Pratijna => {
-                if pos == TypePos::Var {
-                    Ok(())
-                } else {
-                    Err(format!(
+            Type::Pratijna(elem) => {
+                if pos != TypePos::Var {
+                    return Err(format!(
                         "Erreur de typage : 'प्रतिज्ञा' (pratijna / tâche) n'est utilisable que comme variable locale, pas pour {}",
                         where_
-                    ))
+                    ));
                 }
+                self.validate_type(elem, TypePos::Element, ctx)?;
+                // Le résultat voyage par copie d'octets (memcpy) du worker
+                // vers l'appelant : seules les valeurs plates sont admises
+                // (scalaires, रूपम्/जाति et tableaux en ligne sans champ
+                // Data Stack, poignées runtime) — jamais une référence, une
+                // tranche, une श्रेणी ou une tâche imbriquée.
+                if self.holds_ds(elem) || matches!(**elem, Type::Pratijna(_)) {
+                    return Err(format!(
+                        "Erreur de typage : le résultat d'une tâche '{}' {} ne peut pas être un type '{}' : seules les valeurs plates (scalaires, structures/enums sans tableau redimensionnable, tableaux fixes) peuvent être rendues par une tâche",
+                        elem, where_, elem
+                    ));
+                }
+                let custom = |name: &str| self.custom_def(name);
+                if let std::result::Result::Err(e) = crate::ty::check_inline_size(elem, &custom) {
+                    return Err(format!("Erreur de typage : {} pour {}", e, where_));
+                }
+                Ok(())
             }
             Type::Custom(name) => {
                 // Les noms de types sont qualifiés par la résolution
@@ -2249,7 +2374,7 @@ impl TypeChecker {
                 "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un 'नाडी' (nadi) est un objet du runtime Agni",
                 ty, sym, pos
             )),
-            Type::Pratijna => Err(format!(
+            Type::Pratijna(_) => Err(format!(
                 "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : une 'प्रतिज्ञा' (pratijna) est une poignée du runtime Agni",
                 ty, sym, pos
             )),
@@ -2314,6 +2439,32 @@ impl TypeChecker {
         self.globals
             .get(global)
             .map(|g| (global.to_string(), g.clone()))
+    }
+
+    /// Enregistre un symbole pour l'export LSP (voir [`SymbolInfo`]).
+    #[allow(clippy::too_many_arguments)]
+    fn record_symbol(
+        &self,
+        cx: &FnCtx,
+        name: &str,
+        ty: &Type,
+        mutable: bool,
+        span: Span,
+        decl_span: Span,
+        root: &Option<Root>,
+    ) {
+        self.symbols.borrow_mut().push(SymbolInfo {
+            name: name.to_string(),
+            ty: ty.clone(),
+            mutable,
+            span,
+            decl_span,
+            root: root.as_ref().map(|r| match r {
+                Root::Var(v) => SymbolRoot::Var(v.clone()),
+                Root::Idam => SymbolRoot::Idam,
+            }),
+            scope: cx.label(),
+        });
     }
 
     /// VarInfo synthétique d'une globale (pour les sites d'assignation qui
@@ -2527,6 +2678,8 @@ impl TypeChecker {
             max_rounds += 3 + f.params.len() + 2;
         }
         for _ in 0..max_rounds {
+            // Ne garder que les symboles du dernier passage stable.
+            self.symbols.borrow_mut().clear();
             // Point fixe monotone : on repart des résumés accumulés et on
             // absorbe le calcul du tour. Une erreur de typage n'est relevée
             // qu'au passage stable : avant, un résumé encore incomplet peut
@@ -2664,17 +2817,48 @@ impl TypeChecker {
                 },
             );
         }
-        let (_, field_views) = collect_field_pushes_and_views(body);
+        let (direct_pushes, direct_shrinks, field_views) = collect_field_pushes_and_views(body);
         let container_views = collect_container_views(body);
-        let param_index = params
+        let param_index: HashMap<String, usize> = params
             .iter()
             .enumerate()
             .map(|(k, p)| (p.name.clone(), k))
             .collect();
+        // Mutations directes de champs sur `idam`/paramètres : entrées du
+        // résumé pour la garde interprocédurale aux sites d'appel (les
+        // racines locales ne sortent pas de la fonction).
+        let translate_paths = |paths: &HashSet<FieldPath>| -> Vec<MutField> {
+            let mut out: Vec<MutField> = paths
+                .iter()
+                .filter_map(|path| {
+                    let (PathSeg::Root(root), suffix) = path.split_first()? else {
+                        return None;
+                    };
+                    let mroot = if root == IDAM {
+                        receiver?;
+                        MutRoot::Idam
+                    } else {
+                        MutRoot::Arg(*param_index.get(root)?)
+                    };
+                    Some(MutField {
+                        root: mroot,
+                        suffix: suffix.to_vec(),
+                    })
+                })
+                .collect();
+            out.sort_unstable();
+            out.dedup();
+            out
+        };
+        let direct_summary = Summary {
+            push_fields: translate_paths(&direct_pushes),
+            shrink_fields: translate_paths(&direct_shrinks),
+            ..Summary::default()
+        };
         let mut cx = FnCtx {
             kind,
             ret_type: ret_type.clone(),
-            summary: Summary::default(),
+            summary: direct_summary,
             diverges: false,
             field_views,
             container_views,
@@ -3946,6 +4130,7 @@ impl TypeChecker {
                 // Une variable croissante locale possède ses éléments sur sa
                 // pile propre, restaurée au retour de la fonction.
                 let prov = if growable { prov.dying() } else { prov };
+                self.record_symbol(cx, name, &var_ty, *mutable, stmt.span, stmt.span, &root);
                 env.vars.insert(
                     name.clone(),
                     VarInfo {
@@ -3991,6 +4176,15 @@ impl TypeChecker {
                             ));
                         }
                         let prov = self.mask(ty, init_prov);
+                        self.record_symbol(
+                            cx,
+                            name,
+                            ty,
+                            *mutable,
+                            stmt.span,
+                            stmt.span,
+                            &None,
+                        );
                         env.vars.insert(
                             name.clone(),
                             VarInfo {
@@ -4022,6 +4216,15 @@ impl TypeChecker {
                         .global_varinfo(name, cx)?
                         .ok_or_else(|| self.unknown_variable_error(name, env))?,
                 };
+                self.record_symbol(
+                    cx,
+                    name,
+                    &info.ty,
+                    info.mutable,
+                    stmt.span,
+                    info.decl_span,
+                    &info.root,
+                );
                 self.check_not_captured(&Some(name.clone()), env, "réassignation")?;
                 // Étape 9 : `r = v` sur une référence écrit AU TRAVERS (dans le
                 // stockage désigné) : ce n'est pas une réassignation de `r`,
@@ -4089,7 +4292,7 @@ impl TypeChecker {
                     }
                     return Err(diag);
                 }
-                if info.ty == Type::Pratijna {
+                if matches!(info.ty, Type::Pratijna(_)) {
                     return Err(format!(
                         "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas être réassignée",
                         name
@@ -4152,6 +4355,15 @@ impl TypeChecker {
                         .global_varinfo(name, cx)?
                         .ok_or_else(|| self.unknown_variable_error(name, env))?,
                 };
+                self.record_symbol(
+                    cx,
+                    name,
+                    &info.ty,
+                    info.mutable,
+                    stmt.span,
+                    info.decl_span,
+                    &info.root,
+                );
                 self.check_not_captured(&Some(name.clone()), env, "réaffectation de référence")?;
                 if !info.mutable {
                     let mut diag = Diag::error(format!(
@@ -4460,6 +4672,15 @@ impl TypeChecker {
                         .global_varinfo(name, cx)?
                         .ok_or_else(|| self.unknown_variable_error(name, env))?,
                 };
+                self.record_symbol(
+                    cx,
+                    name,
+                    &info.ty,
+                    info.mutable,
+                    stmt.span,
+                    info.decl_span,
+                    &info.root,
+                );
                 self.check_not_captured(&Some(name.clone()), env, "assignation composée")?;
                 // Étape 9 : `r op= e` sur une référence opère sur le désigné
                 // (écriture au travers : la mutabilité de la variable
@@ -4471,7 +4692,7 @@ impl TypeChecker {
                         name
                     ));
                 }
-                if info.ty == Type::Pratijna {
+                if matches!(info.ty, Type::Pratijna(_)) {
                     return Err(format!(
                         "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas faire l'objet d'une assignation composée",
                         name
@@ -4942,6 +5163,15 @@ impl TypeChecker {
                     }
                     let before = env.provs();
                     let mut body_env = env.clone();
+                    self.record_symbol(
+                        cx,
+                        var,
+                        &loop_ty,
+                        false,
+                        stmt.span,
+                        iter.span,
+                        &None,
+                    );
                     body_env.vars.insert(
                         var.clone(),
                         VarInfo {
@@ -4988,7 +5218,11 @@ impl TypeChecker {
                 env.join_from(&inner);
                 Ok(())
             }
-            StatementKind::Async { task_var, body } => {
+            StatementKind::Async {
+                task_var,
+                result_ty,
+                body,
+            } => {
                 // Corps de tâche : fonction séparée ; toutes les variables
                 // visibles sont capturées par valeur, en lecture seule, et
                 // référencent des objets EXTERNES à la tâche.
@@ -5024,7 +5258,7 @@ impl TypeChecker {
                 };
                 let mut task_cx = FnCtx {
                     kind: CtxKind::Task,
-                    ret_type: Type::Int(IntKind::I64),
+                    ret_type: result_ty.clone(),
                     summary: Summary::default(),
                     diverges: false,
                     field_views: cx.field_views.clone(),
@@ -5035,10 +5269,15 @@ impl TypeChecker {
                 };
                 self.check_block(body, &mut task_env, &mut task_cx)?;
                 if let Some(t) = task_var {
+                    self.validate_type(
+                        &Type::Pratijna(Box::new(result_ty.clone())),
+                        TypePos::Var,
+                        "la variable de tâche",
+                    )?;
                     env.vars.insert(
                         t.clone(),
                         VarInfo {
-                            ty: Type::Pratijna,
+                            ty: Type::Pratijna(Box::new(result_ty.clone())),
                             decl: env.level,
                             prov: Prov::NONE,
                             captured: false,
@@ -5192,11 +5431,23 @@ impl TypeChecker {
         }
         match &cx.kind {
             CtxKind::Task => {
-                if expr_opt.is_some() && actual_ty != Type::Int(IntKind::I64) {
-                    return Err(format!(
-                        "Le résultat d'une tâche असमकालिक doit être un entier ('पूर्णाङ्कः'), trouvé '{}'",
-                        actual_ty
-                    ));
+                if let Some(e) = expr_opt {
+                    if self.holds_ds(&actual_ty) {
+                        return Err(format!(
+                            "Incohérence d'échappement : le résultat de la tâche असमकालिक ne peut pas être une référence, une tranche ou un conteneur Data Stack ('{}') — une tâche ne rend que des valeurs plates copiées (pratijna<T>)",
+                            actual_ty
+                        ));
+                    }
+                    if !self.accepts(&cx.ret_type, e, &actual_ty, env) {
+                        return Err(Self::mismatch(
+                            &cx.ret_type,
+                            e,
+                            format!(
+                                "Incohérence de type pour le résultat de la tâche असमकालिक : attendu '{}', trouvé '{}' — annotez la poignée `pratijna<{}>` pour rendre un autre type plat",
+                                cx.ret_type, actual_ty, cx.ret_type
+                            ),
+                        ));
+                    }
                 }
                 Ok(())
             }
@@ -6402,18 +6653,36 @@ impl TypeChecker {
                     Some(info) => info,
                     None => return Err(self.unknown_variable_error(name, env)),
                 };
-                if info.captured && info.ty == Type::Pratijna {
+                if info.captured && matches!(info.ty, Type::Pratijna(_)) {
                     return Err(format!(
                         "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas être capturée par une tâche असमकालिक",
                         name
                     ));
                 }
+                self.record_symbol(
+                    cx,
+                    name,
+                    &info.ty,
+                    info.mutable,
+                    expr.span,
+                    info.decl_span,
+                    &info.root,
+                );
                 Ok((info.ty.clone(), self.mask(&info.ty, info.prov)))
             }
             ExprKind::Idam => {
                 let info = env.vars.get(IDAM).ok_or_else(|| {
                     "Utilisation de 'इदम्' / 'idam' hors d'une méthode".to_string()
                 })?;
+                self.record_symbol(
+                    cx,
+                    IDAM,
+                    &info.ty,
+                    info.mutable,
+                    expr.span,
+                    Span::NONE,
+                    &info.root,
+                );
                 Ok((info.ty.clone(), self.mask(&info.ty, Prov::EXTERN)))
             }
             ExprKind::StructInit { name, fields, .. } => {
@@ -6566,7 +6835,7 @@ impl TypeChecker {
                             .to_string(),
                     );
                 }
-                if first_ty == Type::Shunyam || first_ty == Type::Pratijna {
+                if first_ty == Type::Shunyam || matches!(first_ty, Type::Pratijna(_)) {
                     return Err(format!(
                         "Erreur de typage : une श्रेणी ne peut pas contenir de valeurs de type '{}'",
                         first_ty
@@ -6596,7 +6865,7 @@ ExprKind::ArrayLit(elements) => {
                             .to_string(),
                     );
                 }
-                if first_ty == Type::Shunyam || first_ty == Type::Pratijna {
+                if first_ty == Type::Shunyam || matches!(first_ty, Type::Pratijna(_)) {
                     return Err(format!(
                         "Erreur de typage : une श्रेणी ne peut pas contenir de valeurs de type '{}'",
                         first_ty
@@ -6785,7 +7054,7 @@ ExprKind::ArrayLit(elements) => {
             ),
             ExprKind::CallValue { callee, args } => {
                 let (callee_ty, _) = self.check_expr(callee, env, cx)?;
-                self.check_indirect_call(&callee_ty, args, env, cx, expr.span)
+                self.check_indirect_call(callee, &callee_ty, args, env, cx, expr.span)
             }
             ExprKind::ConstIf {
                 cond,
@@ -7095,7 +7364,10 @@ ExprKind::ArrayLit(elements) => {
                             Type::Vidhi { .. } | Type::Ref { .. }
                         )
                     {
+                        let callee_expr =
+                            Expr::new(ExprKind::Variable(func.clone()), expr.span);
                         return self.check_indirect_call(
+                            &callee_expr,
                             &info.ty,
                             args,
                             env,
@@ -7139,6 +7411,17 @@ ExprKind::ArrayLit(elements) => {
                     }
                 }
                 let summary = self.summary_of(&Callee::Func(explicit_global(func).to_string()));
+                let arg_paths: Vec<Option<FieldPath>> = args.iter().map(container_path).collect();
+                self.check_interproc_mut_guard(
+                    &summary,
+                    &None,
+                    &arg_paths,
+                    cx,
+                    expr.span,
+                    func,
+                )?;
+                let arg_bases: Vec<Option<&Expr>> = args.iter().map(Some).collect();
+                self.absorb_mut_summary(cx, &summary, env, None, &arg_bases);
                 self.check_leaky_call(&summary, &ds_args, None, env, cx, func, expr.span)?;
                 let prov = self.call_result_prov(&sig.return_type, &summary, &ds_args, None, level);
                 Ok((sig.return_type.clone(), prov))
@@ -7205,13 +7488,13 @@ ExprKind::ArrayLit(elements) => {
             }
             ExprKind::Await(e) => {
                 let (t, _) = self.check_expr(e, env, cx)?;
-                if t != Type::Pratijna {
-                    return Err(format!(
+                match t {
+                    Type::Pratijna(elem) => Ok((*elem, Prov::NONE)),
+                    other => Err(format!(
                         "'प्रतीक्षस्व' (pratikshasva / await) attend une 'प्रतिज्ञा' (tâche lancée par 'मान t = असमकालिक {{ ... }}'), trouvé '{}'",
-                        t
-                    ));
+                        other
+                    )),
                 }
-                Ok((Type::Int(IntKind::I64), Prov::NONE))
             }
             ExprKind::ChanRecv(ch) => {
                 let (t, _) = self.check_expr(ch, env, cx)?;
@@ -7350,6 +7633,146 @@ ExprKind::ArrayLit(elements) => {
         p
     }
 
+    /// Traduit un champ muté d'un appelé (`Arg(k)`/`Idam` + suffixe) vers le
+    /// vocabulaire de l'appelant, à partir de l'expression de base réelle
+    /// (argument ou receveur) : racine syntaxique paramètre/`इदम्`, ou racine
+    /// du typeur d'une variable référence locale désignant un paramètre.
+    fn translate_mut_field(
+        &self,
+        mf: &MutField,
+        base: &Expr,
+        env: &Env,
+        param_index: &HashMap<String, usize>,
+    ) -> Option<MutField> {
+        let base_path = container_path(base)?;
+        let (PathSeg::Root(root_name), rest) = base_path.split_first()? else {
+            return None;
+        };
+        let (mroot, mut suffix) = if root_name == IDAM {
+            (MutRoot::Idam, rest.to_vec())
+        } else if let Some(k) = param_index.get(root_name) {
+            (MutRoot::Arg(*k), rest.to_vec())
+        } else {
+            match &env.vars.get(root_name)?.root {
+                Some(Root::Var(v)) => (MutRoot::Arg(*param_index.get(v)?), rest.to_vec()),
+                Some(Root::Idam) => (MutRoot::Idam, rest.to_vec()),
+                None => return None,
+            }
+        };
+        suffix.extend(mf.suffix.iter().cloned());
+        Some(MutField {
+            root: mroot,
+            suffix,
+        })
+    }
+
+    /// Absorbe les mutations d'un appelé (traduites) dans le résumé de
+    /// l'appelant : la transitivité de la garde interprocédurale.
+    fn absorb_mut_summary<'a>(
+        &self,
+        cx: &mut FnCtx,
+        summary: &Summary,
+        env: &Env,
+        receiver: Option<&'a Expr>,
+        arg_bases: &[Option<&'a Expr>],
+    ) {
+        let base_for = |mf: &MutField| -> Option<&'a Expr> {
+            match mf.root {
+                MutRoot::Idam => receiver,
+                MutRoot::Arg(k) => arg_bases.get(k).and_then(|o| *o),
+            }
+        };
+        let translate = |fields: &[MutField]| -> Vec<MutField> {
+            fields
+                .iter()
+                .filter_map(|mf| {
+                    base_for(mf).and_then(|b| self.translate_mut_field(mf, b, env, &cx.param_index))
+                })
+                .collect()
+        };
+        let pushes = translate(&summary.push_fields);
+        let shrinks = translate(&summary.shrink_fields);
+        cx.summary.push_fields.extend(pushes);
+        cx.summary.push_fields.sort_unstable();
+        cx.summary.push_fields.dedup();
+        cx.summary.shrink_fields.extend(shrinks);
+        cx.summary.shrink_fields.sort_unstable();
+        cx.summary.shrink_fields.dedup();
+        if summary.unknown_mut {
+            cx.summary.unknown_mut = true;
+        }
+    }
+
+    /// Garde interprocédurale références ↔ extension/rétrécissement : refuse
+    /// un appel dont l'appelé étend (insensible à l'ordre, comme la garde
+    /// intra) ou rétrécit (vue créée avant, comme `check_no_live_view`) un
+    /// champ visé par une vue de l'appelant. Un résumé `unknown_mut`
+    /// (indirect) est refusé dès qu'une vue vise l'un des arguments.
+    fn check_interproc_mut_guard(
+        &self,
+        summary: &Summary,
+        receiver_path: &Option<FieldPath>,
+        arg_paths: &[Option<FieldPath>],
+        cx: &FnCtx,
+        call_span: Span,
+        callee: &str,
+    ) -> Result<(), Diag> {
+        let target = |mf: &MutField| -> Option<FieldPath> {
+            let base = match mf.root {
+                MutRoot::Idam => receiver_path.as_ref()?,
+                MutRoot::Arg(k) => arg_paths.get(k).and_then(|p| p.as_ref())?,
+            };
+            let mut t = base.clone();
+            t.extend(mf.suffix.iter().cloned());
+            Some(t)
+        };
+        for mf in &summary.push_fields {
+            if let Some(t) = target(mf)
+                && cx.field_views.contains(&t)
+            {
+                return Err(format!(
+                    "Incohérence d'échappement : l'appel à '{}' étend un champ dont un élément est visé par une référence ou une tranche créée dans l'appelant ; l'extension peut recopier le tableau et rendre la vue pendante (garde interprocédurale)",
+                    callee
+                ));
+            }
+        }
+        for mf in &summary.shrink_fields {
+            if let Some(t) = target(mf)
+                && cx
+                    .container_views
+                    .iter()
+                    .any(|(p, start)| *p == t && *start < call_span.start)
+            {
+                return Err(format!(
+                    "Incohérence d'échappement : l'appel à '{}' rétrécit un conteneur dont un élément est visé par une référence ou une tranche créée avant dans l'appelant ; le rétrécissement rendrait la vue pendante (garde interprocédurale)",
+                    callee
+                ));
+            }
+        }
+        if summary.unknown_mut {
+            let bases: Vec<&FieldPath> = receiver_path
+                .iter()
+                .chain(arg_paths.iter().flatten())
+                .collect();
+            for base in bases {
+                if cx
+                    .field_views
+                    .iter()
+                    .any(|p| p.starts_with(base.as_slice()))
+                    || cx.container_views.iter().any(|(p, start)| {
+                        p.starts_with(base.as_slice()) && *start < call_span.start
+                    })
+                {
+                    return Err(format!(
+                        "Incohérence d'échappement : l'appel indirect à '{}' peut étendre ou rétrécir un conteneur visé par une vue de l'appelant ; l'opération rendrait la vue pendante (garde interprocédurale)",
+                        callee
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Blocage du rétrécissement (P2 vague 2, D3) : refuse `pop`/`clear`/
     /// `resize` sur un conteneur dont une vue (référence d'élément ou
     /// tranche) a été créée avant l'opération dans la même fonction.
@@ -7379,12 +7802,14 @@ ExprKind::ArrayLit(elements) => {
     /// inconnu conservateur (appels ordinaires vérifiés par ailleurs).
     fn check_indirect_call(
         &self,
+        callee: &Expr,
         callee_ty: &Type,
         args: &[Expr],
         env: &mut Env,
         cx: &mut FnCtx,
         call_span: Span,
     ) -> Result<(Type, Prov), Diag> {
+        self.check_deref_usable(callee, callee_ty, env, "appeler la valeur indirecte")?;
         let (params, ret) = match callee_ty {
             Type::Vidhi { params, ret } => (params.clone(), (**ret).clone()),
             Type::Ref { pointee, .. } => match &**pointee {
@@ -7433,8 +7858,13 @@ ExprKind::ArrayLit(elements) => {
             fresh: true,
             leak_fresh: true,
             leak_args: true,
+            unknown_mut: true,
             ..Summary::default()
         };
+        let arg_paths: Vec<Option<FieldPath>> = args.iter().map(container_path).collect();
+        self.check_interproc_mut_guard(&summary, &None, &arg_paths, cx, call_span, "indirect")?;
+        let arg_bases: Vec<Option<&Expr>> = args.iter().map(Some).collect();
+        self.absorb_mut_summary(cx, &summary, env, None, &arg_bases);
         self.check_leaky_call(&summary, &ds_args, None, env, cx, "indirect", call_span)?;
         let prov = self.call_result_prov(&ret, &summary, &ds_args, None, env.level);
         Ok((ret, prov))
@@ -7506,6 +7936,21 @@ ExprKind::ArrayLit(elements) => {
             }
             _ => false,
         };
+        if borrow_ok
+            && matches!(
+                &sig.param_types[0],
+                Type::Ref {
+                    is_const: false,
+                    ..
+                }
+            )
+        {
+            self.check_not_captured(
+                &Self::place_root(object),
+                env,
+                "receveur UFCS emprunté mutable",
+            )?;
+        }
         if !borrow_ok && !self.accepts(&sig.param_types[0], object, receiver_ty, env) {
             return Err(format!(
                 "Incohérence de type pour l'appel UFCS '{}' : la fonction '{}' attend un receveur '{}', trouvé '{}'",
@@ -7548,6 +7993,12 @@ ExprKind::ArrayLit(elements) => {
             }
         }
         let summary = self.summary_of(&Callee::Func(key.clone()));
+        let mut arg_paths: Vec<Option<FieldPath>> = vec![container_path(object)];
+        arg_paths.extend(args.iter().map(container_path));
+        self.check_interproc_mut_guard(&summary, &None, &arg_paths, cx, call_span, &key)?;
+        let mut arg_bases: Vec<Option<&Expr>> = vec![Some(object)];
+        arg_bases.extend(args.iter().map(Some));
+        self.absorb_mut_summary(cx, &summary, env, None, &arg_bases);
         self.check_leaky_call(&summary, &ds_args, None, env, cx, &key, call_span)?;
         let prov = self.call_result_prov(&sig.return_type, &summary, &ds_args, None, env.level);
         Ok((sig.return_type.clone(), prov))
@@ -8018,6 +8469,18 @@ ExprKind::ArrayLit(elements) => {
                     }
                 }
                 let summary = self.summary_of(&Callee::Method(s_name.clone(), method.to_string()));
+                let receiver_path = container_path(object);
+                let arg_paths: Vec<Option<FieldPath>> = args.iter().map(container_path).collect();
+                self.check_interproc_mut_guard(
+                    &summary,
+                    &receiver_path,
+                    &arg_paths,
+                    cx,
+                    call_span,
+                    &format!("{}.{}", s_name, method),
+                )?;
+                let arg_bases: Vec<Option<&Expr>> = args.iter().map(Some).collect();
+                self.absorb_mut_summary(cx, &summary, env, Some(object), &arg_bases);
                 let receiver = if self.holds_ds(&obj_ty) {
                     let storage = if summary.leak_fresh || summary.leak_args {
                         self.place_storage(object, env, cx)?
@@ -8758,7 +9221,10 @@ mod tests {
     fn subst_ty(t: &mut Type) {
         match t {
             Type::Custom(n) if n == "NADI_T" => *t = Type::Nadi,
-            Type::Custom(n) if n == "PRATIJNA_T" => *t = Type::Pratijna,
+            Type::Custom(n) if n == "PRATIJNA_T" => {
+                *t = Type::Pratijna(Box::new(Type::Int(IntKind::I64)))
+            }
+            Type::Pratijna(e) | Type::Queue(e) => subst_ty(e),
             Type::Shreni(e)
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
@@ -8795,9 +9261,11 @@ mod tests {
                 }
                 StatementKind::Async {
                     task_var: None,
+                    result_ty: _,
                     body,
                 } if pending.is_some() => StatementKind::Async {
                     task_var: pending.take(),
+                    result_ty: Type::Int(IntKind::I64),
                     body,
                 },
                 other => other,
@@ -9587,7 +10055,7 @@ mod tests {
         );
         err(
             "karyam mukhyam() -> purnanka { asamakalika { pratigaccha \"x\"; } pratigaccha 0; }",
-            &["résultat d'une tâche"],
+            &["résultat de la tâche"],
         );
     }
 
@@ -12141,7 +12609,7 @@ mod tests {
         );
         let tokens = lexer.tokenize().unwrap();
         let prog = Parser::new(tokens).parse_program().unwrap();
-        let (pushes, views) = collect_field_pushes_and_views(&prog.functions[0].body);
+        let (pushes, _shrinks, views) = collect_field_pushes_and_views(&prog.functions[0].body);
 
         // Variable locale nue `a` : ignorée.
         assert!(!views.iter().any(|p| p.iter().all(|s| *s == PathSeg::Index)));

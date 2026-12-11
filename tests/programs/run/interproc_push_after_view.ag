@@ -1,0 +1,16 @@
+// P2 — garde interprocédurale : une vue sur `b2.items` n'empêche pas
+// l'extension de `b1.items` par méthode (racines distinctes).
+rupam Boite { items: shreni[purnanka] }
+sadhayati Boite {
+    karyam ajoute(n: purnanka) {
+        idam.items.yojaya(n) ;
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana b1 = Boite { items: [10, 20] } ;
+    mana b2 = Boite { items: [7, 8] } ;
+    parivartya r = &b2.items[0] ;
+    b1.ajoute(30) ;
+    mudraya("%ld %ld %ld\n", b1.items.dairghyam(), r, b2.items.dairghyam()) ;
+    pratigaccha 0 ;
+}

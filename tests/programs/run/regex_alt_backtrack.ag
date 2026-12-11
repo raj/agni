@@ -1,0 +1,5 @@
+aayaata "std/regex.ag";
+karyam mukhyam() -> purnanka {
+    mudraya("%ld %ld %ld %ld %ld\n", regex_find("(a|ab)c", "abc"), regex_find("(a|ab)+c", "abc"), regex_find("(a|ab)b", "ab"), regex_find("((a|ab)c)+d", "abcabcd"), regex_find("(a+)+b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    pratigaccha 0;
+}

@@ -1,0 +1,14 @@
+// P2 — nombres JSON stricts (RFC 8259) : +1, .5, 1., 01, 1e sont rejetés.
+aayaata "std/json.ag";
+karyam mukhyam() -> purnanka {
+    mudraya("%ld %ld %ld %ld %ld %ld %ld %ld\n",
+        json_parse("+1").is_some(),
+        json_parse(".5").is_some(),
+        json_parse("1.").is_some(),
+        json_parse("01").is_some(),
+        json_parse("1e").is_some(),
+        json_parse("-").is_some(),
+        json_parse("-0.5e+2").is_some(),
+        json_parse("0").is_some());
+    pratigaccha 0;
+}

@@ -1,0 +1,11 @@
+// P2 — formatage flottant exact (snprintf) : grandes magnitudes hors i64,
+// NaN et Inf sont représentés sans débordement.
+aayaata "std/mula.ag";
+karyam mukhyam() -> purnanka {
+    print(string_format_float(1.0e300, 2));
+    print(string_format_float(-1.5e300, 0));
+    mana inf: dashamsha = 1.0e308 * 10.0;
+    print(string_format_float(inf, 2));
+    print(string_format_float(inf - inf, 2));
+    pratigaccha 0;
+}

@@ -1,0 +1,5 @@
+// P2 — une tâche ne peut pas rendre une श्रेणी (valeur Data Stack).
+karyam mukhyam() -> purnanka {
+    mana t: pratijna<shreni[purnanka]> = asamakalika { pratigaccha [1, 2]; };
+    pratigaccha pratikshasva(t);
+}

@@ -786,6 +786,12 @@ pub fn normalize_nfc(input: &str) -> String {
         return input.to_string();
     }
     let mut chars: Vec<char> = input.chars().collect();
+    // Décompositions canoniques singletones d'abord (ex. Å U+212B -> U+00C5).
+    for ch in chars.iter_mut() {
+        while let Some(to) = crate::unicode_nfc::canonical_singleton(*ch) {
+            *ch = to;
+        }
+    }
     // Réordonnancement canonique : bulles adjacentes par classe :
     for _ in 0..chars.len() {
         let mut swapped = false;
@@ -801,20 +807,32 @@ pub fn normalize_nfc(input: &str) -> String {
             break;
         }
     }
+    // Composition primaire (UAX #15) : une marque peut composer avec le
+    // dernier starter si la classe de la marque précédente (last_ccc) est
+    // inférieure à la sienne — même avec des marques intercalées.
     let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut last_starter: Option<usize> = None;
+    let mut last_ccc: u8 = 0;
     for ch in chars {
+        let ccc = crate::unicode_nfc::combining_class(ch);
         let mut composed = false;
-        if let Some(last) = out.last_mut() {
-            let comp =
-                hangul_compose(*last, ch).or_else(|| crate::unicode_nfc::compose_pair(*last, ch));
+        if let Some(si) = last_starter
+            && (last_ccc == 0 || last_ccc < ccc)
+        {
+            let comp = hangul_compose(out[si], ch)
+                .or_else(|| crate::unicode_nfc::compose_pair(out[si], ch));
             if let Some(comp) = comp {
-                *last = comp;
+                out[si] = comp;
                 composed = true;
             }
         }
         if !composed {
             out.push(ch);
+            if ccc == 0 {
+                last_starter = Some(out.len() - 1);
+            }
         }
+        last_ccc = ccc;
     }
     out.into_iter().collect()
 }
@@ -1368,6 +1386,11 @@ mod tests {
     fn test_nfc_normalization() {
         // Composition primaire latin, hangul algorithmique, devanāgarī.
         assert_eq!(normalize_nfc("e\u{301}"), "\u{e9}");
+        // Marque de classe inférieure intercalée : l'accent aigu (230)
+        // compose avec le starter 'a' par-dessus le diaeresis dessous (220).
+        assert_eq!(normalize_nfc("a\u{324}\u{301}"), "\u{e1}\u{324}");
+        // Décomposition canonique singletons : ANGSTROM SIGN -> Å précomposé.
+        assert_eq!(normalize_nfc("\u{212b}"), "\u{c5}");
         assert_eq!(normalize_nfc("\u{1100}\u{1161}"), "\u{ac00}");
         // क + nukta : composition exclue en Unicode, NFC le laisse décomposé.
         assert_eq!(normalize_nfc("\u{915}\u{93c}"), "\u{915}\u{93c}");

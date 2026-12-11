@@ -2,7 +2,9 @@
 //
 // Parse : champs entre guillemets ("" échappé), fins de ligne LF ou
 // CRLF, dernière ligne sans saut prise en charge (le saut final ne
-// crée pas de ligne vide). Écriture : guillemets si le champ
+// crée pas de ligne vide). Entrée malformée (guillemet non fermé, texte
+// après un champ quoté, guillemet au milieu d'un champ nu) : résultat
+// vide plutôt qu'une lecture silencieusement fausse. Écriture : guillemets si le champ
 // contient , " \n ou \r (guillemets internes doublés), \n par ligne.
 
 karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
@@ -11,6 +13,8 @@ karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
     parivartya row: shreni[vakyam] = [];
     parivartya i: purnanka = 0;
     parivartya in_quotes: satyam = mithya;
+    parivartya after_quote: satyam = mithya;
+    parivartya malformed: satyam = mithya;
     parivartya field_started: satyam = mithya;
     parivartya row_started: satyam = mithya;
     yavat (i < s.dairghyam()) {
@@ -23,6 +27,7 @@ karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
                 }
                 anyatha {
                     in_quotes = mithya;
+                    after_quote = satyam;
                     i = i + 1;
                 }
             }
@@ -43,6 +48,7 @@ karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
             row.yojaya(copy(field));
             field = [];
             field_started = mithya;
+            after_quote = mithya;
             row_started = satyam;
             i = i + 1;
         }
@@ -52,6 +58,7 @@ karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
             rows.yojaya(copy(row));
             row = [];
             field_started = mithya;
+            after_quote = mithya;
             row_started = mithya;
             i = i + 1;
             yadi (b == 13 && i < s.dairghyam() && s[i] == 10) {
@@ -59,11 +66,18 @@ karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
             }
         }
         anyatha {
+            yadi (after_quote || b == 34) {
+                malformed = satyam;
+                tyaj;
+            }
             field.yojaya(b);
             field_started = satyam;
             row_started = satyam;
             i = i + 1;
         }
+    }
+    yadi (malformed || in_quotes) {
+        pratigaccha [];
     }
     yadi (row_started || field_started || row.dairghyam() > 0) {
         row.yojaya(copy(field));

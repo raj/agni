@@ -1,0 +1,967 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/grammar.schema.json",
+  "name": "agni",
+  "rules": {
+    "source_file": {
+      "type": "REPEAT",
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "block"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "_token"
+          }
+        ]
+      }
+    },
+    "comment": {
+      "type": "TOKEN",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "//"
+          },
+          {
+            "type": "PATTERN",
+            "value": ".*"
+          }
+        ]
+      }
+    },
+    "string_literal": {
+      "type": "TOKEN",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "\""
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "PATTERN",
+                  "value": "[^\"\\\\\\n]"
+                },
+                {
+                  "type": "PATTERN",
+                  "value": "\\\\."
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "\""
+          }
+        ]
+      }
+    },
+    "char_literal": {
+      "type": "TOKEN",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "'"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "PATTERN",
+                "value": "[^'\\\\\\n]"
+              },
+              {
+                "type": "PATTERN",
+                "value": "\\\\."
+              }
+            ]
+          },
+          {
+            "type": "STRING",
+            "value": "'"
+          }
+        ]
+      }
+    },
+    "number": {
+      "type": "TOKEN",
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "PATTERN",
+            "value": "0[xX][0-9a-fA-F_]+"
+          },
+          {
+            "type": "PATTERN",
+            "value": "[0-9०-९][0-9०-९_]*(\\.[0-9०-९]+)?([eE][+-]?[0-9०-९]+)?"
+          }
+        ]
+      }
+    },
+    "boolean": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "सत्यम्"
+        },
+        {
+          "type": "STRING",
+          "value": "मिथ्या"
+        },
+        {
+          "type": "STRING",
+          "value": "satyam"
+        },
+        {
+          "type": "STRING",
+          "value": "mithya"
+        }
+      ]
+    },
+    "type_name": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "पूर्णाङ्कः"
+        },
+        {
+          "type": "STRING",
+          "value": "दशांशः"
+        },
+        {
+          "type": "STRING",
+          "value": "शून्यम्"
+        },
+        {
+          "type": "STRING",
+          "value": "वाक्यम्"
+        },
+        {
+          "type": "STRING",
+          "value": "श्रेणी"
+        },
+        {
+          "type": "STRING",
+          "value": "प्रतिज्ञा"
+        },
+        {
+          "type": "STRING",
+          "value": "purnanka"
+        },
+        {
+          "type": "STRING",
+          "value": "dashamsha"
+        },
+        {
+          "type": "STRING",
+          "value": "shunyam"
+        },
+        {
+          "type": "STRING",
+          "value": "vakyam"
+        },
+        {
+          "type": "STRING",
+          "value": "shreni"
+        },
+        {
+          "type": "STRING",
+          "value": "pratijna"
+        },
+        {
+          "type": "STRING",
+          "value": "varint"
+        },
+        {
+          "type": "STRING",
+          "value": "i8"
+        },
+        {
+          "type": "STRING",
+          "value": "i16"
+        },
+        {
+          "type": "STRING",
+          "value": "i32"
+        },
+        {
+          "type": "STRING",
+          "value": "i64"
+        },
+        {
+          "type": "STRING",
+          "value": "u8"
+        },
+        {
+          "type": "STRING",
+          "value": "u16"
+        },
+        {
+          "type": "STRING",
+          "value": "u32"
+        },
+        {
+          "type": "STRING",
+          "value": "u64"
+        },
+        {
+          "type": "STRING",
+          "value": "f32"
+        },
+        {
+          "type": "STRING",
+          "value": "f64"
+        }
+      ]
+    },
+    "keyword": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "कार्यम्"
+        },
+        {
+          "type": "STRING",
+          "value": "karyam"
+        },
+        {
+          "type": "STRING",
+          "value": "मुख्यम्"
+        },
+        {
+          "type": "STRING",
+          "value": "mukhyam"
+        },
+        {
+          "type": "STRING",
+          "value": "मान"
+        },
+        {
+          "type": "STRING",
+          "value": "mana"
+        },
+        {
+          "type": "STRING",
+          "value": "परिवर्त्य"
+        },
+        {
+          "type": "STRING",
+          "value": "parivartya"
+        },
+        {
+          "type": "STRING",
+          "value": "नित्यम्"
+        },
+        {
+          "type": "STRING",
+          "value": "nityam"
+        },
+        {
+          "type": "STRING",
+          "value": "प्रकार"
+        },
+        {
+          "type": "STRING",
+          "value": "prakara"
+        },
+        {
+          "type": "STRING",
+          "value": "रूपम्"
+        },
+        {
+          "type": "STRING",
+          "value": "rupam"
+        },
+        {
+          "type": "STRING",
+          "value": "जाति"
+        },
+        {
+          "type": "STRING",
+          "value": "jati"
+        },
+        {
+          "type": "STRING",
+          "value": "धर्म"
+        },
+        {
+          "type": "STRING",
+          "value": "धर्मः"
+        },
+        {
+          "type": "STRING",
+          "value": "dharma"
+        },
+        {
+          "type": "STRING",
+          "value": "dharmah"
+        },
+        {
+          "type": "STRING",
+          "value": "साधयति"
+        },
+        {
+          "type": "STRING",
+          "value": "sadhayati"
+        },
+        {
+          "type": "STRING",
+          "value": "विधिः"
+        },
+        {
+          "type": "STRING",
+          "value": "vidhi"
+        },
+        {
+          "type": "STRING",
+          "value": "यदि"
+        },
+        {
+          "type": "STRING",
+          "value": "yadi"
+        },
+        {
+          "type": "STRING",
+          "value": "तर्हि"
+        },
+        {
+          "type": "STRING",
+          "value": "tarhi"
+        },
+        {
+          "type": "STRING",
+          "value": "अन्यथा"
+        },
+        {
+          "type": "STRING",
+          "value": "anyatha"
+        },
+        {
+          "type": "STRING",
+          "value": "else"
+        },
+        {
+          "type": "STRING",
+          "value": "यावत्"
+        },
+        {
+          "type": "STRING",
+          "value": "yavat"
+        },
+        {
+          "type": "STRING",
+          "value": "प्रति"
+        },
+        {
+          "type": "STRING",
+          "value": "prati"
+        },
+        {
+          "type": "STRING",
+          "value": "अनु"
+        },
+        {
+          "type": "STRING",
+          "value": "anu"
+        },
+        {
+          "type": "STRING",
+          "value": "प्रतिगच्छ"
+        },
+        {
+          "type": "STRING",
+          "value": "pratigaccha"
+        },
+        {
+          "type": "STRING",
+          "value": "त्यज"
+        },
+        {
+          "type": "STRING",
+          "value": "tyaj"
+        },
+        {
+          "type": "STRING",
+          "value": "पुनः"
+        },
+        {
+          "type": "STRING",
+          "value": "punah"
+        },
+        {
+          "type": "STRING",
+          "value": "परीक्ष"
+        },
+        {
+          "type": "STRING",
+          "value": "परीक्षाम्"
+        },
+        {
+          "type": "STRING",
+          "value": "pariksha"
+        },
+        {
+          "type": "STRING",
+          "value": "रक्षा"
+        },
+        {
+          "type": "STRING",
+          "value": "raksha"
+        },
+        {
+          "type": "STRING",
+          "value": "guard"
+        },
+        {
+          "type": "STRING",
+          "value": "स्थगितम्"
+        },
+        {
+          "type": "STRING",
+          "value": "sthagitam"
+        },
+        {
+          "type": "STRING",
+          "value": "defer"
+        },
+        {
+          "type": "STRING",
+          "value": "निश्चयम्"
+        },
+        {
+          "type": "STRING",
+          "value": "nishchayam"
+        },
+        {
+          "type": "STRING",
+          "value": "assert"
+        },
+        {
+          "type": "STRING",
+          "value": "क्षेत्रम्"
+        },
+        {
+          "type": "STRING",
+          "value": "क्षेत्र"
+        },
+        {
+          "type": "STRING",
+          "value": "kshetram"
+        },
+        {
+          "type": "STRING",
+          "value": "kshetra"
+        },
+        {
+          "type": "STRING",
+          "value": "असमकालिक"
+        },
+        {
+          "type": "STRING",
+          "value": "asamakalika"
+        },
+        {
+          "type": "STRING",
+          "value": "प्रतीक्षस्व"
+        },
+        {
+          "type": "STRING",
+          "value": "pratikshasva"
+        },
+        {
+          "type": "STRING",
+          "value": "नाडी"
+        },
+        {
+          "type": "STRING",
+          "value": "nadi"
+        },
+        {
+          "type": "STRING",
+          "value": "प्रेषय"
+        },
+        {
+          "type": "STRING",
+          "value": "preshaya"
+        },
+        {
+          "type": "STRING",
+          "value": "स्वीकुरु"
+        },
+        {
+          "type": "STRING",
+          "value": "svikuru"
+        },
+        {
+          "type": "STRING",
+          "value": "समर्पण"
+        },
+        {
+          "type": "STRING",
+          "value": "samarpana"
+        },
+        {
+          "type": "STRING",
+          "value": "आयात"
+        },
+        {
+          "type": "STRING",
+          "value": "आयातम्"
+        },
+        {
+          "type": "STRING",
+          "value": "aayaata"
+        },
+        {
+          "type": "STRING",
+          "value": "import"
+        },
+        {
+          "type": "STRING",
+          "value": "बाह्यम्"
+        },
+        {
+          "type": "STRING",
+          "value": "bahyam"
+        },
+        {
+          "type": "STRING",
+          "value": "extern"
+        },
+        {
+          "type": "STRING",
+          "value": "वैश्विकम्"
+        },
+        {
+          "type": "STRING",
+          "value": "vaishvikam"
+        },
+        {
+          "type": "STRING",
+          "value": "global"
+        },
+        {
+          "type": "STRING",
+          "value": "गुप्त"
+        },
+        {
+          "type": "STRING",
+          "value": "gupta"
+        },
+        {
+          "type": "STRING",
+          "value": "प्रकट"
+        },
+        {
+          "type": "STRING",
+          "value": "prakata"
+        },
+        {
+          "type": "STRING",
+          "value": "pub"
+        },
+        {
+          "type": "STRING",
+          "value": "नामस्थानम्"
+        },
+        {
+          "type": "STRING",
+          "value": "namespace"
+        },
+        {
+          "type": "STRING",
+          "value": "मुद्रय"
+        },
+        {
+          "type": "STRING",
+          "value": "mudraya"
+        },
+        {
+          "type": "STRING",
+          "value": "मात्रा"
+        },
+        {
+          "type": "STRING",
+          "value": "matra"
+        },
+        {
+          "type": "STRING",
+          "value": "विस्थापनम्"
+        },
+        {
+          "type": "STRING",
+          "value": "visthapanam"
+        },
+        {
+          "type": "STRING",
+          "value": "इदम्"
+        },
+        {
+          "type": "STRING",
+          "value": "idam"
+        },
+        {
+          "type": "STRING",
+          "value": "रिक्तम्"
+        },
+        {
+          "type": "STRING",
+          "value": "null"
+        },
+        {
+          "type": "STRING",
+          "value": "प्रतिलिपि"
+        },
+        {
+          "type": "STRING",
+          "value": "pratilipi"
+        },
+        {
+          "type": "STRING",
+          "value": "copy"
+        },
+        {
+          "type": "STRING",
+          "value": "as"
+        },
+        {
+          "type": "STRING",
+          "value": "as!"
+        }
+      ]
+    },
+    "identifier": {
+      "type": "TOKEN",
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "PATTERN",
+            "value": "[A-Za-z_][A-Za-z0-9_]*"
+          },
+          {
+            "type": "PATTERN",
+            "value": "[\\u0900-\\u097F][\\u0900-\\u097F]*"
+          }
+        ]
+      }
+    },
+    "block": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "{"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "block"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_token"
+              }
+            ]
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
+    "_token": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "string_literal"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "char_literal"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "number"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "boolean"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "type_name"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "keyword"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "identifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "operator"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "punctuation"
+        }
+      ]
+    },
+    "operator": {
+      "type": "TOKEN",
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "++"
+          },
+          {
+            "type": "STRING",
+            "value": "--"
+          },
+          {
+            "type": "STRING",
+            "value": "+="
+          },
+          {
+            "type": "STRING",
+            "value": "-="
+          },
+          {
+            "type": "STRING",
+            "value": "*="
+          },
+          {
+            "type": "STRING",
+            "value": "/="
+          },
+          {
+            "type": "STRING",
+            "value": "%="
+          },
+          {
+            "type": "STRING",
+            "value": "&="
+          },
+          {
+            "type": "STRING",
+            "value": "|="
+          },
+          {
+            "type": "STRING",
+            "value": "^="
+          },
+          {
+            "type": "STRING",
+            "value": "<<="
+          },
+          {
+            "type": "STRING",
+            "value": ">>="
+          },
+          {
+            "type": "STRING",
+            "value": "=="
+          },
+          {
+            "type": "STRING",
+            "value": "!="
+          },
+          {
+            "type": "STRING",
+            "value": "<="
+          },
+          {
+            "type": "STRING",
+            "value": ">="
+          },
+          {
+            "type": "STRING",
+            "value": "&&"
+          },
+          {
+            "type": "STRING",
+            "value": "||"
+          },
+          {
+            "type": "STRING",
+            "value": "<<"
+          },
+          {
+            "type": "STRING",
+            "value": ">>"
+          },
+          {
+            "type": "STRING",
+            "value": "=>"
+          },
+          {
+            "type": "STRING",
+            "value": "::"
+          },
+          {
+            "type": "STRING",
+            "value": "..="
+          },
+          {
+            "type": "STRING",
+            "value": ".."
+          },
+          {
+            "type": "STRING",
+            "value": "+"
+          },
+          {
+            "type": "STRING",
+            "value": "-"
+          },
+          {
+            "type": "STRING",
+            "value": "*"
+          },
+          {
+            "type": "STRING",
+            "value": "/"
+          },
+          {
+            "type": "STRING",
+            "value": "%"
+          },
+          {
+            "type": "STRING",
+            "value": "<"
+          },
+          {
+            "type": "STRING",
+            "value": ">"
+          },
+          {
+            "type": "STRING",
+            "value": "="
+          },
+          {
+            "type": "STRING",
+            "value": "&"
+          },
+          {
+            "type": "STRING",
+            "value": "|"
+          },
+          {
+            "type": "STRING",
+            "value": "^"
+          },
+          {
+            "type": "STRING",
+            "value": "~"
+          },
+          {
+            "type": "STRING",
+            "value": "!"
+          },
+          {
+            "type": "STRING",
+            "value": "?"
+          },
+          {
+            "type": "STRING",
+            "value": "."
+          }
+        ]
+      }
+    },
+    "punctuation": {
+      "type": "TOKEN",
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "("
+          },
+          {
+            "type": "STRING",
+            "value": ")"
+          },
+          {
+            "type": "STRING",
+            "value": "["
+          },
+          {
+            "type": "STRING",
+            "value": "]"
+          },
+          {
+            "type": "STRING",
+            "value": ","
+          },
+          {
+            "type": "STRING",
+            "value": ":"
+          },
+          {
+            "type": "STRING",
+            "value": ";"
+          },
+          {
+            "type": "STRING",
+            "value": "।"
+          },
+          {
+            "type": "STRING",
+            "value": "॥"
+          },
+          {
+            "type": "STRING",
+            "value": "@"
+          },
+          {
+            "type": "STRING",
+            "value": "#"
+          }
+        ]
+      }
+    }
+  },
+  "extras": [
+    {
+      "type": "PATTERN",
+      "value": "\\s"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "comment"
+    }
+  ],
+  "conflicts": [],
+  "precedences": [],
+  "externals": [],
+  "inline": [],
+  "supertypes": []
+}

@@ -1,0 +1,15 @@
+// P2 — garde interprocédurale : une méthode qui étend `idam.items` ne doit
+// pas être appelée alors qu'une vue sur `b.items` est vivante chez l'appelant.
+rupam Boite { items: shreni[purnanka] }
+sadhayati Boite {
+    karyam ajoute(n: purnanka) {
+        idam.items.yojaya(n) ;
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana b = Boite { items: [1, 2, 3] } ;
+    parivartya r = &b.items[0] ;
+    b.ajoute(4) ;
+    mudraya("%ld\n", r) ;
+    pratigaccha 0 ;
+}

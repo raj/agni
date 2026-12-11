@@ -90,3 +90,67 @@ jobs:
         with:
           name: fuzz-artifacts
           path: fuzz/artifacts
+
+  test-macos:
+    name: Build, lint and test (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: LLVM dans le PATH
+        run: echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build (release) et essai
+        run: |
+          cargo build --release --locked
+          target/release/agnic run examples/namaste.ag
+
+  test-windows:
+    name: Build, lint and test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: gcc (MinGW de Git) dans le PATH
+        shell: pwsh
+        run: |
+          $mingw = "C:\Program Files\Git\mingw64\bin"
+          if (Test-Path "$mingw\gcc.exe") { "$mingw" | Out-File -FilePath $env:GITHUB_PATH -Append }
+          $sysrootBin = (rustc --print sysroot) + "\lib\rustlib\" + ((rustc -vV | Select-String '^host:').Line -replace '^host: ','') + "\bin"
+          if (Test-Path "$sysrootBin\llc.exe") { "$sysrootBin" | Out-File -FilePath $env:GITHUB_PATH -Append }
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build (release) et essai
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          target/release/agnic.exe run examples/namaste.ag

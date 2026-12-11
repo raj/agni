@@ -1,0 +1,9 @@
+// P2 — base64 : les bits de padding non utilisés doivent être à zéro
+// (RFC 4648 §3.5) ; "QR==" et "QUJ=" sont rejetés.
+aayaata "std/binary.ag";
+karyam mukhyam() -> purnanka {
+    print(base64_decode("QQ==").unwrap_or("?"));
+    print(base64_decode("QUI=").unwrap_or("?"));
+    mudraya("%ld %ld\n", base64_decode("QR==").is_some(), base64_decode("QUJ=").is_some());
+    pratigaccha 0;
+}

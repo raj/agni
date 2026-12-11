@@ -184,6 +184,18 @@ impl Compiler {
 /// relatif autre que `std/…` est résolu depuis le répertoire courant), 3.
 /// vérification sémantique / typage statique.
 pub fn frontend_str(source: &str, name: &str, base_dir: Option<PathBuf>) -> Result<Program, Diag> {
+    frontend_str_with_symbols(source, name, base_dir).map(|(program, _)| program)
+}
+
+/// Comme [`frontend_str`], mais rend aussi les symboles collectés par le
+/// typeur (types inférés, racines) pour les outils comme le LSP. Les spans
+/// des symboles sont ceux du source passé (`file == 0`) et ne sont valides
+/// que tant que ce source est celui interné par `diag`.
+pub fn frontend_str_with_symbols(
+    source: &str,
+    name: &str,
+    base_dir: Option<PathBuf>,
+) -> Result<(Program, Vec<crate::typechecker::SymbolInfo>), Diag> {
     // Nouvelle compilation : oublier les sources de la précédente.
     diag::reset();
     // 1. Analyse lexicale
@@ -200,9 +212,9 @@ pub fn frontend_str(source: &str, name: &str, base_dir: Option<PathBuf>) -> Resu
     if crate::monomorph::has_generics(&ast) {
         ast = crate::monomorph::monomorphize(&ast)?;
     }
-    TypeChecker::new().check_concrete(&ast)?;
+    let symbols = TypeChecker::new().check_concrete_with_symbols(&ast)?;
 
-    Ok(ast)
+    Ok((ast, symbols))
 }
 
 /// Module LLVM IR complet d'un source, produit entièrement en mémoire : aucun

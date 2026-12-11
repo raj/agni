@@ -1,0 +1,8 @@
+// P2 runtime sans malloc : ligne stdin plus longue que le tampon initial
+// (8192 octets), puis EOF (chaîne vide).
+karyam mukhyam() -> purnanka {
+    mana l = patha_pankti();
+    mana e = patha_pankti();
+    mudraya("%ld %ld\n", l.dairghyam(), e.dairghyam());
+    pratigaccha 0;
+}

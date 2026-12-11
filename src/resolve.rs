@@ -295,6 +295,7 @@ impl Names {
                 Type::GrowShrinkArray(Box::new(self.expand(elem, ns, tp, path)?))
             }
             Type::Queue(elem) => Type::Queue(Box::new(self.expand(elem, ns, tp, path)?)),
+            Type::Pratijna(elem) => Type::Pratijna(Box::new(self.expand(elem, ns, tp, path)?)),
             Type::FixedArray(elem, k) => {
                 Type::FixedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
             }
@@ -461,8 +462,13 @@ impl Names {
                 iter: self.expr(iter, ns, tp)?,
                 body: self.stmts(body, ns, tp)?,
             },
-            S::Async { task_var, body } => S::Async {
+            S::Async {
                 task_var,
+                result_ty,
+                body,
+            } => S::Async {
+                task_var,
+                result_ty: self.type_of(&result_ty, ns, tp)?,
                 body: self.stmts(body, ns, tp)?,
             },
             S::ChanSend { channel, expr } => S::ChanSend {

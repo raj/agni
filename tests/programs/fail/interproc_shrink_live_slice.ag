@@ -1,0 +1,15 @@
+// P2 — garde interprocédurale : une méthode qui rétrécit `idam.items` ne
+// doit pas être appelée alors qu'une tranche sur `b.items` existe déjà.
+rupam Boite { items: purnanka[>..<] }
+sadhayati Boite {
+    karyam retire() {
+        idam.items.pop() ;
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana b = Boite { items: [1, 2, 3] } ;
+    mana s = b.items[0..1] ;
+    b.retire() ;
+    mudraya("%ld\n", s.dairghyam()) ;
+    pratigaccha 0 ;
+}

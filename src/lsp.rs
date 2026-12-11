@@ -10,6 +10,9 @@
 //! après `.`). Rien d'autre ne s'écrit sur stdout que le framing LSP.
 
 use crate::ast::{Program, Type};
+use crate::diag::Span;
+use crate::ty::{FloatKind, IntKind};
+use crate::typechecker::{SymbolInfo, SymbolRoot};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write, stdin, stdout};
@@ -19,6 +22,10 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub struct LspState {
     docs: HashMap<String, String>,
+    /// Symboles du typeur par document (types inférés / racines exportés,
+    /// vague P2) : remplis à chaque diagnostic calculé, consommés par
+    /// hover/définition/références/rename/complétion.
+    symbols: HashMap<String, Vec<SymbolInfo>>,
     shutdown: bool,
 }
 
@@ -109,7 +116,8 @@ impl LspState {
                     "completionProvider": {"triggerCharacters": [".", ":"]},
                     "hoverProvider": true,
                     "definitionProvider": true,
-                    "referencesProvider": true
+                    "referencesProvider": true,
+                    "renameProvider": true
                 }
             })),
             "shutdown" => {
@@ -119,7 +127,9 @@ impl LspState {
             "textDocument/didOpen" => {
                 if let Some((uri, text)) = doc_opened(params) {
                     self.docs.insert(uri.clone(), text.clone());
-                    return vec![diagnostics_notification(&uri, &text)];
+                    let (notif, syms) = diagnostics_notification_with_symbols(&uri, &text);
+                    self.symbols.insert(uri, syms);
+                    return vec![notif];
                 }
                 Vec::new()
             }
@@ -151,7 +161,9 @@ impl LspState {
                 }
                 if known {
                     self.docs.insert(uri.clone(), text.clone());
-                    vec![diagnostics_notification(&uri, &text)]
+                    let (notif, syms) = diagnostics_notification_with_symbols(&uri, &text);
+                    self.symbols.insert(uri, syms);
+                    vec![notif]
                 } else {
                     Vec::new()
                 }
@@ -165,6 +177,7 @@ impl LspState {
                 match uri {
                     Some(uri) => {
                         self.docs.remove(&uri);
+                        self.symbols.remove(&uri);
                         vec![json!({
                             "jsonrpc": "2.0",
                             "method": "textDocument/publishDiagnostics",
@@ -184,6 +197,10 @@ impl LspState {
             }
             "textDocument/references" => {
                 let result = self.references(params);
+                respond(result)
+            }
+            "textDocument/rename" => {
+                let result = self.rename(params);
                 respond(result)
             }
             "textDocument/completion" => {
@@ -213,15 +230,36 @@ impl LspState {
         Some((uri, text, offset))
     }
 
-    fn hover(&self, params: Option<&Value>) -> Value {
-        let Some((_uri, text, offset)) = self.doc_at(params) else {
+    fn symbols_for(&mut self, uri: &str, text: &str) -> Vec<SymbolInfo> {
+        if let Some(syms) = self.symbols.get(uri) {
+            return syms.clone();
+        }
+        let (_, syms) = diagnostics_notification_with_symbols(uri, text);
+        self.symbols.insert(uri.to_string(), syms.clone());
+        syms
+    }
+
+    fn hover(&mut self, params: Option<&Value>) -> Value {
+        let Some((uri, text, offset)) = self.doc_at(params) else {
             return Value::Null;
         };
         let Some(word) = word_at(&text, offset) else {
             return Value::Null;
         };
+        let symbols = self.symbols_for(&uri, &text);
+        let typed = symbol_at(&symbols, &text, offset).filter(|s| s.name == word);
         let md = if let Some(doc) = keyword_doc(word) {
             format!("### **{word}**\n\n{doc}")
+        } else if let Some(sym) = typed {
+            let mut md = format!("variable `{}` : {}", sym.name, short_ty(&sym.ty));
+            match &sym.root {
+                Some(SymbolRoot::Var(v)) => md.push_str(&format!(", racine `{v}`")),
+                Some(SymbolRoot::Idam) => {
+                    md.push_str(", racine इदम् (objet de l'appelant)");
+                }
+                None => {}
+            }
+            md
         } else if let Some(program) = parse_only(&text)
             && let Some(sig) = declaration_signature(&program, word)
         {
@@ -234,14 +272,20 @@ impl LspState {
         json!({"contents": {"kind": "markdown", "value": md}})
     }
 
-    fn definition(&self, params: Option<&Value>) -> Value {
+    fn definition(&mut self, params: Option<&Value>) -> Value {
         let Some((uri, text, offset)) = self.doc_at(params) else {
             return Value::Null;
         };
         let Some(word) = word_at(&text, offset) else {
             return Value::Null;
         };
-        let Some((start, end)) = find_declaration(&text, word) else {
+        let symbols = self.symbols_for(&uri, &text);
+        let typed_decl = symbol_at(&symbols, &text, offset).and_then(|sym| {
+            (sym.decl_span != Span::NONE)
+                .then(|| name_range(&text, sym.decl_span, &sym.name))
+                .flatten()
+        });
+        let Some((start, end)) = typed_decl.or_else(|| find_declaration(&text, word)) else {
             return Value::Null;
         };
         let (sl, sc) = byte_to_pos(&text, start);
@@ -255,7 +299,7 @@ impl LspState {
         })
     }
 
-    fn references(&self, params: Option<&Value>) -> Value {
+    fn references(&mut self, params: Option<&Value>) -> Value {
         let Some((uri, text, offset)) = self.doc_at(params) else {
             return Value::Null;
         };
@@ -267,6 +311,28 @@ impl LspState {
             .and_then(|c| c.get("includeDeclaration"))
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        let symbols = self.symbols_for(&uri, &text);
+        if let Some(sym) = symbol_at(&symbols, &text, offset)
+            .filter(|s| s.name == word && s.decl_span != Span::NONE)
+        {
+            let decl_range = name_range(&text, sym.decl_span, &sym.name);
+            let mut locations = Vec::new();
+            for (start, end) in symbol_locations(&symbols, &text, sym) {
+                if !include_decl && decl_range == Some((start, end)) {
+                    continue;
+                }
+                let (sl, sc) = byte_to_pos(&text, start);
+                let (el, ec) = byte_to_pos(&text, end);
+                locations.push(json!({
+                    "uri": uri,
+                    "range": {
+                        "start": {"line": sl, "character": sc},
+                        "end": {"line": el, "character": ec}
+                    }
+                }));
+            }
+            return Value::Array(locations);
+        }
         let decl = find_declaration(&text, word);
         let mut locations = Vec::new();
         for (start, end) in word_occurrences(&text, word) {
@@ -286,12 +352,54 @@ impl LspState {
         Value::Array(locations)
     }
 
-    fn completion(&self, params: Option<&Value>) -> Value {
-        let Some((_uri, text, offset)) = self.doc_at(params) else {
+    /// Renommage exact (refactoring) : ne renomme que les occurrences du
+    /// groupe du typeur (même déclaration, même portée). Refusé (null) pour
+    /// les déclarations sans span source (paramètres, motifs) plutôt que de
+    /// renommer textuellement au risque de toucher une homonyme.
+    fn rename(&mut self, params: Option<&Value>) -> Value {
+        let Some((uri, text, offset)) = self.doc_at(params) else {
+            return Value::Null;
+        };
+        let Some(word) = word_at(&text, offset) else {
+            return Value::Null;
+        };
+        let Some(new_name) = params
+            .and_then(|p| p.get("newName"))
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty() && n.chars().all(is_word_char))
+        else {
+            return Value::Null;
+        };
+        let symbols = self.symbols_for(&uri, &text);
+        let Some(sym) = symbol_at(&symbols, &text, offset)
+            .filter(|s| s.name == word && s.decl_span != Span::NONE)
+        else {
+            return Value::Null;
+        };
+        let edits: Vec<Value> = symbol_locations(&symbols, &text, sym)
+            .into_iter()
+            .map(|(start, end)| {
+                let (sl, sc) = byte_to_pos(&text, start);
+                let (el, ec) = byte_to_pos(&text, end);
+                json!({
+                    "range": {
+                        "start": {"line": sl, "character": sc},
+                        "end": {"line": el, "character": ec}
+                    },
+                    "newText": new_name
+                })
+            })
+            .collect();
+        json!({"changes": {uri: edits}})
+    }
+
+    fn completion(&mut self, params: Option<&Value>) -> Value {
+        let Some((uri, text, offset)) = self.doc_at(params) else {
             return json!([]);
         };
         let before = &text[..offset.min(text.len())];
         let mut items: Vec<Value> = Vec::new();
+        let symbols = self.symbols_for(&uri, &text);
         if before.trim_end().ends_with('.') {
             // Receveur typé par une structure du document : champs et
             // méthodes de la structure priment sur le repli tableau.
@@ -299,8 +407,34 @@ impl LspState {
                 before.trim_end().trim_end_matches('.'),
                 before.trim_end().trim_end_matches('.').len(),
             );
+            // Type inféré du receveur (symboles du typeur), repli texte.
+            let typed_name = symbols
+                .iter()
+                .filter(|s| s.name == receiver)
+                .filter_map(|s| {
+                    let end = [s.span, s.decl_span]
+                        .into_iter()
+                        .filter_map(|raw| name_range(&text, raw, &s.name))
+                        .map(|(_, e)| e)
+                        .max()?;
+                    (end <= offset).then_some((end, s))
+                })
+                .max_by_key(|(end, _)| *end)
+                .and_then(|(_, s)| match &s.ty {
+                    Type::Custom(name) => {
+                        Some(name.rsplit("::").next().unwrap_or(name).to_string())
+                    }
+                    Type::Ref { pointee, .. } => match &**pointee {
+                        Type::Custom(name) => {
+                            Some(name.rsplit("::").next().unwrap_or(name).to_string())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                });
             if let Some(program) = parse_only(&text)
-                && let Some(fields) = struct_member_completions(&text, &receiver, &program)
+                && let Some(fields) =
+                    struct_member_completions(&text, &receiver, &program, typed_name)
             {
                 return Value::Array(fields);
             }
@@ -329,6 +463,18 @@ impl LspState {
                 items.push(json!({"label": c.name, "kind": 21,
                     "detail": "const"}));
             }
+        }
+        // Variables locales déjà déclarées (types inférés du typeur).
+        let mut seen_locals: Vec<String> = Vec::new();
+        for sym in symbols
+            .iter()
+            .filter(|s| s.decl_span != Span::NONE && s.decl_span.start < offset)
+        {
+            if seen_locals.contains(&sym.name) {
+                continue;
+            }
+            seen_locals.push(sym.name.clone());
+            items.push(json!({"label": sym.name, "kind": 6, "detail": short_ty(&sym.ty)}));
         }
         Value::Array(items)
     }
@@ -387,6 +533,116 @@ fn word_occurrences(text: &str, word: &str) -> Vec<(usize, usize)> {
         }
     }
     out
+}
+
+/// Plage du nom `name` dans un span brut du typeur (usage exact ou
+/// instruction entière) : garde de validité puis première occurrence du mot.
+fn name_range(text: &str, raw: Span, name: &str) -> Option<(usize, usize)> {
+    if raw.file != 0
+        || raw.end <= raw.start
+        || raw.end > text.len()
+        || !text.is_char_boundary(raw.start)
+        || !text.is_char_boundary(raw.end)
+    {
+        return None;
+    }
+    let slice = &text[raw.start..raw.end];
+    word_occurrences(slice, name)
+        .first()
+        .map(|(s, e)| (raw.start + s, raw.start + e))
+}
+
+/// Symbole du typeur touchant `offset` (usage exact ou déclaration), la
+/// plage la plus courte gagnant (un usage exact prime sur sa déclaration).
+fn symbol_at<'a>(symbols: &'a [SymbolInfo], text: &str, offset: usize) -> Option<&'a SymbolInfo> {
+    let mut best: Option<(&SymbolInfo, usize)> = None;
+    for sym in symbols {
+        for raw in [sym.span, sym.decl_span] {
+            if let Some((s, e)) = name_range(text, raw, &sym.name)
+                && (s..=e).contains(&offset)
+                && best.is_none_or(|(_, len)| e - s < len)
+            {
+                best = Some((sym, e - s));
+            }
+        }
+    }
+    best.map(|(sym, _)| sym)
+}
+
+/// Toutes les occurrences (déclaration comprise) du groupe de `sym` :
+/// même portée, même nom, même déclaration — le shadow-exact du typeur.
+fn symbol_locations(symbols: &[SymbolInfo], text: &str, sym: &SymbolInfo) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    for s in symbols {
+        if s.name == sym.name && s.scope == sym.scope && s.decl_span == sym.decl_span {
+            for raw in [s.span, s.decl_span] {
+                if let Some(r) = name_range(text, raw, &s.name)
+                    && !ranges.contains(&r)
+                {
+                    ranges.push(r);
+                }
+            }
+        }
+    }
+    ranges.sort_unstable();
+    ranges
+}
+
+/// Nom de type court pour le hover (le `Display` de `Type` est verbeux :
+/// « पूर्णाङ्कः (purnanka / entier) »).
+fn short_ty(ty: &Type) -> String {
+    match ty {
+        Type::Int(IntKind::I64) => "purnanka".to_string(),
+        Type::Int(k) => k.name().to_string(),
+        Type::Float(FloatKind::F64) => "dashamsha".to_string(),
+        Type::Float(k) => k.name().to_string(),
+        Type::Satyam => "satyam".to_string(),
+        Type::Shunyam => "shunyam".to_string(),
+        Type::Custom(name) | Type::TypeParam(name) => {
+            name.rsplit("::").next().unwrap_or(name).to_string()
+        }
+        Type::Generic { name, args } => format!(
+            "{}<{}>",
+            name.rsplit("::").next().unwrap_or(name),
+            args.iter().map(short_ty).collect::<Vec<_>>().join(", ")
+        ),
+        Type::Shreni(e) => format!("shreni[{}]", short_ty(e)),
+        Type::FixedArray(e, k) => format!("{}[{}]", short_ty(e), k),
+        Type::BoundedArray(e, k) => format!("{}[..{}]", short_ty(e), k),
+        Type::FrozenArray(e) => format!("{}[]", short_ty(e)),
+        Type::DynBoundedArray(e) => format!("{}[..]", short_ty(e)),
+        Type::VarintArray(e) => format!("{}[varint]", short_ty(e)),
+        Type::GrowShrinkArray(e) => format!("{}[>..<]", short_ty(e)),
+        Type::Queue(e) => format!("nadi[{}]", short_ty(e)),
+        Type::Ref {
+            pointee,
+            is_const,
+            optional,
+        } => format!(
+            "{}{}{}",
+            if *is_const { "const " } else { "" },
+            short_ty(pointee),
+            if *optional { "?" } else { "&" }
+        ),
+        Type::Vidhi { params, ret } => format!(
+            "vidhi[{}] -> {}",
+            params.iter().map(short_ty).collect::<Vec<_>>().join(", "),
+            short_ty(ret)
+        ),
+        Type::Slice(e) => format!("{}[:]", short_ty(e)),
+        Type::Nadi => "nadi".to_string(),
+        Type::Pratijna(elem) => {
+            if **elem == Type::Int(IntKind::I64) {
+                "pratijna".to_string()
+            } else {
+                format!("pratijna<{}>", short_ty(elem))
+            }
+        }
+        Type::Tuple(ts) => format!(
+            "({})",
+            ts.iter().map(short_ty).collect::<Vec<_>>().join(", ")
+        ),
+    }
 }
 
 /// Mot précédant immédiatement `start` dans le texte (avant les blancs).
@@ -470,11 +726,16 @@ fn receiver_struct_name(text: &str, receiver: &str) -> Option<String> {
 
 /// Complétions (champs + méthodes) de la structure du receveur, si le
 /// receveur est une variable typée par une structure du document.
-fn struct_member_completions(text: &str, receiver: &str, program: &Program) -> Option<Vec<Value>> {
+fn struct_member_completions(
+    text: &str,
+    receiver: &str,
+    program: &Program,
+    typed_name: Option<String>,
+) -> Option<Vec<Value>> {
     if receiver.is_empty() {
         return None;
     }
-    let type_name = receiver_struct_name(text, receiver)?;
+    let type_name = typed_name.or_else(|| receiver_struct_name(text, receiver))?;
     let strukt = program
         .structs
         .iter()
@@ -507,11 +768,13 @@ fn doc_opened(params: Option<&Value>) -> Option<(String, String)> {
     ))
 }
 
-/// Notification `publishDiagnostics` calculée par le vrai frontend.
-fn diagnostics_notification(uri: &str, text: &str) -> Value {
+/// Notification `publishDiagnostics` calculée par le vrai frontend, avec
+/// les symboles du typeur (types inférés / racines) pour les requêtes LSP.
+/// Sur document en erreur, les symboles sont vides (repli textuel).
+fn diagnostics_notification_with_symbols(uri: &str, text: &str) -> (Value, Vec<SymbolInfo>) {
     let (name, base_dir) = uri_path(uri);
-    let diagnostics = match crate::frontend_str(text, &name, base_dir) {
-        Ok(_) => Vec::new(),
+    let (diagnostics, symbols) = match crate::frontend_str_with_symbols(text, &name, base_dir) {
+        Ok((_, symbols)) => (Vec::new(), symbols),
         Err(diag) => {
             let message = crate::diag::strip_trailing_position(&diag.message);
             // Premier label exploitable du document principal (fichier 0) :
@@ -539,17 +802,23 @@ fn diagnostics_notification(uri: &str, text: &str) -> Value {
                     diag.message.clone(),
                 ),
             };
-            vec![json!({
-                "range": range, "severity": 1, "source": "agnic",
-                "message": message
-            })]
+            (
+                vec![json!({
+                    "range": range, "severity": 1, "source": "agnic",
+                    "message": message
+                })],
+                Vec::new(),
+            )
         }
     };
-    json!({
-        "jsonrpc": "2.0",
-        "method": "textDocument/publishDiagnostics",
-        "params": {"uri": uri, "diagnostics": diagnostics}
-    })
+    (
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": uri, "diagnostics": diagnostics}
+        }),
+        symbols,
+    )
 }
 
 /// `(nom de fichier, répertoire de base)` d'un URI `file://…` (sans
@@ -938,7 +1207,7 @@ mod tests {
         let text = "karyam double(x: purnanka) -> purnanka { pratigaccha x; }\n\
                     karyam mukhyam() -> purnanka { pratigaccha double(1); }\n";
         let uri = "file:///tmp/opencode/lsp_hover.ag";
-        let st = state_with(uri, text);
+        let mut st = state_with(uri, text);
         let hover = st.hover(Some(&json!({
             "textDocument": {"uri": uri},
             "position": pos_of(text, "karyam", 0)
@@ -964,7 +1233,7 @@ mod tests {
         let text = "karyam double(x: purnanka) -> purnanka { pratigaccha x; }\n\
                     karyam mukhyam() -> purnanka { pratigaccha double(1); }\n";
         let uri = "file:///tmp/opencode/lsp_def.ag";
-        let st = state_with(uri, text);
+        let mut st = state_with(uri, text);
         let def = st.definition(Some(&json!({
             "textDocument": {"uri": uri},
             "position": pos_of(text, "double", 1)
@@ -977,7 +1246,7 @@ mod tests {
     fn completion_after_dot_lists_array_methods() {
         let text = "karyam mukhyam() -> purnanka { mana b: purnanka[] = [1]; b. pratigaccha 0; }\n";
         let uri = "file:///tmp/opencode/lsp_comp.ag";
-        let st = state_with(uri, text);
+        let mut st = state_with(uri, text);
         let dot = text.find("b.").unwrap() + 2;
         let (line, character) = byte_to_pos(text, dot);
         let items = st.completion(Some(&json!({
@@ -1068,7 +1337,7 @@ mod tests {
         let text = "karyam double(x: purnanka) -> purnanka { pratigaccha x; }\n\
                     karyam mukhyam() -> purnanka { pratigaccha double(1) + double(2); }\n";
         let uri = "file:///tmp/opencode/lsp_refs.ag";
-        let st = state_with(uri, text);
+        let mut st = state_with(uri, text);
         let pos = pos_of(text, "double", 2);
         let with_decl = st.references(Some(&json!({
             "textDocument": {"uri": uri}, "position": pos,
@@ -1088,7 +1357,7 @@ mod tests {
         let text =
             "karyam mukhyam() -> purnanka { mana total: purnanka = 1; pratigaccha total; }\n";
         let uri = "file:///tmp/opencode/lsp_varhover.ag";
-        let st = state_with(uri, text);
+        let mut st = state_with(uri, text);
         let hover = st.hover(Some(&json!({
             "textDocument": {"uri": uri},
             "position": pos_of(text, "total", 1)
@@ -1102,7 +1371,98 @@ mod tests {
         let text = "rupam Pt { x: purnanka, y: purnanka }\n\
                     karyam mukhyam() -> purnanka { mana p: Pt = Pt { x: 1, y: 2 }; pratigaccha p.x; }\n";
         let uri = "file:///tmp/opencode/lsp_fields.ag";
-        let st = state_with(uri, text);
+        let mut st = state_with(uri, text);
+        let dot = text.rfind("p.").unwrap() + 2;
+        let (line, character) = byte_to_pos(text, dot);
+        let items = st.completion(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": character}
+        })));
+        let labels: Vec<&str> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["label"].as_str())
+            .collect();
+        assert!(labels.contains(&"x"), "{labels:?}");
+        assert!(labels.contains(&"y"), "{labels:?}");
+    }
+
+    #[test]
+    fn hover_inferred_variable_type() {
+        let text = "karyam mukhyam() -> purnanka { mana total = 1; pratigaccha total; }\n";
+        let uri = "file:///tmp/opencode/lsp_hover_inferred.ag";
+        let mut st = state_with(uri, text);
+        let hover = st.hover(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "total", 1)
+        })));
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(value.contains("variable `total` : purnanka"), "{value}");
+    }
+
+    #[test]
+    fn hover_reference_root() {
+        let text = "rupam Boite { v: purnanka }\n\
+                    karyam mukhyam() -> purnanka { mana b: Boite = Boite { v: 1 }; mana r: purnanka& = &b.v; mana s = r; pratigaccha s + 0; }\n";
+        let uri = "file:///tmp/opencode/lsp_hover_root.ag";
+        let mut st = state_with(uri, text);
+        let hover = st.hover(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "s +", 0)
+        })));
+        let value = hover["contents"]["value"].as_str().unwrap_or("");
+        assert!(value.contains("racine `b`"), "{value}");
+    }
+
+    #[test]
+    fn definition_and_rename_inferred_variable() {
+        let text = "karyam mukhyam() -> purnanka { mana total = 1; pratigaccha total; }\n";
+        let uri = "file:///tmp/opencode/lsp_def_rename.ag";
+        let mut st = state_with(uri, text);
+        let (line, character) = byte_to_pos(text, text.find("total").unwrap());
+        let def = st.definition(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "total", 1)
+        })));
+        assert_eq!(
+            def["range"]["start"],
+            json!({"line": line, "character": character}),
+            "{def}"
+        );
+
+        let renamed = st.rename(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "total", 1),
+            "newName": "z"
+        })));
+        let edits = renamed["changes"][uri].as_array().unwrap();
+        assert_eq!(edits.len(), 2, "{renamed}");
+        assert!(edits.iter().all(|e| e["newText"] == "z"), "{renamed}");
+    }
+
+    #[test]
+    fn references_exact_with_shadowing() {
+        let text = "karyam f() -> purnanka { mana x = 1; pratigaccha x; }\n\
+                    karyam g() -> purnanka { mana x = 2; pratigaccha x; }\n\
+                    karyam mukhyam() -> purnanka { pratigaccha f() + g(); }\n";
+        let uri = "file:///tmp/opencode/lsp_refs_shadow.ag";
+        let mut st = state_with(uri, text);
+        let refs = st.references(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "x", 1),
+            "context": {"includeDeclaration": true}
+        })));
+        assert_eq!(refs.as_array().unwrap().len(), 2, "{refs}");
+    }
+
+    #[test]
+    fn completion_inferred_receiver() {
+        let text = "rupam Pt { x: purnanka, y: purnanka }\n\
+                    karyam make() -> Pt { pratigaccha Pt { x: 1, y: 2 }; }\n\
+                    karyam mukhyam() -> purnanka { mana p = make(); pratigaccha p.x; }\n";
+        let uri = "file:///tmp/opencode/lsp_comp_inferred.ag";
+        let mut st = state_with(uri, text);
         let dot = text.rfind("p.").unwrap() + 2;
         let (line, character) = byte_to_pos(text, dot);
         let items = st.completion(Some(&json!({

@@ -181,6 +181,12 @@ karyam base64_decode(s: vakyam) -> Option<vakyam> {
             yadi (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) {
                 ok = mithya;
             }
+            yadi (ok && s[i + 2] == 61 && (v1 & 15) != 0) {
+                ok = mithya;
+            }
+            yadi (ok && s[i + 2] != 61 && s[i + 3] == 61 && (v2 & 3) != 0) {
+                ok = mithya;
+            }
             yadi (ok) {
                 parivartya triple: u64 = ((v0 as u64) << 18) | ((v1 as u64) << 12) | ((v2 as u64) << 6) | (v3 as u64);
                 out.yojaya(((triple >> 16) & 255) as u8);

@@ -23,9 +23,10 @@
 // Piles de données par thread (style Goose Data Stack), étape 8 : N piles.
 // La pile 0 est la pile commune historique (chaînes, littéraux, promotions) ;
 // chaque pile id > 0 appartient à une variable locale `T[>..]` du codegen.
-// Chaque pile fait 64 Mo mappés, suivis d'une page de garde PROT_NONE : un
-// dépassement par écriture directe avorte proprement (voir le handler SIGSEGV).
-#define AGNI_STACK_DEFAULT_CAP (64 * 1024 * 1024)
+// Chaque pile réserve 1 Gio d'espace d'adressage virtuel (mmap anonyme,
+// pages à la demande) suivis d'une page de garde PROT_NONE : un dépassement
+// par écriture directe avorte proprement (voir le handler SIGSEGV).
+#define AGNI_STACK_DEFAULT_CAP (1024ULL * 1024 * 1024)
 #define AGNI_STACK_COMMON_ID 0
 
 // Pile fantôme des marques de scope (क्षेत्र) actives d'une pile.
@@ -44,14 +45,15 @@ typedef struct {
     char* base;             // début de la zone utile (cap octets)
     uint64_t cap;           // capacité utile
     uint64_t top;           // sommet courant (offset depuis base)
-    uint64_t map_len;       // longueur mmap totale (cap + garde), 0 si malloc
-    uint64_t guard_len;     // taille de la page de garde (0 si malloc)
+    uint64_t map_len;       // longueur mmap totale (cap + garde)
+    uint64_t guard_len;     // taille de la page de garde
     agni_scope_mark_t marks[AGNI_MAX_SCOPE_MARKS];
     int64_t scope_depth;
 } AgniStack;
 
 static __thread AgniStack* agni_stacks = NULL;      // piles du thread, par identifiant
 static __thread uint64_t agni_stacks_count = 0;      // nombre de piles créées
+static __thread uint64_t agni_stacks_map_len = 0;    // octets mappés du tableau
 
 static AgniStack* agni_stack_get(int64_t id);        // définition plus bas
 static void agni_stack_init_one(AgniStack* st);
@@ -133,29 +135,42 @@ static uint64_t agni_page_size(void) {
     return ps > 0 ? (uint64_t)ps : 4096;
 }
 
-// Crée la zone mémoire d'une pile (mmap + page de garde, repli malloc).
+static uint64_t agni_round_up_page(uint64_t bytes) {
+    uint64_t page = agni_page_size();
+    if (bytes > UINT64_MAX - (page - 1)) return 0;
+    return (bytes + page - 1) / page * page;
+}
+
+// Allocation zéro-initialisée par mmap anonyme (pages à la demande) ; panique
+// si la taille déborde ou si mmap échoue. Aucun malloc résiduel (TODO P2).
+static void* agni_mmap_zero(uint64_t bytes, const char* what) {
+    uint64_t total = agni_round_up_page(bytes ? bytes : 1);
+    if (total == 0) agni_panic(what ? what : "Allocation Agni hors limites");
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#ifdef __linux__
+    flags |= MAP_NORESERVE;
+#endif
+    void* mem = mmap(NULL, (size_t)total, PROT_READ | PROT_WRITE, flags, -1, 0);
+    if (mem == MAP_FAILED) agni_panic(what ? what : "Allocation Agni impossible (mmap)");
+    return mem;
+}
+
+static void agni_mmap_release(void* ptr, uint64_t bytes) {
+    if (ptr) munmap(ptr, (size_t)agni_round_up_page(bytes ? bytes : 1));
+}
+
+// Crée la zone mémoire d'une pile (mmap + page de garde).
 static void agni_stack_init_one(AgniStack* st) {
     st->cap = AGNI_STACK_DEFAULT_CAP;
     uint64_t guard = agni_page_size();
     uint64_t total = st->cap + guard;
-    void* mem = mmap(NULL, total, PROT_READ | PROT_WRITE,
-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (mem == MAP_FAILED) {
-        // Repli sur malloc en cas d'échec mmap (sans page de garde)
-        mem = malloc(st->cap);
-        if (!mem) {
-            agni_panic("Impossible d'allouer la pile de données Agni (Data Stack)");
-        }
-        st->map_len = 0;
-        st->guard_len = 0;
-    } else {
-        st->map_len = total;
-        st->guard_len = guard;
-        if (mprotect((char*)mem + st->cap, guard, PROT_NONE) != 0) {
-            st->guard_len = 0; // garde indisponible : les contrôles d'allocation restent
-        }
-        agni_install_guard_handler();
+    void* mem = agni_mmap_zero(total, "Impossible d'allouer la pile de données Agni (Data Stack)");
+    st->map_len = agni_round_up_page(total);
+    st->guard_len = guard;
+    if (mprotect((char*)mem + st->cap, guard, PROT_NONE) != 0) {
+        st->guard_len = 0; // garde indisponible : les contrôles d'allocation restent
     }
+    agni_install_guard_handler();
     st->base = (char*)mem;
     st->top = 0;
 }
@@ -172,12 +187,16 @@ static AgniStack* agni_stack_get(int64_t id) {
         while (nc < want) {
             nc *= 2;
         }
-        AgniStack* grown = (AgniStack*)realloc(agni_stacks, (size_t)nc * sizeof(AgniStack));
-        if (!grown) {
-            agni_panic("Impossible d'allouer la liste des piles de données");
+        AgniStack* grown = (AgniStack*)agni_mmap_zero(
+            (uint64_t)nc * sizeof(AgniStack),
+            "Impossible d'allouer la liste des piles de données");
+        if (agni_stacks) {
+            memcpy(grown, agni_stacks, (size_t)old * sizeof(AgniStack));
+            agni_mmap_release(agni_stacks, agni_stacks_map_len);
         }
         memset(grown + old, 0, (size_t)(nc - old) * sizeof(AgniStack));
         agni_stacks = grown;
+        agni_stacks_map_len = agni_round_up_page((uint64_t)nc * sizeof(AgniStack));
         agni_stacks_count = nc;
     }
     AgniStack* st = &agni_stacks[id];
@@ -193,6 +212,7 @@ static AgniStack* agni_stack_get(int64_t id) {
 #define AGNI_GLOBAL_SLOTS 128
 #define AGNI_GLOBAL_INITS_MAX 64
 static __thread void* agni_global_slots[AGNI_GLOBAL_SLOTS];
+static __thread uint64_t agni_global_slot_map_len[AGNI_GLOBAL_SLOTS];
 static __thread int agni_globals_ran = 0;
 // Table des initialiseurs : processus-global, remplie par le code
 // généré au démarrage du main, avant tout lancement de tâche.
@@ -205,8 +225,9 @@ void* agni_global_slot(int64_t id, uint64_t size) {
     }
     void* p = agni_global_slots[id];
     if (!p) {
-        p = calloc(1, size ? (size_t)size : 1);
-        if (!p) agni_panic("global : allocation du slot impossible");
+        uint64_t want = size ? size : 1;
+        agni_global_slot_map_len[id] = agni_round_up_page(want);
+        p = agni_mmap_zero(want, "global : allocation du slot impossible");
         agni_global_slots[id] = p;
     }
     return p;
@@ -236,17 +257,14 @@ void agni_init(void) {
 static void agni_stack_release(void) {
     for (uint64_t i = 0; i < agni_stacks_count; i++) {
         AgniStack* st = &agni_stacks[i];
-        if (st->base != NULL) {
-            if (st->map_len > 0) {
-                munmap(st->base, st->map_len);
-            } else {
-                free(st->base);
-            }
+        if (st->base != NULL && st->map_len > 0) {
+            munmap(st->base, (size_t)st->map_len);
         }
     }
-    free(agni_stacks);
+    agni_mmap_release(agni_stacks, agni_stacks_map_len);
     agni_stacks = NULL;
     agni_stacks_count = 0;
+    agni_stacks_map_len = 0;
 }
 
 static uint64_t agni_stack_save_on(AgniStack* st) {
@@ -747,6 +765,19 @@ int64_t agni_varint_decode_bytes(const uint8_t* p, int64_t len, uint64_t* out) {
     return 0;
 }
 
+// Formatage flottant décimal exact via snprintf("%.*f") : gère NaN, ±Inf et
+// les magnitudes hors i64 (l'ancien algorithme Agni débordait en i64).
+// Le résultat est une chaîne C sur la pile de données (bornée par len+1).
+char* agni_format_float_dec(double v, int64_t dec) {
+    if (dec < 0) dec = 0;
+    if (dec > 15) dec = 15;
+    int len = snprintf(NULL, 0, "%.*f", (int)dec, v);
+    if (len < 0) return "";
+    char* buf = (char*)agni_stack_alloc((uint64_t)len + 1);
+    snprintf(buf, (size_t)len + 1, "%.*f", (int)dec, v);
+    return buf;
+}
+
 // Bits flottants <-> octets (P2 vague 25) : memcpy + permutation LE/BE.
 int64_t* agni_f64_bytes(double v, int64_t little_endian) {
     uint64_t bits;
@@ -1159,23 +1190,38 @@ typedef struct {
     pthread_t owner;          // thread qui a lancé la tâche (seul autorisé à joindre)
     void* (*fn)(void*);
     void* arg;
-    int64_t result;           // i64 renvoyé par la fonction de tâche
+    void* result_buf;         // copie tas du résultat plat (pratijna<T>)
+    int64_t result_size;      // octets du résultat (≥ 1)
+    uint64_t result_map_len;  // octets mappés du tampon de résultat
+    uint64_t map_len;         // octets mappés de la structure de tâche
     int joined;               // lu/écrit uniquement par le thread propriétaire
 } agni_task_t;
 
 static __thread agni_task_t** agni_tasks = NULL;
 static __thread int64_t agni_tasks_cap = 0;
+static __thread uint64_t agni_tasks_map_len = 0;
 // (agni_tasks_len est déclaré en tête de fichier : utilisé par agni_stack_save)
 
+// Environnement de tâche et snapshot de résultat : mmap avec en-tête de
+// 16 octets (longueur mappée) ; le pointeur rendu reste aligné 16 octets.
 void* agni_env_alloc(uint64_t bytes) {
     if (bytes == 0) bytes = 8;
-    void* ptr = malloc(bytes);
-    if (!ptr) agni_panic("Échec d'allocation d'environnement asynchrone");
-    return ptr;
+    if (bytes > UINT64_MAX - 16) {
+        agni_panic("Échec d'allocation d'environnement asynchrone");
+    }
+    uint64_t total = agni_round_up_page(bytes + 16);
+    char* base = (char*)agni_mmap_zero(
+        total, "Échec d'allocation d'environnement asynchrone");
+    memcpy(base, &total, sizeof(total));
+    return base + 16;
 }
 
 void agni_env_free(void* ptr) {
-    if (ptr) free(ptr);
+    if (!ptr) return;
+    char* base = (char*)ptr - 16;
+    uint64_t total = 0;
+    memcpy(&total, base, sizeof(total));
+    munmap(base, (size_t)total);
 }
 
 // Joint la tâche si ce n'est pas déjà fait (idempotent, thread propriétaire)
@@ -1194,64 +1240,86 @@ static void* agni_task_worker(void* raw_task) {
     agni_task_t* t = (agni_task_t*)raw_task;
     agni_init(); // piles + initialisation des globales de ce thread
     void* res = t->fn(t->arg);
-    t->result = (int64_t)(intptr_t)res;
+    if (res && t->result_buf) {
+        memcpy(t->result_buf, res, (size_t)t->result_size);
+    }
+    agni_env_free(res);
     // Concurrence structurée : les sous-tâches lancées par cette tâche sont
     // jointes avant de libérer la pile de données qu'elles peuvent lire.
     agni_task_join_from(0);
-    free(agni_tasks);
+    agni_mmap_release(agni_tasks, agni_tasks_map_len);
     agni_tasks = NULL;
     agni_tasks_cap = 0;
+    agni_tasks_map_len = 0;
     agni_tasks_len = 0;
     // Nettoyage des slots de globales thread-locaux
     for (int gi = 0; gi < AGNI_GLOBAL_SLOTS; gi++) {
         if (agni_global_slots[gi]) {
-            free(agni_global_slots[gi]);
+            agni_mmap_release(agni_global_slots[gi], agni_global_slot_map_len[gi]);
             agni_global_slots[gi] = NULL;
+            agni_global_slot_map_len[gi] = 0;
         }
     }
     agni_globals_ran = 0;
-    // Nettoyage de la pile de données thread-locale (mmap ou malloc)
+    // Nettoyage de la pile de données thread-locale (mmap)
     agni_stack_release();
     return NULL;
 }
 
-agni_task_t* agni_task_spawn(void* (*fn)(void*), void* arg) {
+agni_task_t* agni_task_spawn(void* (*fn)(void*), void* arg, int64_t result_size) {
     if (!fn) agni_panic("Lancement d'une tâche sans fonction (Null pointer)");
+    if (result_size <= 0) result_size = 8;
     // Réserver la place dans la liste AVANT de créer le thread
     if (agni_tasks_len == agni_tasks_cap) {
         int64_t new_cap = (agni_tasks_cap == 0) ? 8 : agni_tasks_cap * 2;
-        agni_task_t** grown = (agni_task_t**)realloc(agni_tasks, (size_t)new_cap * sizeof(agni_task_t*));
-        if (!grown) agni_panic("Échec d'allocation de la liste des tâches");
+        agni_task_t** grown = (agni_task_t**)agni_mmap_zero(
+            (uint64_t)new_cap * sizeof(agni_task_t*),
+            "Échec d'allocation de la liste des tâches");
+        if (agni_tasks) {
+            memcpy(grown, agni_tasks, (size_t)agni_tasks_len * sizeof(agni_task_t*));
+            agni_mmap_release(agni_tasks, agni_tasks_map_len);
+        }
         agni_tasks = grown;
+        agni_tasks_map_len = agni_round_up_page((uint64_t)new_cap * sizeof(agni_task_t*));
         agni_tasks_cap = new_cap;
     }
-    agni_task_t* t = (agni_task_t*)malloc(sizeof(agni_task_t));
-    if (!t) agni_panic("Échec d'allocation de coroutine / tâche");
+    agni_task_t* t = (agni_task_t*)agni_mmap_zero(
+        sizeof(agni_task_t), "Échec d'allocation de coroutine / tâche");
+    t->map_len = agni_round_up_page(sizeof(agni_task_t));
+    t->result_buf = agni_mmap_zero(
+        (uint64_t)result_size, "Échec d'allocation du résultat de tâche");
+    t->result_map_len = agni_round_up_page((uint64_t)result_size);
+    t->result_size = result_size;
     t->owner = pthread_self();
     t->fn = fn;
     t->arg = arg;
-    t->result = 0;
     t->joined = 0;
     if (pthread_create(&t->thread, NULL, agni_task_worker, t) != 0) {
-        free(t);
+        agni_mmap_release(t->result_buf, t->result_map_len);
+        agni_mmap_release(t, t->map_len);
         agni_panic("Impossible de créer le thread de la coroutine");
     }
     agni_tasks[agni_tasks_len++] = t;
     return t;
 }
 
-// प्रतीक्षस्व (pratikshasva / await) : joint si nécessaire et renvoie le
-// résultat. Ne libère PAS la tâche (libérée par agni_task_join_from) : un
-// deuxième await renvoie le même résultat.
-int64_t agni_task_await(agni_task_t* task) {
+// प्रतीक्षस्व (pratikshasva / await) : joint si nécessaire et recopie le
+// résultat plat dans `out`. Ne libère PAS la tâche (libérée par
+// agni_task_join_from) : un deuxième await renvoie le même résultat.
+void agni_task_await_into(agni_task_t* task, void* out) {
     if (!task) {
         agni_panic("प्रतीक्षस्व (await) sur une tâche nulle (Null pointer)");
     }
     if (!pthread_equal(task->owner, pthread_self())) {
         agni_panic("प्रतीक्षस्व (await) depuis un thread qui n'a pas lancé la tâche");
     }
+    if (!task->result_buf) {
+        agni_panic("Tampon de résultat de tâche absent");
+    }
     agni_task_join_once(task);
-    return task->result;
+    if (out) {
+        memcpy(out, task->result_buf, (size_t)task->result_size);
+    }
 }
 
 // Nombre de tâches enregistrées par le thread courant
@@ -1272,7 +1340,8 @@ void agni_task_join_from(int64_t mark) {
         agni_task_join_once(agni_tasks[i]);
     }
     for (int64_t i = mark; i < agni_tasks_len; i++) {
-        free(agni_tasks[i]);
+        agni_mmap_release(agni_tasks[i]->result_buf, agni_tasks[i]->result_map_len);
+        agni_mmap_release(agni_tasks[i], agni_tasks[i]->map_len);
         agni_tasks[i] = NULL;
     }
     agni_tasks_len = mark;
@@ -1323,15 +1392,15 @@ void* agni_tqueue_new(int64_t cap, int64_t elem_size) {
     if ((uint64_t)cap > SIZE_MAX / esz) {
         agni_panic("queue_new : taille de tampon hors limites");
     }
-    agni_tqueue_t* q = (agni_tqueue_t*)malloc(sizeof(agni_tqueue_t));
-    if (!q) {
-        agni_panic("queue_new : mémoire insuffisante");
+    // Structure et tampon dans un seul mmap (jamais libérés explicitement).
+    uint64_t buf_off =
+        (sizeof(agni_tqueue_t) + 15ULL) & ~15ULL;
+    if ((uint64_t)cap * esz > UINT64_MAX - buf_off) {
+        agni_panic("queue_new : taille de tampon hors limites");
     }
-    q->buffer = (uint8_t*)malloc((size_t)((uint64_t)cap * esz));
-    if (!q->buffer) {
-        free(q);
-        agni_panic("queue_new : mémoire insuffisante");
-    }
+    agni_tqueue_t* q = (agni_tqueue_t*)agni_mmap_zero(
+        buf_off + (uint64_t)cap * esz, "queue_new : mémoire insuffisante");
+    q->buffer = (uint8_t*)q + buf_off;
     q->capacity = cap;
     q->elem_size = (int64_t)esz;
     q->head = 0;
@@ -1421,13 +1490,15 @@ agni_nadi_t* agni_nadi_new(int64_t cap) {
     if ((uint64_t)cap > SIZE_MAX / sizeof(int64_t)) {
         agni_panic("Capacité de canal (नाडी) trop grande");
     }
-    agni_nadi_t* ch = (agni_nadi_t*)malloc(sizeof(agni_nadi_t));
-    if (!ch) agni_panic("Échec d'allocation du canal (नाडी)");
-    ch->buffer = (int64_t*)malloc(sizeof(int64_t) * (size_t)cap);
-    if (!ch->buffer) {
-        free(ch);
-        agni_panic("Échec d'allocation du tampon du canal (नाडी)");
+    // Structure et tampon dans un seul mmap (jamais libérés explicitement).
+    uint64_t buf_off = (sizeof(agni_nadi_t) + 15ULL) & ~15ULL;
+    if ((uint64_t)cap * sizeof(int64_t) > UINT64_MAX - buf_off) {
+        agni_panic("Capacité de canal (नाडी) trop grande");
     }
+    agni_nadi_t* ch = (agni_nadi_t*)agni_mmap_zero(
+        buf_off + (uint64_t)cap * sizeof(int64_t),
+        "Échec d'allocation du canal (नाडी)");
+    ch->buffer = (int64_t*)((char*)ch + buf_off);
     ch->capacity = cap;
     ch->head = 0;
     ch->tail = 0;
@@ -1579,22 +1650,33 @@ int64_t agni_os_is_file(const char* path) {
 }
 
 // Noms d'un répertoire (hors "." et "..") ; tableau vide si erreur.
+// Deux passes sur le même handle (comptage puis remplissage) : le tableau
+// final est alloué une fois à sa taille exacte, aucune recopie de la Data
+// Stack quand les noms croissent après lui.
 int64_t* agni_os_read_dir(const char* path) {
-    int64_t* arr = agni_array_new(0, sizeof(int64_t));
-    if (!path) return arr;
+    if (!path) return agni_array_new(0, sizeof(int64_t));
     DIR* d = opendir(path);
-    if (!d) return arr;
+    if (!d) return agni_array_new(0, sizeof(int64_t));
     struct dirent* ent;
+    int64_t count = 0;
     while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") != 0 && strcmp(ent->d_name, "..") != 0) {
+            count++;
+        }
+    }
+    int64_t* arr = agni_array_new(count, sizeof(int64_t));
+    rewinddir(d);
+    int64_t* slot = (int64_t*)((char*)arr + 8);
+    int64_t i = 0;
+    while ((ent = readdir(d)) != NULL && i < count) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
             continue;
         }
         int64_t* name = agni_cstr_to_shreni(ent->d_name);
-        arr = agni_array_push(arr, sizeof(int64_t));
-        int64_t* slot = (int64_t*)((char*)arr + 8);
-        slot[arr[0] - 1] = (int64_t)(intptr_t)name;
+        slot[i++] = (int64_t)(intptr_t)name;
     }
     closedir(d);
+    arr[0] = i;
     return arr;
 }
 
@@ -1640,31 +1722,46 @@ const char* agni_os_platform(void) {
 
 // पठ_पङ्क्ति (patha_pankti / read_line) : lit une ligne ENTIÈRE de stdin
 // (sans limite de longueur), sans le '\n' / '\r\n' final. Chaîne vide en fin
-// de fichier. Le résultat est copié sur la pile de données et le tampon de
-// getline est libéré.
+// de fichier. Le résultat est copié sur la pile de données ; la ligne est
+// lue dans un tampon mmap thread-local réutilisé (aucun malloc/getline).
+static __thread char* agni_line_buf = NULL;
+static __thread uint64_t agni_line_cap = 0; // octets mappés
+
 char* agni_patha_pankti(void) {
-    char* line = NULL;
-    size_t line_cap = 0;
-    errno = 0;
-    ssize_t n = getline(&line, &line_cap, stdin);
-    if (n < 0) {
-        int err = errno;
-        free(line);
-        if (err == ENOMEM) {
-            agni_panic("पठ_पङ्क्ति (patha_pankti) : mémoire insuffisante pour lire la ligne");
+    uint64_t len = 0;
+    int c;
+    while ((c = fgetc_unlocked(stdin)) != EOF) {
+        if (c == '\n') {
+            break;
         }
+        if (len + 1 > agni_line_cap) {
+            uint64_t new_cap = agni_line_cap ? agni_line_cap : 8192;
+            while (new_cap < len + 2) {
+                if (new_cap > UINT64_MAX / 2) {
+                    agni_panic("पठ_पङ्क्ति (patha_pankti) : mémoire insuffisante pour lire la ligne");
+                }
+                new_cap *= 2;
+            }
+            char* grown = (char*)agni_mmap_zero(
+                new_cap,
+                "पठ_पङ्क्ति (patha_pankti) : mémoire insuffisante pour lire la ligne");
+            if (agni_line_buf) {
+                memcpy(grown, agni_line_buf, (size_t)len);
+                agni_mmap_release(agni_line_buf, agni_line_cap);
+            }
+            agni_line_buf = grown;
+            agni_line_cap = agni_round_up_page(new_cap);
+        }
+        agni_line_buf[len++] = (char)c;
+    }
+    if (len == 0) {
         return "";
     }
-    size_t len = (size_t)n;
-    if (len > 0 && line[len - 1] == '\n') {
+    if (agni_line_buf[len - 1] == '\r') {
         len--;
     }
-    if (len > 0 && line[len - 1] == '\r') {
-        len--;
-    }
-    line[len] = '\0';
-    char* buf = (char*)agni_stack_alloc((uint64_t)len + 1);
-    memcpy(buf, line, len + 1);
-    free(line);
+    char* buf = (char*)agni_stack_alloc(len + 1);
+    memcpy(buf, agni_line_buf, (size_t)len);
+    buf[len] = '\0';
     return buf;
 }

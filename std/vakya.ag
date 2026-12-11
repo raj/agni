@@ -352,34 +352,7 @@ karyam string_format_float(x: dashamsha, decimales: purnanka) -> vakyam {
     yadi (dec > 15) {
         dec = 15;
     }
-    parivartya neg: satyam = x < 0.0;
-    mana ax: dashamsha = yadi neg { -x } anyatha { x };
-    parivartya scale: dashamsha = 1.0;
-    parivartya divisor: purnanka = 1;
-    parivartya k: purnanka = 0;
-    yavat (k < dec) {
-        scale = scale * 10.0;
-        divisor = divisor * 10;
-        k = k + 1;
-    }
-    parivartya rounded: purnanka = (ax * scale + 0.5) as! purnanka;
-    parivartya intpart: purnanka = rounded / divisor;
-    parivartya fracpart: purnanka = rounded % divisor;
-    parivartya result: vakyam = "";
-    yadi (neg) {
-        result = result + "-";
-    }
-    result = result + vakya_sankhya(intpart);
-    mana fs: vakyam = vakya_sankhya(fracpart);
-    yadi (dec > 0) {
-        result = result + ".";
-        parivartya pad: purnanka = dec - fs.dairghyam();
-        parivartya z: purnanka = 0;
-        yavat (z < pad) {
-            result = result + "0";
-            z = z + 1;
-        }
-        result = result + fs;
-    }
-    pratigaccha result;
+    // Délègue au formatage C ("%.*f") : NaN, ±Inf et grandes magnitudes
+    // hors i64 sont représentés exactement (plus de débordement i64).
+    pratigaccha format_float_exact(x, dec);
 }

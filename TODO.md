@@ -33,7 +33,7 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 | **Contrôle de flux & erreurs** | Langage à expressions (blocs, `यदि`, `परीक्ष`), `for` + intervalles, `assert`, `guard`, `defer` ; manque `return ... from` (BCE restant) | Orienté **expressions**, `for`, `defer`, `guard`, `assert` (BCE), typage sensible au flux, `return ... from` |
 | **Généricité & métaprog.** | Monomorphisation `<T>` complète, traits `धर्म`/`साधयति`, UFCS, `const if`/`const for`, HOF `vidhi` ; manquent `case fn`, types d'index + `checkfree`/BCE | Monomorphisation `<T>`, `const if` / `const for`, fonctions d'ordre supérieur inlinées, UFCS, `case fn`, `checkfree` + types d'index |
 | **Concurrence** | Tâches structurées (résultat `i64` pour l'instant) + canal `नाडी` i64 + **files typées `नाडी[T]` livrées** ; restent tâches typées `प्रतिज्ञा<T>` et contextes isolés | Contextes travailleurs isolés + files typées `queue<T>` pour toute valeur plate via `memcpy` |
-| **FFI, Stdlib & Outillage** | 14 modules `std/` (io, ganita+math, vyavastha, vakya, vikalpa, dictionnaire, algo, os, binary, vec, json, csv, regex, pool), `llc`+`gcc` sur disque, `extern fn` vague 1, vrai LSP `agnic lsp` (diagnostics, incrémental, hover/références/complétion) ; restent `export fn`, JIT en mémoire, `format`, export des racines LSP | `extern fn`/`export fn`, `run` instantané en mémoire, 16 modules stdlib (`dictionary`, `json`, `regex`, pools…), `format`, vrai LSP |
+| **FFI, Stdlib & Outillage** | 14 modules `std/` (io, ganita+math, vyavastha, vakya, vikalpa, dictionnaire, algo, os, binary, vec, json, csv, regex, pool), `llc`+`gcc` sur disque, `extern fn` vague 1, vrai LSP `agnic lsp` (diagnostics, incrémental, hover/références/complétion avec types et racines inférés exportés du typeur), `agnic format` v1, `agnic fetch` (registre local), tutoriel, benchmarks comparatifs C/Rust, CI Linux/macOS/Windows, releases précompilées automatiques, image Docker et grammaire Tree-sitter ; restent `export fn`, JIT en mémoire, complétion des modules importés dans le LSP | `extern fn`/`export fn`, `run` instantané en mémoire, 16 modules stdlib (`dictionary`, `json`, `regex`, pools…), `format`, vrai LSP |
 
 ---
 
@@ -204,7 +204,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [x] Construction d'un AST typé (*Typed AST*) entre le parsing et le codegen LLVM.
   - [x] Vérification stricte des types dans les opérations arithmétiques, comparaisons et retours de fonctions.
   - [x] Émission de messages d'erreurs de typage explicites en français avec position.
-  - [x] `[P2]` Exportation des informations de types et racines vers `agnic lsp` (hover, autocomplétion contextuelle, go-to-definition, refactoring). *(Vagues 1-2 : diagnostics réels, sync incrémentale, hover par mot-clé/déclaration/variable annotée, définition et références par motif, complétion contextuelle de champs ; export des racines du typeur et refactoring restent.)*
+  - [x] `[P2]` Exportation des informations de types et racines vers `agnic lsp` (hover, autocomplétion contextuelle, go-to-definition, refactoring). *(Vagues 1-2 + export du typeur : `SymbolInfo` via `frontend_str_with_symbols` — types inférés et racines au point du programme pour hover/définition/références exactes/rename/complétion sur receveur inféré ; restent les spans exacts de paramètres et l'inter-fichiers.)*
 
 - [x] `[P0/P1/P2]` **Types primitifs & scalaires complets (Goose §3, §6)** : *(stockage compact inline `varint` renvoyé à la ligne 245, P3)*
   - [x] `पूर्णाङ्कः` / `purnanka` (`i64`) et `दशांशः` / `dashamsha` (`f64`).
@@ -265,11 +265,11 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
 
 - [ ] `[P1/P2]` **Architecture complète des Piles de Données (*Data Stacks*)** :
   - [x] 1re Data Stack de 64 Mo isolée par thread + **pointer bump** + libération instantanée par scope (`क्षेत्रम्` / `Kshetram`).
-  - [ ] `[P1/P2]` **Piles de données multiples par thread (assignation statique)** : analyse d'interférence et coloration de graphe attribuant $N$ Data Stacks par thread (fin des collisions entre tableaux croissant simultanément ou imbriqués dans un `क्षेत्र`). *(attribution simple faite : une pile par valeur croissante ; la coloration de graphe qui minimise $N$ reste à faire (P2))*
+  - [ ] `[P1/P2]` **Piles de données multiples par thread (assignation statique)** : analyse d'interférence et coloration de graphe attribuant $N$ Data Stacks par thread (fin des collisions entre tableaux croissant simultanément ou imbriqués dans un `क्षेत्र`). *(attribution simple faite : une pile par valeur croissante ; palier C1 fait : réutilisation des identifiants libérés à la sortie des portées `क्षेत्र` sœurs (liste libre, zéro alloca perdue) ; l'extension aux boucles/blocs et la coloration complète minimisant $N$ restent à faire (P2))*
   - [x] `[P1]` **Invariant strict « 1 seule valeur redimensionnable active au sommet par pile »** : croissance `योजय` purement en $O(1)$ sans jamais recopier ni déplacer le tableau (repli par recopie supprimé sur `agni_array_push_id`), garantissant la stabilité absolue des adresses. *(fait pour les variables locales, et pour la sûreté des références dans une fonction ; restent les champs de `रूपम्` quand ils ne sont pas au sommet de la pile commune)*
   - [ ] `[P2]` **Champs `श्रेणी` d'une `रूपम्` : pile propre et sémantique de copie** : recopie encore possible sur `agni_array_push` quand le champ n'est pas au sommet de la pile commune ; leur attribuer une pile dédiée ou redéfinir la copie d'une `रूपम्` à champ croissant.
-  - [ ] `[P2]` **Garde interprocédurale références ↔ `योजय`** : une méthode qui étend `idam.items` ne voit pas aujourd'hui une référence ou tranche prise par l'appelant sur ce champ.
-  - [ ] `[P2]` **Élimination totale de `malloc` / `realloc` / `free` dans [`runtime/runtime.c`](runtime/runtime.c)** : remplacer la réserve fixe de 64 Mo + repli `malloc` par des réservations d'espace d'adressage virtuel multi-Go (`mmap` / `VirtualAlloc`) allouées à la demande par l'OS, et supprimer les `malloc` résiduels (`agni_env_alloc`, `agni_task_spawn`, `agni_nadi_new`, `agni_patha_pankti`).
+  - [x] `[P2]` **Garde interprocédurale références ↔ `योजय`** : une méthode qui étend `idam.items` ne voit pas aujourd'hui une référence ou tranche prise par l'appelant sur ce champ. *(Fait : résumés `push_fields`/`shrink_fields` calculés en point fixe (mutations directes sur `idam`/paramètres + traduction transitive aux sites d'appel, méthode/fonction/UFCS) ; refus si l'appelant détient une vue sur le champ visé. Appels indirects `vidhi` : résumé inconnu conservateur. Restent les vues retournées par des appels.)*
+  - [x] `[P2]` **Élimination totale de `malloc` / `realloc` / `free` dans [`runtime/runtime.c`](runtime/runtime.c)** : remplacer la réserve fixe de 64 Mo + repli `malloc` par des réservations d'espace d'adressage virtuel multi-Go (`mmap` / `VirtualAlloc`) allouées à la demande par l'OS, et supprimer les `malloc` résiduels (`agni_env_alloc`, `agni_task_spawn`, `agni_nadi_new`, `agni_patha_pankti`). *(Fait : réserve virtuelle de 1 Gio par pile (`mmap` anonyme à pages demandées, page de garde, plus de repli heap), environnements/tâches/canaux/files/bornes de lecture de ligne en `mmap` (en-tête de longueur ou tampon groupé), listes internes en croissance `mmap` ; plus aucun `malloc`/`calloc`/`realloc`/`free`/`getline` dans le runtime.)*
 - [x] `[P1/P2]` **Sécurité mémoire inférée sans annotations** :
   - [x] Analyse d'échappement statique (*Escape Analysis*) avec fraîcheur interprocédurale par point fixe.
   - [x] Promotion automatique au retour (`प्रतिगच्छ`) pour `श्रेणी` et `वाक्यम्` construits dans un `क्षेत्र`.
@@ -299,7 +299,7 @@ Concurrence structurée avec tâches jointes en fin de portée et communication 
 - [ ] `[P2/P3]` **Évolution vers le modèle Shared-Nothing complet de Goose (§22)** :
   - [x] `[P2]` **Files typées génériques (`नाडी<T>` / `queue<T>`)** : transporter n'importe quelle **valeur plate `T`** (structures imbriquées, tableaux fixes, sans pointeurs internes) par simple `memcpy` thread-safe, avec `try_recv` non-bloquant et fermeture explicite. *(Livré : type `नाडी[T]`, file d'octets runtime, `queue_new/send/recv/try_recv/close/len/capacity`.)*
   - [ ] `[P3]` **Contextes travailleurs totalement isolés** : compiler chaque tâche/thread travailleur avec ses propres copies des globales et ses propres Data Stacks, en interdisant statiquement le passage de toute référence ou `root struct` entre threads.
-  - [ ] `[P2]` **Tâches typées génériques `प्रतिज्ञा<T>`** : permettre le retour de toute valeur plate `T` (pas seulement `पूर्णाङ्कः`) et la manipulation de poignées comme valeurs typées dans des conteneurs.
+  - [x] `[P2]` **Tâches typées génériques `प्रतिज्ञा<T>`** : permettre le retour de toute valeur plate `T` (pas seulement `पूर्णाङ्कः`) et la manipulation de poignées comme valeurs typées dans des conteneurs. *(Fait pour le retour typé : `pratijna<T>` rend toute valeur plate `T` (scalaires, structures/enums et tableaux en ligne sans Data Stack) via un tampon tas `memcpy` du worker vers l'appelant, double `await` inclus, annotation de la poignée requise ; les poignées restent des variables locales — les stocker dans des conteneurs reste différé.)*
 
 ---
 
@@ -344,7 +344,7 @@ Exploiter toute la puissance de LLVM tout en offrant la fluidité d'interopérab
   - [x] `[P2]` **`os`** complet : `args()`, variables d'environnement, exécution de sous-processus, fichiers/répertoires (`exists`, `remove`, `mkdir`, `read_dir`, E/S binaires), détection de plateforme. *(Livré hors sous-processus (P3) : `os_env`, `os_exists/is_dir/is_file/remove/mkdir`, `os_read_dir`, `os_read_bytes/os_write_bytes`, `os_platform`.)*
   - [x] `[P3]` **`binary`** (lecture/écriture binaire et endianness) & **`base64`**. *(Livrés dans `std/binary.ag` : LE/BE u8/u32/u64/i32/i64 en `Option` bornée, bits f64 via `binary_f64_bytes`/`binary_read_f64`, base64 standard à rejets propres.)*
   - [x] `[P3]` **`json`** (parseur/sérialiseur sans tas sur enums variables) & **`csv`**. *(Livrés dans `std/json.ag`/`std/csv.ag` : Json récursif par poignées, parseur borné à rejets propres, sérialiseur compact ; pretty-print et flux restants.)*
-  - [ ] `[P3]` **`regex`** (moteur d'expressions régulières sans tas) & **`exception`** (helpers pour `return ... from`). *(Regex livré ; helpers d'erreur `expect`/`ok_or`/`unwrap_or_else`/`ok`/`err` livrés dans `vikalpa.ag` — `return ... from` lui-même reste P3.)*
+  - [ ] `[P3]` **`regex`** (moteur d'expressions régulières sans tas) & **`exception`** (helpers pour `return ... from`). *(Regex livré à retour-arrière complet (alternances réessayées, budget anti-ReDoS) ; helpers d'erreur `expect`/`ok_or`/`unwrap_or_else`/`ok`/`err` livrés dans `vikalpa.ag` — `return ... from` lui-même reste P3.)*
   - [ ] `[P3]` **`ffi`** (helpers d'interopérabilité C).
 - [ ] `[P3]` **Paquets multimédias (extensions écosystème via `extern fn`)** :
   - [ ] `[P3]` `gfx` (fenêtrage/GPU/shaders type SDL3), `audio` (mixage PCM), `physics` (corps rigides), `ui` (widgets/polices).
@@ -358,9 +358,9 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 - [x] **Prototype LSP natif écrit en Agni ([`lsp/mukhyam.ag`](lsp/mukhyam.ag) - `agni-lsp`) [Dogfooding]** :
   - [x] Binaire natif `lsp/agni-lsp` compilé avec `-O3`, communication JSON-RPC 2.0 sur `stdin` / `stdout` (`initialize`, `shutdown`, `exit`).
   - [x] Complétion et hover statiques sur les mots-clés bilingues, extension VS Code ([`editors/vscode-agni`](editors/vscode-agni)).
-- [ ] `[P2]` **Serveur LSP complet (`agnic lsp`) branché sur le vrai compilateur** *(vagues 1-2 livrées : diagnostics réels, incrémental, hover/définition/références/complétion — voir ligne 207 ; reste l'export des types/racines du typeur et le refactoring)* :
+- [ ] `[P2]` **Serveur LSP complet (`agnic lsp`) branché sur le vrai compilateur** *(vagues 1-2 + export typé livrés : diagnostics réels, incrémental, hover/définition/références/rename/complétion avec types et racines inférés du typeur — voir ligne 207 ; restent les spans exacts de paramètres, les références inter-fichiers et la complétion des modules importés)* :
   - [x] `[P2]` Remplacer les réponses JSON codées en dur (`id: 1`, `diagnostics: []`) par le lexer, le parser et le typechecker réels d'Agni. *(Fait : `agnic lsp` Rust branché sur le frontend, vagues 1-2.)*
-  - [ ] `[P2]` Implémenter `publishDiagnostics` en direct, *Hover* avec types et racines inférés, *Go to Definition*, *Find References* et autocomplétion contextuelle (champs, méthodes, modules importés, mots-clés bilingues). *(publishDiagnostics réel, hover par mot-clé/déclaration/variable annotée, définition et références textuelles, complétion contextuelle champs/méthodes livrés ; restent types/racines inférés exportés, complétion des modules importés et refactoring.)*
+  - [ ] `[P2]` Implémenter `publishDiagnostics` en direct, *Hover* avec types et racines inférés, *Go to Definition*, *Find References* et autocomplétion contextuelle (champs, méthodes, modules importés, mots-clés bilingues). *(publishDiagnostics réel, hover typé avec racine (export du typeur), définition/références exactes par déclaration, rename de variables locales, complétion contextuelle champs/méthodes sur receveur inféré livrés ; restent les spans exacts de paramètres, l'inter-fichiers et la complétion des modules importés.)*
 - [x] **Contrôle statique (`agnic check`)** :
   - [x] Commande `agnic check <fichier>` validant syntaxe, typage et échappement sans émission de binaire.
 - [ ] `[P3]` **Formateur officiel (`agnic format`)** :
@@ -380,8 +380,8 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 - [ ] `[P0/P2]` **Benchmarks comparatifs** :
   - [ ] `[P0/P2]` Mettre en place une suite de benchmarks comparant Agni face à C, Rust et Goose (temps d'exécution et empreinte mémoire sur Data Stacks). *(Comparaison C/Rust livrée : `benches/compare.sh` + `benches/comparative/RESULTS.md` — parité loop_arith, écart array_index dû aux bornes ; Goose reste à mesurer quand disponible.)* *(base Agni-contre-Agni dans `benches/`)*
 - [ ] `[P0/P2]` **Pipeline CI/CD (GitHub Actions)** :
-  - [ ] `[P0/P2]` Build & Test automatiques sous Linux (Ubuntu), macOS et Windows à chaque commit. *(Linux d'abord, avant les gros refactors (P0) ; macOS et Windows ensuite (P2))* *(workflow Linux poussé, run CI à vérifier ; macOS et Windows restent à faire)*
-  - [ ] `[P2]` Publication automatique des releases avec binaires précompilés.
+  - [ ] `[P0/P2]` Build & Test automatiques sous Linux (Ubuntu), macOS et Windows à chaque commit. *(Linux vert ; jobs macOS et Windows ajoutés au workflow CI (à valider au premier run distant))*
+  - [x] `[P2]` Publication automatique des releases avec binaires précompilés. *(Workflow `release.yml` sur tags `v*` : archives Linux/macOS/Windows avec `agnic` + `std/` — `std/` est retrouvé à côté de l'exécutable, sans `AGNI_STD_DIR` obligatoire.)*
 - [ ] `[P2/P3]` **Documentation officielle (« The Agni Book »)** :
   - [x] `[P2]` Tutoriel pas à pas pour les débutants (dans l'esprit du *Tutorial* Goose). *(Livré : `docs/tutoriel.md` + 9 exemples exécutés, sorties relevées par exécution.)*
   - [ ] `[P3]` Spécification formelle de la grammaire, des classes de taille, des règles de racines/rétrécissement et du modèle mémoire.
@@ -393,13 +393,13 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 Faire connaître Agni. Cette phase ne dépend d'aucun chantier du langage : elle peut avancer en parallèle de P1 et P2. Les tags y gardent leur sens (`[P0]` = bloque le lancement, `[P1 ⚡]` = rapide, `[P3]` = après une première traction).
 
 - [ ] `[P0]` **Prérequis avant de rendre le dépôt public** :
-  - [ ] `[P0]` Ajouter un fichier `LICENSE` (MIT et/ou Apache-2.0, comme l'écosystème Rust) et le champ `license` dans `Cargo.toml`. Sans licence, le code n'est légalement pas réutilisable et beaucoup de développeurs passent leur chemin.
+  - [x] `[P0]` Ajouter un fichier `LICENSE` (MIT et/ou Apache-2.0, comme l'écosystème Rust) et le champ `license` dans `Cargo.toml`. Sans licence, le code n'est légalement pas réutilisable et beaucoup de développeurs passent leur chemin. *(MIT livré.)*
   - [ ] `[P0]` README principal en **anglais** (`README.md`), version française déplacée dans `README.fr.md` avec un lien croisé en tête des deux fichiers.
   - [ ] `[P0]` Réorganiser le README : une phrase d'accroche, puis **`namaste.ag` tout en haut**, Devanāgarī et latin côte à côte avec la sortie du programme, puis l'installation. Les « règles essentielles » passent dans `docs/reference.html`.
   - [ ] `[P0]` Installation en une commande : binaires précompilés Linux (puis macOS et Windows) via GitHub Releases, par exemple avec `cargo-dist`. *(rejoint « Publication automatique des releases », Phase 8)* Documenter clairement la dépendance à `llc` + `gcc`, ou les embarquer dans l'archive.
   - [ ] `[P0]` Passer le dépôt en public.
 - [ ] `[P1 ⚡]` **Vitrine du dépôt** :
-  - [ ] `[P1 ⚡]` Héberger `docs/reference.html` sur **GitHub Pages** et mettre le lien dans la description du dépôt.
+  - [ ] `[P1 ⚡]` Héberger `docs/reference.html` sur **GitHub Pages** et mettre le lien dans la description du dépôt. *(Workflow `pages.yml` prêt ; activation par le mainteneur : Settings → Pages → Source : GitHub Actions, dépôt public requis.)*
   - [ ] `[P1 ⚡]` Description et *topics* GitHub : `programming-language`, `compiler`, `llvm`, `rust`, `sanskrit`, `devanagari`.
   - [x] `[P1 ⚡]` [`CONTRIBUTING.md`](CONTRIBUTING.md) (build, tests, conventions de commit, bilinguisme des exemples) et propositions de `good first issue` (fonctions `vakya`, exemples, `math` — création des issues GitHub à faire par le mainteneur).
   - [x] `[P1 ⚡]` Ranger `PLAN_P0.md`, `PLAN_P1.md` et `PLAN_P1B.md` dans `docs/` pour alléger la racine.
@@ -411,9 +411,9 @@ Faire connaître Agni. Cette phase ne dépend d'aucun chantier du langage : elle
   - [x] `[P1 ⚡]` Remplacer l'emoji 🕉️ (symbole religieux) devant « Bilingue Devanāgarī / Latin » dans le README par un emoji neutre (🔤 ou 📜). Le 🔥 d'Agni reste : c'est l'étymologie du nom.
   - [x] `[P1 ⚡]` Présenter Pāṇini sous l'angle de l'histoire des sciences : grammaire générative, notation souvent comparée à la BNF ([`README.md`](README.md), [`FAQ.md`](FAQ.md), [`FAQ.fr.md`](FAQ.fr.md)).
 - [ ] `[P2]` **Réduire la friction d'essai** :
-  - [ ] `[P2]` Image Docker `agni` contenant `agnic`, `llc`, `gcc` et `std/` (`docker run … agnic run prog.ag`).
-  - [ ] `[P2]` Publier l'extension [`editors/vscode-agni`](editors/vscode-agni) sur le VS Code Marketplace et Open VSX (créer l'éditeur `agni-lang`).
-  - [ ] `[P2]` Grammaire **Tree-sitter** (coloration dans Neovim, Helix, Zed, et sur GitHub via linguist plus tard).
+  - [x] `[P2]` Image Docker `agni` contenant `agnic`, `llc`, `gcc` et `std/` (`docker run … agnic run prog.ag`). *(Livré et vérifié : `Dockerfile` multi-étapes, `docker build -t agni .` puis `agnic run` dans l'image.)*
+  - [ ] `[P2]` Publier l'extension [`editors/vscode-agni`](editors/vscode-agni) sur le VS Code Marketplace et Open VSX (créer l'éditeur `agni-lang`). *(Métadonnées et procédure de publication prêtes ; publication elle-même au mainteneur (identifiants publisher requis).)*
+  - [x] `[P2]` Grammaire **Tree-sitter** (coloration dans Neovim, Helix, Zed, et sur GitHub via linguist plus tard). *(Livré : `editors/tree-sitter-agni/` (grammaire, parseur généré, surlignage vérifié sur les exemples).)*
   - [ ] `[P3]` **Terrain de jeu en ligne** (*playground*) : serveur de compilation isolé (`agnic` + `llc` + `gcc` en bac à sable), ou exécution dans le navigateur si un backend WebAssembly voit le jour.
 - [ ] `[P1]` **Lancement** :
   - [ ] `[P1]` Article de fond (blog, dev.to) : pourquoi Agni, Pāṇini et la grammaire comme système formel, le compilateur natif, le LSP écrit en Agni.
@@ -421,7 +421,7 @@ Faire connaître Agni. Cette phase ne dépend d'aucun chantier du langage : elle
   - [ ] `[P1]` Diffusion ciblée : r/sanskrit, r/developersIndia, communautés tech indiennes, enseignants et départements de sanskrit (Samskrita Bharati), communauté locale à Maurice.
   - [ ] `[P2]` Courte vidéo démo (écrire et compiler un programme en 60 secondes).
 - [ ] `[P2/P3]` **Faire vivre le projet** :
-  - [ ] `[P2]` Releases régulières avec `CHANGELOG.md` ; chaque version est une occasion d'annonce.
+  - [ ] `[P2]` Releases régulières avec `CHANGELOG.md` ; chaque version est une occasion d'annonce. *(`CHANGELOG.md` créé ; la cadence de releases reste au mainteneur.)*
   - [ ] `[P2]` GitHub Discussions (puis Discord si la communauté grandit).
   - [ ] `[P2]` Ajouter Agni sur Rosetta Code (quelques tâches classiques en Devanāgarī et en latin).
   - [ ] `[P3]` Proposer un exposé : meetup local, puis FOSDEM, PyCon India ou une conférence de langages.

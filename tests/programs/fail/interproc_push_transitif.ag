@@ -1,0 +1,18 @@
+// P2 — garde interprocédurale transitive : via() appelle ajoute(), la
+// mutation du champ se propage dans le résumé de via().
+rupam Boite { items: shreni[purnanka] }
+sadhayati Boite {
+    karyam ajoute(n: purnanka) {
+        idam.items.yojaya(n) ;
+    }
+    karyam via(n: purnanka) {
+        idam.ajoute(n) ;
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana b = Boite { items: [1, 2, 3] } ;
+    parivartya r = &b.items[0] ;
+    b.via(4) ;
+    mudraya("%ld\n", r) ;
+    pratigaccha 0 ;
+}

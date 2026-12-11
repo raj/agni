@@ -1,0 +1,17 @@
+// P2 — tâches typées pratijna<T> : flottant, struct plate, u8, tableau fixe,
+// double await (même résultat).
+rupam Bits { a: purnanka, b: purnanka }
+karyam mukhyam() -> purnanka {
+    mana tf: pratijna<dashamsha> = asamakalika { pratigaccha 2.5; };
+    mana ts: pratijna<Bits> = asamakalika { pratigaccha Bits { a: 20, b: 22 }; };
+    mana tu: pratijna<u8> = asamakalika { pratigaccha 250; };
+    mana ta: pratijna<purnanka[3]> = asamakalika { pratigaccha [10, 20, 12]; };
+    mana f = pratikshasva(tf);
+    mana s = pratikshasva(ts);
+    mana u = pratikshasva(tu);
+    mana arr = pratikshasva(ta);
+    mudraya("%f %ld %ld %ld\n", f, u, s.a + s.b, arr[0] + arr[1] + arr[2]);
+    mana f2 = pratikshasva(tf);
+    mudraya("%f\n", f2);
+    pratigaccha 0;
+}

@@ -1,0 +1,8 @@
+// P2 — une tâche ne peut pas rendre une autre poignée de tâche.
+karyam mukhyam() -> purnanka {
+    mana t: pratijna<pratijna<purnanka>> = asamakalika {
+        mana inner = asamakalika { pratigaccha 1; };
+        pratigaccha inner;
+    };
+    pratigaccha 0;
+}

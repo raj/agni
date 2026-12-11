@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+            archive: tar.gz
+          - platform: macos-arm64
+            runner: macos-latest
+            archive: tar.gz
+          - platform: windows-x86_64
+            runner: windows-latest
+            archive: zip
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: Paquet (agnic + std/)
+        shell: bash
+        run: |
+          STAGE="agni-${GITHUB_REF_NAME:-dev}-${{ matrix.platform }}"
+          mkdir -p "$STAGE/bin"
+          if [ "${{ matrix.platform }}" = "windows-x86_64" ]; then
+            cp target/release/agnic.exe "$STAGE/bin/"
+          else
+            cp target/release/agnic "$STAGE/bin/"
+          fi
+          cp -r std "$STAGE/std"
+          cp README.md LICENSE CHANGELOG.md "$STAGE/"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd "$STAGE" && 7z a -tzip "../$STAGE.zip" .)
+          else
+            tar -czf "$STAGE.tar.gz" "$STAGE"
+          fi
+
+      - name: Publier l'artefact de build
+        if: matrix.archive != 'zip'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agni-${{ matrix.platform }}
+          path: agni-*.tar.gz
+          if-no-files-found: error
+
+      - name: Publier l'artefact de build (Windows)
+        if: matrix.archive == 'zip'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agni-${{ matrix.platform }}-zip
+          path: agni-*.zip
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Créer la release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/**/*.tar.gz
+            dist/**/*.zip

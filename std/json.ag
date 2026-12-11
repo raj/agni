@@ -263,6 +263,52 @@ karyam json_parse_object(st: JsonParser&) -> Option<Json> {
     pratigaccha option_some(Json::obj(pairs));
 }
 
+karyam json_number_valid(token: vakyam) -> satyam {
+    // RFC 8259 : nombre = [minus] int [frac] [exp] ;
+    // int = 0 / digit1-9 *digit ; frac = "." 1*digit ; exp = [eE] [+-] 1*digit.
+    mana n: purnanka = token.dairghyam();
+    parivartya i: purnanka = 0;
+    yadi (i < n && token[i] == 45) {
+        i = i + 1;
+    }
+    yadi (i >= n) {
+        pratigaccha mithya;
+    }
+    yadi (token[i] == 48) {
+        i = i + 1;
+    }
+    anyatha yadi (token[i] >= 49 && token[i] <= 57) {
+        yavat (i < n && token[i] >= 48 && token[i] <= 57) {
+            i = i + 1;
+        }
+    }
+    anyatha {
+        pratigaccha mithya;
+    }
+    yadi (i < n && token[i] == 46) {
+        i = i + 1;
+        yadi (i >= n || token[i] < 48 || token[i] > 57) {
+            pratigaccha mithya;
+        }
+        yavat (i < n && token[i] >= 48 && token[i] <= 57) {
+            i = i + 1;
+        }
+    }
+    yadi (i < n && (token[i] == 101 || token[i] == 69)) {
+        i = i + 1;
+        yadi (i < n && (token[i] == 43 || token[i] == 45)) {
+            i = i + 1;
+        }
+        yadi (i >= n || token[i] < 48 || token[i] > 57) {
+            pratigaccha mithya;
+        }
+        yavat (i < n && token[i] >= 48 && token[i] <= 57) {
+            i = i + 1;
+        }
+    }
+    pratigaccha i == n;
+}
+
 karyam json_parse_number(st: JsonParser&) -> Option<Json> {
     parivartya start: purnanka = st.i;
     parivartya done: satyam = mithya;
@@ -276,6 +322,9 @@ karyam json_parse_number(st: JsonParser&) -> Option<Json> {
         }
     }
     mana token: vakyam = vakya_slice_str(st.s, start, st.i);
+    yadi (!json_number_valid(token)) {
+        pratigaccha option_none();
+    }
     mana iv, iok = string_parse_int(token);
     yadi (iok) {
         parivartya bad: satyam = mithya;

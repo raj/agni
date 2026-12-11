@@ -56,12 +56,40 @@ fn is_reserved_type_name(s: &str) -> bool {
 }
 
 /// Répertoire de la bibliothèque standard (मूल / mūla) : variable
-/// d'environnement `AGNI_STD_DIR`, sinon le dossier `std/` du dépôt.
+/// d'environnement `AGNI_STD_DIR`, sinon le dossier `std/` situé à côté de
+/// l'exécutable `agnic` (distribution binaire : `<bin>/std`) ou dans son
+/// parent (layout `target/<profil>/agnic` sur un dépôt), sinon le dossier
+/// `std/` du dépôt figé au moment du build (développement).
 pub fn std_dir() -> PathBuf {
     match std::env::var_os("AGNI_STD_DIR") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/std")),
+        Some(dir) if !dir.is_empty() => return PathBuf::from(dir),
+        _ => {}
     }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(found) = std_dir_from_exe_dir(exe.parent())
+    {
+        return found;
+    }
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/std"))
+}
+
+/// Cherche `std/` à côté d'un exécutable, puis dans son dossier parent.
+/// Cœur pur (testable) de [`std_dir`].
+fn std_dir_from_exe_dir(exe_dir: Option<&Path>) -> Option<PathBuf> {
+    let exe_dir = exe_dir?;
+    let beside = exe_dir.join("std");
+    if beside.is_dir() {
+        return Some(beside);
+    }
+    let parent = exe_dir.parent()?.join("std");
+    if parent.is_dir() {
+        return Some(parent);
+    }
+    let grandparent = exe_dir.parent()?.parent()?.join("std");
+    if grandparent.is_dir() {
+        return Some(grandparent);
+    }
+    None
 }
 
 /// Résolution d'un chemin d'आयात (import) :
@@ -1635,7 +1663,21 @@ impl Parser {
                     Ok(Type::Shreni(Box::new(Type::Int(IntKind::U8))))
                 }
                 "shunyam" | "void" | "शून्यम्" => Ok(Type::Shunyam),
-                "pratijna" | "प्रतिज्ञा" | "task" => Ok(Type::Pratijna),
+                "pratijna" | "प्रतिज्ञा" | "task" => {
+                    if self.match_token(&TokenKind::Less) {
+                        let args = self.parse_type_args()?;
+                        if args.len() != 1 {
+                            let tok = self.peek().clone();
+                            return Err(format!(
+                                "Erreur de syntaxe à {}:{} : प्रतिज्ञा (pratijna) attend exactement un type de résultat (ex. pratijna<dashamsha>)",
+                                tok.line, tok.col
+                            ));
+                        }
+                        Ok(Type::Pratijna(Box::new(args.into_iter().next().unwrap())))
+                    } else {
+                        Ok(Type::Pratijna(Box::new(Type::Int(IntKind::I64))))
+                    }
+                }
                 "shreni" | "श्रेणी" => {
                     if self.match_token(&TokenKind::LBracket) {
                         let inner = self.parse_type()?;
@@ -2251,12 +2293,16 @@ impl Parser {
     /// `असमकालिक { ... }` sans poignée : tâche lancée puis jointe
     /// automatiquement (concurrence structurée).
     fn parse_async(&mut self) -> Result<StatementKind, Diag> {
-        self.parse_async_with(None)
+        self.parse_async_with(None, Type::Int(IntKind::I64))
     }
 
     /// Corps d'un `असमकालिक` ; `task_var` = nom de la poignée pour
-    /// `मान t = असमकालिक { ... };` (type प्रतिज्ञा / pratijna).
-    fn parse_async_with(&mut self, task_var: Option<String>) -> Result<StatementKind, Diag> {
+    /// `मान t = असमकालिक { ... };` (type `pratijna<T>`, `result_ty` = `T`).
+    fn parse_async_with(
+        &mut self,
+        task_var: Option<String>,
+        result_ty: Type,
+    ) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'asamakalika'
         self.expect(&TokenKind::LBrace, "attendu '{' après 'असमकालिक'")?;
         let mut body = Vec::new();
@@ -2271,7 +2317,11 @@ impl Parser {
         self.loop_depth = saved_loop_depth;
         self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'असमकालिक'")?;
         self.match_token(&TokenKind::Semicolon);
-        Ok(StatementKind::Async { task_var, body })
+        Ok(StatementKind::Async {
+            task_var,
+            result_ty,
+            body,
+        })
     }
 
     fn parse_chan_send(&mut self) -> Result<StatementKind, Diag> {
@@ -2494,15 +2544,17 @@ impl Parser {
         // Tâche avec poignée : `मान t = असमकालिक { ... };`
         // (annotation optionnelle `मान t: प्रतिज्ञा = ...`).
         if self.check(&TokenKind::Asamakalika) {
-            if let Some(ref t) = ty
-                && *t != Type::Pratijna
-            {
-                return Err(format!(
-                    "Erreur de type à {}:{} : la variable '{}' reçoit une tâche असमकालिक, son type doit être प्रतिज्ञा (pratijna), pas {}",
-                    name_tok.line, name_tok.col, name, t
-                ));
-            }
-            return self.parse_async_with(Some(name));
+            let result_ty = match &ty {
+                Some(Type::Pratijna(elem)) => (**elem).clone(),
+                Some(t) => {
+                    return Err(format!(
+                        "Erreur de type à {}:{} : la variable '{}' reçoit une tâche असमकालिक, son type doit être प्रतिज्ञा (pratijna), pas {}",
+                        name_tok.line, name_tok.col, name, t
+                    ));
+                }
+                None => Type::Int(IntKind::I64),
+            };
+            return self.parse_async_with(Some(name), result_ty);
         }
 
         let init = self.parse_expr(0)?;
@@ -4172,6 +4224,33 @@ mod tests {
     }
 
     #[test]
+    fn test_std_dir_from_exe_dir_layouts() {
+        let base = std::env::temp_dir().join("agni_test_std_dir_layout");
+        let _ = std::fs::remove_dir_all(&base);
+        let bin = base.join("bin");
+        let std = bin.join("std");
+        std::fs::create_dir_all(&std).unwrap();
+        assert_eq!(
+            std_dir_from_exe_dir(Some(&bin)),
+            Some(std),
+            "distribution : std/ à côté de l'exécutable"
+        );
+
+        let nested = base.join("target").join("release");
+        assert_eq!(std_dir_from_exe_dir(Some(&nested)), None);
+        let _ = std::fs::create_dir_all(base.join("std"));
+        assert_eq!(
+            std_dir_from_exe_dir(Some(&nested)),
+            Some(base.join("std")),
+            "dépôt : std/ deux niveaux au-dessus de target/<profil>"
+        );
+
+        let empty = base.join("other").join("target").join("release");
+        assert_eq!(std_dir_from_exe_dir(Some(&empty)), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn test_import_std_from_any_directory() {
         // Un fichier hors du dépôt importe "std/mula.ag" (qui importe lui-même
         // "std/io.ag", ...) : tout doit être trouvé sans dépendre du CWD.
@@ -4249,7 +4328,12 @@ mod tests {
         ));
         for src in ["pratijna", "प्रतिज्ञा", "task"] {
             let p = parse_ok(&format!("karyam f(x: {}) {{ }}", src));
-            assert_eq!(p.functions[0].params[0].ty, Type::Pratijna, "{}", src);
+            assert_eq!(
+                p.functions[0].params[0].ty,
+                Type::Pratijna(Box::new(Type::Int(IntKind::I64))),
+                "{}",
+                src
+            );
         }
     }
 
@@ -4263,7 +4347,7 @@ mod tests {
              pratigaccha pratikshasva(t);",
         );
         match body[0].kind() {
-            StatementKind::Async { task_var, body } => {
+            StatementKind::Async { task_var, body, .. } => {
                 assert_eq!(task_var.as_deref(), Some("t"));
                 assert_eq!(body.len(), 2);
                 assert!(matches!(body[1].kind(), StatementKind::Return(Some(_))));

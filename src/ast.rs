@@ -65,8 +65,10 @@ pub enum Type {
     /// Tranche `T[:]` (étape 10) : vue `(adresse, longueur)` sur un tableau,
     /// sans possession — les règles de racine de l'étape 9 s'appliquent.
     Slice(Box<Type>),
-    Nadi,     // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
-    Pratijna, // प्रतिज्ञा / pratijna : poignée de tâche असमकालिक (await → पूर्णाङ्कः)
+    Nadi, // नाडी / nadi : canal (CSP) d'entiers पूर्णाङ्कः
+    /// Poignée de tâche `असमकालिक` : `Pratijna(T)` rend `T` à l'attente
+    /// (`pratikshasva`) ; `pratijna` nu ≡ `Pratijna(purnanka)` (rétro-compatible).
+    Pratijna(Box<Type>),
     /// Agrégat de plusieurs valeurs de retour (`-> T1, T2`). Interne : il
     /// n'apparaît que comme type de retour d'une fonction, jamais comme type
     /// de variable, de paramètre ou de champ.
@@ -206,7 +208,13 @@ impl std::fmt::Display for Type {
             ),
             Type::Slice(elem) => write!(f, "{}[:]", elem),
             Type::Nadi => write!(f, "नाडी (nadi / canal)"),
-            Type::Pratijna => write!(f, "प्रतिज्ञा (pratijna / tâche)"),
+            Type::Pratijna(elem) => {
+                if **elem == Type::Int(crate::ty::IntKind::I64) {
+                    write!(f, "प्रतिज्ञा (pratijna / tâche)")
+                } else {
+                    write!(f, "प्रतिज्ञा<{}>", elem)
+                }
+            }
             Type::Tuple(types) => {
                 write!(
                     f,
@@ -602,6 +610,9 @@ pub enum StatementKind {
     },
     Async {
         task_var: Option<String>,
+        /// Type du résultat rendu par la tâche (`प्रतिज्ञा<T>` annoté, sinon
+        /// `purnanka`) : source unique pour typeur, monomorphisation, codegen.
+        result_ty: Type,
         body: Vec<Statement>,
     },
     ChanSend {

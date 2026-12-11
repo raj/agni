@@ -380,7 +380,7 @@ fn layout_size_and_align_rec(
         | Type::VarintArray(_)
         | Type::GrowShrinkArray(_)
         | Type::Queue(_)
-        | Type::Pratijna
+        | Type::Pratijna(_)
         | Type::Ref { .. }
         | Type::Vidhi { .. } => Ok((8, 8)),
         Type::Custom(name) => {
@@ -470,7 +470,7 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             | Type::VarintArray(_)
             | Type::GrowShrinkArray(_)
             | Type::Queue(_)
-            | Type::Pratijna
+            | Type::Pratijna(_)
             | Type::Ref { .. }
             | Type::Vidhi { .. } => Ok(Some(8)),
             Type::Slice(_) => Ok(Some(16)),
@@ -774,7 +774,10 @@ mod tests {
             Ok((8, 8))
         );
         assert_eq!(layout_size_and_align(&Type::Nadi, empty), Ok((8, 8)));
-        assert_eq!(layout_size_and_align(&Type::Pratijna, empty), Ok((8, 8)));
+        assert_eq!(
+            layout_size_and_align(&Type::Pratijna(Box::new(Type::Int(IntKind::I64))), empty),
+            Ok((8, 8))
+        );
         assert_eq!(
             layout_size_and_align(&Type::Shreni(Box::new(Type::Int(IntKind::U8))), empty),
             Ok((8, 8))

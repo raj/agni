@@ -1,0 +1,5 @@
+// P2 — le résultat rendu doit correspondre au T annoté de pratijna<T>.
+karyam mukhyam() -> purnanka {
+    mana t: pratijna<dashamsha> = asamakalika { pratigaccha "x"; };
+    pratigaccha 0;
+}

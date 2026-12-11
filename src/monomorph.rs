@@ -69,6 +69,7 @@ fn ty_has_generic(ty: &Type) -> bool {
         | Type::VarintArray(e)
         | Type::GrowShrinkArray(e)
         | Type::Queue(e)
+        | Type::Pratijna(e)
         | Type::Slice(e) => ty_has_generic(e),
         Type::Ref { pointee, .. } => ty_has_generic(pointee),
         Type::Vidhi { params, ret } => params.iter().any(ty_has_generic) || ty_has_generic(ret),
@@ -99,9 +100,10 @@ fn stmt_has_generic(s: &Statement) -> bool {
         StatementKind::ChanSend { channel, expr } => {
             expr_has_generic(channel) || expr_has_generic(expr)
         }
-        StatementKind::Scope(b) | StatementKind::Async { body: b, .. } => {
-            b.iter().any(stmt_has_generic)
-        }
+        StatementKind::Scope(b) => b.iter().any(stmt_has_generic),
+        StatementKind::Async {
+            result_ty, body, ..
+        } => ty_has_generic(result_ty) || body.iter().any(stmt_has_generic),
         StatementKind::For { iter, body, .. } => {
             expr_has_generic(iter) || body.iter().any(stmt_has_generic)
         }
@@ -235,7 +237,7 @@ pub fn type_key(ty: &Type) -> String {
         Type::Satyam => "satyam".to_string(),
         Type::Shunyam => "shunyam".to_string(),
         Type::Nadi => "nadi".to_string(),
-        Type::Pratijna => "pratijna".to_string(),
+        Type::Pratijna(e) => format!("pratijna<{}>", type_key(e)),
         Type::Custom(name) | Type::TypeParam(name) => name.clone(),
         Type::Generic { name, args } => specialized_name(name, args),
         Type::Shreni(e) => format!("{}[>..]", type_key(e)),
@@ -800,6 +802,7 @@ impl Mono {
             | Type::VarintArray(e)
             | Type::GrowShrinkArray(e)
             | Type::Queue(e)
+            | Type::Pratijna(e)
             | Type::Slice(e) => self.prevalidate_type(e, active_tp),
             Type::Ref { pointee, .. } => self.prevalidate_type(pointee, active_tp),
             Type::Tuple(ts) => ts
@@ -905,6 +908,7 @@ impl Mono {
             | Type::VarintArray(e)
             | Type::GrowShrinkArray(e)
             | Type::Queue(e)
+            | Type::Pratijna(e)
             | Type::Slice(e)
             | Type::Ref { pointee: e, .. } => 1 + self.type_complexity(e),
             Type::Tuple(ts) => 1 + ts.iter().map(|t| self.type_complexity(t)).sum::<usize>(),
@@ -956,6 +960,7 @@ impl Mono {
                 Type::GrowShrinkArray(Box::new(self.instantiate_type(e, subst)?))
             }
             Type::Queue(e) => Type::Queue(Box::new(self.instantiate_type(e, subst)?)),
+            Type::Pratijna(e) => Type::Pratijna(Box::new(self.instantiate_type(e, subst)?)),
             Type::Slice(e) => Type::Slice(Box::new(self.instantiate_type(e, subst)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -1430,6 +1435,7 @@ impl Mono {
                 Type::GrowShrinkArray(Box::new(self.subst_type_rec(*e, subst)?))
             }
             Type::Queue(e) => Type::Queue(Box::new(self.subst_type_rec(*e, subst)?)),
+            Type::Pratijna(e) => Type::Pratijna(Box::new(self.subst_type_rec(*e, subst)?)),
             Type::Slice(e) => Type::Slice(Box::new(self.subst_type_rec(*e, subst)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -1609,8 +1615,14 @@ impl Mono {
                 self.subst_expr(channel, subst)?;
                 self.subst_expr(expr, subst)?;
             }
-            StatementKind::Scope(b) | StatementKind::Async { body: b, .. } => {
+            StatementKind::Scope(b) => {
                 self.subst_stmts(b, subst)?;
+            }
+            StatementKind::Async {
+                result_ty, body, ..
+            } => {
+                self.subst_type_shallow(result_ty, subst)?;
+                self.subst_stmts(body, subst)?;
             }
             StatementKind::For { iter, body, .. } => {
                 self.subst_expr(iter, subst)?;
@@ -1965,18 +1977,22 @@ impl Mono {
                 env.pop_scope();
                 res?;
             }
-            StatementKind::Async { task_var, body } => {
+            StatementKind::Async {
+                task_var,
+                result_ty,
+                body,
+            } => {
                 if let Some(v) = task_var {
                     env.insert(
                         v.clone(),
                         VarEntry {
-                            ty: Type::Pratijna,
+                            ty: Type::Pratijna(Box::new(result_ty.clone())),
                             mutable: false,
                         },
                     );
                 }
                 let saved_ret = self.current_ret_type.clone();
-                self.current_ret_type = Some(Type::Int(IntKind::I64));
+                self.current_ret_type = Some(result_ty.clone());
                 env.push_scope();
                 let res = self.lower_block(body, env);
                 env.pop_scope();
@@ -2444,7 +2460,14 @@ impl Mono {
                 type_args,
                 args,
             } => self.lower_method_call(object, method, type_args, args, expected, env),
-            ExprKind::Await(inner) | ExprKind::ChanRecv(inner) => {
+            ExprKind::Await(inner) => {
+                let t = self.lower_expr(inner, None, env)?;
+                Ok(match t {
+                    Type::Pratijna(elem) => *elem,
+                    _ => Type::Int(IntKind::I64),
+                })
+            }
+            ExprKind::ChanRecv(inner) => {
                 self.lower_expr(inner, None, env)?;
                 Ok(Type::Int(IntKind::I64))
             }
@@ -3263,6 +3286,7 @@ impl Mono {
                 Type::GrowShrinkArray(Box::new(self.partial_subst(e, bindings)))
             }
             Type::Queue(e) => Type::Queue(Box::new(self.partial_subst(e, bindings))),
+            Type::Pratijna(e) => Type::Pratijna(Box::new(self.partial_subst(e, bindings))),
             Type::Slice(e) => Type::Slice(Box::new(self.partial_subst(e, bindings))),
             Type::Ref {
                 pointee,
@@ -3334,6 +3358,7 @@ impl Mono {
                 | Type::BoundedArray(a, _),
             ) => self.unify_type(p, a, is_lit, bindings),
             (Type::Queue(p), Type::Queue(a)) => self.unify_type(p, a, is_lit, bindings),
+            (Type::Pratijna(p), Type::Pratijna(a)) => self.unify_type(p, a, is_lit, bindings),
             (Type::FixedArray(p, k1), Type::FixedArray(a, k2)) if k1 == k2 => {
                 self.unify_type(p, a, is_lit, bindings)
             }

@@ -109,6 +109,9 @@ struct FnCtx {
     growable_slots: HashMap<String, (i64, String)>,
     /// Prochain identifiant de pile propre (1 = première variable).
     next_stack_id: i64,
+    /// Identifiants libérés à la sortie d'une portée `क्षेत्र` (réutilisation
+    /// lexicale façon coloration : les portées sœurs partagent le même id).
+    free_stack_ids: Vec<i64>,
     /// Portées `defer` actives (P2 vague 4), de la plus externe à la plus
     /// interne ; chaque portée liste ses corps enregistrés dans l'ordre.
     defer_scopes: Vec<Vec<Vec<Statement>>>,
@@ -128,6 +131,7 @@ impl FnCtx {
             growables: Vec::new(),
             growable_slots: HashMap::new(),
             next_stack_id: 1,
+            free_stack_ids: Vec::new(),
             defer_scopes: Vec::new(),
         }
     }
@@ -472,7 +476,7 @@ impl CodeGen {
             Type::Vidhi { .. } => "i8*".to_string(),
             Type::TypeParam(n) => format!("%typeparam.{}", mangle(n)),
             Type::Generic { name, .. } => self.custom_ty(name),
-            Type::Nadi | Type::Pratijna => "i8*".to_string(),
+            Type::Nadi | Type::Pratijna(_) => "i8*".to_string(),
             Type::Tuple(types) => format!(
                 "{{ {} }}",
                 types
@@ -513,7 +517,7 @@ impl CodeGen {
             | Type::GrowShrinkArray(_)
             | Type::Queue(_)
             | Type::Nadi
-            | Type::Pratijna
+            | Type::Pratijna(_)
             | Type::Ref { .. }
             | Type::Vidhi { .. } => "null",
             Type::Custom(_)
@@ -1801,8 +1805,14 @@ impl CodeGen {
     /// Réserve un identifiant de pile propre pour une variable croissante et
     /// sauvegarde le sommet courant (restauration en sortie de portée).
     fn declare_growable_slot(&mut self, _out: &mut String) -> (i64, String) {
-        let id = self.ctx.next_stack_id;
-        self.ctx.next_stack_id += 1;
+        let id = match self.ctx.free_stack_ids.pop() {
+            Some(id) => id,
+            None => {
+                let id = self.ctx.next_stack_id;
+                self.ctx.next_stack_id += 1;
+                id
+            }
+        };
         let saved_slot = self.alloca(&Type::Int(IntKind::I64));
         // Initialisation hissée en bloc d'entrée (avec l'alloca) : une
         // variable croissante déclarée dans une branche non exécutée
@@ -1819,6 +1829,22 @@ impl CodeGen {
             top, saved_slot
         ));
         (id, saved_slot)
+    }
+
+    /// Libère les identifiants des piles propres déclarées depuis `from`
+    /// (une seule fois chacun, et jamais s'ils restent vivants avant `from`) :
+    /// réutilisation lexicale entre portées `क्षेत्र` sœurs.
+    fn release_growable_ids_from(&mut self, from: usize) {
+        let freed: Vec<i64> = self.ctx.growables[from..]
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        for id in freed {
+            let still_live = self.ctx.growables[..from].iter().any(|(x, _)| *x == id);
+            if !still_live && !self.ctx.free_stack_ids.contains(&id) {
+                self.ctx.free_stack_ids.push(id);
+            }
+        }
     }
 
     /// Ramène les piles propres des variables déclarées depuis l'indice
@@ -2679,16 +2705,29 @@ impl CodeGen {
                 ("i32".to_string(), Some(v))
             }
             FnKind::Task => {
-                // Résultat de la tâche : पूर्णाङ्कः transporté dans le i8* de retour
-                let v = match val {
-                    Some((v, Type::Int(IntKind::I64))) => {
-                        let r = self.new_reg();
-                        out.push_str(&format!("  {} = inttoptr i64 {} to i8*\n", r, v));
-                        r
-                    }
-                    _ => "null".to_string(),
-                };
-                ("i8*".to_string(), Some(v))
+                // Résultat de la tâche : copie tas de la valeur plate rendue
+                // (types `pratijna<T>`), transportée en `i8*` ; le worker la
+                // recopie dans le tampon de la tâche avant de libérer ses piles.
+                let size = self.layout_size_and_align(&ret_type)?.0.max(1);
+                let buf = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i8* @agni_env_alloc(i64 {})\n",
+                    buf, size
+                ));
+                let ptr = self.new_reg();
+                let ty_str = self.llvm_type(&ret_type);
+                out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", ptr, buf, ty_str));
+                match val {
+                    Some((v, _)) => self.store_value(&ret_type, &v, &ptr, out)?,
+                    None => out.push_str(&format!(
+                        "  store {} zeroinitializer, {}* {}, align {}\n",
+                        ty_str,
+                        ty_str,
+                        ptr,
+                        llvm_align(&ret_type)
+                    )),
+                }
+                ("i8*".to_string(), Some(buf))
             }
             FnKind::Normal => match &ret_type {
                 Type::Shunyam => ("void".to_string(), None),
@@ -3671,6 +3710,7 @@ impl CodeGen {
                     // après jointure des tâches (le rollback commun joint).
                     self.emit_growable_restores(growable0, out);
                 }
+                self.release_growable_ids_from(growable0);
                 self.ctx.growables.truncate(growable0);
                 Ok(terminated)
             }
@@ -3886,8 +3926,12 @@ impl CodeGen {
                 ));
                 Ok(false)
             }
-            StatementKind::Async { task_var, body } => {
-                self.generate_async(task_var.as_deref(), body, locals, out)?;
+            StatementKind::Async {
+                task_var,
+                result_ty,
+                body,
+            } => {
+                self.generate_async(task_var.as_deref(), result_ty.clone(), body, locals, out)?;
                 Ok(false)
             }
             StatementKind::ChanSend { channel, expr } => {
@@ -5093,6 +5137,7 @@ impl CodeGen {
     fn generate_async(
         &mut self,
         task_var: Option<&str>,
+        result_ty: Type,
         body: &[Statement],
         locals: &mut Locals,
         out: &mut String,
@@ -5104,7 +5149,7 @@ impl CodeGen {
         collect_names_in_block(body, &mut used);
         let captured: BTreeMap<&String, &(String, Type)> = locals
             .iter()
-            .filter(|(n, (_, ty))| used.contains(n.as_str()) && *ty != Type::Pratijna)
+            .filter(|(n, (_, ty))| used.contains(n.as_str()) && !matches!(ty, Type::Pratijna(_)))
             .collect();
         let mut slots: Vec<(String, Type)> = Vec::new();
         let mut name_slots: Vec<(String, usize)> = Vec::new();
@@ -5182,7 +5227,7 @@ impl CodeGen {
         let task_text = self.emit_function(
             signature,
             FnKind::Task,
-            &Type::Int(IntKind::I64),
+            &result_ty,
             body,
             |cg, t_locals, t_out| {
                 if let Some(env_ty) = env_ty.as_ref() {
@@ -5212,14 +5257,16 @@ impl CodeGen {
         self.aux_functions.push_str(&task_text);
 
         let handle = self.new_reg();
+        let result_size = self.layout_size_and_align(&result_ty)?.0.max(1);
         out.push_str(&format!(
-            "  {} = call i8* @agni_task_spawn(i8* bitcast (i8* (i8*)* @{} to i8*), i8* {})\n",
-            handle, task_name, env_raw
+            "  {} = call i8* @agni_task_spawn(i8* bitcast (i8* (i8*)* @{} to i8*), i8* {}, i64 {})\n",
+            handle, task_name, env_raw, result_size
         ));
         if let Some(t) = task_var {
-            let slot = self.alloca(&Type::Pratijna);
+            let handle_ty = Type::Pratijna(Box::new(result_ty));
+            let slot = self.alloca(&handle_ty);
             out.push_str(&format!("  store i8* {}, i8** {}, align 8\n", handle, slot));
-            locals.insert(t.to_string(), (slot, Type::Pratijna));
+            locals.insert(t.to_string(), (slot, handle_ty));
         }
         Ok(())
     }
@@ -6544,18 +6591,28 @@ impl CodeGen {
             }
             ExprKind::Await(e) => {
                 let (handle, ty) = self.generate_expr(e, locals, out)?;
-                if ty != Type::Pratijna {
-                    return Err(format!(
-                        "'प्रतीक्षस्व' (pratikshasva / await) attend une प्रतिज्ञा (pratijna), trouvé {}",
-                        ty
-                    ));
-                }
-                let r = self.new_reg();
+                let elem_ty = match ty {
+                    Type::Pratijna(elem) => *elem,
+                    other => {
+                        return Err(format!(
+                            "'प्रतीक्षस्व' (pratikshasva / await) attend une प्रतिज्ञा (pratijna), trouvé {}",
+                            other
+                        ));
+                    }
+                };
+                let elem_str = self.llvm_type(&elem_ty);
+                let slot = self.alloca(&elem_ty);
+                let bc = self.new_reg();
                 out.push_str(&format!(
-                    "  {} = call i64 @agni_task_await(i8* {})\n",
-                    r, handle
+                    "  {} = bitcast {}* {} to i8*\n",
+                    bc, elem_str, slot
                 ));
-                Ok((r, Type::Int(IntKind::I64)))
+                out.push_str(&format!(
+                    "  call void @agni_task_await_into(i8* {}, i8* {})\n",
+                    handle, bc
+                ));
+                let value = self.load_value(&elem_ty, &slot, out);
+                Ok((value, elem_ty))
             }
             ExprKind::ChanRecv(ch) => {
                 let ch = self.generate_channel(ch, locals, out)?;
@@ -7329,6 +7386,9 @@ impl CodeGen {
                     }
                 };
                 let elem_str = self.llvm_type(&elem_ty);
+                // Type de taille nulle : le runtime force elem_size=1, les
+                // tampons sont donc des octets (jamais un alloca {} de 0 octet).
+                let zero_size = self.layout_size_and_align(&elem_ty)?.0 == 0;
                 match func {
                     "queue_close" => {
                         out.push_str(&format!(
@@ -7351,13 +7411,24 @@ impl CodeGen {
                     "queue_send" => {
                         let (val, _) =
                             self.generate_expr_for_target(&args[1], &elem_ty, locals, out)?;
-                        let tmp = self.alloca(&elem_ty);
-                        self.store_value(&elem_ty, &val, &tmp, out)?;
-                        let bc = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = bitcast {}* {} to i8*\n",
-                            bc, elem_str, tmp
-                        ));
+                        // Taille nulle : tampon octet, aucun store (valeur vide).
+                        let tmp = if zero_size {
+                            self.alloca(&Type::Int(IntKind::U8))
+                        } else {
+                            let tmp = self.alloca(&elem_ty);
+                            self.store_value(&elem_ty, &val, &tmp, out)?;
+                            tmp
+                        };
+                        let bc = if zero_size {
+                            tmp
+                        } else {
+                            let bc = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = bitcast {}* {} to i8*\n",
+                                bc, elem_str, tmp
+                            ));
+                            bc
+                        };
                         out.push_str(&format!(
                             "  call void @agni_tqueue_send(i8* {}, i8* {})\n",
                             qv, bc
@@ -7369,14 +7440,28 @@ impl CodeGen {
                         let try_only = func == "queue_try_recv";
                         let (dval, _) =
                             self.generate_expr_for_target(&args[1], &elem_ty, locals, out)?;
-                        let def_slot = self.alloca(&elem_ty);
-                        self.store_value(&elem_ty, &dval, &def_slot, out)?;
-                        let out_slot = self.alloca(&elem_ty);
-                        let bc = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = bitcast {}* {} to i8*\n",
-                            bc, elem_str, out_slot
-                        ));
+                        let def_slot = if zero_size {
+                            self.alloca(&Type::Int(IntKind::U8))
+                        } else {
+                            let def_slot = self.alloca(&elem_ty);
+                            self.store_value(&elem_ty, &dval, &def_slot, out)?;
+                            def_slot
+                        };
+                        let out_slot = if zero_size {
+                            self.alloca(&Type::Int(IntKind::U8))
+                        } else {
+                            self.alloca(&elem_ty)
+                        };
+                        let bc = if zero_size {
+                            out_slot.clone()
+                        } else {
+                            let bc = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = bitcast {}* {} to i8*\n",
+                                bc, elem_str, out_slot
+                            ));
+                            bc
+                        };
                         let fname = if try_only {
                             "agni_tqueue_try_recv"
                         } else {
@@ -7395,13 +7480,17 @@ impl CodeGen {
                             "  br i1 {}, label %{}, label %{}\n{}:\n",
                             is_zero, copy_lbl, done_lbl, copy_lbl
                         ));
-                        let dloaded = self.load_value(&elem_ty, &def_slot, out);
-                        self.store_value(&elem_ty, &dloaded, &out_slot, out)?;
+                        if !zero_size {
+                            let dloaded = self.load_value(&elem_ty, &def_slot, out);
+                            self.store_value(&elem_ty, &dloaded, &out_slot, out)?;
+                        }
                         out.push_str(&format!("  br label %{}\n{}:\n", done_lbl, done_lbl));
                         if try_only {
                             let ok = self.new_reg();
                             out.push_str(&format!("  {} = trunc i64 {} to i1\n", ok, status));
-                            let value = if matches!(
+                            let value = if zero_size {
+                                "zeroinitializer".to_string()
+                            } else if matches!(
                                 elem_ty,
                                 Type::Custom(_)
                                     | Type::FixedArray(_, _)
@@ -7434,6 +7523,8 @@ impl CodeGen {
                                 agg, ty_str, base, ok
                             ));
                             Ok((agg, ret_ty))
+                        } else if zero_size {
+                            Ok(("zeroinitializer".to_string(), elem_ty))
                         } else {
                             let value = self.load_value(&elem_ty, &out_slot, out);
                             Ok((value, elem_ty))
@@ -7721,6 +7812,29 @@ impl CodeGen {
                     r, ad, al, bd, bl
                 ));
                 Ok((r, Type::Int(IntKind::I64)))
+            }
+            "format_float_exact" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'format_float_exact' attend un flottant".to_string()
+                })?;
+                let b = args.get(1).ok_or_else(|| {
+                    "La fonction 'format_float_exact' attend un nombre de décimales".to_string()
+                })?;
+                let (val, ty) = self.generate_expr(a, locals, out)?;
+                let val = self.emit_convert(&val, &ty, &Type::Float(FloatKind::F64), out)?;
+                let (dec, dty) = self.generate_expr(b, locals, out)?;
+                let dec = self.emit_convert(&dec, &dty, &Type::Int(IntKind::I64), out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i8* @agni_format_float_dec(double {}, i64 {})\n",
+                    r, val, dec
+                ));
+                let w = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_cstr_to_shreni(i8* {})\n",
+                    w, r
+                ));
+                Ok((w, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
             }
             "vakya_sankhya" | "वाक्य_संख्या" => {
                 let a = args
@@ -8370,6 +8484,8 @@ impl CodeGen {
             }
             if crate::ty::is_u8_family(&ty) {
                 specs.push_str("%s");
+            } else if matches!(&ty, Type::Int(k) if !k.is_signed()) {
+                specs.push_str("%lu");
             } else if ty.is_integer() || ty == Type::Satyam {
                 specs.push_str("%ld");
             } else if ty.is_float() {
@@ -8498,13 +8614,14 @@ declare i8* @agni_stack_alloc_id(i64, i64)
 declare i64* @agni_array_push_id(i64, i64*, i64)
 declare i8* @agni_global_slot(i64, i64)
 declare i8* @agni_format(i8*, ...)
+declare i8* @agni_format_float_dec(double, i64)
 declare void @agni_register_global_init(i8*)
 declare i64* @agni_array_set_len(i64*, i64, i64)
 declare i64 @agni_array_cap(i64*, i64)
 declare i64* @agni_array_reset_to_stack(i64, i64, i64*, i64)
 declare void @agni_panic(i8*) noreturn
-declare i8* @agni_task_spawn(i8*, i8*)
-declare i64 @agni_task_await(i8*)
+declare i8* @agni_task_spawn(i8*, i8*, i64)
+declare void @agni_task_await_into(i8*, i8*)
 declare i64 @agni_task_mark()
 declare void @agni_task_join_from(i64)
 declare i8* @agni_nadi_new(i64)
@@ -10072,9 +10189,12 @@ mod tests {
             "registres uniques, pas de noms dérivés :\n{}",
             task
         );
-        // Corps de tâche : pratigaccha 3 → résultat i8* ; fin de corps → null
+        // Corps de tâche : pratigaccha 3 → snapshot tas du résultat plat ;
+        // fin de corps → zéro-initialisation du tampon.
         assert!(
-            task.contains("inttoptr i64 3 to i8*") && task.contains("ret i8* %r"),
+            task.contains("call i8* @agni_env_alloc(i64 8)")
+                && task.contains("store i64 3, i64* %r")
+                && task.contains("ret i8* %r"),
             "{}",
             task
         );
@@ -10193,7 +10313,7 @@ mod tests {
             main
         );
         assert!(
-            main.contains(" = call i64 @agni_task_await(i8* %r"),
+            main.contains("call void @agni_task_await_into(i8* %r"),
             "{}",
             main
         );
@@ -10860,6 +10980,66 @@ mod tests {
         assert!(
             function_body(&ir2, "@agni_f.g(").contains("@agni_array_push(i64*"),
             "push champ sur pile commune :\n{ir2}"
+        );
+    }
+
+    #[test]
+    fn test_growable_stack_ids_reused_across_sibling_scopes() {
+        // Réutilisation lexicale (coloration, palier C1) : les piles propres
+        // des variables de deux क्षेत्र sœurs — et de la variable suivante —
+        // partagent le même identifiant, restauré à chaque sortie de portée.
+        let ir = generate_ir(
+            r#"
+        karyam f() -> i64 {
+            parivartya acc: purnanka = 0 ;
+            kshetram {
+                mana a: shreni[purnanka] = [1] ;
+                a.yojaya(2) ;
+                acc = acc + a[1] ;
+            }
+            kshetram {
+                mana b: shreni[purnanka] = [3] ;
+                b.yojaya(4) ;
+                acc = acc + b[1] ;
+            }
+            mana c: shreni[purnanka] = [5] ;
+            c.yojaya(6) ;
+            acc = acc + c[1] ;
+            pratigaccha acc ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#,
+            false,
+        );
+        let f = function_body(&ir, "@agni_f.f(");
+        assert_eq!(
+            f.matches("@agni_array_push_id(i64 1,").count(),
+            3,
+            "les trois portées partagent l'id 1 :\n{f}"
+        );
+        assert!(
+            !f.contains("@agni_array_push_id(i64 2,"),
+            "aucun id 2 inutile :\n{f}"
+        );
+
+        // Deux variables simultanées gardent des identifiants distincts.
+        let ir2 = generate_ir(
+            r#"
+        karyam f() -> i64 {
+            mana a: shreni[purnanka] = [1] ;
+            mana b: shreni[purnanka] = [2] ;
+            a.yojaya(3) ;
+            b.yojaya(4) ;
+            pratigaccha a[1] + b[1] ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#,
+            false,
+        );
+        let f2 = function_body(&ir2, "@agni_f.f(");
+        assert!(
+            f2.contains("@agni_array_push_id(i64 1,") && f2.contains("@agni_array_push_id(i64 2,"),
+            "variables simultanées : ids distincts :\n{f2}"
         );
     }
 

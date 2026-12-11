@@ -1,0 +1,676 @@
+[
+  {
+    "type": "block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "char_literal",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "keyword",
+          "named": true
+        },
+        {
+          "type": "number",
+          "named": true
+        },
+        {
+          "type": "operator",
+          "named": true
+        },
+        {
+          "type": "punctuation",
+          "named": true
+        },
+        {
+          "type": "string_literal",
+          "named": true
+        },
+        {
+          "type": "type_name",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "boolean",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "keyword",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "source_file",
+    "named": true,
+    "root": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "char_literal",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "keyword",
+          "named": true
+        },
+        {
+          "type": "number",
+          "named": true
+        },
+        {
+          "type": "operator",
+          "named": true
+        },
+        {
+          "type": "punctuation",
+          "named": true
+        },
+        {
+          "type": "string_literal",
+          "named": true
+        },
+        {
+          "type": "type_name",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "type_name",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "aayaata",
+    "named": false
+  },
+  {
+    "type": "anu",
+    "named": false
+  },
+  {
+    "type": "anyatha",
+    "named": false
+  },
+  {
+    "type": "as",
+    "named": false
+  },
+  {
+    "type": "as!",
+    "named": false
+  },
+  {
+    "type": "asamakalika",
+    "named": false
+  },
+  {
+    "type": "assert",
+    "named": false
+  },
+  {
+    "type": "bahyam",
+    "named": false
+  },
+  {
+    "type": "char_literal",
+    "named": true
+  },
+  {
+    "type": "comment",
+    "named": true
+  },
+  {
+    "type": "copy",
+    "named": false
+  },
+  {
+    "type": "dashamsha",
+    "named": false
+  },
+  {
+    "type": "defer",
+    "named": false
+  },
+  {
+    "type": "dharma",
+    "named": false
+  },
+  {
+    "type": "dharmah",
+    "named": false
+  },
+  {
+    "type": "else",
+    "named": false
+  },
+  {
+    "type": "extern",
+    "named": false
+  },
+  {
+    "type": "f32",
+    "named": false
+  },
+  {
+    "type": "f64",
+    "named": false
+  },
+  {
+    "type": "global",
+    "named": false
+  },
+  {
+    "type": "guard",
+    "named": false
+  },
+  {
+    "type": "gupta",
+    "named": false
+  },
+  {
+    "type": "i16",
+    "named": false
+  },
+  {
+    "type": "i32",
+    "named": false
+  },
+  {
+    "type": "i64",
+    "named": false
+  },
+  {
+    "type": "i8",
+    "named": false
+  },
+  {
+    "type": "idam",
+    "named": false
+  },
+  {
+    "type": "identifier",
+    "named": true
+  },
+  {
+    "type": "import",
+    "named": false
+  },
+  {
+    "type": "jati",
+    "named": false
+  },
+  {
+    "type": "karyam",
+    "named": false
+  },
+  {
+    "type": "kshetra",
+    "named": false
+  },
+  {
+    "type": "kshetram",
+    "named": false
+  },
+  {
+    "type": "mana",
+    "named": false
+  },
+  {
+    "type": "matra",
+    "named": false
+  },
+  {
+    "type": "mithya",
+    "named": false
+  },
+  {
+    "type": "mudraya",
+    "named": false
+  },
+  {
+    "type": "mukhyam",
+    "named": false
+  },
+  {
+    "type": "nadi",
+    "named": false
+  },
+  {
+    "type": "namespace",
+    "named": false
+  },
+  {
+    "type": "nishchayam",
+    "named": false
+  },
+  {
+    "type": "nityam",
+    "named": false
+  },
+  {
+    "type": "null",
+    "named": false
+  },
+  {
+    "type": "number",
+    "named": true
+  },
+  {
+    "type": "operator",
+    "named": true
+  },
+  {
+    "type": "pariksha",
+    "named": false
+  },
+  {
+    "type": "parivartya",
+    "named": false
+  },
+  {
+    "type": "prakara",
+    "named": false
+  },
+  {
+    "type": "prakata",
+    "named": false
+  },
+  {
+    "type": "prati",
+    "named": false
+  },
+  {
+    "type": "pratigaccha",
+    "named": false
+  },
+  {
+    "type": "pratijna",
+    "named": false
+  },
+  {
+    "type": "pratikshasva",
+    "named": false
+  },
+  {
+    "type": "pratilipi",
+    "named": false
+  },
+  {
+    "type": "preshaya",
+    "named": false
+  },
+  {
+    "type": "pub",
+    "named": false
+  },
+  {
+    "type": "punah",
+    "named": false
+  },
+  {
+    "type": "punctuation",
+    "named": true
+  },
+  {
+    "type": "purnanka",
+    "named": false
+  },
+  {
+    "type": "raksha",
+    "named": false
+  },
+  {
+    "type": "rupam",
+    "named": false
+  },
+  {
+    "type": "sadhayati",
+    "named": false
+  },
+  {
+    "type": "samarpana",
+    "named": false
+  },
+  {
+    "type": "satyam",
+    "named": false
+  },
+  {
+    "type": "shreni",
+    "named": false
+  },
+  {
+    "type": "shunyam",
+    "named": false
+  },
+  {
+    "type": "sthagitam",
+    "named": false
+  },
+  {
+    "type": "string_literal",
+    "named": true
+  },
+  {
+    "type": "svikuru",
+    "named": false
+  },
+  {
+    "type": "tarhi",
+    "named": false
+  },
+  {
+    "type": "tyaj",
+    "named": false
+  },
+  {
+    "type": "u16",
+    "named": false
+  },
+  {
+    "type": "u32",
+    "named": false
+  },
+  {
+    "type": "u64",
+    "named": false
+  },
+  {
+    "type": "u8",
+    "named": false
+  },
+  {
+    "type": "vaishvikam",
+    "named": false
+  },
+  {
+    "type": "vakyam",
+    "named": false
+  },
+  {
+    "type": "varint",
+    "named": false
+  },
+  {
+    "type": "vidhi",
+    "named": false
+  },
+  {
+    "type": "visthapanam",
+    "named": false
+  },
+  {
+    "type": "yadi",
+    "named": false
+  },
+  {
+    "type": "yavat",
+    "named": false
+  },
+  {
+    "type": "{",
+    "named": false
+  },
+  {
+    "type": "}",
+    "named": false
+  },
+  {
+    "type": "अनु",
+    "named": false
+  },
+  {
+    "type": "अन्यथा",
+    "named": false
+  },
+  {
+    "type": "असमकालिक",
+    "named": false
+  },
+  {
+    "type": "आयात",
+    "named": false
+  },
+  {
+    "type": "आयातम्",
+    "named": false
+  },
+  {
+    "type": "इदम्",
+    "named": false
+  },
+  {
+    "type": "कार्यम्",
+    "named": false
+  },
+  {
+    "type": "क्षेत्र",
+    "named": false
+  },
+  {
+    "type": "क्षेत्रम्",
+    "named": false
+  },
+  {
+    "type": "गुप्त",
+    "named": false
+  },
+  {
+    "type": "जाति",
+    "named": false
+  },
+  {
+    "type": "तर्हि",
+    "named": false
+  },
+  {
+    "type": "त्यज",
+    "named": false
+  },
+  {
+    "type": "दशांशः",
+    "named": false
+  },
+  {
+    "type": "धर्म",
+    "named": false
+  },
+  {
+    "type": "धर्मः",
+    "named": false
+  },
+  {
+    "type": "नाडी",
+    "named": false
+  },
+  {
+    "type": "नामस्थानम्",
+    "named": false
+  },
+  {
+    "type": "नित्यम्",
+    "named": false
+  },
+  {
+    "type": "निश्चयम्",
+    "named": false
+  },
+  {
+    "type": "परिवर्त्य",
+    "named": false
+  },
+  {
+    "type": "परीक्ष",
+    "named": false
+  },
+  {
+    "type": "परीक्षाम्",
+    "named": false
+  },
+  {
+    "type": "पुनः",
+    "named": false
+  },
+  {
+    "type": "पूर्णाङ्कः",
+    "named": false
+  },
+  {
+    "type": "प्रकट",
+    "named": false
+  },
+  {
+    "type": "प्रकार",
+    "named": false
+  },
+  {
+    "type": "प्रति",
+    "named": false
+  },
+  {
+    "type": "प्रतिगच्छ",
+    "named": false
+  },
+  {
+    "type": "प्रतिज्ञा",
+    "named": false
+  },
+  {
+    "type": "प्रतिलिपि",
+    "named": false
+  },
+  {
+    "type": "प्रतीक्षस्व",
+    "named": false
+  },
+  {
+    "type": "प्रेषय",
+    "named": false
+  },
+  {
+    "type": "बाह्यम्",
+    "named": false
+  },
+  {
+    "type": "मात्रा",
+    "named": false
+  },
+  {
+    "type": "मान",
+    "named": false
+  },
+  {
+    "type": "मिथ्या",
+    "named": false
+  },
+  {
+    "type": "मुख्यम्",
+    "named": false
+  },
+  {
+    "type": "मुद्रय",
+    "named": false
+  },
+  {
+    "type": "यदि",
+    "named": false
+  },
+  {
+    "type": "यावत्",
+    "named": false
+  },
+  {
+    "type": "रक्षा",
+    "named": false
+  },
+  {
+    "type": "रिक्तम्",
+    "named": false
+  },
+  {
+    "type": "रूपम्",
+    "named": false
+  },
+  {
+    "type": "वाक्यम्",
+    "named": false
+  },
+  {
+    "type": "विधिः",
+    "named": false
+  },
+  {
+    "type": "विस्थापनम्",
+    "named": false
+  },
+  {
+    "type": "वैश्विकम्",
+    "named": false
+  },
+  {
+    "type": "शून्यम्",
+    "named": false
+  },
+  {
+    "type": "श्रेणी",
+    "named": false
+  },
+  {
+    "type": "सत्यम्",
+    "named": false
+  },
+  {
+    "type": "समर्पण",
+    "named": false
+  },
+  {
+    "type": "साधयति",
+    "named": false
+  },
+  {
+    "type": "स्थगितम्",
+    "named": false
+  },
+  {
+    "type": "स्वीकुरु",
+    "named": false
+  }
+]
