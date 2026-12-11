@@ -58,12 +58,12 @@ fixtures `run/` vérifiées à `-O0` et `-O2` octet pour octet ; fixtures
 
 ### II — Usages de base et codegen
 
-- [ ] Déclarer, ranger, passer et rendre des `T?` (variables, champs,
+- [x] Déclarer, ranger, passer et rendre des `T?` (variables, champs,
   paramètres, retours, éléments) ; `.=` avec `null` et réciproquement.
-- [ ] Fixtures `run/` : stockage de `null`, retour conditionnel de `T?`,
+- [x] Fixtures `run/` : stockage de `null`, retour conditionnel de `T?`,
   comparaison à `null` ; socket `T?` depuis une fonction externe
   (sonde seulement, D5).
-- [ ] Suite verte ; commit.
+- [x] Suite verte ; commit.
 
 ### III — Rétrécissement statique
 

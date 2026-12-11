@@ -1,0 +1,11 @@
+// PLAN_P2B II — `T?` en champ de structure et en élément de tableau :
+// même représentation (pointeur, adresse 0 pour null), init à null.
+rupam Pt { v: purnanka, r: purnanka? }
+karyam mukhyam() -> purnanka {
+    parivartya x = 7;
+    parivartya p = Pt { v: 1, r: &x };
+    mana q = Pt { v: 2, r: null };
+    parivartya a: shreni[purnanka?] = [null, &x, p.r];
+    mudraya("%ld %ld %ld %ld %ld\n", p.r .== &x, q.r .== null, a[0] .== null, a[1] .== &x, a[2] .== &x);
+    pratigaccha 0;
+}

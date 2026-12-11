@@ -2970,7 +2970,7 @@ impl TypeChecker {
                         name, info.ty
                     ));
                 }
-                let (expr_ty, expr_prov) = self.check_expr(expr, env, cx)?;
+                let (expr_ty, expr_prov) = self.check_expr_as(expr, &info.ty, env, cx)?;
                 if !Self::compatible(&info.ty, expr, &expr_ty) {
                     return Err(Self::mismatch(
                         &info.ty,

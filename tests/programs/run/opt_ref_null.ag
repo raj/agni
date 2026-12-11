@@ -1,0 +1,21 @@
+// PLAN_P2B II — références optionnelles `T?` : déclaration à null,
+// transitions par `.=`, retour conditionnel de `T?`, comparaisons.
+karyam choisit(cond: satyam, a: purnanka&) -> purnanka? {
+    yadi (cond) {
+        pratigaccha &a;
+    }
+    pratigaccha null;
+}
+karyam mukhyam() -> purnanka {
+    parivartya x = 42;
+    parivartya r: purnanka? = null;
+    mana a = r .== null;
+    r .= &x;
+    mana b = r .== null;
+    mana c = r .== &x;
+    r .= null;
+    mana d = choisit(satyam, &x) .== &x;
+    mana e = choisit(mithya, &x) .== null;
+    mudraya("%ld %ld %ld %ld %ld %ld\n", a, b, c, r .== null, d, e);
+    pratigaccha 0;
+}
