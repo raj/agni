@@ -1139,6 +1139,10 @@ mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 <tr><td>—</td><td><code>string_find(s, sub)</code>, <code>string_starts_with</code>, <code>string_ends_with</code>, <code>string_compare</code></td><td>recherche d'indice (−1 si absent), préfixe/suffixe, comparaison</td></tr>
 <tr><td>—</td><td><code>string_trim</code>, <code>string_replace</code>, <code>string_split</code>, <code>string_words</code>, <code>string_join</code></td><td>îlots de blancs, remplacement non-recouvrant, découpage (champs vides conservés), mots, jonction</td></tr>
 <tr><td>—</td><td><code>string_to_lower</code>, <code>string_to_upper</code></td><td>casse ASCII (les octets UTF-8 ≥ 128 passent inchangés)</td></tr>
+<tr><td>—</td><td><code>string_parse_int(s)</code>, <code>string_parse_float(s)</code></td><td>parsing non-paniquant : <code>(valeur, succès)</code> — succès faux (valeur 0) sur invalide, vide ou dépassement i64</td></tr>
+<tr><td>—</td><td><code>string_format_int(n)</code>, <code>string_format_float(x, decimales)</code></td><td>formatage décimal (arrondi au demi supérieur)</td></tr>
+<tr><td>—</td><td><code>ganita_div_euclid(a, b)</code>, <code>ganita_rem_euclid(a, b)</code></td><td>division euclidienne : reste dans [0, |b|)</td></tr>
+<tr><td>—</td><td><code>sort(a)</code>, <code>binary_search(a, key)</code></td><td>tri par sélection en place et recherche binaire (<code>std/algo.ag</code>)</td></tr>
 <tr><td><code>मूल_कालः()</code></td><td><code>vyavastha_time_ms()</code></td><td>horloge en millisecondes</td></tr>
 <tr><td><code>मूल_विश्राम(ms)</code></td><td><code>vyavastha_sleep(ms)</code></td><td>pause</td></tr>
 <tr><td><code>मूल_समर्पण()</code></td><td><code>vyavastha_yield()</code></td><td>cède la main</td></tr>

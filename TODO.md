@@ -334,7 +334,7 @@ Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builti
   - [ ] `[P1/P2]` `assert(...)`, `copy()`, `memcpy()`, `memset()`, `sizeof()`, `offsetof()`, `.pop()`, `.clear()`, `.resize()`, `.cap`. *(`assert`, `sizeof`, `offsetof`, `.pop()`, `.clear()`, `.resize()`, `.cap`, `copy`, `memcpy`, `memset`, `format`, `print` : faits)*
 - [ ] `[P2]` **Noyau `std` & `vakya` complet sur tranches `u8[:]`** :
   - [x] `[P2]` `find`, `trim`, `split`, `words`, `join`, `replace`, `starts_with`, `ends_with`, `to_lower`, `to_upper`, `compare`. *(Livrés dans `std/vakya.ag` (API latine `string_*`, casse ASCII) ; casse Unicode et regex restent.)*
-  - [ ] `[P2]` Parsing non-paniquant (`parse_int`, `parse_float` retournant valeur + succès), formatage (`format_int`, `format_float`), `div_euclid`, `rem`, `sort`.
+  - [x] `[P2]` Parsing non-paniquant (`parse_int`, `parse_float` retournant valeur + succès), formatage (`format_int`, `format_float`), `div_euclid`, `rem`, `sort`. *(Livrés en Agni pur : `string_parse_int/float` (valeur, succès), `string_format_int/float`, `ganita_div_euclid/rem_euclid`, `sort`/`binary_search` dans `std/algo.ag`.)*
 - [ ] `[P2/P3]` **Structures de données & allocateurs spéciaux** :
   - [ ] `[P2]` **`dictionary<K, V>`** : table de hachage sans tas supportant les clés en tranches `u8[:]` zéro-copie (`update`, `lookup`, `remove`, itération). *(Tranche limitée livrée : `Dictionary<V>` à clés `purnanka` dans `std/dictionnaire.ag` — clés `u8[:]` et `K` générique restent.)*
   - [ ] `[P3]` **`slot_pool<T>` & `slice_pool<T>`** : gestion de graphes, caches et entités à durée de vie non-LIFO avec freelist.

@@ -48,8 +48,13 @@ Implémentation en Agni pur (aucun builtin nouveau) dans
   `std/algo.ag` : `sort`, `binary_search` ; import dans `mula.ag`.
 - [x] Fixture `run/algo_parse.ag` (bornes de parsing, formatage,
   table euclidienne, tris i64/f64, recherche) vérifiée par e2e.
-- [ ] Docs : § stdlib, TODO ligne 337 cochée, bilan.
+- [x] Docs : § stdlib, TODO ligne 337 cochée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan parsing/euclid/sort (rempli en clôture, commit de base `688f4c9`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/algo_parse.ag` (vérifiée -O0 et -O2).
+> - **Livré** : parsing non-paniquant borné (i64 exact, rejets propres), float décimal avec exposant, formatage int/float, division euclidienne des deux signes, tri par sélection générique et recherche binaire.
+> - **Inattendus** : (1) le cast vérifié `as` flottant→entier exige l'exactitude (toute troncature panique en debug) — `string_format_float` utilise `as!` documenté ; (2) une locale `shreni` déclarée dans une branche non exécutée (`decimales == 0`) cassait la restauration de pile de données à la sortie de fonction à -O0 — déclaration hissée avant le bloc (même classe que le piège contourné dans Dictionary).
+> - **Reste** : ligne 341 (modules `math`/`os` complets, `binary`/`base64`) inchangée.
