@@ -1,0 +1,10 @@
+// PLAN_P2O — `format` typé (même validation que mudraya, résultat en
+// chaîne) et `print` aux spécifications inférées des types.
+karyam mukhyam() -> purnanka {
+    mana s = format("x=%ld y=%s", 41 + 1, "ok");
+    mudraya("%s\n", s);
+    print("total", 42, 2.5);
+    print(s);
+    print();
+    pratigaccha 0;
+}

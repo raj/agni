@@ -22,15 +22,15 @@ Reste P2 de la ligne TODO 334 (natives) : formatage typé au-delà du
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] Runtime `agni_format` + déclaration.
-- [ ] Typeur : builtins spécialisés (`check_format_like` factorisé avec
+- [x] Plan (ce commit).
+- [x] Runtime `agni_format` + déclaration.
+- [x] Typeur : builtins spécialisés (`check_format_like` factorisé avec
   `mudraya`, `check_print`), tables.
-- [ ] Codegen : `prepare_print_value` factorisé, `generate_format`,
+- [x] Codegen : `prepare_print_value` factorisé, `generate_format`,
   `generate_print`.
-- [ ] Fixtures : `run/print_format.ag`, `fail/` (spécification fausse,
+- [x] Fixtures : `run/print_format.ag`, `fail/` (spécification fausse,
   type non imprimable) ; tests unitaires.
-- [ ] Docs : § Affichage + annexe B, TODO ligne 334 (complétée), bilan.
+- [x] Docs : § Affichage + annexe B, TODO ligne 334 (complétée), bilan.
 
 ## Bilan
 

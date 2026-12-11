@@ -6377,6 +6377,8 @@ impl CodeGen {
                 self.generate_deep_copy(val, &ty, locals, out)
             }
             "memcpy" => self.generate_memcpy(args, locals, out),
+            "format" => self.generate_format(args, locals, out),
+            "print" => self.generate_print(args, locals, out),
             "memset" => self.generate_memset(args, locals, out),
             _ => {
                 // Resolve an eventual qualified call (ns::func). Otherwise use
@@ -6730,47 +6732,7 @@ impl CodeGen {
         for arg in &args[1..] {
             let (val, ty) = self.generate_expr(arg, locals, out)?;
             let (val, ty) = self.deref_if_ref(val, &ty, out);
-            // Famille `u8` (étape 11) : copie C NUL-terminée pour %s.
-            if crate::ty::is_u8_family(&ty) {
-                let (data, len) = self.u8_family_parts(&val, &ty, out);
-                let cstr = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = call i8* @agni_bytes_to_cstr(i8* {}, i64 {})\n",
-                    cstr, data, len
-                ));
-                parts.push(format!("i8* {}", cstr));
-                continue;
-            }
-            match ty {
-                Type::Int(k) => {
-                    let wide = if k.bits() == 64 {
-                        val
-                    } else {
-                        let r = self.new_reg();
-                        let op = if k.is_signed() { "sext" } else { "zext" };
-                        out.push_str(&format!("  {} = {} {} {} to i64\n", r, op, k.llvm(), val));
-                        r
-                    };
-                    parts.push(format!("i64 {}", wide));
-                }
-                Type::Float(FloatKind::F64) => parts.push(format!("double {}", val)),
-                Type::Float(FloatKind::F32) => {
-                    let r = self.new_reg();
-                    out.push_str(&format!("  {} = fpext float {} to double\n", r, val));
-                    parts.push(format!("double {}", r));
-                }
-                Type::Satyam => {
-                    let z = self.new_reg();
-                    out.push_str(&format!("  {} = zext i1 {} to i64\n", z, val));
-                    parts.push(format!("i64 {}", z));
-                }
-                other => {
-                    return Err(format!(
-                        "mudraya() ne peut pas afficher une valeur de type {}",
-                        other
-                    ));
-                }
-            }
+            parts.push(self.prepare_print_value(val, &ty, out)?);
         }
         let call_reg = self.new_reg();
         out.push_str(&format!(
@@ -6782,6 +6744,154 @@ impl CodeGen {
         let r = self.new_reg();
         out.push_str(&format!("  {} = sext i32 {} to i64\n", r, call_reg));
         Ok((r, Type::Int(IntKind::I64)))
+    }
+
+    /// Conversion d'une valeur déjà générée (et déréférencée) en opérande
+    /// d'affichage pour `printf`-like : entiers élargis en i64, flottants
+    /// promus en double, सत्यम् en i64, famille `u8` en copie C (%)s.
+    fn prepare_print_value(
+        &mut self,
+        val: String,
+        ty: &Type,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        if crate::ty::is_u8_family(ty) {
+            let (data, len) = self.u8_family_parts(&val, ty, out);
+            let cstr = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call i8* @agni_bytes_to_cstr(i8* {}, i64 {})\n",
+                cstr, data, len
+            ));
+            return Ok(format!("i8* {}", cstr));
+        }
+        match ty {
+            Type::Int(k) => {
+                let wide = if k.bits() == 64 {
+                    val
+                } else {
+                    let r = self.new_reg();
+                    let op = if k.is_signed() { "sext" } else { "zext" };
+                    out.push_str(&format!("  {} = {} {} {} to i64\n", r, op, k.llvm(), val));
+                    r
+                };
+                Ok(format!("i64 {}", wide))
+            }
+            Type::Float(FloatKind::F64) => Ok(format!("double {}", val)),
+            Type::Float(FloatKind::F32) => {
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = fpext float {} to double\n", r, val));
+                Ok(format!("double {}", r))
+            }
+            Type::Satyam => {
+                let z = self.new_reg();
+                out.push_str(&format!("  {} = zext i1 {} to i64\n", z, val));
+                Ok(format!("i64 {}", z))
+            }
+            other => Err(format!(
+                "fonction d'affichage : valeur de type {} non affichable",
+                other
+            )),
+        }
+    }
+
+    /// `format(fmt, args...)` (P2 vague 8) : `agni_format` puis conversion
+    /// du tampon C en `श्रेणी[u8]`.
+    fn generate_format(
+        &mut self,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let fmt = args
+            .first()
+            .ok_or_else(|| "format() attend au moins une chaîne de format".to_string())?;
+        let (fmt_val, fmt_ty) = self.generate_expr(fmt, locals, out)?;
+        let (fmt_val, fmt_ty) = self.deref_if_ref(fmt_val, &fmt_ty, out);
+        let fmt_ptr = if crate::ty::is_u8_family(&fmt_ty) {
+            self.u8_family_parts(&fmt_val, &fmt_ty, out).0
+        } else {
+            fmt_val
+        };
+        let mut parts = vec![format!("i8* {}", fmt_ptr)];
+        for arg in &args[1..] {
+            let (val, ty) = self.generate_expr(arg, locals, out)?;
+            let (val, ty) = self.deref_if_ref(val, &ty, out);
+            parts.push(self.prepare_print_value(val, &ty, out)?);
+        }
+        let buf = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i8* @agni_format({})\n",
+            buf,
+            parts.join(", ")
+        ));
+        let wrap = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64* @agni_cstr_to_shreni(i8* {})\n",
+            wrap, buf
+        ));
+        Ok((wrap, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
+    }
+
+    /// `print(args...)` (P2 vague 8) : spécifications inférées des types,
+    /// jointes par des espaces, saut de ligne final.
+    fn generate_print(
+        &mut self,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let mut specs = String::new();
+        let mut parts: Vec<String> = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let (val, ty) = self.generate_expr(arg, locals, out)?;
+            let (val, ty) = self.deref_if_ref(val, &ty, out);
+            if i > 0 {
+                specs.push(' ');
+            }
+            if crate::ty::is_u8_family(&ty) {
+                specs.push_str("%s");
+            } else if ty.is_integer() || ty == Type::Satyam {
+                specs.push_str("%ld");
+            } else if ty.is_float() {
+                specs.push_str("%f");
+            } else {
+                return Err(format!(
+                    "print() ne peut pas afficher une valeur de type {}",
+                    ty
+                ));
+            }
+            parts.push(self.prepare_print_value(val, &ty, out)?);
+        }
+        // Pas de saut de ligne dans le tampon : le printf final l'ajoute.
+        let fmt_idx = self.get_or_create_string(&specs);
+        let fmt_ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds [{} x i8], [{} x i8]* @str.{}, i32 0, i32 0\n",
+            fmt_ptr,
+            specs.len() + 1,
+            specs.len() + 1,
+            fmt_idx
+        ));
+        let buf = self.new_reg();
+        let mut call_parts = vec![format!("i8* {}", fmt_ptr)];
+        call_parts.extend(parts);
+        out.push_str(&format!(
+            "  {} = call i8* @agni_format({})\n",
+            buf,
+            call_parts.join(", ")
+        ));
+        let nl_idx = self.get_or_create_string("%s\n");
+        let nl_ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds [3 x i8], [3 x i8]* @str.{}, i32 0, i32 0\n",
+            nl_ptr, nl_idx
+        ));
+        out.push_str(&format!(
+            "  call i32 (i8*, ...) @printf(i8* {}, i8* {})\n",
+            nl_ptr, buf
+        ));
+        out.push_str("  call i32 @fflush(i8* null)\n");
+        Ok(("0".to_string(), Type::Shunyam))
     }
 
     /// `parivartaya` / `परिवर्तय` : entier → `f64`, flottant → `i64` (troncature
@@ -6856,6 +6966,7 @@ declare void @agni_stack_set_top_id(i64, i64)
 declare i8* @agni_stack_alloc_id(i64, i64)
 declare i64* @agni_array_push_id(i64, i64*, i64)
 declare i8* @agni_global_slot(i64, i64)
+declare i8* @agni_format(i8*, ...)
 declare void @agni_register_global_init(i8*)
 declare i64* @agni_array_set_len(i64*, i64, i64)
 declare i64 @agni_array_cap(i64*, i64)

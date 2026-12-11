@@ -16,6 +16,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdarg.h>
 
 // Piles de données par thread (style Goose Data Stack), étape 8 : N piles.
 // La pile 0 est la pile commune historique (chaînes, littéraux, promotions) ;
@@ -320,7 +321,26 @@ void* agni_stack_alloc(uint64_t bytes) {
     return agni_stack_alloc_on(agni_stack_get(AGNI_STACK_COMMON_ID), bytes);
 }
 
-uint64_t agni_stack_used(void) {
+// Formatage typé (P2 vague 8) : vsnprintf en deux passes sur l'arène de
+// pile commune ; le tampon reste valide jusqu'au prochain rollback.
+char* agni_format(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    va_list ap2;
+    va_copy(ap2, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap2);
+    va_end(ap2);
+    if (n < 0) {
+        va_end(ap);
+        agni_panic("format : erreur de formatage");
+    }
+    char* buf = (char*)agni_stack_alloc((uint64_t)n + 1);
+    vsnprintf(buf, (size_t)n + 1, fmt, ap);
+    va_end(ap);
+    return buf;
+}
+
+int64_t agni_stack_used(void) {
     return agni_stack_get(AGNI_STACK_COMMON_ID)->top;
 }
 

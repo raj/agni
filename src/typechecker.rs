@@ -205,6 +205,8 @@ pub(crate) enum Builtin {
     Copy,
     Memcpy,
     Memset,
+    Format,
+    Print,
 }
 
 /// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
@@ -241,6 +243,8 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["copy", "प्रतिलिपि", "pratilipi"], Builtin::Copy),
     (&["memcpy"], Builtin::Memcpy),
     (&["memset"], Builtin::Memset),
+    (&["format"], Builtin::Format),
+    (&["print"], Builtin::Print),
 ];
 
 /// Recherche une fonction intégrée par n'importe lequel de ses noms ;
@@ -311,9 +315,10 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
         Builtin::VakyaTulana => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::VakyaSankhya => (vec![Ty(p)], RetSpec::Ty(v), true),
         // Spécialisés dans check_builtin_call (types polymorphes).
-        Builtin::Copy | Builtin::Memcpy | Builtin::Memset => {
+        Builtin::Copy | Builtin::Memcpy | Builtin::Memset | Builtin::Print => {
             (vec![], RetSpec::Ty(Type::Shunyam), false)
         }
+        Builtin::Format => (vec![], RetSpec::Ty(Type::Shunyam), true),
     };
     BuiltinSig {
         params,
@@ -7740,6 +7745,8 @@ ExprKind::ArrayLit(elements) => {
             return self.check_mudraya(args, env, cx);
         }
         match b {
+            Builtin::Format => return self.check_format(args, env, cx),
+            Builtin::Print => return self.check_print(args, env, cx),
             Builtin::Copy => return self.check_copy(args, env, cx),
             Builtin::Memcpy => return self.check_memcpy(args, env, cx),
             Builtin::Memset => return self.check_memset(args, env, cx),
@@ -7835,33 +7842,59 @@ ExprKind::ArrayLit(elements) => {
         env: &mut Env,
         cx: &mut FnCtx,
     ) -> Result<(Type, Prov), Diag> {
+        self.check_format_like(args, env, cx, "मुद्रय' (mudraya", false)
+    }
+
+    /// `format(fmt, args...) -> वाक्यम्` (P2 vague 8) : même validation
+    /// des spécifications que `mudraya`, résultat frais en chaîne.
+    fn check_format(
+        &self,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), Diag> {
+        self.check_format_like(args, env, cx, "format", true)
+    }
+
+    /// Validation commune mudraya/format : format littéral + classes.
+    /// `label` est le nom cité dans les messages (ex. `मुद्रय' (mudraya`).
+    fn check_format_like(
+        &self,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+        label: &str,
+        as_format: bool,
+    ) -> Result<(Type, Prov), Diag> {
         let fmt = match args.first().map(|a| a.kind()) {
             Some(ExprKind::StringLit(s)) => s,
             Some(_) => {
-                return Err(
-                    "Le premier argument de 'मुद्रय' (mudraya) doit être une chaîne de format LITTÉRALE (vérifiée à la compilation)"
-                        .to_string(),
-                )
+                return Err(format!(
+                    "Le premier argument de '{}' doit être une chaîne de format LITTÉRALE (vérifiée à la compilation)",
+                    label
+                ));
             }
             None => {
-                return Err(
-                    "La fonction 'मुद्रय' (mudraya) attend au moins un argument (chaîne de format)".to_string(),
-                )
+                return Err(format!(
+                    "La fonction '{}' attend au moins un argument (chaîne de format)",
+                    label
+                ));
             }
         };
         let specs = parse_printf_format(fmt)
-            .map_err(|e| format!("Format de 'मुद्रय' (mudraya) invalide : {}", e))?;
+            .map_err(|e| format!("Format de '{}' invalide : {}", label, e))?;
         let rest = &args[1..];
         if specs.len() != rest.len() {
             return Err(format!(
-                "Nombre d'arguments incorrect pour 'मुद्रय' (mudraya) : le format attend {} argument(s), trouvé {}",
+                "Nombre d'arguments incorrect pour '{}' : le format attend {} argument(s), trouvé {}",
+                label,
                 specs.len(),
                 rest.len()
             ));
         }
         for (i, (arg, (spec, class))) in rest.iter().zip(&specs).enumerate() {
             let (t, _) = self.check_expr(arg, env, cx)?;
-            self.check_deref_usable(arg, &t, env, "être affichée par 'मुद्रय' (mudraya)")?;
+            self.check_deref_usable(arg, &t, env, &format!("être affichée par '{}'", label))?;
             // Accès transparent : une référence est vue comme son désigné.
             let t = match &t {
                 Type::Ref { pointee, .. } => (**pointee).clone(),
@@ -7885,15 +7918,52 @@ ExprKind::ArrayLit(elements) => {
                     FmtClass::Str => "'वाक्यम्'",
                 };
                 return Err(format!(
-                    "Incohérence de type pour l'argument {} de 'मुद्रय' (mudraya) : la spécification '{}' attend {}, trouvé '{}'",
+                    "Incohérence de type pour l'argument {} de '{}' : la spécification '{}' attend {}, trouvé '{}'",
                     i + 1,
+                    label,
                     spec,
                     expected,
                     t
                 ));
             }
         }
-        Ok((Type::Int(IntKind::I64), Prov::NONE))
+        if as_format {
+            Ok((
+                Type::Shreni(Box::new(Type::Int(IntKind::U8))),
+                Prov::fresh(env.level),
+            ))
+        } else {
+            Ok((Type::Int(IntKind::I64), Prov::NONE))
+        }
+    }
+
+    /// `print(args...)` (P2 vague 8) : chaque argument doit être d'un type
+    /// affichable (entier, flottant, सत्यम्, famille `u8`).
+    fn check_print(
+        &self,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), Diag> {
+        for arg in args {
+            let (t, _) = self.check_expr(arg, env, cx)?;
+            self.check_deref_usable(arg, &t, env, "être affichée par 'print'")?;
+            let dt = match &t {
+                Type::Ref { pointee, .. } => (**pointee).clone(),
+                t => t.clone(),
+            };
+            let ok = dt.is_integer()
+                || dt == Type::Satyam
+                || dt.is_float()
+                || crate::ty::is_u8_family(&dt);
+            if !ok {
+                return Err(format!(
+                    "Incohérence de type pour 'print' : le type '{}' ne peut pas être affiché (entiers, flottants, सत्यम् et वाक्यम् seulement)",
+                    dt
+                ));
+            }
+        }
+        Ok((Type::Shunyam, Prov::NONE))
     }
 }
 
@@ -12324,5 +12394,34 @@ mod tests {
         )
         .unwrap_err();
         assert!(bad.to_string().contains("immuable"), "{bad}");
+    }
+    #[test]
+    fn test_format_and_print_builtins() {
+        // format rend une chaîne vérifiée ; print refuse les structures.
+        let ok = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                mana s = format("v=%ld f=%f t=%s", 42, 2.5, "ok");
+                print(s, 1, 2.5, satyam);
+                pratigaccha s.dairghyam();
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad = parse_and_check(
+            r#"
+            rupam Pt { x: purnanka }
+            karyam mukhyam() -> purnanka {
+                mana p = Pt { x: 1 };
+                print(p);
+                pratigaccha 0;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            bad.to_string().contains("ne peut pas être affiché"),
+            "{bad}"
+        );
     }
 }

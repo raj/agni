@@ -1,0 +1,5 @@
+// PLAN_P2O — les spécifications de format sont vérifiées comme mudraya.
+karyam mukhyam() -> purnanka {
+    mana s = format("%ld", "texte");
+    pratigaccha 0;
+}

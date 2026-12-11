@@ -1,0 +1,7 @@
+// PLAN_P2O — `print` refuse les types non affichables.
+rupam Pt { x: purnanka }
+karyam mukhyam() -> purnanka {
+    mana p = Pt { x: 1 };
+    print(p);
+    pratigaccha 0;
+}
