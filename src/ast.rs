@@ -25,6 +25,9 @@ pub enum Type {
     Shreni(Box<Type>), // श्रेणी[T] ≡ T[>..] : tableau croissant (pile propre, étape 8)
     /// Tableau fixe `T[k]` : `k` éléments en ligne (étape 8).
     FixedArray(Box<Type>, u64),
+    /// Tableau à capacité bornée `T[..k]` (P2 vague 9) : `k` éléments en
+    /// ligne précédés d'une longueur `i64` en en-tête.
+    BoundedArray(Box<Type>, u64),
     /// Référence `T&` / `const T&` (étape 9) : pointeur vers le stockage du
     /// type désigné (`pointee`), accès transparent, racine = variable hôte.
     Ref {
@@ -150,6 +153,7 @@ impl std::fmt::Display for Type {
             ),
             Type::Shreni(elem) => write!(f, "श्रेणी[{}]", elem),
             Type::FixedArray(elem, k) => write!(f, "{}[{}]", elem, k),
+            Type::BoundedArray(elem, k) => write!(f, "{}[..{}]", elem, k),
             Type::Ref {
                 pointee,
                 is_const,

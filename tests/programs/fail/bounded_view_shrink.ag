@@ -1,0 +1,7 @@
+// PLAN_P2P — le blocage des vues actives vaut aussi pour les bornés.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[..4] = [10, 20];
+    parivartya e = &b[0];
+    b.clear();
+    pratigaccha 0;
+}

@@ -31,17 +31,17 @@ et longueur variable, stockage inline sans Data Stack.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] Type `BoundedArray` : layout (`ty.rs`), parseur suffixe, validation,
+- [x] Plan (ce commit).
+- [x] Type `BoundedArray` : layout (`ty.rs`), parseur suffixe, validation,
   conversions (`compatible`, `holds_ds`, littéraux bornés).
-- [ ] Typeur : indexation, méthodes (`len`/`cap`/`push`/`pop`/`clear`/
+- [x] Typeur : indexation, méthodes (`len`/`cap`/`push`/`pop`/`clear`/
   `resize` avec les gardes existantes).
-- [ ] Codegen : type LLVM `{ i64, [k × T] }`, indexation par en-tête,
+- [x] Codegen : type LLVM `{ i64, [k × T] }`, indexation par en-tête,
   push borné, rétrécissements par en-tête, tranches/itérration/params.
-- [ ] Fixtures : `run/bounded_array.ag` (création, push jusqu'à pleine,
+- [x] Fixtures : `run/bounded_array.ag` (création, push jusqu'à pleine,
   pop/resize, tranche, itération), `fail/` (littéral trop long, push
   via vue bloquée), `panic/` push au-delà de la capacité.
-- [ ] Docs : § Tableaux, TODO ligne 172, bilan.
+- [x] Docs : § Tableaux, TODO ligne 172, bilan.
 
 ## Bilan
 

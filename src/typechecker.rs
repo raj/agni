@@ -1618,10 +1618,10 @@ impl TypeChecker {
                 }
             }
             Type::Shreni(elem) => self.validate_type(elem, TypePos::Element, ctx),
-            Type::FixedArray(elem, _) => {
+            Type::FixedArray(elem, _) | Type::BoundedArray(elem, _) => {
                 self.validate_type(elem, TypePos::Element, ctx)?;
-                // Un tableau fixe est alloué en ligne : refuser les tailles
-                // déraisonnables avant que `llc` n'explose en mémoire.
+                // Un tableau fixe/borné est alloué en ligne : refuser les
+                // tailles déraisonnables avant que `llc` n'explose en mémoire.
                 let custom = |name: &str| self.custom_def(name);
                 if let std::result::Result::Err(e) = crate::ty::check_inline_size(ty, &custom) {
                     return Err(format!("Erreur de typage : {} pour {}", e, where_));
@@ -2632,7 +2632,9 @@ impl TypeChecker {
             Type::Ref { .. } => true,
             // Une tranche pointe dans un conteneur qui peut mourir avant elle.
             Type::Slice(_) => true,
-            Type::FixedArray(elem, k) => *k > 0 && self.holds_ds_rec(elem, visiting),
+            Type::FixedArray(elem, k) | Type::BoundedArray(elem, k) => {
+                *k > 0 && self.holds_ds_rec(elem, visiting)
+            }
             Type::Tuple(types) => types.iter().any(|t| self.holds_ds_rec(t, visiting)),
             Type::Custom(name) => {
                 if let Some(e) = self.enums.get(name) {
@@ -2857,10 +2859,22 @@ impl TypeChecker {
         // (même élément) vaut une tranche ; l'inverse est une copie, admise
         // aux sites d'affectation (le codegen matérialise la copie).
         match (expected, actual) {
-            (Type::Slice(ee), Type::Shreni(ae) | Type::FixedArray(ae, _)) => {
+            (
+                Type::Slice(ee),
+                Type::Shreni(ae) | Type::FixedArray(ae, _) | Type::BoundedArray(ae, _),
+            ) => {
                 return ee == ae;
             }
-            (Type::Shreni(ee), Type::Slice(ae) | Type::FixedArray(ae, _)) => {
+            (
+                Type::Shreni(ee),
+                Type::Slice(ae) | Type::FixedArray(ae, _) | Type::BoundedArray(ae, _),
+            ) => {
+                return ee == ae;
+            }
+            (
+                Type::BoundedArray(ee, _),
+                Type::Slice(ae) | Type::FixedArray(ae, _) | Type::Shreni(ae),
+            ) => {
                 return ee == ae;
             }
             _ => {}
@@ -2940,7 +2954,10 @@ impl TypeChecker {
         // `[val; count]` contre une cible tableau (P2 vague 2).
         if let ExprKind::RepeatLit { value, count } = expr.kind() {
             let elem_ty = match expected {
-                Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => (**e).clone(),
+                Type::Shreni(e)
+                | Type::FixedArray(e, _)
+                | Type::Slice(e)
+                | Type::BoundedArray(e, _) => (**e).clone(),
                 _ => return self.check_expr(expr, env, cx),
             };
             let (count_ty, _) = self.check_expr(count, env, cx)?;
@@ -2967,6 +2984,23 @@ impl TypeChecker {
                     }
                 }
             }
+            if let Type::BoundedArray(_, k) = expected {
+                match crate::ty::int_const(count) {
+                    Some(c) if c >= 0 && c <= *k as i128 => {}
+                    Some(c) => {
+                        return Err(format!(
+                            "Incohérence de type : répétition de {} éléments pour un tableau borné de capacité {} — le compte doit être entre 0 et {}",
+                            c, k, k
+                        ));
+                    }
+                    None => {
+                        return Err(format!(
+                            "Incohérence de type : pour une cible tableau borné de capacité {}, le compte de '[val; count]' doit être un littéral entier constant",
+                            k
+                        ));
+                    }
+                }
+            }
             let (actual, p) = self.check_expr_as(value, &elem_ty, env, cx)?;
             if !self.accepts(&elem_ty, value, &actual, env) {
                 return Err(Self::mismatch(
@@ -2983,7 +3017,10 @@ impl TypeChecker {
             return Ok((expected.clone(), prov));
         }
         let elem_ty = match expected {
-            Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => &**e,
+            Type::Shreni(e)
+            | Type::FixedArray(e, _)
+            | Type::Slice(e)
+            | Type::BoundedArray(e, _) => &**e,
             _ => return self.check_expr(expr, env, cx),
         };
         let ExprKind::ArrayLit(elements) = expr.kind() else {
@@ -2995,6 +3032,15 @@ impl TypeChecker {
             return Err(format!(
                 "Incohérence de type : un tableau fixe de {} éléments attend {} valeurs, {} trouvées",
                 k,
+                k,
+                elements.len()
+            ));
+        }
+        if let Type::BoundedArray(_, k) = expected
+            && elements.len() as u64 > *k
+        {
+            return Err(format!(
+                "Incohérence de type : un tableau borné de capacité {} ne peut pas contenir {} éléments littéraux",
                 k,
                 elements.len()
             ));
@@ -4081,7 +4127,7 @@ impl TypeChecker {
                 }
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty) => *elem_ty,
-                    Type::FixedArray(elem_ty, _) => *elem_ty,
+                    Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => *elem_ty,
                     Type::Slice(elem_ty) => *elem_ty,
                     other => {
                         return Err(format!(
@@ -4411,7 +4457,7 @@ impl TypeChecker {
                 }
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty) => *elem_ty,
-                    Type::FixedArray(elem_ty, _) => *elem_ty,
+                    Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => *elem_ty,
                     Type::Slice(elem_ty) => *elem_ty,
                     other => {
                         return Err(format!(
@@ -4600,7 +4646,7 @@ impl TypeChecker {
                                 let p = self.mask(&elem, prov.inner());
                                 (*elem, p)
                             }
-                            Type::FixedArray(elem, _) => {
+                            Type::FixedArray(elem, _) | Type::BoundedArray(elem, _) => {
                                 let p = self.mask(&elem, prov.inner());
                                 (*elem, p)
                             }
@@ -5921,6 +5967,7 @@ impl TypeChecker {
             Type::Shreni(elem)
             | Type::Slice(elem)
             | Type::FixedArray(elem, _)
+            | Type::BoundedArray(elem, _)
             | Type::Ref { pointee: elem, .. } => self.check_size_of(elem),
             Type::TypeParam(n) => Err(format!(
                 "मात्रा (sizeof) : paramètre de type '{}' non spécialisé",
@@ -6306,7 +6353,7 @@ ExprKind::ArrayLit(elements) => {
                 } = index.kind()
                 {
                     let elem_ty = match &arr_ty {
-                        Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => (**e).clone(),
+                        Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) | Type::BoundedArray(e, _) => (**e).clone(),
                         other => {
                             return Err(format!(
                                 "Impossible de trancher un type qui n'est pas un tableau : '{}'",
@@ -6348,7 +6395,7 @@ ExprKind::ArrayLit(elements) => {
                         let p = self.mask(&elem_ty, arr_prov.inner());
                         Ok((*elem_ty, p))
                     }
-                    Type::FixedArray(elem_ty, _) => {
+                    Type::FixedArray(elem_ty, _) | Type::BoundedArray(elem_ty, _) => {
                         let p = self.mask(&elem_ty, arr_prov.inner());
                         Ok((*elem_ty, p))
                     }
@@ -7210,7 +7257,11 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         match &obj_ty {
-            Type::Shreni(elem_ty) => {
+            Type::Shreni(elem_ty) | Type::BoundedArray(elem_ty, _) => {
+                // Borné (P2 vague 9) : mêmes méthodes que la श्रेणi, mais
+                // stockage inline stable — pas d'exigence de pile propre
+                // ni de garde de recopie, et passage par référence permis.
+                let is_bounded = matches!(obj_ty, Type::BoundedArray(_, _));
                 if is_len_method(method) {
                     if !args.is_empty() {
                         return Err(format!(
@@ -7260,27 +7311,32 @@ ExprKind::ArrayLit(elements) => {
                     };
                     match object.kind() {
                         ExprKind::Variable(obj_name) => {
-                            if is_ref {
+                            if is_ref && !is_bounded {
                                 return Err(format!(
                                     "Erreur de typage : '{}' rétrécit seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est une référence : le tableau quitterait sa pile propre. Rétrécissez la variable visée depuis la fonction où elle est déclarée",
                                     method, obj_name
                                 ));
                             }
-                            let _decl = env
-                                .vars
-                                .get(obj_name)
-                                .filter(|i| i.growable)
-                                .map(|i| i.decl)
-                                .ok_or_else(|| {
+                            let _decl = if is_bounded {
+                                env.vars.get(obj_name).map(|i| i.decl).ok_or_else(|| {
+                                    format!("Erreur interne : '{}' introuvable", obj_name)
+                                })?
+                            } else {
+                                env.vars
+                                    .get(obj_name)
+                                    .filter(|i| i.growable)
+                                    .map(|i| i.decl)
+                                    .ok_or_else(|| {
                                     format!(
                                         "Erreur de typage : '{}' rétrécit seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est un paramètre (ou une variable non croissante) : le tableau serait recopié et les références à ses éléments deviendraient fausses. Copiez-le dans une variable locale et rétrécissez celle-ci",
                                         method, obj_name
                                     )
-                                })?;
+                                })?
+                            };
                             return Ok(shrink_result(self));
                         }
                         ExprKind::FieldAccess { .. } => {
-                            if is_ref {
+                            if is_ref && !is_bounded {
                                 return Err(format!(
                                     "Erreur de typage : '{}' rétrécit seulement une variable श्रेणी locale ou un champ de रूपम् ; le receveur est une référence : le tableau quitterait sa pile propre. Rétrécissez la variable visée depuis la fonction où elle est déclarée",
                                     method
@@ -7330,23 +7386,28 @@ ExprKind::ArrayLit(elements) => {
                     }
                     match object.kind() {
                         ExprKind::Variable(obj_name) => {
-                            if is_ref {
+                            if is_ref && !is_bounded {
                                 return Err(format!(
                                     "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est une référence : le tableau quitterait sa pile propre. Étendez la variable visée depuis la fonction où elle est déclarée",
                                     obj_name
                                 ));
                             }
-                            let decl = env
-                                .vars
-                                .get(obj_name)
-                                .filter(|i| i.growable)
-                                .map(|i| i.decl)
-                                .ok_or_else(|| {
+                            let decl = if is_bounded {
+                                env.vars.get(obj_name).map(|i| i.decl).ok_or_else(|| {
+                                    format!("Erreur interne : '{}' introuvable", obj_name)
+                                })?
+                            } else {
+                                env.vars
+                                    .get(obj_name)
+                                    .filter(|i| i.growable)
+                                    .map(|i| i.decl)
+                                    .ok_or_else(|| {
                                     format!(
                                         "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est un paramètre (ou une variable non croissante) : le tableau serait recopié et les références à ses éléments deviendraient fausses. Copiez-le dans une variable locale et étendez celle-ci",
                                         obj_name
                                     )
-                                })?;
+                                })?
+                            };
                             // Le push sur une variable croissante locale écrit
                             // sur SA pile, qui vit au niveau de la variable.
                             let new_prov = Prov {
@@ -7382,13 +7443,14 @@ ExprKind::ArrayLit(elements) => {
                             object: inner,
                             field,
                         } => {
-                            if is_ref {
+                            if is_ref && !is_bounded {
                                 return Err(format!(
                                     "Erreur de typage : `योजय` (push) étend seulement une variable श्रेणी locale ou un champ de रूपम् ; '{}' est une référence : le tableau quitterait sa pile propre. Étendez la variable visée depuis la fonction où elle est déclarée",
                                     field
                                 ));
                             }
-                            if let Some(path) = extract_field_path(object)
+                            if !is_bounded
+                                && let Some(path) = extract_field_path(object)
                                 && cx.field_views.contains(&path)
                             {
                                 return Err(format!(
@@ -7635,9 +7697,10 @@ ExprKind::ArrayLit(elements) => {
         fn result_type(ty: &Type) -> Type {
             match ty {
                 Type::Ref { pointee, .. } => result_type(pointee),
-                Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => {
-                    Type::Shreni(e.clone())
-                }
+                Type::Shreni(e)
+                | Type::FixedArray(e, _)
+                | Type::Slice(e)
+                | Type::BoundedArray(e, _) => Type::Shreni(e.clone()),
                 t => t.clone(),
             }
         }
@@ -12423,5 +12486,39 @@ mod tests {
             bad.to_string().contains("ne peut pas être affiché"),
             "{bad}"
         );
+    }
+    #[test]
+    fn test_bounded_array_typing() {
+        // Littéral borné, push/pop/resize/cap, refus du trop-long et
+        // du rétrécissement sur vue active.
+        let ok = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya b: purnanka[..4] = [10, 20];
+                b.yojaya(30);
+                mana x = b.pop();
+                b.resize(4);
+                pratigaccha x + b.cap() + b.dairghyam();
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let long = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana b: purnanka[..2] = [1, 2, 3]; pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(long.to_string().contains("capacité 2"), "{long}");
+        let view = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya b: purnanka[..4] = [10, 20];
+                parivartya e = &b[0];
+                b.clear();
+                pratigaccha 0;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(view.to_string().contains("rétrécit un conteneur"), "{view}");
     }
 }

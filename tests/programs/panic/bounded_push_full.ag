@@ -1,0 +1,6 @@
+// PLAN_P2P — `योजय` au-delà de la capacité d'un borné : panic runtime.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[..2] = [1, 2];
+    b.yojaya(3);
+    pratigaccha 0;
+}

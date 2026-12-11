@@ -232,6 +232,7 @@ pub fn type_key(ty: &Type) -> String {
         Type::Generic { name, args } => specialized_name(name, args),
         Type::Shreni(e) => format!("{}[>..]", type_key(e)),
         Type::FixedArray(e, k) => format!("{}[{}]", type_key(e), k),
+        Type::BoundedArray(e, k) => format!("{}[..{}]", type_key(e), k),
         Type::Slice(e) => format!("{}[:]", type_key(e)),
         Type::Vidhi { params, ret } => format!(
             "vidhi[{}]->{}",

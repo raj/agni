@@ -1,0 +1,5 @@
+// PLAN_P2P — un littéral plus long que la capacité est refusé au typage.
+karyam mukhyam() -> purnanka {
+    mana b: purnanka[..2] = [1, 2, 3];
+    pratigaccha 0;
+}

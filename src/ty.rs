@@ -270,7 +270,7 @@ impl Type {
 pub fn is_u8_family(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _)
+        Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) | Type::BoundedArray(e, _)
             if matches!(**e, Type::Int(IntKind::U8))
     )
 }
@@ -399,6 +399,17 @@ fn layout_size_and_align_rec(
                 .map(|n| (n, ea))
                 .ok_or_else(|| "taille de tableau fixe débordante".to_string())
         }
+        Type::BoundedArray(elem, k) => {
+            // En-tête `i64 len` (8 octets) suivi des `k` éléments en ligne.
+            let (es, ea) = layout_size_and_align_rec(elem, custom, visiting)?;
+            let align = ea.max(8);
+            let data_off = 8u64.div_ceil(ea) * ea;
+            let total = es
+                .checked_mul(*k)
+                .and_then(|n| data_off.checked_add(n))
+                .ok_or_else(|| "taille de tableau borné débordante".to_string())?;
+            Ok((total.div_ceil(align) * align, align))
+        }
         Type::Shunyam => Err("'शून्यम्' n'a pas de taille".to_string()),
         Type::Tuple(_) => Err("un retour multiple n'a pas de taille".to_string()),
         Type::TypeParam(n) => Err(format!(
@@ -438,6 +449,9 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             Type::FixedArray(elem, k) => {
                 Ok(size(elem, custom, visiting)?.map(|e| e.saturating_mul(*k)))
             }
+            Type::BoundedArray(elem, k) => Ok(
+                size(elem, custom, visiting)?.map(|e| 8u64.saturating_add(e.saturating_mul(*k)))
+            ),
             Type::Custom(name) => {
                 if visiting.iter().any(|n| n == name) {
                     return Err(format!("type récursif par valeur : '{}'", name));

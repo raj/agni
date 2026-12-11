@@ -1373,6 +1373,35 @@ impl Parser {
                 ty = Type::Shreni(Box::new(ty));
                 continue;
             }
+            if self.match_token(&TokenKind::DotDot) {
+                // `T[..k]` (P2 vague 9) : capacité bornée statique. `T[..]`
+                // (capacité runtime) n'est pas encore supporté.
+                if self.check(&TokenKind::RBracket) {
+                    let tok = self.peek().clone();
+                    return Err(format!(
+                        "Erreur de syntaxe à {}:{} : 'T[..]' (tableau à capacité runtime) n'est pas encore supporté ; utilisez 'T[..k]', 'T[>..]' ou 'T[k]'",
+                        tok.line, tok.col
+                    ));
+                }
+                let n = match self.peek_kind().clone() {
+                    TokenKind::IntLit(v) if v >= 0 => v as u64,
+                    TokenKind::IntLitU64(v) => v,
+                    other => {
+                        let tok = self.peek().clone();
+                        return Err(format!(
+                            "Erreur de syntaxe à {}:{} : capacité attendue (entier) après '[..', trouvé {}",
+                            tok.line, tok.col, other
+                        ));
+                    }
+                };
+                self.advance();
+                self.expect(
+                    &TokenKind::RBracket,
+                    "attendu ']' après la capacité du tableau borné",
+                )?;
+                ty = Type::BoundedArray(Box::new(ty), n);
+                continue;
+            }
             let n = match self.peek_kind().clone() {
                 TokenKind::IntLit(v) if v >= 0 => Some(v as u64),
                 TokenKind::IntLitU64(v) => Some(v),

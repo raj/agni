@@ -1,0 +1,26 @@
+// PLAN_P2P — tableaux à capacité bornée `T[..k]` : stockage inline
+// {len, éléments}, push borné par la capacité, rétrécissements par
+// en-tête, champ borné, paramètre par valeur, tranche et itération.
+rupam Panier { items: purnanka[..3] }
+karyam somme(b: purnanka[..4]) -> purnanka {
+    parivartya s = 0;
+    prati v anu b { s = s + v; }
+    pratigaccha s;
+}
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[..4] = [10, 20];
+    mudraya("%ld %ld %ld\n", b.dairghyam(), b.cap(), b[1]);
+    b.yojaya(30);
+    mana x = b.pop();
+    b.resize(4);
+    mudraya("%ld %ld %ld %ld\n", x, b.dairghyam(), b[2], b[3]);
+    b.clear();
+    b.yojaya(7);
+    mana s = b[0..1];
+    mana t: shreni[purnanka] = b;
+    mudraya("%ld %ld %ld %ld\n", b.dairghyam(), s[0], t.dairghyam(), somme(b));
+    mana p = Panier { items: [1, 2] };
+    p.items.yojaya(3);
+    mudraya("%ld %ld\n", p.items.dairghyam(), p.items[2]);
+    pratigaccha 0;
+}
