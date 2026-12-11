@@ -1,0 +1,6 @@
+// PLAN_P2B III — usage nu d'une `T?` jamais rétrécie : refus.
+karyam rien() -> purnanka? { pratigaccha null; }
+karyam mukhyam() -> purnanka {
+    mana r = rien();
+    pratigaccha r + 1;
+}

@@ -621,6 +621,11 @@ struct VarInfo {
     /// deux branches incompatibles après jointure) — les règles retombent
     /// alors sur la provenance.
     root: Option<Root>,
+    /// Référence optionnelle (`T?`) prouvée non nulle à ce point du flot
+    /// (P2 vague 2, étape III) : initialisation/`.=` certainement non
+    /// nulle, ou rétrécissement par un test `!= null`. Les jointures font
+    /// le ET — la preuve ne survit qu'aux chemins qui la conservent.
+    nonnull: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -639,6 +644,7 @@ impl Env {
                 && c.decl == info.decl
             {
                 info.prov = info.prov.join(c.prov);
+                info.nonnull = info.nonnull && c.nonnull;
                 info.root = match (&info.root, &c.root) {
                     (Some(a), Some(b)) if a == b => Some(a.clone()),
                     _ => None,
@@ -1834,6 +1840,7 @@ impl TypeChecker {
                     growable: false,
                     decl_span: Span::NONE,
                     root: None,
+                    nonnull: true,
                 },
             );
         }
@@ -1863,6 +1870,13 @@ impl TypeChecker {
                     growable: false,
                     decl_span: Span::NONE,
                     root,
+                    nonnull: matches!(
+                        p.ty,
+                        Type::Ref {
+                            optional: false,
+                            ..
+                        }
+                    ),
                 },
             );
         }
@@ -1972,17 +1986,97 @@ impl TypeChecker {
     /// attendu : mêmes types ; littéral vide `[]` pour n'importe quelle श्रेणी ;
     /// littéral entier qui tient dans le type entier attendu ; littéral flottant
     /// pour un type flottant ; conversion implicite (cf. `ty::is_implicit`).
-    /// Garde provisoire de la vague 1 (étape I) : aucun déréférencement
-    /// d'une référence optionnelle tant que le rétrécissement de flot
-    /// (étape III) ne peut pas la prouver non nulle.
-    fn refuse_optional_deref(ty: &Type, usage: &str) -> Result<(), Diag> {
+    /// Garde de déréférencement (P2 vague 2, étape III) : une référence
+    /// optionnelle ne peut être déréférencée que si son état de flot la
+    /// prouve non nulle — en vague 1, seule une variable rétrécie compte.
+    fn check_deref_usable(
+        &self,
+        expr: &Expr,
+        ty: &Type,
+        env: &Env,
+        usage: &str,
+    ) -> Result<(), Diag> {
         if matches!(ty, Type::Ref { optional: true, .. }) {
+            if let ExprKind::Variable(name) = expr.kind()
+                && env.vars.get(name).is_some_and(|i| i.nonnull)
+            {
+                return Ok(());
+            }
+            let detail = match expr.kind() {
+                ExprKind::Variable(name) => format!(
+                    "la référence optionnelle '{}' peut valoir null ici",
+                    name
+                ),
+                _ => "cette expression optionnelle ne peut pas être rétrécie (une variable est requise en vague 1)".to_string(),
+            };
             return Err(format!(
-                "Erreur de typage : référence optionnelle possiblement nulle utilisée pour {} — rétrécissez-la d'abord (test '!= null', sortie abrupte sur '== null', ou affectation '.=' non nulle)",
-                usage
+                "Erreur de typage : référence optionnelle possiblement nulle utilisée pour {} — {} ; rétrécissez-la d'abord (test '!= null', sortie abrupte sur '== null', ou affectation '.=' non nulle)",
+                usage, detail
             ));
         }
         Ok(())
+    }
+
+    /// L'expression désigne-t-elle certainement un stockage existant ?
+    /// Un type référence non optionnel suffit ; pour un `T?`, il faut une
+    /// variable prouvée non nulle par le flot (ou un `&place`).
+    fn expr_definitely_nonnull(expr: &Expr, ty: &Type, env: &Env) -> bool {
+        match ty {
+            Type::Ref {
+                optional: false, ..
+            } => true,
+            Type::Ref { optional: true, .. } => match expr.kind() {
+                ExprKind::RefOf(_) => true,
+                ExprKind::Variable(name) => env.vars.get(name).map(|i| i.nonnull).unwrap_or(false),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Acceptation d'une valeur contre un type attendu : `compatible`, plus
+    /// l'exception « optionnelle certainement non nulle » (rétrécie).
+    fn accepts(&self, expected: &Type, expr: &Expr, actual: &Type, env: &Env) -> bool {
+        if Self::compatible(expected, expr, actual) {
+            return true;
+        }
+        if let Type::Ref {
+            pointee,
+            is_const,
+            optional: true,
+        } = actual
+        {
+            let narrowed = Type::Ref {
+                pointee: pointee.clone(),
+                is_const: *is_const,
+                optional: false,
+            };
+            return Self::expr_definitely_nonnull(expr, actual, env)
+                && Self::compatible(expected, expr, &narrowed);
+        }
+        false
+    }
+
+    /// Raffine l'état `nonnull` d'une variable d'après une condition
+    /// `x == null` / `x != null` (variable seule, vague 1) lue dans le
+    /// sens `cond_true` (branche vraie ou fausse d'un test).
+    fn refine_null(env: &mut Env, cond: &Expr, cond_true: bool) {
+        let ExprKind::Binary { op, left, right } = cond.kind() else {
+            return;
+        };
+        // `sense` : la condition vraie prouve-t-elle le non-null ?
+        let (name, sense) = match (left.kind(), right.kind(), op) {
+            (ExprKind::Variable(n), ExprKind::Null, BinOp::Ne | BinOp::RefNe) => (n, true),
+            (ExprKind::Variable(n), ExprKind::Null, BinOp::Eq | BinOp::RefEq) => (n, false),
+            (ExprKind::Null, ExprKind::Variable(n), BinOp::Ne | BinOp::RefNe) => (n, true),
+            (ExprKind::Null, ExprKind::Variable(n), BinOp::Eq | BinOp::RefEq) => (n, false),
+            _ => return,
+        };
+        if let Some(info) = env.vars.get_mut(name)
+            && matches!(info.ty, Type::Ref { optional: true, .. })
+        {
+            info.nonnull = sense == cond_true;
+        }
     }
 
     fn compatible(expected: &Type, expr: &Expr, actual: &Type) -> bool {
@@ -2124,7 +2218,7 @@ impl TypeChecker {
         let mut prov = Prov::fresh(level);
         for (i, e) in elements.iter().enumerate() {
             let (actual, p) = self.check_expr_as(e, elem_ty, env, cx)?;
-            if !Self::compatible(elem_ty, e, &actual) {
+            if !self.accepts(elem_ty, e, &actual, env) {
                 return Err(Self::mismatch(
                     elem_ty,
                     e,
@@ -2723,6 +2817,7 @@ impl TypeChecker {
                     Some(t) => self.check_expr_as(init, t, env, cx)?,
                     None => self.check_expr(init, env, cx)?,
                 };
+                let nonnull = Self::expr_definitely_nonnull(init, &init_ty, env);
                 if let Type::Tuple(types) = &init_ty {
                     return Err(format!(
                         "Erreur de typage : l'appel rend {} valeurs ; déstructurez-le avec `mana a, b = ...` (ou `_` pour ignorer une valeur)",
@@ -2742,7 +2837,7 @@ impl TypeChecker {
                         TypePos::Var,
                         &format!("la variable '{}'", name),
                     )?;
-                    if !Self::compatible(&resolved, init, &init_ty) {
+                    if !self.accepts(&resolved, init, &init_ty, env) {
                         return Err(Self::mismatch(
                             &resolved,
                             init,
@@ -2777,6 +2872,7 @@ impl TypeChecker {
                         growable,
                         decl_span: stmt.span,
                         root,
+                        nonnull,
                     },
                 );
                 Ok(())
@@ -2821,6 +2917,13 @@ impl TypeChecker {
                                 growable: false,
                                 decl_span: stmt.span,
                                 root: None,
+                                nonnull: matches!(
+                                    ty,
+                                    Type::Ref {
+                                        optional: false,
+                                        ..
+                                    }
+                                ),
                             },
                         );
                     }
@@ -2857,7 +2960,7 @@ impl TypeChecker {
                     optional,
                 } = &info.ty
                 {
-                    if *optional {
+                    if *optional && !info.nonnull {
                         return Err(format!(
                             "Erreur de typage : écriture au travers de la référence optionnelle '{}' possiblement nulle interdite sans rétrécissement ('!= null', sortie abrupte, ou affectation '.=' non nulle)",
                             name
@@ -2865,7 +2968,7 @@ impl TypeChecker {
                     }
                     let pointee = (**pointee).clone();
                     let (expr_ty, expr_prov) = self.check_expr_as(expr, &pointee, env, cx)?;
-                    if !Self::compatible(&pointee, expr, &expr_ty) {
+                    if !self.accepts(&pointee, expr, &expr_ty, env) {
                         return Err(Self::mismatch(
                             &pointee,
                             expr,
@@ -2907,7 +3010,7 @@ impl TypeChecker {
                     ));
                 }
                 let (expr_ty, expr_prov) = self.check_expr_as(expr, &info.ty, env, cx)?;
-                if !Self::compatible(&info.ty, expr, &expr_ty) {
+                if !self.accepts(&info.ty, expr, &expr_ty, env) {
                     return Err(Self::mismatch(
                         &info.ty,
                         expr,
@@ -2971,7 +3074,7 @@ impl TypeChecker {
                     ));
                 }
                 let (expr_ty, expr_prov) = self.check_expr_as(expr, &info.ty, env, cx)?;
-                if !Self::compatible(&info.ty, expr, &expr_ty) {
+                if !self.accepts(&info.ty, expr, &expr_ty, env) {
                     return Err(Self::mismatch(
                         &info.ty,
                         expr,
@@ -3015,9 +3118,11 @@ impl TypeChecker {
                         &dest,
                     ));
                 }
+                let new_nonnull = Self::expr_definitely_nonnull(expr, &expr_ty, env);
                 if let Some(i) = env.vars.get_mut(name) {
                     i.prov = expr_prov;
                     i.root = new_root;
+                    i.nonnull = new_nonnull;
                 }
                 Ok(())
             }
@@ -3027,6 +3132,7 @@ impl TypeChecker {
                 expr,
             } => {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
+                self.check_deref_usable(object, &obj_ty, env, "assigner un champ au travers")?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let (obj_ty, const_ref) = match &obj_ty {
                     Type::Ref {
@@ -3079,7 +3185,7 @@ impl TypeChecker {
                     t => (false, t.clone()),
                 };
                 let (expr_ty, expr_prov) = self.check_expr_as(expr, &target_ty, env, cx)?;
-                if !Self::compatible(&target_ty, expr, &expr_ty) {
+                if !self.accepts(&target_ty, expr, &expr_ty, env) {
                     return Err(Self::mismatch(
                         &target_ty,
                         expr,
@@ -3137,6 +3243,7 @@ impl TypeChecker {
                     );
                 }
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
+                self.check_deref_usable(array, &arr_ty, env, "assigner un élément au travers")?;
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if !idx_ty.is_integer() {
                     return Err(format!(
@@ -3195,7 +3302,7 @@ impl TypeChecker {
                     t => (false, t.clone()),
                 };
                 let (expr_ty, expr_prov) = self.check_expr_as(expr, &target_ty, env, cx)?;
-                if !Self::compatible(&target_ty, expr, &expr_ty) {
+                if !self.accepts(&target_ty, expr, &expr_ty, env) {
                     return Err(Self::mismatch(
                         &target_ty,
                         expr,
@@ -3346,6 +3453,12 @@ impl TypeChecker {
                 expr,
             } => {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
+                self.check_deref_usable(
+                    object,
+                    &obj_ty,
+                    env,
+                    "assigner un champ au travers (op=)",
+                )?;
                 // Accès transparent : `rp.x op= e` avec `rp : Pt&`.
                 let (obj_ty, const_obj) = match &obj_ty {
                     Type::Ref {
@@ -3460,6 +3573,7 @@ impl TypeChecker {
                 expr,
             } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
+                self.check_deref_usable(array, &arr_ty, env, "assigner un élément au travers")?;
                 let (idx_ty, _) = self.check_expr(index, env, cx)?;
                 if !idx_ty.is_integer() {
                     return Err(format!(
@@ -3586,6 +3700,7 @@ impl TypeChecker {
                     let before = env.provs();
                     self.check_condition(cond, env, cx, "'यावत्' (tant que)")?;
                     let mut body_env = env.clone();
+                    Self::refine_null(&mut body_env, cond, true);
                     self.check_block(body, &mut body_env, cx)?;
                     env.join_from(&body_env);
                     if env.provs() == before {
@@ -3671,6 +3786,13 @@ impl TypeChecker {
                             growable: false,
                             decl_span: iter.span,
                             root: None,
+                            nonnull: matches!(
+                                loop_ty,
+                                Type::Ref {
+                                    optional: false,
+                                    ..
+                                }
+                            ),
                         },
                     );
                     self.check_block(body, &mut body_env, cx)?;
@@ -3715,6 +3837,7 @@ impl TypeChecker {
                                 growable: false,
                                 decl_span: Span::NONE,
                                 root: v.root.clone(),
+                                nonnull: v.nonnull,
                             },
                         )
                     })
@@ -3741,6 +3864,7 @@ impl TypeChecker {
                             growable: false,
                             decl_span: Span::NONE,
                             root: None,
+                            nonnull: false,
                         },
                     );
                 }
@@ -3831,7 +3955,7 @@ impl TypeChecker {
                         label
                     ));
                 }
-                if !Self::compatible(expected, item, &actual) {
+                if !self.accepts(expected, item, &actual, env) {
                     return Err(Self::mismatch(
                         expected,
                         item,
@@ -3903,7 +4027,7 @@ impl TypeChecker {
             CtxKind::Function(_) | CtxKind::Method(_, _) => {
                 let ret_type = cx.ret_type.clone();
                 let compatible = match expr_opt {
-                    Some(e) => Self::compatible(&ret_type, e, &actual_ty),
+                    Some(e) => self.accepts(&ret_type, e, &actual_ty, env),
                     None => ret_type == Type::Shunyam,
                 };
                 if !compatible {
@@ -4281,6 +4405,13 @@ impl TypeChecker {
                                         growable: false,
                                         decl_span: Span::NONE,
                                         root: None,
+                                        nonnull: matches!(
+                                            payload_ty,
+                                            Type::Ref {
+                                                optional: false,
+                                                ..
+                                            }
+                                        ),
                                     },
                                 );
                             }
@@ -4592,7 +4723,7 @@ impl TypeChecker {
                     }
                     let (actual_ty, f_prov) =
                         self.check_expr_as(f_expr, expected_ty, env, cx)?;
-                    if !Self::compatible(expected_ty, f_expr, &actual_ty) {
+                    if !self.accepts(expected_ty, f_expr, &actual_ty, env) {
                         return Err(Self::mismatch(
                             expected_ty,
                             f_expr,
@@ -4623,7 +4754,7 @@ impl TypeChecker {
             }
             ExprKind::FieldAccess { object, field } => {
                 let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
-                Self::refuse_optional_deref(&obj_ty, "lire un champ")?;
+                self.check_deref_usable(object, &obj_ty, env, "lire un champ")?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let obj_ty = match &obj_ty {
                     Type::Ref { pointee, .. } => (**pointee).clone(),
@@ -4683,7 +4814,7 @@ impl TypeChecker {
                 let mut prov = Prov::fresh(level).join(self.mask(&first_ty, first_prov).inner());
                 for (i, elem) in elements.iter().enumerate().skip(1) {
                     let (ty, p) = self.check_expr(elem, env, cx)?;
-                    if !Self::compatible(&first_ty, elem, &ty) {
+                    if !self.accepts(&first_ty, elem, &ty, env) {
                         return Err(Self::mismatch(
                             &first_ty,
                             elem,
@@ -4708,7 +4839,7 @@ impl TypeChecker {
             }
             ExprKind::IndexAccess { array, index } => {
                 let (arr_ty, arr_prov) = self.check_expr(array, env, cx)?;
-                Self::refuse_optional_deref(&arr_ty, "indexer")?;
+                self.check_deref_usable(array, &arr_ty, env, "indexer")?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let arr_ty = match &arr_ty {
                     Type::Ref { pointee, .. } => (**pointee).clone(),
@@ -4780,7 +4911,7 @@ impl TypeChecker {
             }
             ExprKind::Unary { op, expr } => {
                 let (inner_ty, _) = self.check_expr(expr, env, cx)?;
-                Self::refuse_optional_deref(&inner_ty, "appliquer un opérateur unaire")?;
+                self.check_deref_usable(expr, &inner_ty, env, "appliquer un opérateur unaire")?;
                 // Accès transparent au travers d'une référence (étape 9).
                 let inner_ty = match &inner_ty {
                     Type::Ref { pointee, .. } => (**pointee).clone(),
@@ -4854,18 +4985,21 @@ impl TypeChecker {
             } => {
                 self.check_condition(cond, env, cx, "'यदि' (si)")?;
                 let mut then_env = env.clone();
+                Self::refine_null(&mut then_env, cond, true);
                 let (then_ty, then_prov) = self.check_expr(then_branch, &mut then_env, cx)?;
                 let then_diverges = std::mem::take(&mut cx.diverges);
                 env.join_from(&then_env);
                 // Sans 'अन्यथा', un यदि ne rend pas de valeur.
                 let mut both_diverge = false;
+                let mut else_diverges = false;
                 let result = match else_branch {
                     None => (Type::Shunyam, Prov::NONE),
                     Some(else_branch) => {
                         let mut else_env = env.clone();
+                        Self::refine_null(&mut else_env, cond, false);
                         let (else_ty, else_prov) =
                             self.check_expr(else_branch, &mut else_env, cx)?;
-                        let else_diverges = std::mem::take(&mut cx.diverges);
+                        else_diverges = std::mem::take(&mut cx.diverges);
                         env.join_from(&else_env);
                         match (then_diverges, else_diverges) {
                             (true, true) => {
@@ -4929,6 +5063,13 @@ impl TypeChecker {
                         }
                     }
                 };
+                // Sortie abrupte d'un côté : seul le chemin survivant
+                // définit l'état après le test (rétrécissement de flot).
+                if then_diverges && !else_diverges {
+                    Self::refine_null(env, cond, false);
+                } else if else_diverges && !then_diverges {
+                    Self::refine_null(env, cond, true);
+                }
                 cx.diverges = both_diverge;
                 Ok(result)
             }
@@ -4988,9 +5129,11 @@ impl TypeChecker {
             ExprKind::Binary { op, left, right } => {
                 // `.== null` / `!= null` (P2 vague 2) : comparaison d'une
                 // référence optionnelle au littéral nul, sans déréférencer.
-                if matches!(op, BinOp::RefEq | BinOp::RefNe)
-                    && (matches!(left.kind(), ExprKind::Null)
-                        || matches!(right.kind(), ExprKind::Null))
+                if matches!(
+                    op,
+                    BinOp::RefEq | BinOp::RefNe | BinOp::Eq | BinOp::Ne
+                ) && (matches!(left.kind(), ExprKind::Null)
+                    || matches!(right.kind(), ExprKind::Null))
                 {
                     let (other, other_span) = match (left.kind(), right.kind()) {
                         (ExprKind::Null, _) if !matches!(right.kind(), ExprKind::Null) => {
@@ -5060,8 +5203,8 @@ impl TypeChecker {
                     }
                     return Ok((Type::Satyam, Prov::NONE));
                 }
-                Self::refuse_optional_deref(&left_ty, "lire l'opérande gauche")?;
-                Self::refuse_optional_deref(&right_ty, "lire l'opérande droite")?;
+                self.check_deref_usable(left, &left_ty, env, "lire l'opérande gauche")?;
+                self.check_deref_usable(right, &right_ty, env, "lire l'opérande droite")?;
                 // Accès transparent au travers de références (étape 9) : les
                 // opérandes sont déréférencés un niveau pour le typage.
                 let left_ty = match &left_ty {
@@ -5118,7 +5261,7 @@ impl TypeChecker {
                 let mut ds_args = Vec::new();
                 for (i, (arg, expected_ty)) in args.iter().zip(&sig.param_types).enumerate() {
                     let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
-                    if !Self::compatible(expected_ty, arg, &actual_ty) {
+                    if !self.accepts(expected_ty, arg, &actual_ty, env) {
                         return Err(Self::mismatch(
                             expected_ty,
                             arg,
@@ -5164,7 +5307,7 @@ impl TypeChecker {
                 match (&v.payload_ty, payload) {
                     (Some(expected), Some(actual_expr)) => {
                         let (actual, p) = self.check_expr_as(actual_expr, expected, env, cx)?;
-                        if !Self::compatible(expected, actual_expr, &actual) {
+                        if !self.accepts(expected, actual_expr, &actual, env) {
                             return Err(Self::mismatch(
                                 expected,
                                 actual_expr,
@@ -5352,7 +5495,7 @@ impl TypeChecker {
     ) -> Result<(Type, Prov), Diag> {
         let level = env.level;
         let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
-        Self::refuse_optional_deref(&obj_ty, "recevoir un appel de méthode")?;
+        self.check_deref_usable(object, &obj_ty, env, "recevoir un appel de méthode")?;
         // Accès transparent au travers d'une référence (étape 9) : le receveur
         // est le désigné ; une référence constante n'admet que les lectures
         // (len) — pas de méthode (toutes mutent `idam` en Agni), pas de push.
@@ -5388,7 +5531,7 @@ impl TypeChecker {
                         ));
                     }
                     let (arg_ty, arg_prov) = self.check_expr(&args[0], env, cx)?;
-                    if !Self::compatible(elem_ty, &args[0], &arg_ty) {
+                    if !self.accepts(elem_ty, &args[0], &arg_ty, env) {
                         return Err(Self::mismatch(
                             elem_ty,
                             &args[0],
@@ -5580,7 +5723,7 @@ impl TypeChecker {
                 let mut ds_args = Vec::new();
                 for (i, (arg, expected_ty)) in args.iter().zip(&m_info.param_types).enumerate() {
                     let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
-                    if !Self::compatible(expected_ty, arg, &actual_ty) {
+                    if !self.accepts(expected_ty, arg, &actual_ty, env) {
                         return Err(Self::mismatch(
                             expected_ty,
                             arg,
@@ -5680,7 +5823,7 @@ impl TypeChecker {
             let (t, _) = self.check_expr(arg, env, cx)?;
             let ok = match spec {
                 // Conversion implicite acceptée, comme pour un appel de fonction.
-                ParamSpec::Ty(expected) => Self::compatible(expected, arg, &t),
+                ParamSpec::Ty(expected) => self.accepts(expected, arg, &t, env),
                 ParamSpec::Numeric => t.is_numeric(),
                 ParamSpec::AnyShreni => {
                     let dt = match &t {
@@ -5766,6 +5909,7 @@ impl TypeChecker {
         }
         for (i, (arg, (spec, class))) in rest.iter().zip(&specs).enumerate() {
             let (t, _) = self.check_expr(arg, env, cx)?;
+            self.check_deref_usable(arg, &t, env, "être affichée par 'मुद्रय' (mudraya)")?;
             // Accès transparent : une référence est vue comme son désigné.
             let t = match &t {
                 Type::Ref { pointee, .. } => (**pointee).clone(),
@@ -9706,5 +9850,49 @@ mod tests {
         )
         .unwrap_err();
         assert!(deref.to_string().contains("possiblement nulle"), "{deref}");
+    }
+    #[test]
+    fn test_optional_ref_narrowing() {
+        // Sortie abrupte puis branche positive : preuves acceptées.
+        let ok = parse_and_check(
+            r#"
+            karyam lit(r: purnanka?) -> purnanka {
+                yadi (r == null) { pratigaccha -1; }
+                pratigaccha r + 1;
+            }
+            karyam mukhyam() -> purnanka {
+                parivartya x = 41;
+                parivartya r: purnanka? = null;
+                r .= &x;
+                yadi (r != null) { pratigaccha r + 0; }
+                pratigaccha lit(r);
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        // Branche fausse de `!= null` : pas de preuve.
+        let neg = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya x = 1;
+                parivartya r: purnanka? = &x;
+                yadi (r != null) { pratigaccha 0; } anyatha { pratigaccha r + 1; }
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(neg.to_string().contains("possiblement nulle"), "{neg}");
+        // `== null`/`!= null` ordinaires (pas seulement `.==`) rétrécissent.
+        let plain = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya x = 1;
+                parivartya r: purnanka? = &x;
+                yadi (null != r) { pratigaccha r + 0; }
+                pratigaccha 0;
+            }
+            "#,
+        );
+        assert!(plain.is_ok(), "{}", plain.unwrap_err());
     }
 }

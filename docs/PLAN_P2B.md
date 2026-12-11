@@ -67,18 +67,18 @@ fixtures `run/` vérifiées à `-O0` et `-O2` octet pour octet ; fixtures
 
 ### III — Rétrécissement statique
 
-- [ ] `VarInfo.nonnull` : initialisation/`.=` certainement non nuls,
+- [x] `VarInfo.nonnull` : initialisation/`.=` certainement non nuls,
   refinements de condition (`== null` / `!= null`, des deux côtés de
   l'opérateur, variable seule en vague 1), propagations par jointure
   (ET), sortie abrupte (`if (x == null) { return … }`).
-- [ ] Refus des déréférencements non prouvés (champ, indice, écriture
+- [x] Refus des déréférencements non prouvés (champ, indice, écriture
   au travers, op=, méthode, binaire) avec diagnostic nommant la variable
   et le test manquant ; refus `T?` vers `T&` sans preuve.
-- [ ] Fixtures : matrice `run/` (branche positive, sortie abrupte,
+- [x] Fixtures : matrice `run/` (branche positive, sortie abrupte,
   `.=` non nul, boucle) et `fail/` (usage nu, branche négative, `T?`
   passé à un paramètre `T&`, jointure perdant la preuve, champ non
   rétréci en vague 1).
-- [ ] Suite verte ; commit.
+- [x] Suite verte ; commit.
 
 ### IV — Clôture
 

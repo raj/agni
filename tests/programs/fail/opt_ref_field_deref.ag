@@ -1,0 +1,9 @@
+// PLAN_P2B III — vague 1 : pas de rétrécissement sur les champs ; un
+// déréférencement au travers d'un champ optionnel est refusé.
+rupam Pt { v: purnanka }
+rupam Boite { r: Pt? }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 3 };
+    mana h = Boite { r: &x };
+    pratigaccha h.r.v;
+}

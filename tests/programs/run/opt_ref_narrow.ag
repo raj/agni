@@ -1,0 +1,21 @@
+// PLAN_P2B III — rétrécissement statique des `T?` : sortie abrupte sur
+// `== null`, branches raffinées dans les deux sens, corps de boucle,
+// preuve portée par l'initialisation et par `.=`.
+karyam lit(r: purnanka?) -> purnanka {
+    yadi (r == null) { pratigaccha -1; }
+    pratigaccha r + 1;
+}
+karyam mukhyam() -> purnanka {
+    parivartya x = 41;
+    mana direct: purnanka? = &x;
+    parivartya r: purnanka? = null;
+    mana a = lit(direct);
+    mana b = lit(null);
+    r .= &x;
+    mana c = lit(r);
+    yadi (r == null) { mudraya("nul\n"); } anyatha { mudraya("%ld\n", r); }
+    yadi (r != null) { mudraya("%ld\n", r); } anyatha { mudraya("nul2\n"); }
+    yavat (r != null) { mudraya("%ld\n", r); r .= null; }
+    mudraya("%ld %ld %ld\n", a, b, c);
+    pratigaccha 0;
+}

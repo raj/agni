@@ -1,0 +1,9 @@
+// PLAN_P2B III — la preuve acquise dans une branche conditionnelle ne
+// survit pas à la jointure (le chemin qui ne la prend pas reste nul).
+karyam mukhyam() -> purnanka {
+    parivartya x = 1;
+    parivartya cond = satyam;
+    parivartya r: purnanka? = null;
+    yadi (cond) { r .= &x; }
+    pratigaccha r + 1;
+}

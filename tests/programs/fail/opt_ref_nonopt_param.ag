@@ -1,0 +1,8 @@
+// PLAN_P2B III — une `T?` non rétrécie ne satisfait pas un paramètre `T&`.
+karyam set(v: purnanka&) -> shunyam { v = 7; }
+karyam rien() -> purnanka? { pratigaccha null; }
+karyam mukhyam() -> purnanka {
+    mana r = rien();
+    set(r);
+    pratigaccha 0;
+}

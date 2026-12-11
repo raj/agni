@@ -4299,9 +4299,13 @@ impl CodeGen {
                 let (l_val, l_ty) = self.generate_expr(left, locals, out)?;
                 let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
                 // Accès transparent (étape 9) — sauf `.==` / `.!=`, qui
-                // comparent les pointeurs de référence eux-mêmes.
-                let (l_val, l_ty, r_val, r_ty) =
-                    if matches!(op, BinOp::RefEq | BinOp::RefNe) {
+                // comparent les pointeurs de référence eux-mêmes, et sauf
+                // `== null` / `!= null` (comparaison au pointeur nul).
+                let (l_val, l_ty, r_val, r_ty) = if matches!(op, BinOp::RefEq | BinOp::RefNe)
+                    || (matches!(op, BinOp::Eq | BinOp::Ne)
+                        && (matches!(left.kind(), ExprKind::Null)
+                            || matches!(right.kind(), ExprKind::Null)))
+                {
                         (l_val, l_ty, r_val, r_ty)
                     } else {
                         let (l_val, l_ty) = self.deref_if_ref(l_val, &l_ty, out);
@@ -4576,6 +4580,25 @@ impl CodeGen {
             out.push_str(&format!(
                 "  {} = icmp {} {} {}, {}\n",
                 res, pred, ptr_ty, l_val, r_val
+            ));
+            return Ok((res, Type::Satyam));
+        }
+
+        // `== null` / `!= null` sur une référence optionnelle : comparaison
+        // de pointeurs au nul (même émission que `.==`).
+        if matches!(op, BinOp::Eq | BinOp::Ne)
+            && (matches!(left_expr.kind(), ExprKind::Null)
+                || matches!(right_expr.kind(), ExprKind::Null))
+        {
+            let (ptr_ty, lv, rv) = if matches!(left_expr.kind(), ExprKind::Null) {
+                (self.llvm_type(r_ty), "null", r_val)
+            } else {
+                (self.llvm_type(l_ty), l_val, "null")
+            };
+            let pred = if matches!(op, BinOp::Eq) { "eq" } else { "ne" };
+            out.push_str(&format!(
+                "  {} = icmp {} {} {}, {}\n",
+                res, pred, ptr_ty, lv, rv
             ));
             return Ok((res, Type::Satyam));
         }
