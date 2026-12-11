@@ -37,4 +37,9 @@ actuelle qui copie les tableaux partout).
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan copy/memcpy/memset (rempli en clôture, commit de base `a4579d9`).**
+>
+> - **Tests unitaires** : 286 → 287. **Fixtures ajoutées** : `run/copy_mem.ag`, `fail/copy_memcpy_types.ag`, `fail/copy_memset_type.ag`.
+> - **Livré** : `copy` profond récursif (réallocation des `श्रेणी`, champs détachés, tranches/fixes matérialisés en `श्रेणी`, scalaires inchangés), `memcpy` par `min(len)` entre familles de tableaux de même élément, `memset` de remplissage ; dispatch spécialisé typeur/codegen, boucles factorisées.
+> - **Inattendus** : aucun bloquant. L'alias latin `pratilipi` a été ajouté (seul le devanagari était prévu).
+> - **Reste** : bannissement de la copie implicite O(n) (item 278, mécanisme `copy()` désormais disponible), `print`/`format` typés.
