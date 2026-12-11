@@ -258,16 +258,10 @@ impl CodeGen {
 
         // Constantes globales `नित्यम्` / `const` : évaluées à la compilation
         // — même évaluation que le typeur — et substituées à l'usage.
-        let struct_fields =
-            |name: &str| self.struct_map.get(name).map(|info| info.fields.as_slice());
-        let is_enum = |name: &str| self.enum_map.contains_key(name);
-        for (key, value) in const_eval::eval_program_consts(
-            program,
-            &ConstTypes {
-                struct_fields: &struct_fields,
-                is_enum: &is_enum,
-            },
-        )? {
+        let custom = |name: &str| self.custom_def(name);
+        for (key, value) in
+            const_eval::eval_program_consts(program, &ConstTypes { custom: &custom })?
+        {
             self.const_values
                 .insert(key, (Self::const_llvm(&value), value.ty()));
         }
@@ -452,13 +446,25 @@ impl CodeGen {
         }
     }
 
+    fn custom_def(&self, name: &str) -> Option<crate::ty::CustomDef<'_>> {
+        let name = explicit_global(name);
+        if let Some(info) = self.struct_map.get(name) {
+            Some(crate::ty::CustomDef::Struct(info.fields.as_slice()))
+        } else {
+            self.enum_map.get(name).map(|e| {
+                crate::ty::CustomDef::Enum(
+                    e.variants.iter().map(|v| v.payload_ty.clone()).collect(),
+                )
+            })
+        }
+    }
+
     /// Taille (en octets) et alignement naturel (en octets) d'un type, pour
     /// `मात्रा` (sizeof) et `विस्थापनम्` (offsetof). Même calcul que le
     /// typeur et l'évaluation des constantes : [`crate::ty`].
     fn layout_size_and_align(&self, ty: &Type) -> Result<(u64, u64), Diag> {
         self.check_layout_known(ty)?;
-        // Champs d'une रूपम् par nom qualifié ; une जाति n'en a pas.
-        let resolver = |name: &str| self.struct_map.get(name).map(|info| info.fields.as_slice());
+        let resolver = |name: &str| self.custom_def(name);
         crate::ty::layout_size_and_align(ty, &resolver).map_err(Diag::from)
     }
 
@@ -468,7 +474,7 @@ impl CodeGen {
             .struct_map
             .get(struct_name)
             .ok_or_else(|| format!("structure inconnue '{}'", struct_name))?;
-        let resolver = |name: &str| self.struct_map.get(name).map(|info| info.fields.as_slice());
+        let resolver = |name: &str| self.custom_def(name);
         crate::ty::layout_field_offset(&info.fields, field, &resolver).map_err(Diag::from)
     }
 

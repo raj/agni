@@ -763,15 +763,20 @@ impl Mono {
                 )
             })
             .collect();
-        let resolver = |name: &str| field_map.get(name).map(|v| v.as_slice());
-        let is_enum = |name: &str| self.concrete_enums.contains_key(name);
-        let values = const_eval::eval_program_consts(
-            &temp_prog,
-            &ConstTypes {
-                struct_fields: &resolver,
-                is_enum: &is_enum,
-            },
-        )?;
+        let resolver = |name: &str| -> Option<crate::ty::CustomDef<'_>> {
+            let name = explicit_global(name);
+            if let Some(fields) = field_map.get(name) {
+                Some(crate::ty::CustomDef::Struct(fields.as_slice()))
+            } else {
+                self.concrete_enums.get(name).map(|e| {
+                    crate::ty::CustomDef::Enum(
+                        e.variants.iter().map(|v| v.payload_ty.clone()).collect(),
+                    )
+                })
+            }
+        };
+        let values =
+            const_eval::eval_program_consts(&temp_prog, &ConstTypes { custom: &resolver })?;
         for (key, value) in values {
             self.consts.insert(key, value.ty());
         }

@@ -975,11 +975,8 @@ impl TypeChecker {
                 self.validate_type(elem, TypePos::Element, ctx)?;
                 // Un tableau fixe est alloué en ligne : refuser les tailles
                 // déraisonnables avant que `llc` n'explose en mémoire.
-                let struct_fields =
-                    |name: &str| self.structs.get(name).map(StructTypeInfo::as_slice);
-                if let std::result::Result::Err(e) =
-                    crate::ty::check_inline_size(ty, &struct_fields)
-                {
+                let custom = |name: &str| self.custom_def(name);
+                if let std::result::Result::Err(e) = crate::ty::check_inline_size(ty, &custom) {
                     return Err(format!("Erreur de typage : {} pour {}", e, where_));
                 }
                 Ok(())
@@ -1316,6 +1313,19 @@ impl TypeChecker {
     // Corps : point fixe des résumés interprocéduraux
     // ---------------------------------------------------------------------
 
+    fn custom_def(&self, name: &str) -> Option<crate::ty::CustomDef<'_>> {
+        let name = explicit_global(name);
+        if let Some(s) = self.structs.get(name) {
+            Some(crate::ty::CustomDef::Struct(s.as_slice()))
+        } else {
+            self.enums.get(name).map(|e| {
+                crate::ty::CustomDef::Enum(
+                    e.variants.iter().map(|v| v.payload_ty.clone()).collect(),
+                )
+            })
+        }
+    }
+
     /// Enregistre les constantes globales `नित्यम्` / `const` : évaluées une
     /// seule fois (valeur et type, voir `const_eval`), homonymes refusés dans
     /// un même espace de noms.
@@ -1330,15 +1340,8 @@ impl TypeChecker {
                 ));
             }
         }
-        let struct_fields = |name: &str| self.structs.get(name).map(StructTypeInfo::as_slice);
-        let is_enum = |name: &str| self.enums.contains_key(name);
-        let values = const_eval::eval_program_consts(
-            program,
-            &ConstTypes {
-                struct_fields: &struct_fields,
-                is_enum: &is_enum,
-            },
-        )?;
+        let custom = |name: &str| self.custom_def(name);
+        let values = const_eval::eval_program_consts(program, &ConstTypes { custom: &custom })?;
         for (key, value) in values {
             self.consts.insert(key, value.ty());
         }
@@ -3557,10 +3560,13 @@ impl TypeChecker {
             Type::Tuple(_) => {
                 Err("मात्रा (sizeof) : un retour multiple n'a pas de taille".to_string())
             }
-            Type::Custom(name)
-                if !self.structs.contains_key(name) && !self.enums.contains_key(name) =>
-            {
-                Err(format!("मात्रा (sizeof) : type inconnu '{}'", name))
+            Type::Custom(name) => {
+                let clean = explicit_global(name);
+                if !self.structs.contains_key(clean) && !self.enums.contains_key(clean) {
+                    Err(format!("मात्रा (sizeof) : type inconnu '{}'", clean))
+                } else {
+                    Ok(())
+                }
             }
             Type::Shreni(elem)
             | Type::Slice(elem)

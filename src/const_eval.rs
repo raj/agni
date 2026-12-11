@@ -43,10 +43,8 @@ impl ConstValue {
 /// Les types du programme, tels qu'une constante les interroge
 /// (`मात्रा` / `विस्थापनम्`).
 pub struct ConstTypes<'a> {
-    /// Champs d'une रूपम् par nom qualifié, dans l'ordre du layout.
-    pub struct_fields: &'a crate::ty::CustomResolver<'a>,
-    /// Noms qualifiés des जाति.
-    pub is_enum: &'a dyn Fn(&str) -> bool,
+    /// Définitions des types personnalisés (`रूपम्` et `जाति`) par nom qualifié.
+    pub custom: &'a crate::ty::CustomResolver<'a>,
 }
 
 /// Évalue les constantes du programme, dans l'ordre de déclaration : nom
@@ -246,7 +244,6 @@ fn eval(
     consts: &dyn Fn(&str) -> Option<ConstValue>,
     types: &ConstTypes<'_>,
 ) -> Result<ConstValue, String> {
-    let layout = |name: &str| (types.struct_fields)(name);
     match expr.kind() {
         ExprKind::Number(v) => Ok(ConstValue::Int(i128::from(*v), IntKind::I64)),
         ExprKind::BigInt(v) => Ok(ConstValue::Int(i128::from(*v), IntKind::U64)),
@@ -260,7 +257,7 @@ fn eval(
             .ok_or_else(|| format!("'{}' n'est pas une autre constante ({NOT_CONST})", name)),
         ExprKind::SizeOf { ty } => {
             check_known(ty, types)?;
-            let (size, _) = ty::layout_size_and_align(ty, &layout)?;
+            let (size, _) = ty::layout_size_and_align(ty, types.custom)?;
             Ok(ConstValue::Int(size.into(), IntKind::I64))
         }
         ExprKind::OffsetOf { ty, field } => {
@@ -273,10 +270,16 @@ fn eval(
                     ));
                 }
             };
-            let fields = (types.struct_fields)(struct_name).ok_or_else(|| {
-                format!("विस्थापनम् (offsetof) : structure inconnue '{}'", struct_name)
-            })?;
-            let offset = ty::layout_field_offset(fields, field, &layout).map_err(|_| {
+            let fields = match (types.custom)(struct_name) {
+                Some(ty::CustomDef::Struct(fields)) => fields,
+                _ => {
+                    return Err(format!(
+                        "विस्थापनम् (offsetof) : structure inconnue '{}'",
+                        struct_name
+                    ));
+                }
+            };
+            let offset = ty::layout_field_offset(fields, field, types.custom).map_err(|_| {
                 format!(
                     "विस्थापनम् (offsetof) : champ inconnu '{}' sur la structure '{}'",
                     field, struct_name
@@ -637,7 +640,7 @@ fn wrap(x: i128, k: IntKind) -> i128 {
 fn check_known(ty: &Type, types: &ConstTypes<'_>) -> Result<(), String> {
     match ty {
         Type::Custom(name) => {
-            if (types.struct_fields)(name).is_some() || (types.is_enum)(name) {
+            if (types.custom)(explicit_global(name)).is_some() {
                 Ok(())
             } else {
                 Err(format!("मात्रा (sizeof) : type inconnu '{}'", name))
@@ -667,15 +670,8 @@ mod tests {
     fn eval(src: &str) -> Result<Vec<(String, ConstValue)>, Diag> {
         let tokens = crate::lexer::Lexer::new(src).tokenize().unwrap();
         let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
-        let fields = |_: &str| -> Option<&[(String, Type)]> { None };
-        let enums = |_: &str| false;
-        eval_program_consts(
-            &program,
-            &ConstTypes {
-                struct_fields: &fields,
-                is_enum: &enums,
-            },
-        )
+        let empty = |_: &str| -> Option<ty::CustomDef<'_>> { None };
+        eval_program_consts(&program, &ConstTypes { custom: &empty })
     }
 
     /// Valeur de la dernière constante de `src`.

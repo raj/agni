@@ -275,17 +275,82 @@ pub fn is_u8_family(ty: &Type) -> bool {
     )
 }
 
-/// Résolution d'un type personnalisé (रूपम् / जाति) par son nom vers ses
-/// champs (nom, type), ou None pour une `जाति`.
-pub type CustomResolver<'a> = dyn Fn(&str) -> Option<&'a [(String, Type)]> + 'a;
+/// Définition d'un type personnalisé (`रूपम्` ou `जाति`) pour le calcul
+/// de taille et d'alignement.
+pub enum CustomDef<'a> {
+    Struct(&'a [(String, Type)]),
+    /// Type du payload de chaque variante, dans l'ordre ; `None` sans payload.
+    Enum(Vec<Option<Type>>),
+}
+
+/// Résolution d'un type personnalisé (`रूपम्` / `जाति`) par son nom qualifié.
+pub type CustomResolver<'a> = dyn Fn(&str) -> Option<CustomDef<'a>> + 'a;
+
+/// Zone du payload d'une `जाति` en ligne : type du payload le plus grand
+/// (premier en cas d'égalité, `None` si aucune variante n'a de taille
+/// positive), taille et alignement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumZone {
+    pub ty: Option<Type>,
+    pub size: u64,
+    pub align: u64,
+}
+
+/// Détermine la zone de payload d'une `जाति` : le payload de plus grande taille
+/// (premier en cas d'égalité), ou `ty: None` si aucune variante n'a de taille
+/// positive.
+pub fn enum_payload_zone(
+    payloads: &[Option<Type>],
+    custom: &CustomResolver<'_>,
+) -> Result<EnumZone, String> {
+    enum_payload_zone_rec(payloads, custom, &mut Vec::new())
+}
+
+fn enum_payload_zone_rec(
+    payloads: &[Option<Type>],
+    custom: &CustomResolver<'_>,
+    visiting: &mut Vec<String>,
+) -> Result<EnumZone, String> {
+    let mut best: Option<(Type, u64, u64)> = None;
+    for p in payloads.iter().flatten() {
+        let (psize, palign) = layout_size_and_align_rec(p, custom, visiting)?;
+        if psize > 0
+            && best
+                .as_ref()
+                .is_none_or(|(_, best_size, _)| psize > *best_size)
+        {
+            best = Some((p.clone(), psize, palign));
+        }
+    }
+    Ok(match best {
+        Some((ty, size, align)) => EnumZone {
+            ty: Some(ty),
+            size,
+            align,
+        },
+        None => EnumZone {
+            ty: None,
+            size: 0,
+            align: 1,
+        },
+    })
+}
 
 /// Taille (en octets) et alignement naturel (en octets) d'un type, pour
 /// `मात्रा` (sizeof) et `विस्थापनम्` (offsetof). Suit l'agencement naturel
 /// de LLVM (N9) : chaque champ est aligné sur son propre alignement, la
 /// taille de l'agrégat est arrondie à l'alignement maximal de ses champs.
-/// `custom` permet de résoudre les types personnalisés (`रूपम्` / `जाति`) ;
-/// `None` pour une `जाति` (traitée comme 16 octets).
+/// Une `जाति` a un tag `i64` en tête suivi de la zone du plus grand payload,
+/// arrondie au multiple de 8.
 pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(u64, u64), String> {
+    layout_size_and_align_rec(ty, custom, &mut Vec::new())
+}
+
+fn layout_size_and_align_rec(
+    ty: &Type,
+    custom: &CustomResolver<'_>,
+    visiting: &mut Vec<String>,
+) -> Result<(u64, u64), String> {
     match ty {
         Type::Int(k) => {
             let n = k.bits() as u64 / 8;
@@ -297,13 +362,37 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
         },
         Type::Satyam => Ok((1, 1)),
         Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Ok((8, 8)),
-        Type::Custom(name) => match custom(name) {
-            Some(fields) => layout_struct(fields, custom),
-            None => Ok((16, 8)), // enum : { i64 tag, i64 payload }
-        },
+        Type::Custom(name) => {
+            if visiting.iter().any(|n| n == name) {
+                return Err(format!("type récursif par valeur : '{}'", name));
+            }
+            match custom(name) {
+                Some(CustomDef::Struct(fields)) => {
+                    visiting.push(name.clone());
+                    let res = layout_struct_rec(fields, custom, visiting);
+                    visiting.pop();
+                    res
+                }
+                Some(CustomDef::Enum(payloads)) => {
+                    visiting.push(name.clone());
+                    let zone = enum_payload_zone_rec(&payloads, custom, visiting);
+                    visiting.pop();
+                    let zone = zone?;
+                    let total = 8u64
+                        .checked_add(zone.size)
+                        .ok_or_else(|| "taille de जाति débordante".to_string())?;
+                    let size = total
+                        .div_ceil(8)
+                        .checked_mul(8)
+                        .ok_or_else(|| "taille de जाति débordante".to_string())?;
+                    Ok((size, 8))
+                }
+                None => Err(format!("type inconnu '{name}'")),
+            }
+        }
         Type::Slice(_) => Ok((16, 8)), // vue { adresse, longueur }
         Type::FixedArray(elem, k) => {
-            let (es, ea) = layout_size_and_align(elem, custom)?;
+            let (es, ea) = layout_size_and_align_rec(elem, custom, visiting)?;
             es.checked_mul(*k)
                 .map(|n| (n, ea))
                 .ok_or_else(|| "taille de tableau fixe débordante".to_string())
@@ -321,50 +410,71 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
     }
 }
 
-/// Taille maximale d'un objet alloué en ligne (tableau fixe, structure) :
+/// Taille maximale d'un objet alloué en ligne (tableau fixe, structure, जाति) :
 /// au-delà, le type LLVM agrégat devient déraisonnable pour `llc`.
 pub const MAX_INLINE_TYPE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Refuse un type dont la taille en ligne dépasserait
-/// [`MAX_INLINE_TYPE_BYTES`]. Les structures récursives (refusées par
-/// ailleurs) sont ignorées pour ne pas boucler.
+/// [`MAX_INLINE_TYPE_BYTES`], ainsi qu'un cycle par valeur.
 pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), String> {
-    fn size(ty: &Type, custom: &CustomResolver<'_>, visiting: &mut Vec<String>) -> Option<u64> {
+    fn size(
+        ty: &Type,
+        custom: &CustomResolver<'_>,
+        visiting: &mut Vec<String>,
+    ) -> Result<Option<u64>, String> {
         match ty {
-            Type::Int(k) => Some(k.bits() as u64 / 8),
-            Type::Float(FloatKind::F32) => Some(4),
-            Type::Float(FloatKind::F64) => Some(8),
-            Type::Satyam => Some(1),
-            Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Some(8),
-            Type::Slice(_) => Some(16),
-            Type::FixedArray(elem, k) => Some(size(elem, custom, visiting)?.saturating_mul(*k)),
+            Type::Int(k) => Ok(Some(k.bits() as u64 / 8)),
+            Type::Float(FloatKind::F32) => Ok(Some(4)),
+            Type::Float(FloatKind::F64) => Ok(Some(8)),
+            Type::Satyam => Ok(Some(1)),
+            Type::Nadi | Type::Shreni(_) | Type::Pratijna | Type::Ref { .. } => Ok(Some(8)),
+            Type::Slice(_) => Ok(Some(16)),
+            Type::FixedArray(elem, k) => {
+                Ok(size(elem, custom, visiting)?.map(|e| e.saturating_mul(*k)))
+            }
             Type::Custom(name) => {
-                if !visiting.iter().any(|n| n == name)
-                    && let Some(fields) = custom(name)
-                {
-                    visiting.push(name.clone());
-                    let mut offset = 0u64;
-                    for (_, fty) in fields {
-                        let fsize = size(fty, custom, visiting)?;
-                        let falign = fsize.clamp(1, 8);
-                        // Saturation : un débordement devient « trop grand »
-                        // au lieu de contourner silencieusement la borne.
-                        offset = offset
-                            .div_ceil(falign)
-                            .saturating_mul(falign)
-                            .saturating_add(fsize);
+                if visiting.iter().any(|n| n == name) {
+                    return Err(format!("type récursif par valeur : '{}'", name));
+                }
+                match custom(name) {
+                    Some(CustomDef::Struct(fields)) => {
+                        visiting.push(name.clone());
+                        let mut offset = 0u64;
+                        for (_, fty) in fields {
+                            let Some(fsize) = size(fty, custom, visiting)? else {
+                                visiting.pop();
+                                return Ok(None);
+                            };
+                            let falign = fsize.clamp(1, 8);
+                            // Saturation : un débordement devient « trop grand »
+                            // au lieu de contourner silencieusement la borne.
+                            offset = offset
+                                .div_ceil(falign)
+                                .saturating_mul(falign)
+                                .saturating_add(fsize);
+                        }
+                        visiting.pop();
+                        Ok(Some(offset))
                     }
-                    visiting.pop();
-                    Some(offset)
-                } else {
-                    // जाति (16 octets) ou cycle en cours : pas de conclusion.
-                    Some(16)
+                    Some(CustomDef::Enum(payloads)) => {
+                        visiting.push(name.clone());
+                        let mut max_payload = 0u64;
+                        for pty in payloads.iter().flatten() {
+                            if let Some(psize) = size(pty, custom, visiting)? {
+                                max_payload = max_payload.max(psize);
+                            }
+                        }
+                        visiting.pop();
+                        let total = 8u64.saturating_add(max_payload);
+                        Ok(Some(total.div_ceil(8).saturating_mul(8)))
+                    }
+                    None => Ok(None),
                 }
             }
-            Type::Shunyam | Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => None,
+            Type::Shunyam | Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => Ok(None),
         }
     }
-    if let Some(bytes) = size(ty, custom, &mut Vec::new())
+    if let Some(bytes) = size(ty, custom, &mut Vec::new())?
         && bytes > MAX_INLINE_TYPE_BYTES
     {
         return Err(format!(
@@ -381,10 +491,18 @@ pub fn layout_struct(
     fields: &[(String, Type)],
     custom: &CustomResolver<'_>,
 ) -> Result<(u64, u64), String> {
+    layout_struct_rec(fields, custom, &mut Vec::new())
+}
+
+fn layout_struct_rec(
+    fields: &[(String, Type)],
+    custom: &CustomResolver<'_>,
+    visiting: &mut Vec<String>,
+) -> Result<(u64, u64), String> {
     let mut offset = 0u64;
     let mut max_align = 1u64;
     for (_, fty) in fields {
-        let (fsize, falign) = layout_size_and_align(fty, custom)?;
+        let (fsize, falign) = layout_size_and_align_rec(fty, custom, visiting)?;
         offset = offset.div_ceil(falign) * falign;
         max_align = max_align.max(falign);
         offset += fsize;
@@ -400,9 +518,10 @@ pub fn layout_field_offset(
     field: &str,
     custom: &CustomResolver<'_>,
 ) -> Result<u64, String> {
+    let mut visiting = Vec::new();
     let mut offset = 0u64;
     for (fname, fty) in fields {
-        let (fsize, ftalign) = layout_size_and_align(fty, custom)?;
+        let (fsize, ftalign) = layout_size_and_align_rec(fty, custom, &mut visiting)?;
         if fname == field {
             return Ok(offset.div_ceil(ftalign) * ftalign);
         }
@@ -611,19 +730,74 @@ mod tests {
         assert!(layout_size_and_align(&Type::Shunyam, empty).is_err());
         assert!(layout_size_and_align(&Type::Tuple(vec![]), empty).is_err());
 
-        // `जाति` (enum) n'a pas de champs connus : 16 octets, alignement 8.
-        let enum_resolver: &CustomResolver<'_> = &|_| None;
-        assert_eq!(
-            layout_size_and_align(&Type::Custom("किसी".to_string()), enum_resolver),
-            Ok((16, 8))
-        );
-
-        // Structure avec deux champs i64 : 16 octets, alignement 8.
+        // `जाति` en ligne : sans payload = 8 octets, payload scalaire = 16,
+        // payload `रूपम्` de 16 octets = 24.
         let bindu_fields = [
             ("x".to_string(), Type::Int(IntKind::I64)),
             ("y".to_string(), Type::Int(IntKind::I64)),
         ];
         let bindu_fields: &[(String, Type)] = &bindu_fields;
+        let enum_resolver: &CustomResolver<'_> = &|name| match name {
+            "Rien" => Some(CustomDef::Enum(vec![None, None])),
+            "Un" => Some(CustomDef::Enum(vec![Some(Type::Int(IntKind::U8)), None])),
+            "Pt2" => Some(CustomDef::Struct(bindu_fields)),
+            "Pt" => Some(CustomDef::Enum(vec![
+                Some(Type::Custom("Pt2".to_string())),
+                None,
+            ])),
+            "Egal" => Some(CustomDef::Enum(vec![
+                Some(Type::Int(IntKind::I64)),
+                Some(Type::Float(FloatKind::F64)),
+            ])),
+            "Zero" => Some(CustomDef::Enum(vec![
+                Some(Type::FixedArray(Box::new(Type::Int(IntKind::I64)), 0)),
+                None,
+            ])),
+            _ => None,
+        };
+        assert_eq!(
+            layout_size_and_align(&Type::Custom("Rien".to_string()), enum_resolver),
+            Ok((8, 8))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Custom("Un".to_string()), enum_resolver),
+            Ok((16, 8))
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Custom("Pt".to_string()), enum_resolver),
+            Ok((24, 8))
+        );
+        assert_eq!(
+            enum_payload_zone(&[None, None], enum_resolver),
+            Ok(EnumZone {
+                ty: None,
+                size: 0,
+                align: 1,
+            })
+        );
+        assert_eq!(
+            enum_payload_zone(
+                &[
+                    Some(Type::Int(IntKind::I64)),
+                    Some(Type::Float(FloatKind::F64))
+                ],
+                enum_resolver
+            ),
+            Ok(EnumZone {
+                ty: Some(Type::Int(IntKind::I64)),
+                size: 8,
+                align: 8,
+            })
+        );
+        assert_eq!(
+            layout_size_and_align(&Type::Custom("Zero".to_string()), enum_resolver),
+            Ok((8, 8))
+        );
+        assert!(
+            layout_size_and_align(&Type::Custom("Inconnu".to_string()), enum_resolver).is_err()
+        );
+
+        // Structure avec deux champs i64 : 16 octets, alignement 8.
         assert_eq!(layout_struct(bindu_fields, empty), Ok((16, 8)));
 
         // Structure avec padding : u8 puis i64 => offset du i64 à 8, taille 16.
@@ -652,10 +826,23 @@ mod tests {
         assert!(check_inline_size(&huge, empty).is_err());
 
         // Une structure contenant ce tableau fixe est refusée aussi.
-        let fields = [("a".to_string(), huge)];
+        let fields = [("a".to_string(), huge.clone())];
         let fields: &[(String, Type)] = &fields;
-        let resolver: &CustomResolver<'_> = &|name| (name == "Grand").then_some(fields);
+        let resolver: &CustomResolver<'_> = &|name| match name {
+            "Grand" => Some(CustomDef::Struct(fields)),
+            "GrandEnum" => Some(CustomDef::Enum(vec![Some(huge.clone()), None])),
+            "Cycle" => Some(CustomDef::Enum(vec![
+                Some(Type::Custom("Cycle".to_string())),
+                None,
+            ])),
+            _ => None,
+        };
         assert!(check_inline_size(&Type::Custom("Grand".to_string()), resolver).is_err());
+        assert!(check_inline_size(&Type::Custom("GrandEnum".to_string()), resolver).is_err());
+
+        // Un cycle est refusé proprement sans boucler.
+        assert!(layout_size_and_align(&Type::Custom("Cycle".to_string()), resolver).is_err());
+        assert!(check_inline_size(&Type::Custom("Cycle".to_string()), resolver).is_err());
 
         // Un tableau raisonnable reste accepté.
         let petit = Type::FixedArray(Box::new(Type::Int(IntKind::I64)), 4);
