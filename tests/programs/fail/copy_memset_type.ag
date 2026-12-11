@@ -1,0 +1,6 @@
+// PLAN_P2L — memset vérifie la valeur contre le type d'élément.
+karyam mukhyam() -> purnanka {
+    parivartya dst: shreni[purnanka] = [0, 0];
+    memset(dst, "texte");
+    pratigaccha 0;
+}

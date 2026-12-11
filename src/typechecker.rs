@@ -202,6 +202,9 @@ pub(crate) enum Builtin {
     VakyaAntarbhavati,
     VakyaTulana,
     VakyaSankhya,
+    Copy,
+    Memcpy,
+    Memset,
 }
 
 /// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
@@ -235,6 +238,9 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     ),
     (&["vakya_tulana", "वाक्य_तुलना"], Builtin::VakyaTulana),
     (&["vakya_sankhya", "वाक्य_संख्या"], Builtin::VakyaSankhya),
+    (&["copy", "प्रतिलिपि", "pratilipi"], Builtin::Copy),
+    (&["memcpy"], Builtin::Memcpy),
+    (&["memset"], Builtin::Memset),
 ];
 
 /// Recherche une fonction intégrée par n'importe lequel de ses noms ;
@@ -304,6 +310,10 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
         Builtin::VakyaAntarbhavati => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::VakyaTulana => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::VakyaSankhya => (vec![Ty(p)], RetSpec::Ty(v), true),
+        // Spécialisés dans check_builtin_call (types polymorphes).
+        Builtin::Copy | Builtin::Memcpy | Builtin::Memset => {
+            (vec![], RetSpec::Ty(Type::Shunyam), false)
+        }
     };
     BuiltinSig {
         params,
@@ -7291,6 +7301,131 @@ ExprKind::ArrayLit(elements) => {
         }
     }
 
+    /// Type d'élément d'une famille de tableaux (`श्रेणी`/tranche/`T[k]`,
+    /// références déréférencées) pour `memcpy`/`memset`.
+    fn array_elem_of(ty: &Type) -> Option<Type> {
+        match ty {
+            Type::Ref { pointee, .. } => Self::array_elem_of(pointee),
+            Type::Shreni(e) | Type::Slice(e) | Type::FixedArray(e, _) => Some((**e).clone()),
+            _ => None,
+        }
+    }
+
+    /// `copy(x)` / `प्रतिलिपि(x)` (P2 vague 4) : copie profonde explicite.
+    fn check_copy(
+        &self,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), Diag> {
+        if args.len() != 1 {
+            return Err(format!(
+                "La fonction 'copy' (प्रतिलिपि) attend exactement un argument, trouvé {}",
+                args.len()
+            ));
+        }
+        let (arg_ty, arg_prov) = self.check_expr(&args[0], env, cx)?;
+        if matches!(arg_ty, Type::Tuple(_)) {
+            return Err(
+                "Erreur de typage : 'copy' ne peut pas copier un agrégat de retours multiples ; déstructurez d'abord"
+                    .to_string(),
+            );
+        }
+        fn result_type(ty: &Type) -> Type {
+            match ty {
+                Type::Ref { pointee, .. } => result_type(pointee),
+                Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => {
+                    Type::Shreni(e.clone())
+                }
+                t => t.clone(),
+            }
+        }
+        let ret = result_type(&arg_ty);
+        let prov = if self.holds_ds(&ret) {
+            let mut p = Prov::fresh(env.level).join(self.mask(&ret, arg_prov).inner());
+            p.top = env.level;
+            p
+        } else {
+            Prov::NONE
+        };
+        let _ = cx;
+        Ok((ret, prov))
+    }
+
+    /// `memcpy(dst, src)` (P2 vague 4) : copie `min(len)` éléments.
+    fn check_memcpy(
+        &self,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), Diag> {
+        if args.len() != 2 {
+            return Err(format!(
+                "La fonction 'memcpy' attend exactement deux arguments (destination, source), trouvé {}",
+                args.len()
+            ));
+        }
+        let (dst_ty, _) = self.check_expr(&args[0], env, cx)?;
+        let (src_ty, _) = self.check_expr(&args[1], env, cx)?;
+        let (Some(delem), Some(selem)) =
+            (Self::array_elem_of(&dst_ty), Self::array_elem_of(&src_ty))
+        else {
+            return Err(format!(
+                "Incohérence de type pour 'memcpy' : destination et source doivent être des tableaux (श्रेणी, tranche ou tableau fixe), trouvé '{}' et '{}'",
+                dst_ty, src_ty
+            ));
+        };
+        if delem != selem {
+            return Err(format!(
+                "Incohérence de type pour 'memcpy' : éléments incompatibles, destination '{}' contre source '{}'",
+                delem, selem
+            ));
+        }
+        if let Some(root) = Self::place_root(&args[0]) {
+            self.check_not_captured(&Some(root), env, "memcpy (écriture)")?;
+        }
+        let _ = cx;
+        Ok((Type::Shunyam, Prov::NONE))
+    }
+
+    /// `memset(dst, val)` (P2 vague 4) : remplit chaque élément de `dst`.
+    fn check_memset(
+        &self,
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), Diag> {
+        if args.len() != 2 {
+            return Err(format!(
+                "La fonction 'memset' attend exactement deux arguments (destination, valeur), trouvé {}",
+                args.len()
+            ));
+        }
+        let (dst_ty, _) = self.check_expr(&args[0], env, cx)?;
+        let Some(elem) = Self::array_elem_of(&dst_ty) else {
+            return Err(format!(
+                "Incohérence de type pour 'memset' : la destination doit être un tableau (श्रेणी, tranche ou tableau fixe), trouvé '{}'",
+                dst_ty
+            ));
+        };
+        let (val_ty, _) = self.check_expr(&args[1], env, cx)?;
+        if !self.accepts(&elem, &args[1], &val_ty, env) {
+            return Err(Self::mismatch(
+                &elem,
+                &args[1],
+                format!(
+                    "Incohérence de type pour 'memset' : la valeur doit être '{}', trouvé '{}'",
+                    elem, val_ty
+                ),
+            ));
+        }
+        if let Some(root) = Self::place_root(&args[0]) {
+            self.check_not_captured(&Some(root), env, "memset (écriture)")?;
+        }
+        let _ = cx;
+        Ok((Type::Shunyam, Prov::NONE))
+    }
+
     fn check_builtin_call(
         &self,
         b: Builtin,
@@ -7307,6 +7442,12 @@ ExprKind::ArrayLit(elements) => {
         };
         if b == Builtin::Mudraya {
             return self.check_mudraya(args, env, cx);
+        }
+        match b {
+            Builtin::Copy => return self.check_copy(args, env, cx),
+            Builtin::Memcpy => return self.check_memcpy(args, env, cx),
+            Builtin::Memset => return self.check_memset(args, env, cx),
+            _ => {}
         }
         let sig = builtin_sig(b);
         if args.len() != sig.params.len() {
@@ -11796,5 +11937,38 @@ mod tests {
         )
         .unwrap_err();
         assert!(bad.to_string().contains("pas une référence"), "{bad}");
+    }
+    #[test]
+    fn test_copy_mem_builtins() {
+        // Types de résultat de copy (fixe → श्रेणी, structure inchangée) et
+        // refus memcpy/memset mal typés.
+        let ok = parse_and_check(
+            r#"
+            rupam Boite { items: shreni[purnanka], tag: purnanka }
+            karyam mukhyam() -> purnanka {
+                mana b = Boite { items: [1, 2], tag: 3 };
+                mana c = copy(b);
+                mana f: purnanka[2] = [4, 5];
+                mana g = pratilipi(f);
+                parivartya dst: shreni[purnanka] = [0, 0];
+                memcpy(dst, c.items);
+                memset(dst, 9);
+                pratigaccha c.tag + g.dairghyam() + dst[0];
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya dst: shreni[purnanka] = [0];
+                mana src = "abc";
+                memcpy(dst, src);
+                pratigaccha 0;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("incompatibles"), "{bad}");
     }
 }

@@ -6122,6 +6122,15 @@ impl CodeGen {
                 let (v, ty) = self.generate_expr(e, locals, out)?;
                 self.generate_parivartaya(&v, &ty, out)
             }
+            "copy" | "प्रतिलिपि" | "pratilipi" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'copy' attend exactement un argument".to_string()
+                })?;
+                let (val, ty) = self.generate_expr(a, locals, out)?;
+                self.generate_deep_copy(val, &ty, locals, out)
+            }
+            "memcpy" => self.generate_memcpy(args, locals, out),
+            "memset" => self.generate_memset(args, locals, out),
             _ => {
                 // Resolve an eventual qualified call (ns::func). Otherwise use
                 // the current namespace, then the global namespace.
@@ -6181,6 +6190,255 @@ impl CodeGen {
             }
         }
         Ok(self.emit_call(symbol, &sig.return_type, &parts, out))
+    }
+
+    /// Boucle comptée `0..count` (remplissages de copy/memcpy/memset) :
+    /// `body` reçoit le registre d'indice à chaque tour.
+    fn emit_counted_loop(
+        &mut self,
+        count: &str,
+        out: &mut String,
+        body: &mut dyn FnMut(&mut Self, &str, &mut String) -> Result<(), Diag>,
+    ) -> Result<(), Diag> {
+        let idx_slot = self.alloca(&Type::Int(IntKind::I64));
+        out.push_str(&format!("  store i64 0, i64* {}, align 8\n", idx_slot));
+        let cond_lbl = self.new_label("loop.count.cond");
+        let body_lbl = self.new_label("loop.count.body");
+        let end_lbl = self.new_label("loop.count.end");
+        out.push_str(&format!("  br label %{}\n", cond_lbl));
+        out.push_str(&format!("{}:\n", cond_lbl));
+        let ld = self.new_reg();
+        out.push_str(&format!(
+            "  {} = load i64, i64* {}, align 8\n",
+            ld, idx_slot
+        ));
+        let cmp = self.new_reg();
+        out.push_str(&format!("  {} = icmp slt i64 {}, {}\n", cmp, ld, count));
+        out.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n",
+            cmp, body_lbl, end_lbl
+        ));
+        out.push_str(&format!("{}:\n", body_lbl));
+        body(self, &ld, out)?;
+        let next = self.new_reg();
+        out.push_str(&format!("  {} = add i64 {}, 1\n", next, ld));
+        out.push_str(&format!(
+            "  store i64 {}, i64* {}, align 8\n",
+            next, idx_slot
+        ));
+        out.push_str(&format!("  br label %{}\n", cond_lbl));
+        out.push_str(&format!("{}:\n", end_lbl));
+        Ok(())
+    }
+
+    /// Pointeur typé vers l'élément `idx` depuis une base de données
+    /// (déjà l'adresse du premier élément).
+    fn elem_ptr_at(&mut self, base: &str, elem_ty: &Type, idx: &str, out: &mut String) -> String {
+        let r = self.new_reg();
+        let elem_str = self.llvm_type(elem_ty);
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
+            r, elem_str, elem_str, base, idx
+        ));
+        r
+    }
+
+    /// Base de données + longueur d'une famille de tableaux pour
+    /// `memcpy`/`memset` : (base, type d'élément, longueur).
+    fn array_base_len(
+        &mut self,
+        expr: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type, String), Diag> {
+        let (val, ty) = self.generate_expr(expr, locals, out)?;
+        let (val, ty) = self.deref_if_ref(val, &ty, out);
+        match &ty {
+            Type::Shreni(elem) => {
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, val
+                ));
+                let base = self.emit_array_element_ptr_unchecked(&val, "0", elem, out);
+                Ok((base, (**elem).clone(), len))
+            }
+            Type::Slice(elem) => {
+                let (base, len) = self.slice_field_ptrs(&val, elem, out);
+                Ok((base, (**elem).clone(), len))
+            }
+            Type::FixedArray(elem, k) => {
+                let base = self.emit_fixed_gep(&val, &ty, "0", false, out);
+                Ok((base, (**elem).clone(), k.to_string()))
+            }
+            other => Err(format!(
+                "Erreur interne : famille de tableaux attendue pour memcpy/memset, trouvé '{}'",
+                other
+            )),
+        }
+    }
+
+    /// Copie profonde (P2 vague 4) : les `श्रेणी` sont réallouées et
+    /// remplies d'éléments copiés récursivement ; les `रूपम्` champ par
+    /// champ ; tranches/tableaux fixes matérialisés en `श्रेणी`.
+    fn generate_deep_copy(
+        &mut self,
+        val: String,
+        ty: &Type,
+        _locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        match ty {
+            Type::Ref { .. } => {
+                let (v, t) = self.deref_if_ref(val, ty, out);
+                self.generate_deep_copy(v, &t, _locals, out)
+            }
+            Type::Shreni(elem) => {
+                let elem = (**elem).clone();
+                let (elem_size, _) = self.layout_size_and_align(&elem)?;
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, val
+                ));
+                let arr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_new(i64 {}, i64 {})\n",
+                    arr, len, elem_size
+                ));
+                let src_base = self.emit_array_element_ptr_unchecked(&val, "0", &elem, out);
+                let dst_base = self.emit_array_element_ptr_unchecked(&arr, "0", &elem, out);
+                let elem_c = elem.clone();
+                self.emit_counted_loop(&len, out, &mut |cg, idx, out| {
+                    let sptr = cg.elem_ptr_at(&src_base, &elem_c, idx, out);
+                    let sval = cg.load_value(&elem_c, &sptr, out);
+                    let (copied, _) = cg.generate_deep_copy(sval, &elem_c, _locals, out)?;
+                    let dptr = cg.elem_ptr_at(&dst_base, &elem_c, idx, out);
+                    cg.store_value(&elem_c, &copied, &dptr, out)?;
+                    Ok(())
+                })?;
+                Ok((arr, Type::Shreni(Box::new(elem))))
+            }
+            Type::Slice(elem) => {
+                let elem = (**elem).clone();
+                let (elem_size, _) = self.layout_size_and_align(&elem)?;
+                let (src_base, len) = self.slice_field_ptrs(&val, &elem, out);
+                let arr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_new(i64 {}, i64 {})\n",
+                    arr, len, elem_size
+                ));
+                let dst_base = self.emit_array_element_ptr_unchecked(&arr, "0", &elem, out);
+                let elem_c = elem.clone();
+                self.emit_counted_loop(&len, out, &mut |cg, idx, out| {
+                    let sptr = cg.elem_ptr_at(&src_base, &elem_c, idx, out);
+                    let sval = cg.load_value(&elem_c, &sptr, out);
+                    let (copied, _) = cg.generate_deep_copy(sval, &elem_c, _locals, out)?;
+                    let dptr = cg.elem_ptr_at(&dst_base, &elem_c, idx, out);
+                    cg.store_value(&elem_c, &copied, &dptr, out)?;
+                    Ok(())
+                })?;
+                Ok((arr, Type::Shreni(Box::new(elem))))
+            }
+            Type::FixedArray(elem, k) => {
+                let elem = (**elem).clone();
+                let (elem_size, _) = self.layout_size_and_align(&elem)?;
+                let cnt = k.to_string();
+                let arr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_new(i64 {}, i64 {})\n",
+                    arr, cnt, elem_size
+                ));
+                let src_base = self.emit_fixed_gep(&val, ty, "0", false, out);
+                let dst_base = self.emit_array_element_ptr_unchecked(&arr, "0", &elem, out);
+                let elem_c = elem.clone();
+                self.emit_counted_loop(&cnt, out, &mut |cg, idx, out| {
+                    let sptr = cg.elem_ptr_at(&src_base, &elem_c, idx, out);
+                    let sval = cg.load_value(&elem_c, &sptr, out);
+                    let (copied, _) = cg.generate_deep_copy(sval, &elem_c, _locals, out)?;
+                    let dptr = cg.elem_ptr_at(&dst_base, &elem_c, idx, out);
+                    cg.store_value(&elem_c, &copied, &dptr, out)?;
+                    Ok(())
+                })?;
+                Ok((arr, Type::Shreni(Box::new(elem))))
+            }
+            Type::Custom(name) => {
+                let fields = self
+                    .struct_map
+                    .get(explicit_global(name))
+                    .map(|info| info.fields.clone())
+                    .ok_or_else(|| format!("Structure inconnue '{}'", name))?;
+                let tmp = self.alloca(ty);
+                let ty_str = self.llvm_type(ty);
+                out.push_str(&format!(
+                    "  store {} zeroinitializer, {}* {}\n",
+                    ty_str, ty_str, tmp
+                ));
+                for (fname, f_ty) in &fields {
+                    let (sptr, _) = self.field_ptr(&val, name, fname, out)?;
+                    let sval = self.load_value(f_ty, &sptr, out);
+                    let (copied, _) = self.generate_deep_copy(sval, f_ty, _locals, out)?;
+                    let (dptr, _) = self.field_ptr(&tmp, name, fname, out)?;
+                    self.store_value(f_ty, &copied, &dptr, out)?;
+                }
+                Ok((tmp, ty.clone()))
+            }
+            t => Ok((val, t.clone())),
+        }
+    }
+
+    /// `memcpy(dst, src)` : copie `min(len(dst), len(src))` éléments.
+    fn generate_memcpy(
+        &mut self,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        if args.len() != 2 {
+            return Err("La fonction 'memcpy' attend exactement deux arguments".to_string());
+        }
+        let (dst_base, elem_ty, dst_len) = self.array_base_len(&args[0], locals, out)?;
+        let (src_base, _, src_len) = self.array_base_len(&args[1], locals, out)?;
+        let cmp = self.new_reg();
+        out.push_str(&format!(
+            "  {} = icmp sle i64 {}, {}\n",
+            cmp, dst_len, src_len
+        ));
+        let n = self.new_reg();
+        out.push_str(&format!(
+            "  {} = select i1 {}, i64 {}, i64 {}\n",
+            n, cmp, dst_len, src_len
+        ));
+        let elem_c = elem_ty.clone();
+        self.emit_counted_loop(&n, out, &mut |cg, idx, out| {
+            let sptr = cg.elem_ptr_at(&src_base, &elem_c, idx, out);
+            let sval = cg.load_value(&elem_c, &sptr, out);
+            let dptr = cg.elem_ptr_at(&dst_base, &elem_c, idx, out);
+            cg.store_value(&elem_c, &sval, &dptr, out)?;
+            Ok(())
+        })?;
+        Ok(("0".to_string(), Type::Shunyam))
+    }
+
+    /// `memset(dst, val)` : remplit chaque élément de `dst` avec `val`.
+    fn generate_memset(
+        &mut self,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        if args.len() != 2 {
+            return Err("La fonction 'memset' attend exactement deux arguments".to_string());
+        }
+        let (dst_base, elem_ty, dst_len) = self.array_base_len(&args[0], locals, out)?;
+        let (val, _) = self.generate_expr_for_target(&args[1], &elem_ty, locals, out)?;
+        let elem_c = elem_ty.clone();
+        self.emit_counted_loop(&dst_len, out, &mut |cg, idx, out| {
+            let dptr = cg.elem_ptr_at(&dst_base, &elem_c, idx, out);
+            cg.store_value(&elem_c, &val, &dptr, out)?;
+            Ok(())
+        })?;
+        Ok(("0".to_string(), Type::Shunyam))
     }
 
     /// मुद्रय (printf) : les entiers sont élargis en i64 (signé ou non), les

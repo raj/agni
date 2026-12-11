@@ -1,0 +1,7 @@
+// PLAN_P2L — memcpy exige les mêmes types d'éléments des deux côtés.
+karyam mukhyam() -> purnanka {
+    parivartya dst: shreni[purnanka] = [0, 0];
+    mana src = "abc";
+    memcpy(dst, src);
+    pratigaccha 0;
+}

@@ -1,0 +1,20 @@
+// PLAN_P2L — `copy` profonde (les champs श्रेणी sont détachés), `memcpy`
+// par min des longueurs, `memset` de remplissage, fixe → श्रेणी.
+rupam Boite { items: shreni[purnanka], tag: purnanka }
+karyam mukhyam() -> purnanka {
+    parivartya b = Boite { items: [1, 2, 3], tag: 7 };
+    mana c = copy(b);
+    b.items.yojaya(99);
+    b.tag = 8;
+    mudraya("%ld %ld %ld\n", c.items.dairghyam(), c.tag, b.items.dairghyam());
+    parivartya dst: shreni[purnanka] = [0, 0, 0, 0];
+    parivartya src: shreni[purnanka] = [5, 6];
+    memcpy(dst, src);
+    memset(src, 42);
+    mudraya("%ld %ld %ld %ld\n", dst[0], dst[1], dst[2], src[0]);
+    mana f: purnanka[3] = [4, 5, 6];
+    mana g = copy(f);
+    mana h = प्रतिलिपि(src);
+    mudraya("%ld %ld %ld\n", g.dairghyam(), g[2], h[1]);
+    pratigaccha 0;
+}

@@ -24,15 +24,15 @@ actuelle qui copie les tableaux partout).
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] Builtins : table + signatures factices, dispatch spécialisé
+- [x] Plan (ce commit).
+- [x] Builtins : table + signatures factices, dispatch spécialisé
   (`check_copy`/`check_memcpy`/`check_memset`), codegen (copie profonde
   récursive, boucles de remplissage factorisées), réservation des noms
   pour `extern`.
-- [ ] Fixtures : `run/copy_mem.ag` (copie profonde détachée, memcpy
+- [x] Fixtures : `run/copy_mem.ag` (copie profonde détachée, memcpy
   partiel min, memset, fixe→`श्रेणी`), `fail/` (memcpy types
   incompatibles, memset valeur fausse, copy arité).
-- [ ] Docs : § Tableaux + annexe B, TODO 334 (memcpy/memset/copy faits)
+- [x] Docs : § Tableaux + annexe B, TODO 334 (memcpy/memset/copy faits)
   et 278 (note : mécanisme livré, bannissement différé), bilan.
 
 ## Bilan
