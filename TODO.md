@@ -333,7 +333,7 @@ Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builti
   - [ ] `[P2]` `print(...)` / `मुद्रय_सर्वम्(...)` multi-arguments typés sans chaîne de format `printf`, et `format(...)` écrivant dans un builder `u8[>..]`.
   - [ ] `[P1/P2]` `assert(...)`, `copy()`, `memcpy()`, `memset()`, `sizeof()`, `offsetof()`, `.pop()`, `.clear()`, `.resize()`, `.cap`. *(`assert`, `sizeof`, `offsetof`, `.pop()`, `.clear()`, `.resize()`, `.cap`, `copy`, `memcpy`, `memset`, `format`, `print` : faits)*
 - [ ] `[P2]` **Noyau `std` & `vakya` complet sur tranches `u8[:]`** :
-  - [ ] `[P2]` `find`, `trim`, `split`, `words`, `join`, `replace`, `starts_with`, `ends_with`, `to_lower`, `to_upper`, `compare`.
+  - [x] `[P2]` `find`, `trim`, `split`, `words`, `join`, `replace`, `starts_with`, `ends_with`, `to_lower`, `to_upper`, `compare`. *(Livrés dans `std/vakya.ag` (API latine `string_*`, casse ASCII) ; casse Unicode et regex restent.)*
   - [ ] `[P2]` Parsing non-paniquant (`parse_int`, `parse_float` retournant valeur + succès), formatage (`format_int`, `format_float`), `div_euclid`, `rem`, `sort`.
 - [ ] `[P2/P3]` **Structures de données & allocateurs spéciaux** :
   - [ ] `[P2]` **`dictionary<K, V>`** : table de hachage sans tas supportant les clés en tranches `u8[:]` zéro-copie (`update`, `lookup`, `remove`, itération). *(Tranche limitée livrée : `Dictionary<V>` à clés `purnanka` dans `std/dictionnaire.ag` — clés `u8[:]` et `K` générique restent.)*

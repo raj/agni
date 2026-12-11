@@ -32,9 +32,14 @@ tranches `u8[:]` — `find`, `trim`, `split`, `words`, `join`,
   `vakya_slice_str`, `vakya_is_space`) + les dix fonctions.
 - [x] Fixture `run/vakya_complete.ag` (chaque fonction, cas limites :
   aiguille vide/absente, remplacements recouvrants, champs vides).
-- [ ] Docs : § stdlib de la référence (lignes du tableau vakya),
+- [x] Docs : § stdlib de la référence (lignes du tableau vakya),
   TODO ligne 336 annotée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan vakya complet (rempli en clôture, commit de base `b9c2ac6`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/vakya_complete.ag`.
+> - **Livré** : les dix fonctions `string_*` dans `std/vakya.ag` (find, starts/ends_with, compare, trim, replace non-recouvrant, split à champs vides conservés, words, join, casse ASCII).
+> - **Inattendus** : aucun — `vakya_match_at` borné rend la recherche et les préfixes/suffixes trivialement sûrs ; la casse laisse les continuations UTF-8 intactes par construction (seuls les octets ASCII sont touchés).
+> - **Reste** : ligne 337 (parsing non-paniquant à retours multiples, `div_euclid`/`rem`/`sort`), casse Unicode et regex.
