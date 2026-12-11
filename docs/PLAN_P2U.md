@@ -45,9 +45,14 @@ comportement actuel des `श्रेणी`.
   `panic/array_pop_empty.ag` ; nouvelles : `run/grow_shrink.ag`
   (conversion copie dans les deux sens), `fail/shreni_shrink.ag`
   ; test unitaire typeur.
-- [ ] Docs : § Tableaux (rétrécissement réservé à `T[>..<]`),
+- [x] Docs : § Tableaux (rétrécissement réservé à `T[>..<]`),
   TODO lignes 174/175, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan T[>..<] (rempli en clôture, commit de base `c4dcfbf`).**
+>
+> - **Tests unitaires** : 302 → 303. **Fixtures** : `run/grow_shrink.ag` ajoutée ; `run/array_shrink.ag`, `fail/array_shrink_{slice,view}.ag`, `fail/array_pop_param.ag`, `panic/array_pop_empty.ag` migrées vers `T[>..<]` (`.err` inchangés) ; `fail/shreni_shrink.ag` ajoutée. Test unitaire `test_shrink_view_blocking` migré, `test_grow_shrink_typing` ajouté.
+> - **Livré** : `T[>..<]` partage pile propre, promotion et codegen des `श्रेणी` (conversions par copie dans les deux sens, `copy()` dédié) ; `T[>..]` refuse `pop`/`clear`/`resize` au typage avec message dédié. La famille de tableaux du TODO est complète.
+> - **Inattendus** : le site `&a[i]` (`generate_place_ptr_raw`) avait son propre bras `श्रेणी` distinct des trois sites d'extraction déjà branchés — attrapé par `array_shrink` migrée ; `let-else` refuse les or-patterns sans parenthèses (corrigé).
+> - **Reste** : rien sur la famille de tableaux ; prochaines grandes lignes : copie implicite (ligne 278), scalaire `varint`, `queue<T>`.
