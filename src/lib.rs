@@ -30,5 +30,6 @@ pub mod resolve;
 pub mod token;
 pub mod ty;
 pub mod typechecker;
+pub mod unicode_nfc;
 
 pub use compiler::{compile_to_ir, frontend_str};

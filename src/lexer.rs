@@ -621,7 +621,7 @@ impl<'a> Lexer<'a> {
         while let Some(c) = self.peek_char() {
             if c == '"' {
                 self.advance();
-                return Ok(s);
+                return Ok(normalize_nfc(&s));
             } else if c == '\\' {
                 let esc_line = self.line;
                 let esc_col = self.col;
@@ -725,7 +725,14 @@ fn is_ident_continue(c: char) -> bool {
         && (c.is_alphanumeric()
             || c == '_'
             || ('\u{0900}'..='\u{097F}').contains(&c)
-            || ('\u{A8E0}'..='\u{A8FF}').contains(&c)) // Devanagari Extended
+            || ('\u{A8E0}'..='\u{A8FF}').contains(&c) // Devanagari Extended
+            // Marques combinantes (normalisées ensuite en NFC) :
+            || crate::unicode_nfc::combining_class(c) != 0
+            || ('\u{0300}'..='\u{036F}').contains(&c)
+            || ('\u{1AB0}'..='\u{1AFF}').contains(&c)
+            || ('\u{1DC0}'..='\u{1DFF}').contains(&c)
+            || ('\u{20D0}'..='\u{20FF}').contains(&c)
+            || ('\u{FE00}'..='\u{FE2F}').contains(&c))
 }
 
 /// Magnitude (non signée) d'un littéral entier ; le contrôle des bornes i64
@@ -769,7 +776,65 @@ fn parse_sanskrit_float(s: &str) -> Result<f64, String> {
         .map_err(|e| format!("Erreur de conversion de nombre flottant '{}': {}", s, e))
 }
 
+/// Normalisation NFC (sous-ensemble documenté, `docs/PLAN_P2AN.md`) :
+/// réordonnancement canonique des marques combinantes par classe,
+/// puis composition primaire (table des blocs latin/grec/cyrillique/
+/// devanāgarī + hangul algorithmique L/V/T). Appliquée aux
+/// identifiants et aux littéraux de chaînes au lexing.
+pub fn normalize_nfc(input: &str) -> String {
+    if input.is_ascii() {
+        return input.to_string();
+    }
+    let mut chars: Vec<char> = input.chars().collect();
+    // Réordonnancement canonique : bulles adjacentes par classe :
+    for _ in 0..chars.len() {
+        let mut swapped = false;
+        for i in 1..chars.len() {
+            let a = crate::unicode_nfc::combining_class(chars[i - 1]);
+            let b = crate::unicode_nfc::combining_class(chars[i]);
+            if a > b && a != 0 && b != 0 {
+                chars.swap(i - 1, i);
+                swapped = true;
+            }
+        }
+        if !swapped {
+            break;
+        }
+    }
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    for ch in chars {
+        let mut composed = false;
+        if let Some(last) = out.last_mut() {
+            let comp =
+                hangul_compose(*last, ch).or_else(|| crate::unicode_nfc::compose_pair(*last, ch));
+            if let Some(comp) = comp {
+                *last = comp;
+                composed = true;
+            }
+        }
+        if !composed {
+            out.push(ch);
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn hangul_compose(a: char, b: char) -> Option<char> {
+    let (a, b) = (a as u32, b as u32);
+    if (0x1100..=0x1112).contains(&a) && (0x1161..=0x1175).contains(&b) {
+        let l = a - 0x1100;
+        let v = b - 0x1161;
+        return char::from_u32(0xAC00 + (l * 21 + v) * 28);
+    }
+    if (0xAC00..=0xD7A3).contains(&a) && (a - 0xAC00) % 28 == 0 && (0x11A8..=0x11C2).contains(&b) {
+        return char::from_u32(a + (b - 0x11A7));
+    }
+    None
+}
+
 fn match_keyword_or_ident(ident: &str) -> TokenKind {
+    let normalized = normalize_nfc(ident);
+    let ident = normalized.as_str();
     match ident {
         // Fonctions
         "कार्यम्" | "karyam" => TokenKind::Karyam,
@@ -1298,5 +1363,22 @@ mod tests {
                 TokenKind::Eof
             ]
         );
+    }
+    #[test]
+    fn test_nfc_normalization() {
+        // Composition primaire latin, hangul algorithmique, devanāgarī.
+        assert_eq!(normalize_nfc("e\u{301}"), "\u{e9}");
+        assert_eq!(normalize_nfc("\u{1100}\u{1161}"), "\u{ac00}");
+        // क + nukta : composition exclue en Unicode, NFC le laisse décomposé.
+        assert_eq!(normalize_nfc("\u{915}\u{93c}"), "\u{915}\u{93c}");
+        // Identifiant décomposé et composé : même jeton.
+        assert_eq!(kinds("e\u{301}cole"), kinds("\u{e9}cole"));
+        // Littéral de chaîne décomposé normalisé.
+        assert_eq!(
+            kinds("\"e\u{301}\""),
+            vec![TokenKind::StringLit("\u{e9}".to_string()), TokenKind::Eof]
+        );
+        // ASCII inchangé.
+        assert_eq!(normalize_nfc("abc"), "abc");
     }
 }

@@ -28,12 +28,12 @@ chose que sa forme composée.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `src/lexer.rs` : `normalize_nfc` (réordonnancement par
+- [x] `src/lexer.rs` : `normalize_nfc` (réordonnancement par
   classe, composition par table générée + hangul), appliquée aux
   identifiants et littéraux.
-- [ ] Tests unitaires lexer : identifiant décomposé ≡ composé,
+- [x] Tests unitaires lexer : identifiant décomposé ≡ composé,
   chaîne `e`+U+0301 ≡ `é`, jamos hangul, paire devanāgarī.
-- [ ] Fixture `run/nfc_source.ag` (source en décomposé, sortie en
+- [x] Fixture `run/nfc_source.ag` (source en décomposé, sortie en
   octets composés attendue).
 - [ ] Docs : annexe D de la référence (mention NFC), TODO ligne
   160 annotée, bilan.

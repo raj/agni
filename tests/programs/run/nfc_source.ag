@@ -1,0 +1,8 @@
+// PLAN_P2AN — source décomposée (e + U+0301) : identifiant et littéral
+// sont normalisés NFC au lexing (même nom composé, 5 octets affichés).
+karyam mukhyam() -> purnanka {
+    mana café: vakyam = "café";
+    print(café);
+    mudraya("%ld\n", café.dairghyam());
+    pratigaccha 0;
+}
