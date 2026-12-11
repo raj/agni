@@ -44,4 +44,9 @@ de thread).
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan des globales (rempli en clôture, commit de base `b891dde`).**
+>
+> - **Tests unitaires** : 289 → 290. **Fixtures ajoutées** : `run/global_basic.ag`, `fail/global_mana_assign.ag`.
+> - **Livré** : `global mana|parivartya` (type inféré ou annoté, visibilité par fichier), slots TLS évalués par thread (`agni_global_slot` + table d'initialisation exécutée par `agni_init`, donc aussi à l'entrée du worker de tâche), accès/assignations/op= par replis typeur+codegen.
+> - **Inattendus** : les fonctions d'initialisation générées doivent se terminer par un `ret void` explicite (llc refuse un bloc sans terminateur) — corrigé après le premier échec llc ; les fonctions d'init sont générées avant les corps pour inférer les types non annotés.
+> - **Reste** : `push`/agrandissement direct d'une globale `श्रेणी` (éligibilité inchangée), globales génériques.

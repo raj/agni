@@ -221,7 +221,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
 - [ ] `[P0/P1/P2]` **Déclarations, Immutabilité & Portées (Goose §2)** :
   - [x] `[P0]` **Immutabilité par défaut réelle** : rendre les variables déclarées avec `मान` (`let`) immuables à la compilation et implémenter le mot-clé explicite pour les variables mutables (`परिवर्त्य` / `var`).
   - [x] `[P1 ⚡]` **Constantes & alias** : `const` / `नित्यम्` (évaluation vérifiée à la compilation) et `type Nom = T` (alias de types).
-  - [ ] `[P2]` **Globales** : `global` (variables globales par contexte de thread).
+  - [x] `[P2]` **Globales** : `global` (variables globales par contexte de thread). *(Slot TLS par thread, initialisation une fois par thread — main et tâches isolés.)*
 
 - [ ] `[P1/P2/P3]` **Références transparentes, optionnelles, racines & pools (Goose §10, §11, §12, §14)** :
   - [x] `[P1]` **Références typées (`T&`, `const T&`)** : déréférencement transparent (`r.champ` sans `*` ni `->`), opérateur de liaison/redirection **`.=`** et comparaison d'identité **`.==`**.

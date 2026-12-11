@@ -324,6 +324,12 @@ ankani[0] = 100 ;                     <span class="cm">// valide : les élément
 
 <p>Chaque déclaration doit initialiser. Le littéral vide <code>[]</code> n'est accepté qu'avec une annotation <code>shreni[T]</code>&nbsp;: sans élément, le type vient de l'annotation.</p>
 
+<p><strong>Globales par thread.</strong> <code>global mana|parivartya nom [: Type] = expr;</code> déclare une variable globale dont chaque thread possède sa propre copie — le main comme chaque tâche <code>असमकालिक</code>&nbsp;: l'initialisateur est évalué une fois par thread, au premier usage du thread. Une globale <code>mana</code> ne peut pas être réassignée&nbsp;; les locales masquent les globales de même nom&nbsp;:</p>
+
+<pre><code><span class="kw">global parivartya</span> compteur: purnanka = 0 ;
+<span class="cm">// dans une tâche : compteur = 42 écrit la copie du thread de la tâche —
+// le main garde sa valeur.</span></code></pre>
+
 <hr>
 
 <h2 id="s4"><span class="num">4.</span>Scalaires et opérateurs</h2>
