@@ -760,6 +760,9 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                     visit_expr(cond, pushes, views);
                     visit_stmts(else_body, pushes, views);
                 }
+                StatementKind::Defer { body } => {
+                    visit_stmts(body, pushes, views);
+                }
                 StatementKind::ChanSend { channel, expr } => {
                     visit_expr(channel, pushes, views);
                     visit_expr(expr, pushes, views);
@@ -914,6 +917,8 @@ struct FnCtx {
     /// Index du paramètre dans la signature, pour exprimer une racine rendue
     /// comme `RetRoot::Arg(k)`.
     param_index: HashMap<String, usize>,
+    /// Dans un corps `स्थगितम्` (defer) : `प्रतिगच्छ` y est interdit.
+    in_defer: bool,
 }
 
 impl FnCtx {
@@ -1897,6 +1902,7 @@ impl TypeChecker {
             diverges: false,
             field_views,
             param_index,
+            in_defer: false,
         };
         for stmt in body {
             self.check_statement(stmt, &mut env, &mut cx)?;
@@ -3691,6 +3697,20 @@ impl TypeChecker {
                     ))
                 }
             }
+            StatementKind::Defer { body } => {
+                // `defer { … }` (P2 vague 4) : corps vérifié dans un clone de
+                // l'environnement (il lit/assigne les variables de la portée
+                // à la sortie), puis joint à la portée — les provenances des
+                // affectations du defer sont donc conservées.
+                let mut defer_env = env.clone();
+                let saved = cx.in_defer;
+                cx.in_defer = true;
+                let checked = self.check_block(body, &mut defer_env, cx);
+                cx.in_defer = saved;
+                checked?;
+                env.join_from(&defer_env);
+                Ok(())
+            }
             StatementKind::Guard { cond, else_body } => {
                 // `guard (cond) else { … }` (P2 vague 3) : le bloc else est
                 // vérifié sous la condition fausse et doit sortir ; la suite
@@ -3825,7 +3845,15 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            StatementKind::Return(expr_opt) => self.check_return(expr_opt.as_ref(), env, cx),
+            StatementKind::Return(expr_opt) => {
+                if cx.in_defer {
+                    return Err(
+                        "Erreur de typage : 'प्रतिगच्छ' (return) est interdit dans un corps 'स्थगितम्' (defer) — le defer tourne à la sortie, il ne peut pas rendre de valeur"
+                            .to_string(),
+                    );
+                }
+                self.check_return(expr_opt.as_ref(), env, cx)
+            }
             StatementKind::Scope(stmts) => {
                 // Entrée dans un क्षेत्र : niveau + 1 ; les déclarations du bloc
                 // disparaissent à la sortie (miroir du rollback de la Data Stack).
@@ -3872,6 +3900,7 @@ impl TypeChecker {
                     diverges: false,
                     field_views: cx.field_views.clone(),
                     param_index: HashMap::new(),
+                    in_defer: false,
                 };
                 self.check_block(body, &mut task_env, &mut task_cx)?;
                 if let Some(t) = task_var {
@@ -5988,7 +6017,7 @@ fn stmt_terminates(stmt: &Statement) -> bool {
         StatementKind::While { cond, body } if matches!(cond.kind(), ExprKind::BoolLit(true)) => {
             !block_breaks(body)
         }
-        StatementKind::Guard { .. } => false,
+        StatementKind::Guard { .. } | StatementKind::Defer { .. } => false,
         _ => false,
     }
 }
@@ -9957,5 +9986,25 @@ mod tests {
         )
         .unwrap_err();
         assert!(neg.to_string().contains("possiblement nulle"), "{neg}");
+    }
+    #[test]
+    fn test_defer_return_forbidden() {
+        // `pratigaccha` dans un defer (même imbriqué) : refus dédié ;
+        // un defer ordinaire (lecture/assignation) est accepté.
+        let e = parse_and_check(
+            "karyam mukhyam() -> purnanka { defer { yadi (satyam) { pratigaccha 1; } } pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("interdit dans un corps"), "{e}");
+        let ok = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya x = 1;
+                defer { x = x + 1; }
+                pratigaccha x;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
     }
 }

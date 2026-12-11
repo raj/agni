@@ -1,0 +1,6 @@
+corps x=2
+bloc
+defer-bloc
+apres-bloc
+defer2
+defer1 x=2

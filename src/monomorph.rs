@@ -105,6 +105,7 @@ fn stmt_has_generic(s: &Statement) -> bool {
         StatementKind::Guard { cond, else_body } => {
             expr_has_generic(cond) || else_body.iter().any(stmt_has_generic)
         }
+        StatementKind::Defer { body } => body.iter().any(stmt_has_generic),
         StatementKind::Return(e) => e.as_ref().is_some_and(expr_has_generic),
         StatementKind::Break | StatementKind::Continue => false,
     }
@@ -1410,6 +1411,9 @@ impl Mono {
                     self.subst_expr(cond, subst)?;
                     self.subst_stmts(else_body, subst)?;
                 }
+                StatementKind::Defer { body } => {
+                    self.subst_stmts(body, subst)?;
+                }
                 StatementKind::Return(e) => {
                     if let Some(e) = e {
                         self.subst_expr(e, subst)?;
@@ -1727,6 +1731,12 @@ impl Mono {
                 self.lower_expr(cond, Some(&Type::Satyam), env)?;
                 env.push_scope();
                 let res = self.lower_block(else_body, env);
+                env.pop_scope();
+                res?;
+            }
+            StatementKind::Defer { body } => {
+                env.push_scope();
+                let res = self.lower_block(body, env);
                 env.pop_scope();
                 res?;
             }

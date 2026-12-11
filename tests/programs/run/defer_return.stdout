@@ -1,0 +1,8 @@
+defer-kshetram
+defer x=99
+retour=5
+defer-fonction
+a=1
+suite
+defer-fonction
+b=0

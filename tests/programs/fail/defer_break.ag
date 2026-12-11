@@ -1,0 +1,10 @@
+// PLAN_P2D — `tyaj` interdit dans un corps defer hors boucle imbriquée
+// (le corps du defer est analysé hors de toute boucle englobante).
+karyam mukhyam() -> purnanka {
+    parivartya i = 0;
+    yavat (i < 3) {
+        i = i + 1;
+        defer { tyaj; }
+    }
+    pratigaccha 0;
+}

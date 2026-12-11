@@ -1,0 +1,5 @@
+// PLAN_P2D — `pratigaccha` interdit dans un corps defer.
+karyam mukhyam() -> purnanka {
+    defer { pratigaccha 1; }
+    pratigaccha 0;
+}

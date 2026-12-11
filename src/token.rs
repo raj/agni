@@ -55,6 +55,9 @@ pub enum TokenKind {
     // Garde (P2 vague 3) : guard cond else { ... }
     Guard, // रक्षा / raksha / guard
 
+    // Nettoyage différé (P2 vague 4) : defer { ... }
+    Defer, // स्थगितम् / sthagitam / defer
+
     // Références optionnelles (P2 vague 2)
     Question, // ? (suffixe de type optionnel T?)
     Null,     // null / रिक्तम् (littéral de référence optionnelle nulle)
@@ -269,6 +272,7 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Arrow => write!(f, "'->'"),
             TokenKind::Question => write!(f, "'?'"),
             TokenKind::Guard => write!(f, "'रक्षा / raksha / guard'"),
+            TokenKind::Defer => write!(f, "'स्थगितम् / sthagitam / defer'"),
             TokenKind::Null => write!(f, "'null / रिक्तम्'"),
         }
     }

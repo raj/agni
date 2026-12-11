@@ -30,17 +30,17 @@ Item P2 du TODO (ligne 182) : nettoyage déterministe à toute sortie de portée
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] Parseur (jeton, `StatementKind::Defer`, reset `loop_depth`),
+- [x] Plan (ce commit).
+- [x] Parseur (jeton, `StatementKind::Defer`, reset `loop_depth`),
   typeur (`in_defer`, corps vérifié dans un clone joint à la portée),
   codegen (`defer_scopes` dans `FnCtx`, `emit_defers_from`, émission
   dans `emit_return` et aux sauts de boucle, `LoopLabels.defer_depth`),
   tous les parcours.
-- [ ] Fixtures : `run/defer_basic.ag` (ordre LIFO, sortie de bloc, boucle
+- [x] Fixtures : `run/defer_basic.ag` (ordre LIFO, sortie de bloc, boucle
   par itération), `run/defer_return.ag` (retour anticipé depuis un bloc
   imbriqué, valeur déjà calculée), `run/defer_loop.ag` (break/continue) ;
   `fail/` : return dans defer, break dans defer hors boucle imbriquée.
-- [ ] Tests unitaires parseur/typeur.
+- [x] Tests unitaires parseur/typeur.
 - [ ] Docs : § contrôle de flux ou modèle mémoire, annexe mots-clés,
   TODO ligne 182 cochée ; suite complète ; bilan.
 

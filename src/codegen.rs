@@ -49,6 +49,9 @@ struct LoopLabels {
     /// Nombre de variables croissantes (étape 8) à l'entrée de la boucle :
     /// leurs piles propres sont restaurées avant de sauter.
     growable_depth: usize,
+    /// Profondeur de la pile des portées `defer` à l'entrée de la boucle :
+    /// `त्यज`/`पुनः` exécutent les defer au-dessus de cette profondeur.
+    defer_depth: usize,
 }
 
 /// Conteneur parcouru par une boucle `प्रति` (étape 8/10).
@@ -102,6 +105,9 @@ struct FnCtx {
     growable_slots: HashMap<String, (i64, String)>,
     /// Prochain identifiant de pile propre (1 = première variable).
     next_stack_id: i64,
+    /// Portées `defer` actives (P2 vague 4), de la plus externe à la plus
+    /// interne ; chaque portée liste ses corps enregistrés dans l'ordre.
+    defer_scopes: Vec<Vec<Vec<Statement>>>,
 }
 
 impl FnCtx {
@@ -118,6 +124,7 @@ impl FnCtx {
             growables: Vec::new(),
             growable_slots: HashMap::new(),
             next_stack_id: 1,
+            defer_scopes: Vec::new(),
         }
     }
 }
@@ -1591,12 +1598,56 @@ impl CodeGen {
         locals: &mut Locals,
         out: &mut String,
     ) -> Result<bool, Diag> {
+        // Portée lexicale `defer` (P2 vague 4) : les corps enregistrés dans
+        // ce bloc s'exécutent à sa sortie. En fin normale, ce bloc les émet
+        // et dépile sa portée ; aux sorties abruptes, les émetteurs de
+        // `ret`/sauts émettent sans dépiler (l'état de génération reste
+        // lexical pour les chemins qui tombent), et ce bloc dépile alors
+        // silencieusement la sienne.
+        let my_depth = self.ctx.defer_scopes.len();
+        self.ctx.defer_scopes.push(Vec::new());
+        let mut terminated = false;
         for s in stmts {
             if self.generate_statement(s, locals, out)? {
-                return Ok(true);
+                terminated = true;
+                break;
             }
         }
-        Ok(false)
+        if terminated {
+            self.ctx.defer_scopes.truncate(my_depth);
+        } else {
+            let scope = self.ctx.defer_scopes.pop().expect("portée defer du bloc");
+            for body in scope.iter().rev() {
+                self.generate_block(body, locals, out)?;
+            }
+        }
+        Ok(terminated)
+    }
+
+    /// Émet les corps `defer` des portées à partir de `from_depth` — de la
+    /// plus interne vers l'externe, LIFO dans chaque portée — SANS les
+    /// dépiler : l'état de génération reste lexical pour les autres chemins
+    /// (une branche qui retourne ne doit pas priver la chute libre de ses
+    /// defer). Appelé aux sorties abruptes : `त्यज`/`पुनः` (profondeur de la
+    /// boucle) et `ret` (0). Les corps sont clonés pour ne pas emprunter la
+    /// pile pendant leur génération (qui pousse/dépile ses propres portées).
+    fn emit_defers_from(
+        &mut self,
+        locals: &mut Locals,
+        out: &mut String,
+        from_depth: usize,
+    ) -> Result<(), Diag> {
+        let scopes: Vec<Vec<Vec<Statement>>> = self.ctx.defer_scopes[from_depth..]
+            .iter()
+            .rev()
+            .cloned()
+            .collect();
+        for scope in &scopes {
+            for body in scope.iter().rev() {
+                self.generate_block(body, locals, out)?;
+            }
+        }
+        Ok(())
     }
 
     fn emit_stack_restores(&self, from_depth: usize, out: &mut String) {
@@ -1668,7 +1719,7 @@ impl CodeGen {
         prologue(self, &mut locals, &mut out)?;
 
         if !self.generate_block(body, &mut locals, &mut out)? {
-            self.emit_return(None, &mut out)?;
+            self.emit_return(None, &mut locals, &mut out)?;
         }
 
         let allocas: String = self.ctx.pending_allocas.concat();
@@ -1770,7 +1821,12 @@ impl CodeGen {
     /// tâches) : calcul de la valeur, jointure des tâches, promotion ou
     /// restauration des क्षेत्र, `ret`. `val = None` : `pratigaccha ;` ou
     /// retour par défaut en fin de corps.
-    fn emit_return(&mut self, val: Option<(String, Type)>, out: &mut String) -> Result<(), Diag> {
+    fn emit_return(
+        &mut self,
+        val: Option<(String, Type)>,
+        locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<(), Diag> {
         let ret_type = self.ctx.ret_type.clone();
         let has_val = val.is_some();
 
@@ -1825,6 +1881,11 @@ impl CodeGen {
                 }
             },
         };
+
+        // 1bis. Corps `defer` de toutes les portées (P2 vague 4) : la valeur
+        // de retour est déjà chargée ci-dessus ; ils tournent avant la
+        // jointure des tâches et toute restauration de pile.
+        self.emit_defers_from(locals, out, 0)?;
 
         // 2. Jointure des tâches lancées par ce corps (avant toute promotion
         //    ou libération de Data Stack qu'elles pourraient encore lire).
@@ -2433,6 +2494,19 @@ impl CodeGen {
                 self.store_value(&dst_ty, &val, &dst, out)?;
                 Ok(false)
             }
+            StatementKind::Defer { body } => {
+                // Enregistrement seul (P2 vague 4) : le corps sera émis aux
+                // points de sortie de la portée (voir generate_block).
+                if self.ctx.defer_scopes.is_empty() {
+                    self.ctx.defer_scopes.push(Vec::new());
+                }
+                self.ctx
+                    .defer_scopes
+                    .last_mut()
+                    .expect("portée defer")
+                    .push(body.clone());
+                Ok(false)
+            }
             StatementKind::Guard { cond, else_body } => {
                 // Condition vraie : on saute le bloc else ; fausse : on l'exécute
                 // (il sort toujours, vérifié par le typeur).
@@ -2475,6 +2549,7 @@ impl CodeGen {
                     end_label: end_lbl.clone(),
                     entry_scope_depth: self.ctx.scope_stack.len(),
                     growable_depth: growable0,
+                    defer_depth: self.ctx.defer_scopes.len(),
                 });
                 let body_term = self.generate_block(body, locals, out);
                 self.ctx.loop_stack.pop();
@@ -2518,8 +2593,10 @@ impl CodeGen {
                         }
                     )
                 })?;
-                // Rollback des क्षेत्र ouverts dans le corps de la boucle
-                // (du plus profond au plus externe) avant de sauter.
+                // Corps `defer` des portées internes à la boucle d'abord
+                // (P2 vague 4), puis rollback des क्षेत्र ouverts dans le
+                // corps (du plus profond au plus externe) avant de sauter.
+                self.emit_defers_from(locals, out, loop_info.defer_depth)?;
                 self.emit_stack_restores(loop_info.entry_scope_depth, out);
                 self.emit_growable_restores(loop_info.growable_depth, out);
                 let target = if is_break {
@@ -2584,7 +2661,7 @@ impl CodeGen {
                         ));
                         agg = next;
                     }
-                    self.emit_return(Some((agg, ret_type)), out)?;
+                    self.emit_return(Some((agg, ret_type)), locals, out)?;
                     return Ok(true);
                 }
                 let val = match expr_opt {
@@ -2594,7 +2671,7 @@ impl CodeGen {
                     }
                     None => None,
                 };
-                self.emit_return(val, out)?;
+                self.emit_return(val, locals, out)?;
                 Ok(true)
             }
             StatementKind::Scope(stmts) => {
@@ -3338,6 +3415,7 @@ impl CodeGen {
             end_label: end_lbl.clone(),
             entry_scope_depth: self.ctx.scope_stack.len(),
             growable_depth: growable0,
+            defer_depth: self.ctx.defer_scopes.len(),
         });
         let body_term = self.generate_block(body, &mut body_locals, out);
         self.ctx.loop_stack.pop();
@@ -5625,6 +5703,7 @@ fn contains_async(stmts: &[Statement]) -> bool {
         StatementKind::Guard { cond, else_body } => {
             expr_contains_async(cond) || contains_async(else_body)
         }
+        StatementKind::Defer { body } => contains_async(body),
         StatementKind::Return(Some(e)) => expr_contains_async(e),
         StatementKind::Assert { cond, .. } => expr_contains_async(cond),
         StatementKind::Expr(e) => expr_contains_async(e),
@@ -5737,6 +5816,9 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
             StatementKind::Guard { cond, else_body } => {
                 collect_names_in_expr(cond, names);
                 collect_names_in_block(else_body, names);
+            }
+            StatementKind::Defer { body } => {
+                collect_names_in_block(body, names);
             }
             StatementKind::For { iter, body, .. } => {
                 collect_names_in_expr(iter, names);

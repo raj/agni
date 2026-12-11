@@ -1,0 +1,19 @@
+// PLAN_P2D — defer en corps de boucle : à chaque fin d'itération normale,
+// au `punah` (continue) comme au `tyaj` (break) depuis un bloc imbriqué.
+karyam mukhyam() -> purnanka {
+    parivartya i = 0;
+    yavat (i < 10) {
+        i = i + 1;
+        defer { mudraya("fin iter %ld\n", i); }
+        yadi (i == 2) { continue; }
+        yadi (i == 4) {
+            kshetram {
+                defer { mudraya("defer interne\n"); }
+                tyaj;
+            }
+        }
+        mudraya("corps %ld\n", i);
+    }
+    mudraya("i=%ld\n", i);
+    pratigaccha 0;
+}

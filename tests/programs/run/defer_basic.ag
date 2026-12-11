@@ -1,0 +1,15 @@
+// PLAN_P2D — `स्थगितम्` (defer) : LIFO dans une portée, lecture des
+// variables à la sortie (valeur courante), exécution en fin de bloc.
+karyam mukhyam() -> purnanka {
+    parivartya x = 1;
+    defer { mudraya("defer1 x=%ld\n", x); }
+    defer { mudraya("defer2\n"); }
+    x = 2;
+    mudraya("corps x=%ld\n", x);
+    kshetram {
+        defer { mudraya("defer-bloc\n"); }
+        mudraya("bloc\n");
+    }
+    mudraya("apres-bloc\n");
+    pratigaccha 0;
+}

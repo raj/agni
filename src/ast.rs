@@ -513,6 +513,12 @@ pub enum StatementKind {
         cond: Expr,
         else_body: Vec<Statement>,
     },
+    /// `स्थगितम् { … }` / `defer { … }` (P2 vague 4) : le corps enregistré
+    /// s'exécute à toute sortie de la portée lexicale englobante (fin
+    /// normale, `त्यज`, `पुनः`, `प्रतिगच्छ`), en LIFO par portée.
+    Defer {
+        body: Vec<Statement>,
+    },
     While {
         cond: Expr,
         body: Vec<Statement>,

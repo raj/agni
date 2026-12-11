@@ -1407,6 +1407,7 @@ impl Parser {
             }
             TokenKind::Yavat => self.parse_while(),
             TokenKind::Guard => self.parse_guard(),
+            TokenKind::Defer => self.parse_defer(),
             TokenKind::Prati => self.parse_for(),
             // Bloc nu `{ … }` en instruction : sa valeur est ignorée, le `;`
             // est facultatif — sauf s'il est la valeur d'un bloc en expression.
@@ -2075,6 +2076,38 @@ impl Parser {
     }
 
     /// `रक्षा (guard) (cond) anyatha { … }` (P2 vague 3) : garde à sortie
+    /// `स्थगितम् { … }` / `defer { … }` (P2 vague 4) : enregistre un bloc
+    /// exécuté à la sortie de la portée englobante. Le corps est analysé
+    /// hors de toute boucle (`loop_depth` remis à 0) : `त्यज`/`पुनः` n'y
+    /// sont légaux que dans une boucle imbriquée au corps lui-même.
+    fn parse_defer(&mut self) -> Result<StatementKind, Diag> {
+        self.advance(); // consume 'स्थगितम्' / 'defer'
+        self.expect(&TokenKind::LBrace, "attendu '{' après 'स्थगितम्' (defer)")?;
+        let saved_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        let mut body = Vec::new();
+        let mut err = None;
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            match self.parse_statement() {
+                Ok(s) => body.push(s),
+                Result::Err(e) => {
+                    err = Some(e);
+                    break;
+                }
+            }
+        }
+        self.loop_depth = saved_loop_depth;
+        if let Some(e) = err {
+            return Err(e);
+        }
+        self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' fermant le bloc 'स्थगितम्' (defer)",
+        )?;
+        self.match_token(&TokenKind::Semicolon);
+        Ok(StatementKind::Defer { body })
+    }
+
     /// abrupte — le bloc `else` s'exécute quand la condition est fausse.
     fn parse_guard(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'रक्षा' / 'guard'
@@ -4219,5 +4252,28 @@ mod tests {
             "karyam mukhyam() -> purnanka { guard (satyam) { pratigaccha 1; } pratigaccha 0; }",
         );
         assert!(e.contains("attendu 'अन्यथा' (else)"), "err={e}");
+    }
+    #[test]
+    fn test_parse_defer() {
+        // P2 vague 4 : enregistrement, loop_depth remis à 0 dans le corps.
+        let prog = parse_ok(
+            "karyam mukhyam() -> purnanka { defer { mudraya(\"x\\n\"); } pratigaccha 0; }",
+        );
+        assert!(matches!(
+            prog.functions[0].body[0].kind(),
+            StatementKind::Defer { .. }
+        ));
+        // Break nu dans le corps : refusé (hors boucle) ; dans une boucle
+        // imbriquée au corps : accepté.
+        let e = parse_err(
+            "karyam mukhyam() -> purnanka { yavat (satyam) { defer { tyaj; } } pratigaccha 0; }",
+        );
+        assert!(e.contains("en dehors d'une boucle"), "err={e}");
+        assert!(
+            parse(
+                "karyam mukhyam() -> purnanka { defer { yavat (satyam) { tyaj; } } pratigaccha 0; }"
+            )
+            .is_ok()
+        );
     }
 }

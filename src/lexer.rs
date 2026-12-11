@@ -809,6 +809,9 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "आयात" | "आयातम्" | "aayaata" | "import" => TokenKind::Ayaata,
         "as" => TokenKind::As,
 
+        // Nettoyage différé à la sortie de portée (P2 vague 4)
+        "स्थगितम्" | "sthagitam" | "defer" => TokenKind::Defer,
+
         // Garde à sortie abrupte (P2 vague 3)
         "रक्षा" | "raksha" | "guard" => TokenKind::Guard,
 

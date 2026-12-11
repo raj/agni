@@ -439,6 +439,9 @@ impl Names {
                 cond: self.expr(cond, ns, tp)?,
                 else_body: self.stmts(else_body, ns, tp)?,
             },
+            S::Defer { body } => S::Defer {
+                body: self.stmts(body, ns, tp)?,
+            },
             S::Return(e) => S::Return(e.map(|e| self.expr(e, ns, tp)).transpose()?),
             S::Assert { cond, line, col } => S::Assert {
                 cond: self.expr(cond, ns, tp)?,

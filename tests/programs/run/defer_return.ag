@@ -1,0 +1,23 @@
+// PLAN_P2D — defer aux sorties par `pratigaccha` : la valeur de retour est
+// calculée avant les defer (du plus interne au plus externe) ; un defer de
+// portée externe reste dû sur le chemin de chute libre.
+karyam f() -> purnanka {
+    parivartya x = 5;
+    defer { x = 99; mudraya("defer x=%ld\n", x); }
+    kshetram {
+        defer { mudraya("defer-kshetram\n"); }
+        pratigaccha x;
+    }
+}
+karyam g(c: satyam) -> purnanka {
+    defer { mudraya("defer-fonction\n"); }
+    yadi (c) { pratigaccha 1; }
+    mudraya("suite\n");
+    pratigaccha 0;
+}
+karyam mukhyam() -> purnanka {
+    mudraya("retour=%ld\n", f());
+    mudraya("a=%ld\n", g(satyam));
+    mudraya("b=%ld\n", g(mithya));
+    pratigaccha 0;
+}
