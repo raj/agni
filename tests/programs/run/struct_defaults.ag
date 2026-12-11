@@ -1,0 +1,14 @@
+// PLAN_P2H — valeurs par défaut des champs de `रूपम्` : instanciations
+// partielles complétées au site (constante globale, littéral), champs
+// fournis prioritaires, défaut dans une structure générique monomorphisée.
+nityam base: purnanka = 100;
+rupam Pt { x: purnanka = 7, s: vakyam = "defaut", y: purnanka = base + 1 }
+rupam Boite<T> { v: T = 0 }
+karyam mukhyam() -> purnanka {
+    mana a = Pt { x: 1 };
+    mana b = Pt { x: 2, s: "donne", y: 3 };
+    mana c = Pt { y: 9 };
+    mana g: Boite<purnanka> = Boite { };
+    mudraya("%ld %s %ld %ld %ld %ld\n", a.x, a.s, a.y, b.y, c.x, g.v);
+    pratigaccha 0;
+}

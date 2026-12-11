@@ -24,40 +24,37 @@ const IDAM: &str = "इदम्";
 /// Indique si le programme contient des déclarations ou usages génériques
 /// nécessitant la passe de monomorphisation.
 pub fn has_generics(program: &Program) -> bool {
-    program
-        .structs
-        .iter()
-        .any(|s| !s.type_params.is_empty() || s.fields.iter().any(|f| ty_has_generic(&f.ty)))
-        || program.enums.iter().any(|e| {
-            !e.type_params.is_empty()
-                || e.variants
-                    .iter()
-                    .any(|v| v.payload_ty.as_ref().is_some_and(ty_has_generic))
-        })
-        || program.traits.iter().any(|t| {
-            t.methods.iter().any(|m| {
-                ty_has_generic(&m.return_type) || m.params.iter().any(|p| ty_has_generic(&p.ty))
+    program.structs.iter().any(|s| {
+        !s.type_params.is_empty()
+            || s.fields.iter().any(|f| {
+                ty_has_generic(&f.ty) || f.default.as_ref().is_some_and(|d| expr_has_generic(d))
             })
+    }) || program.enums.iter().any(|e| {
+        !e.type_params.is_empty()
+            || e.variants
+                .iter()
+                .any(|v| v.payload_ty.as_ref().is_some_and(ty_has_generic))
+    }) || program.traits.iter().any(|t| {
+        t.methods.iter().any(|m| {
+            ty_has_generic(&m.return_type) || m.params.iter().any(|p| ty_has_generic(&p.ty))
         })
-        || program.impls.iter().any(|i| {
-            !i.type_params.is_empty()
-                || i.methods.iter().any(|m| {
-                    !m.type_params.is_empty()
-                        || ty_has_generic(&m.return_type)
-                        || m.params.iter().any(|p| ty_has_generic(&p.ty))
-                        || m.body.iter().any(stmt_has_generic)
-                })
-        })
-        || program.functions.iter().any(|f| {
-            !f.type_params.is_empty()
-                || ty_has_generic(&f.return_type)
-                || f.params.iter().any(|p| ty_has_generic(&p.ty))
-                || f.body.iter().any(stmt_has_generic)
-        })
-        || program
-            .consts
-            .iter()
-            .any(|c| c.ty.as_ref().is_some_and(ty_has_generic) || expr_has_generic(&c.value))
+    }) || program.impls.iter().any(|i| {
+        !i.type_params.is_empty()
+            || i.methods.iter().any(|m| {
+                !m.type_params.is_empty()
+                    || ty_has_generic(&m.return_type)
+                    || m.params.iter().any(|p| ty_has_generic(&p.ty))
+                    || m.body.iter().any(stmt_has_generic)
+            })
+    }) || program.functions.iter().any(|f| {
+        !f.type_params.is_empty()
+            || ty_has_generic(&f.return_type)
+            || f.params.iter().any(|p| ty_has_generic(&p.ty))
+            || f.body.iter().any(stmt_has_generic)
+    }) || program
+        .consts
+        .iter()
+        .any(|c| c.ty.as_ref().is_some_and(ty_has_generic) || expr_has_generic(&c.value))
         || program.type_aliases.iter().any(|a| ty_has_generic(&a.ty))
 }
 
@@ -967,10 +964,15 @@ impl Mono {
             let template = self.struct_templates[&key].clone();
             let mut fields = Vec::with_capacity(template.fields.len());
             for f in &template.fields {
+                let mut default = f.default.clone();
+                if let Some(d) = &mut default {
+                    self.subst_expr(d, &subst)?;
+                }
                 fields.push(StructField {
                     name: f.name.clone(),
                     ty: self.instantiate_type(&f.ty, &subst)?,
                     origin: f.origin,
+                    default,
                 });
             }
             self.concrete_structs.insert(

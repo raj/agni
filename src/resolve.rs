@@ -73,6 +73,10 @@ pub fn resolve_program(program: &mut Program) -> Result<(), Diag> {
     for s in &mut program.structs {
         for f in &mut s.fields {
             f.ty = names.type_of(&f.ty, &s.namespace, &s.type_params)?;
+            if let Some(d) = &mut f.default {
+                let expr = std::mem::replace(&mut **d, ExprKind::Idam.into());
+                **d = names.expr(expr, &s.namespace, &s.type_params)?;
+            }
         }
     }
     for e in &mut program.enums {

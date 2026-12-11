@@ -676,10 +676,16 @@ impl Parser {
 
             self.expect(&TokenKind::Colon, "attendu ':' après le nom de champ")?;
             let ty = self.parse_type()?;
+            let default = if self.match_token(&TokenKind::Equal) {
+                Some(Box::new(self.parse_expr(0)?))
+            } else {
+                None
+            };
             fields.push(StructField {
                 name: f_name,
                 ty,
                 origin: field_origin,
+                default,
             });
 
             if !self.match_token(&TokenKind::Comma) {

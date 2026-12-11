@@ -108,6 +108,8 @@ pub struct StructTypeInfo {
     pub origin: Origin,
     /// Visibilité privée de chaque champ, parallèle à `fields`.
     pub field_private: Vec<bool>,
+    /// Valeurs par défaut des champs, parallèles à `fields`.
+    pub defaults: Vec<Option<Box<Expr>>>,
 }
 
 impl StructTypeInfo {
@@ -981,6 +983,87 @@ fn container_path(expr: &Expr) -> Option<FieldPath> {
     }
 }
 
+/// L'expression lance-t-elle une tâche `असमकालिक` (bloc ou await) ?
+/// Sert au refus des tâches dans les valeurs par défaut de champs.
+fn expr_has_task_launch(e: &Expr) -> bool {
+    fn stmts_have(stmts: &[Statement]) -> bool {
+        stmts.iter().any(|s| match s.kind() {
+            StatementKind::Async { .. } => true,
+            StatementKind::Scope(b) | StatementKind::Defer { body: b } => stmts_have(b),
+            StatementKind::While { cond, body } => expr_has_task_launch(cond) || stmts_have(body),
+            StatementKind::For { iter, body, .. } => expr_has_task_launch(iter) || stmts_have(body),
+            StatementKind::Guard { cond, else_body } => {
+                expr_has_task_launch(cond) || stmts_have(else_body)
+            }
+            StatementKind::VarDecl { init, .. }
+            | StatementKind::TupleDecl { init, .. }
+            | StatementKind::Assign { expr: init, .. }
+            | StatementKind::RefAssign { expr: init, .. }
+            | StatementKind::AssignOp { expr: init, .. }
+            | StatementKind::ChanSend { expr: init, .. } => expr_has_task_launch(init),
+            StatementKind::FieldAssign { object, expr, .. }
+            | StatementKind::FieldAssignOp { object, expr, .. } => {
+                expr_has_task_launch(object) || expr_has_task_launch(expr)
+            }
+            StatementKind::IndexAssign { array, index, expr }
+            | StatementKind::IndexAssignOp {
+                array, index, expr, ..
+            } => {
+                expr_has_task_launch(array)
+                    || expr_has_task_launch(index)
+                    || expr_has_task_launch(expr)
+            }
+            StatementKind::Return(Some(e)) | StatementKind::Expr(e) => expr_has_task_launch(e),
+            StatementKind::Assert { cond, .. } => expr_has_task_launch(cond),
+            StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => false,
+        })
+    }
+    match e.kind() {
+        ExprKind::Await(_) => true,
+        ExprKind::Block { stmts, .. } => stmts_have(stmts),
+        ExprKind::Call { args, .. } => args.iter().any(expr_has_task_launch),
+        ExprKind::MethodCall { object, args, .. } => {
+            expr_has_task_launch(object) || args.iter().any(expr_has_task_launch)
+        }
+        ExprKind::StructInit { fields, .. } => fields.iter().any(|(_, f)| expr_has_task_launch(f)),
+        ExprKind::ArrayLit(xs) | ExprKind::TupleLit(xs) => xs.iter().any(expr_has_task_launch),
+        ExprKind::RepeatLit { value, count } => {
+            expr_has_task_launch(value) || expr_has_task_launch(count)
+        }
+        ExprKind::Binary { left, right, .. } => {
+            expr_has_task_launch(left) || expr_has_task_launch(right)
+        }
+        ExprKind::Unary { expr: inner, .. }
+        | ExprKind::RefOf(inner)
+        | ExprKind::Cast { expr: inner, .. }
+        | ExprKind::ChanRecv(inner)
+        | ExprKind::FieldAccess { object: inner, .. } => expr_has_task_launch(inner),
+        ExprKind::IndexAccess { array, index } => {
+            expr_has_task_launch(array) || expr_has_task_launch(index)
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_has_task_launch(cond)
+                || expr_has_task_launch(then_branch)
+                || else_branch.as_deref().is_some_and(expr_has_task_launch)
+        }
+        ExprKind::Match { expr: scrut, arms } => {
+            expr_has_task_launch(scrut) || arms.iter().any(|a| expr_has_task_launch(&a.body))
+        }
+        ExprKind::EnumVariant { payload, .. } => {
+            payload.as_deref().is_some_and(expr_has_task_launch)
+        }
+        ExprKind::Range { start, end, .. } => {
+            start.as_deref().is_some_and(expr_has_task_launch)
+                || end.as_deref().is_some_and(expr_has_task_launch)
+        }
+        _ => false,
+    }
+}
+
 /// Collecte les vues de conteneurs créées dans un corps — références
 /// d'éléments `&c[i]` et tranches `c[a..b]` — avec leur position source
 /// (début en octets), pour le blocage ordonné des rétrécissements
@@ -1336,6 +1419,7 @@ impl TypeChecker {
                     fields,
                     origin: s.origin,
                     field_private,
+                    defaults: s.fields.iter().map(|f| f.default.clone()).collect(),
                 },
             );
         }
@@ -5278,11 +5362,37 @@ impl TypeChecker {
                     }
                     prov = prov.join(self.mask(expected_ty, f_prov).inner());
                 }
+                for (idx, (f_name, f_ty)) in s_info.fields.iter().enumerate() {
+                    if seen.contains(f_name.as_str()) {
+                        continue;
+                    }
+                    if let Some(def) = &s_info.defaults[idx] {
+                        if expr_has_task_launch(def) {
+                            return Err(format!(
+                                "Erreur de typage : une tâche 'असमकालिक' (asamakalika) est interdite dans la valeur par défaut du champ '{}' de '{}' (vague 1)",
+                                f_name, name
+                            ));
+                        }
+                        let (actual_ty, f_prov) = self.check_expr_as(def, f_ty, env, cx)?;
+                        if !self.accepts(f_ty, def, &actual_ty, env) {
+                            return Err(Self::mismatch(
+                                f_ty,
+                                def,
+                                format!(
+                                    "Incohérence de type pour la valeur par défaut du champ '{}' de '{}' : attendu '{}', trouvé '{}'",
+                                    f_name, name, f_ty, actual_ty
+                                ),
+                            ));
+                        }
+                        prov = prov.join(self.mask(f_ty, f_prov).inner());
+                    }
+                }
                 let missing: Vec<String> = s_info
                     .fields
                     .iter()
-                    .filter(|(f, _)| !seen.contains(f.as_str()))
-                    .map(|(f, _)| format!("'{}'", f))
+                    .zip(&s_info.defaults)
+                    .filter(|((f, _), d)| !seen.contains(f.as_str()) && d.is_none())
+                    .map(|((f, _), _)| format!("'{}'", f))
                     .collect();
                 if !missing.is_empty() {
                     return Err(format!(
@@ -10830,5 +10940,42 @@ mod tests {
         prog.functions.extend(module2.functions);
         let ok = TypeChecker::new().check(&prog);
         assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+    #[test]
+    fn test_struct_field_defaults() {
+        // Partiel avec défauts : accepté ; manquant sans défaut : refus
+        // historique ; défaut mal typé : refus au site d'instanciation.
+        let ok = parse_and_check(
+            r#"
+            rupam Pt { x: purnanka = 7, y: purnanka }
+            karyam mukhyam() -> purnanka {
+                mana a = Pt { y: 1 };
+                pratigaccha a.x + a.y;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let missing = parse_and_check(
+            r#"
+            rupam Pt { x: purnanka, y: purnanka = 5 }
+            karyam mukhyam() -> purnanka {
+                mana a = Pt { y: 1 };
+                pratigaccha 0;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(missing.to_string().contains("manquant"), "{missing}");
+        let bad = parse_and_check(
+            r#"
+            rupam Pt { x: purnanka = "mauvais" }
+            karyam mukhyam() -> purnanka {
+                mana a = Pt { };
+                pratigaccha 0;
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("valeur par défaut"), "{bad}");
     }
 }

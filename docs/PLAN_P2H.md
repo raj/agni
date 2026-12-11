@@ -27,17 +27,17 @@ instanciations partielles complétées par les défauts.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] AST (`StructField.default`), parseur, résolution des défauts
+- [x] Plan (ce commit).
+- [x] AST (`StructField.default`), parseur, résolution des défauts
   (contexte du namespace de la structure), monomorphisation.
-- [ ] Typeur : registre (`StructTypeInfo.defaults`), instanciation
+- [x] Typeur : registre (`StructTypeInfo.defaults`), instanciation
   partielle + vérification des défauts au site, refus async.
-- [ ] Codegen : défauts dans `StructInfo`, génération après les champs
+- [x] Codegen : défauts dans `StructInfo`, génération après les champs
   fournis.
-- [ ] Fixtures : `run/struct_defaults.ag` (partiel, complet, défaut
+- [x] Fixtures : `run/struct_defaults.ag` (partiel, complet, défaut
   appelant une fonction/une constante, ordre), `fail/` (manquant sans
   défaut, type de défaut inexact).
-- [ ] Docs : § Structures, TODO ligne 239 (volet défauts), bilan.
+- [x] Docs : § Structures, TODO ligne 239 (volet défauts), bilan.
 
 ## Bilan
 

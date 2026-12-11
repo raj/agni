@@ -1,0 +1,6 @@
+// PLAN_P2H — le défaut est vérifié contre le type du champ au site.
+rupam Pt { x: purnanka = "mauvais" }
+karyam mukhyam() -> purnanka {
+    mana a = Pt { };
+    pratigaccha 0;
+}

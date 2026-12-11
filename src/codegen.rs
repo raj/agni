@@ -17,6 +17,8 @@ pub struct StructInfo {
     pub _name: String,
     pub fields: Vec<(String, Type)>,
     pub field_indices: HashMap<String, usize>,
+    /// Valeurs par défaut des champs, parallèles à `fields`.
+    pub defaults: Vec<Option<Box<Expr>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -230,6 +232,7 @@ impl CodeGen {
                     _name: key,
                     fields,
                     field_indices,
+                    defaults: s.fields.iter().map(|f| f.default.clone()).collect(),
                 },
             );
         }
@@ -4429,6 +4432,19 @@ impl CodeGen {
                     let (f_ptr, f_ty) = self.field_ptr(&tmp, name, f_name, out)?;
                     let (val, _) = self.generate_expr_for_target(f_expr, &f_ty, locals, out)?;
                     self.store_value(&f_ty, &val, &f_ptr, out)?;
+                }
+                // Champs omis avec défaut (P2 vague 3) : générés dans
+                // l'ordre de déclaration, au site d'instanciation.
+                for (idx, (f_name, _)) in info.fields.iter().enumerate() {
+                    if fields.iter().any(|(n, _)| n == f_name) {
+                        continue;
+                    }
+                    if let Some(def) = &info.defaults[idx] {
+                        let (f_ptr, f_ty) = self.field_ptr(&tmp, name, f_name, out)?;
+                        let (val, _) =
+                            self.generate_expr_for_target(def, &f_ty, locals, out)?;
+                        self.store_value(&f_ty, &val, &f_ptr, out)?;
+                    }
                 }
                 Ok((tmp, s_ty))
             }

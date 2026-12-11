@@ -1,0 +1,6 @@
+// PLAN_P2H — omettre un champ SANS défaut reste l'erreur existante.
+rupam Pt { x: purnanka, y: purnanka = 5 }
+karyam mukhyam() -> purnanka {
+    mana a = Pt { y: 1 };
+    pratigaccha 0;
+}

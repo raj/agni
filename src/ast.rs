@@ -59,6 +59,9 @@ pub struct StructField {
     pub name: String,
     pub ty: Type,
     pub origin: Origin,
+    /// Valeur par défaut (`champ: Type = expr`, P2 vague 3) : évaluée au
+    /// site d'instanciation quand le champ est omis.
+    pub default: Option<Box<Expr>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
