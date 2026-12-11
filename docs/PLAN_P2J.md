@@ -36,8 +36,13 @@ et boucles déroulées à la compilation sur les champs/variantes.
   (`fields`/`variants`, substitution par copie).
 - [x] Fixtures `run/const_for.ag` (champs, variantes, générique),
   `fail/` source invalide.
-- [ ] Docs : référence (contrôle de flux), TODO ligne 254, bilan.
+- [x] Docs : référence (contrôle de flux), TODO ligne 254, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan const if/const for (rempli en clôture, commit de base `b8d0a2e`).**
+>
+> - **Tests** : 307 → 309 (unitaires 282 → 284). **Fixtures ajoutées** : `run/const_if.ag`, `run/const_for.ag`, `fail/const_if_nonconst.ag`, `fail/const_for_bad_source.ag`.
+> - **Livré** : `const yadi` (branche morte ni typée ni générée, condition via l'évaluateur de constantes partagé — `sizeof(T)` spécialisé par la monomorphisation, démontré : 42 7 1 0) ; `const prati fields/variants` déroulé à la monomorphisation après substitution, y compris `fields(T)` générique.
+> - **Inattendus** : les fonctions non génériques contournent `subst_stmts` dans la monomorphisation — l'expansion devait aussi s'y brancher (corrigé dans l'étape II) ; un `const yadi` en instruction exige le bras de terminaison du parseur dédié au `yadi`.
+> - **Reste** : listes de types explicites pour `const for` (seuls champs et variantes livrés).

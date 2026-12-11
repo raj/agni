@@ -916,6 +916,17 @@ x = 2;
 mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 <span class="cm">// sortie de fonction : defer2, puis defer1 x=2</span></code></pre>
 
+<p><strong>Conditions et boucles constantes.</strong> <code>const yadi (cond) { … } anyatha { … }</code> exige une condition évaluable à la compilation (littéraux, constantes globales, <code>मात्रा</code> sur un type concret)&nbsp;: seule la branche retenue est typée et générée — la branche morte peut contenir du code invalide pour l'instanciation courante, ce qui permet la spécialisation par type&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> taille&lt;T&gt;(x: T) -&gt; purnanka {
+    <span class="kw">const yadi</span> (matra(T) &gt; 8) { pratigaccha 1; }
+    pratigaccha 0;
+}
+<span class="kw">const prati</span> nom anu fields(Pt) { mudraya("champ %s\n", nom); }
+<span class="kw">const prati</span> v anu variants(Opt) { mudraya("variante %s\n", v); }</code></pre>
+
+<p><code>const prati</code> déroule son corps une fois par champ (<code>fields(T)</code>) ou par variante (<code>variants(T)</code>), la variable liée au nom littéral — après résolution des paramètres de type à la monomorphisation, donc aussi dans du code générique.</p>
+
 <p><strong>Filtrage.</strong> <code>परीक्ष</code> (voir <a href="#s9">section 9</a>). Le corps d'un <code>यावत्</code> est un bloc <code>{ … }</code> sans terminateur&nbsp;; <code>यदि</code> et <code>परीक्ष</code> sont des expressions, utilisables comme instruction ou comme valeur.</p>
 
 <hr>
