@@ -1,0 +1,69 @@
+// 🔥 मूल physics (mula::physics) - Corps 2D minimaux (P3, purs)
+//
+// Body : position (x, y), vitesse (vx, vy) et rayon, en dashamsha ;
+// un rayon négatif est ramené à 0 à la construction. Intégration
+// semi-implicite : la gravité met d'abord à jour la vitesse, puis la
+// position avance avec la vitesse nouvelle (`step_gravity` = les deux).
+// Deux cercles se touchent dès que la distance vaut la somme des rayons.
+
+rupam Body { x: dashamsha, y: dashamsha, vx: dashamsha, vy: dashamsha, radius: dashamsha }
+
+karyam physics_body(x: dashamsha, y: dashamsha, vx: dashamsha, vy: dashamsha, radius: dashamsha) -> Body {
+    parivartya r: dashamsha = radius;
+    yadi (r < 0.0) {
+        r = 0.0;
+    }
+    pratigaccha Body { x: x, y: y, vx: vx, vy: vy, radius: r };
+}
+
+karyam physics_radius(b: Body) -> dashamsha {
+    pratigaccha yadi b.radius < 0.0 { 0.0 } anyatha { b.radius };
+}
+
+sadhayati Body {
+    karyam speed_squared() -> dashamsha {
+        pratigaccha idam.vx * idam.vx + idam.vy * idam.vy;
+    }
+
+    karyam speed() -> dashamsha {
+        pratigaccha vargamulam(idam.speed_squared());
+    }
+
+    // Avance la position de v * dt, sans toucher à la vitesse.
+    karyam integrate(dt: dashamsha) -> shunyam {
+        idam.x = idam.x + idam.vx * dt;
+        idam.y = idam.y + idam.vy * dt;
+    }
+
+    // v += g * dt, sans toucher à la position.
+    karyam apply_gravity(gx: dashamsha, gy: dashamsha, dt: dashamsha) -> shunyam {
+        idam.vx = idam.vx + gx * dt;
+        idam.vy = idam.vy + gy * dt;
+    }
+
+    // Un pas complet sous gravité : vitesse d'abord, position ensuite.
+    karyam step_gravity(gx: dashamsha, gy: dashamsha, dt: dashamsha) -> shunyam {
+        idam.apply_gravity(gx, gy, dt);
+        idam.integrate(dt);
+    }
+}
+
+karyam physics_integrate(body: Body&, dt: dashamsha) -> shunyam {
+    body.integrate(dt);
+}
+
+karyam physics_step_gravity(body: Body&, gx: dashamsha, gy: dashamsha, dt: dashamsha) -> shunyam {
+    body.step_gravity(gx, gy, dt);
+}
+
+karyam physics_distance_squared(a: Body, b: Body) -> dashamsha {
+    parivartya dx: dashamsha = a.x - b.x;
+    parivartya dy: dashamsha = a.y - b.y;
+    pratigaccha dx * dx + dy * dy;
+}
+
+// Vrai dès le contact (distance <= somme des rayons effectifs).
+karyam physics_circles_collide(a: Body, b: Body) -> satyam {
+    parivartya rr: dashamsha = physics_radius(a) + physics_radius(b);
+    pratigaccha physics_distance_squared(a, b) <= rr * rr;
+}

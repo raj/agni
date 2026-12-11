@@ -17,7 +17,7 @@ use std::fmt;
 pub type FileId = usize;
 
 /// Portion d'un fichier source, en octets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     pub file: FileId,
     pub start: usize,
@@ -45,6 +45,41 @@ impl Span {
 thread_local! {
     static SOURCES: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static CURRENT: Cell<Span> = const { Cell::new(Span::NONE) };
+    static WARNINGS: RefCell<Vec<(Span, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Enregistre un warning (non bloquant, ex. code mort) à un span.
+pub fn warn_at(span: Span, message: impl Into<String>) {
+    let msg = message.into();
+    WARNINGS.with(|w| {
+        let mut v = w.borrow_mut();
+        if !v.iter().any(|(s, m)| *s == span && *m == msg) {
+            v.push((span, msg));
+        }
+    });
+}
+
+/// Retire les warnings accumulés, formatés `fichier:ligne:colonne: message`.
+pub fn take_warnings() -> Vec<String> {
+    let warns: Vec<(Span, String)> = WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()));
+    warns
+        .into_iter()
+        .map(|(span, msg)| {
+            let (file, line, col) = SOURCES.with(|srcs| {
+                let srcs = srcs.borrow();
+                match srcs.get(span.file) {
+                    Some((name, text)) => {
+                        let upto = &text[..span.start.min(text.len())];
+                        let line = upto.matches('\n').count() + 1;
+                        let col = upto.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+                        (name.clone(), line, col)
+                    }
+                    None => ("?".to_string(), 0, 0),
+                }
+            });
+            format!("⚠ warning: {msg} ({file}:{line}:{col})")
+        })
+        .collect()
 }
 
 /// Enregistre un fichier source (nom affiché, contenu) et rend son identifiant.
@@ -61,6 +96,7 @@ pub fn intern_source(name: impl Into<String>, source: impl Into<String>) -> File
 /// serveur LSP) : le registre grossit sinon à chaque source lexé.
 pub fn reset() {
     SOURCES.with(|sources| sources.borrow_mut().clear());
+    WARNINGS.with(|w| w.borrow_mut().clear());
     set_current(Span::NONE);
 }
 

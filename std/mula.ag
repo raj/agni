@@ -18,3 +18,8 @@
 आयात "std/csv.ag" ;
 आयात "std/regex.ag" ;
 आयात "std/pool.ag" ;
+आयात "std/ffi.ag" ;
+आयात "std/gfx.ag" ;
+आयात "std/audio.ag" ;
+आयात "std/physics.ag" ;
+आयात "std/ui.ag" ;

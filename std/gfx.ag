@@ -1,0 +1,100 @@
+// 🔥 मूल gfx (mula::gfx) - Graphismes 2D purs (P3, sans fenêtre ni GPU)
+//
+// Color : composantes u8 (r, g, b, a). Rect : x, y, w, h en purnanka,
+// largeur/hauteur négatives ramenées à 0 à la construction ; un rect est
+// « vide » si w ou h vaut 0, et son bord droit/bas est exclusif
+// (`x <= px < x + w`). L'intersection de rects disjoints est le rect vide
+// à l'origine ; la boîte englobante ignore un rect vide.
+
+rupam Color { r: u8, g: u8, b: u8, a: u8 }
+rupam Rect { x: purnanka, y: purnanka, w: purnanka, h: purnanka }
+
+karyam gfx_color(r: u8, g: u8, b: u8, a: u8) -> Color {
+    pratigaccha Color { r: r, g: g, b: b, a: a };
+}
+
+karyam gfx_color_rgb(r: u8, g: u8, b: u8) -> Color {
+    pratigaccha gfx_color(r, g, b, 255 as u8);
+}
+
+karyam gfx_rect(x: purnanka, y: purnanka, w: purnanka, h: purnanka) -> Rect {
+    parivartya ww: purnanka = w;
+    yadi (ww < 0) {
+        ww = 0;
+    }
+    parivartya hh: purnanka = h;
+    yadi (hh < 0) {
+        hh = 0;
+    }
+    pratigaccha Rect { x: x, y: y, w: ww, h: hh };
+}
+
+sadhayati Color {
+    // RGBA8888 : (r << 24) | (g << 16) | (b << 8) | a.
+    karyam packed() -> u32 {
+        pratigaccha ((idam.r as u32) << 24) | ((idam.g as u32) << 16) | ((idam.b as u32) << 8) | (idam.a as u32);
+    }
+
+    karyam with_alpha(a: u8) -> Color {
+        pratigaccha Color { r: idam.r, g: idam.g, b: idam.b, a: a };
+    }
+}
+
+sadhayati Rect {
+    karyam is_empty() -> satyam {
+        pratigaccha idam.w <= 0 || idam.h <= 0;
+    }
+
+    karyam area() -> purnanka {
+        yadi (idam.is_empty()) {
+            pratigaccha 0;
+        }
+        pratigaccha idam.w * idam.h;
+    }
+
+    karyam right() -> purnanka {
+        pratigaccha idam.x + idam.w;
+    }
+
+    karyam bottom() -> purnanka {
+        pratigaccha idam.y + idam.h;
+    }
+
+    karyam contains_point(px: purnanka, py: purnanka) -> satyam {
+        pratigaccha !idam.is_empty() && px >= idam.x && px < idam.right() && py >= idam.y && py < idam.bottom();
+    }
+
+    karyam intersects(other: Rect) -> satyam {
+        yadi (idam.is_empty() || other.is_empty()) {
+            pratigaccha mithya;
+        }
+        pratigaccha idam.x < other.right() && other.x < idam.right() && idam.y < other.bottom() && other.y < idam.bottom();
+    }
+
+    karyam intersection(other: Rect) -> Rect {
+        yadi (!idam.intersects(other)) {
+            pratigaccha Rect { x: 0, y: 0, w: 0, h: 0 };
+        }
+        parivartya x0: purnanka = yadi idam.x > other.x { idam.x } anyatha { other.x };
+        parivartya y0: purnanka = yadi idam.y > other.y { idam.y } anyatha { other.y };
+        parivartya x1: purnanka = yadi idam.right() < other.right() { idam.right() } anyatha { other.right() };
+        parivartya y1: purnanka = yadi idam.bottom() < other.bottom() { idam.bottom() } anyatha { other.bottom() };
+        pratigaccha gfx_rect(x0, y0, x1 - x0, y1 - y0);
+    }
+
+    // Plus petit rect contenant les deux ; un rect vide de l'autre côté
+    // est ignoré plutôt que d'étendre la boîte jusqu'à l'origine.
+    karyam bounding_box(other: Rect) -> Rect {
+        yadi (idam.is_empty()) {
+            pratigaccha other;
+        }
+        yadi (other.is_empty()) {
+            pratigaccha idam;
+        }
+        parivartya x0: purnanka = yadi idam.x < other.x { idam.x } anyatha { other.x };
+        parivartya y0: purnanka = yadi idam.y < other.y { idam.y } anyatha { other.y };
+        parivartya x1: purnanka = yadi idam.right() > other.right() { idam.right() } anyatha { other.right() };
+        parivartya y1: purnanka = yadi idam.bottom() > other.bottom() { idam.bottom() } anyatha { other.bottom() };
+        pratigaccha gfx_rect(x0, y0, x1 - x0, y1 - y0);
+    }
+}

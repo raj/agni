@@ -1,0 +1,21 @@
+// P3 — module physics : Body (rayon négatif ramené à 0, vitesse), pas
+// semi-implicite sous gravité (libre et méthode), collision de cercles
+// au contact inclus.
+aayaata "std/physics.ag";
+karyam mukhyam() -> purnanka {
+    mana b = physics_body(0.0, 0.0, 3.0, 4.0, -2.0);
+    mudraya("%f %f %f\n", b.radius, b.speed(), b.speed_squared());
+    mana c = physics_body(1.0, 2.0, 2.0, -1.0, 1.0);
+    c.integrate(0.5);
+    mudraya("%f %f\n", c.x, c.y);
+    mana d = physics_body(0.0, 10.0, 0.0, 0.0, 0.5);
+    physics_step_gravity(&d, 0.0, -10.0, 0.5);
+    mudraya("%f %f %f\n", d.x, d.y, d.vy);
+    d.step_gravity(0.0, -10.0, 0.5);
+    mudraya("%f %f\n", d.y, d.vy);
+    mana g1 = physics_body(0.0, 0.0, 0.0, 0.0, 2.0);
+    mana g2 = physics_body(3.0, 0.0, 0.0, 0.0, 1.0);
+    mana g3 = physics_body(3.5, 0.0, 0.0, 0.0, 1.0);
+    mudraya("%f %ld %ld\n", physics_distance_squared(g1, g2), physics_circles_collide(g1, g2), physics_circles_collide(g1, g3));
+    pratigaccha 0;
+}

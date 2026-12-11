@@ -1,0 +1,97 @@
+// 🔥 मूल audio (mula::audio) - Bases PCM pures (P3, aucune bibliothèque externe)
+//
+// Un tampon est une `shreni[dashamsha]` d'échantillons mono, nominalement
+// dans [-1, 1] ; les fonctions de mixage ramènent le résultat dans cette
+// plage par saturation (`audio_clamp_sample`). Un tampon absent (indice
+// au-delà de la longueur la plus courte) vaut 0, comme du silence.
+
+karyam audio_clamp_sample(x: dashamsha) -> dashamsha {
+    yadi (x < -1.0) {
+        pratigaccha -1.0;
+    }
+    yadi (x > 1.0) {
+        pratigaccha 1.0;
+    }
+    pratigaccha x;
+}
+
+// `n` échantillons à 0.0 ; n <= 0 donne un tampon vide.
+karyam audio_silence(n: purnanka) -> shreni[dashamsha] {
+    mana out: shreni[dashamsha] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < n) {
+        out.yojaya(0.0);
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+// Copie saturée dans [-1, 1], même longueur que l'entrée.
+karyam audio_clamped(buf: shreni[dashamsha]) -> shreni[dashamsha] {
+    mana out: shreni[dashamsha] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < buf.dairghyam()) {
+        out.yojaya(audio_clamp_sample(buf[i]));
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+// Mixage mono de deux tampons : somme saturée, longueur = max des deux.
+karyam audio_mix_mono(a: shreni[dashamsha], b: shreni[dashamsha]) -> shreni[dashamsha] {
+    parivartya n: purnanka = yadi a.dairghyam() > b.dairghyam() { a.dairghyam() } anyatha { b.dairghyam() };
+    mana out: shreni[dashamsha] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < n) {
+        parivartya va: dashamsha = yadi i < a.dairghyam() { a[i] } anyatha { 0.0 };
+        parivartya vb: dashamsha = yadi i < b.dairghyam() { b[i] } anyatha { 0.0 };
+        out.yojaya(audio_clamp_sample(va + vb));
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+// Entrelacé stéréo L, R, L, R… à partir de deux tampons mono saturés ;
+// longueur = 2 * max(len(left), len(right)), canal absent = silence.
+karyam audio_to_stereo(left: shreni[dashamsha], right: shreni[dashamsha]) -> shreni[dashamsha] {
+    parivartya n: purnanka = yadi left.dairghyam() > right.dairghyam() { left.dairghyam() } anyatha { right.dairghyam() };
+    mana out: shreni[dashamsha] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < n) {
+        parivartya vl: dashamsha = yadi i < left.dairghyam() { left[i] } anyatha { 0.0 };
+        parivartya vr: dashamsha = yadi i < right.dairghyam() { right[i] } anyatha { 0.0 };
+        out.yojaya(audio_clamp_sample(vl));
+        out.yojaya(audio_clamp_sample(vr));
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+// Plus grande valeur absolue du tampon ; 0.0 si vide.
+karyam audio_peak(buf: shreni[dashamsha]) -> dashamsha {
+    parivartya peak: dashamsha = 0.0;
+    parivartya i: purnanka = 0;
+    yavat (i < buf.dairghyam()) {
+        parivartya v: dashamsha = buf[i];
+        parivartya av: dashamsha = yadi v < 0.0 { -v } anyatha { v };
+        yadi (av > peak) {
+            peak = av;
+        }
+        i = i + 1;
+    }
+    pratigaccha peak;
+}
+
+// Racine de la moyenne des carrés ; 0.0 si vide.
+karyam audio_rms(buf: shreni[dashamsha]) -> dashamsha {
+    yadi (buf.dairghyam() == 0) {
+        pratigaccha 0.0;
+    }
+    parivartya sum: dashamsha = 0.0;
+    parivartya i: purnanka = 0;
+    yavat (i < buf.dairghyam()) {
+        sum = sum + buf[i] * buf[i];
+        i = i + 1;
+    }
+    pratigaccha vargamulam(sum / (buf.dairghyam() as dashamsha));
+}

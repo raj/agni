@@ -1,0 +1,8 @@
+// P3 BCE : assert établit la borne, l'indexation est prouvée sûre.
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20, 30];
+    parivartya i: purnanka = 1;
+    nishchayam(i >= 0 && i < a.dairghyam());
+    mudraya("%ld\n", a[i]);
+    pratigaccha 0;
+}

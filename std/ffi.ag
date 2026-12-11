@@ -1,0 +1,66 @@
+// 🔥 मूल ffi (mula::ffi) - Aides d'interopérabilité C sûres (P3)
+//
+// Frontière FFI exposée par le langage, et que ces enveloppes respectent :
+// - seuls les scalaires de largeur exacte (`i32`/`u32`/`i64`/`u64`/
+//   `purnanka`/`dashamsha`…), les paramètres de sortie `T&` (scalaire
+//   possédé par l'appelant) et `vakyam` en paramètre entrent en `extern fn` ;
+// - un `vakyam` passe comme un pointeur C sur le stockage NUL-terminé de
+//   l'appelant : il n'est valide que pendant l'appel — côté C, ni le
+//   conserver, ni le libérer, ni y écrire ; un octet NUL embarqué tronque
+//   la vue C (`strlen` s'arrête alors avant `dairghyam()`) ;
+// - aucun `extern` variadique (pas de `printf` C : passer par `mudraya`),
+//   aucun `char*` en retour (propriété et durée de vie inconnues), aucune
+//   struct/tableau par valeur, aucun callback : hors frontière, non enveloppé ;
+// - la magnitude renvoyée par `strcmp` n'est pas garantie par la C : seul
+//   son signe est exposé, normalisé en -1/0/1 ; `errno` n'est pas capturé.
+// En dessous de cette frontière, déclarer ses propres `extern fn` reste
+// possible, mais à ses risques : rien ici ne rend un pointeur brut sûr.
+
+extern fn strlen(s: vakyam) -> purnanka;
+extern fn strcmp(a: vakyam, b: vakyam) -> i32;
+extern fn abs(x: i32) -> i32;
+
+extern "m" {
+    fn frexp(x: dashamsha, exp: purnanka&) -> dashamsha;
+}
+
+// Longueur vue côté C (premier NUL), pas la longueur Agni `dairghyam()`.
+karyam ffi_cstr_len(s: vakyam) -> purnanka {
+    pratigaccha strlen(s);
+}
+
+karyam ffi_cstr_is_empty(s: vakyam) -> satyam {
+    pratigaccha ffi_cstr_len(s) == 0;
+}
+
+// Comparaison C normalisée : -1 si a < b, 0 si égales, 1 si a > b
+// (comparaison octet par octet du `strcmp` libc, signe seulement).
+karyam ffi_cstr_compare(a: vakyam, b: vakyam) -> purnanka {
+    parivartya r: i32 = strcmp(a, b);
+    yadi (r < (0 as i32)) {
+        pratigaccha -1;
+    }
+    yadi (r > (0 as i32)) {
+        pratigaccha 1;
+    }
+    pratigaccha 0;
+}
+
+karyam ffi_cstr_equal(a: vakyam, b: vakyam) -> satyam {
+    pratigaccha ffi_cstr_compare(a, b) == 0;
+}
+
+// `abs` C sur les `i32` ; le cas `INT_MIN`, indéfini côté C, est saturé
+// ici avant l'appel plutôt que délégué.
+karyam ffi_abs_i32(x: i32) -> i32 {
+    yadi (x == ((0 - 2147483647 - 1) as i32)) {
+        pratigaccha 2147483647 as i32;
+    }
+    pratigaccha abs(x);
+}
+
+// Exemple de paramètre de sortie `T&` : mantisse de `frexp`, exposant
+// écrit au travers dans le scalaire de l'appelant (durée de l'appel).
+karyam ffi_frexp(x: dashamsha, exp: purnanka&) -> dashamsha {
+    pratigaccha frexp(x, exp);
+}

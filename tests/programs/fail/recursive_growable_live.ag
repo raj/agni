@@ -1,0 +1,8 @@
+// P3 — `recursive` refusé si un conteneur croissant local vit à travers
+// l'appel récursif.
+recursive karyam f(n: purnanka) -> purnanka {
+    mana a: shreni[purnanka] = [n];
+    yadi (n <= 0) { pratigaccha a[0]; }
+    pratigaccha f(n - 1) + a[0];
+}
+karyam mukhyam() -> purnanka { pratigaccha f(3); }

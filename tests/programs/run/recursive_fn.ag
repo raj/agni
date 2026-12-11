@@ -1,0 +1,9 @@
+// P3 — fonction marquée `recursive` sans conteneur vivant à travers l'appel.
+recursive karyam fact(n: purnanka) -> purnanka {
+    yadi (n <= 1) { pratigaccha 1; }
+    pratigaccha n * fact(n - 1);
+}
+karyam mukhyam() -> purnanka {
+    mudraya("%ld\n", fact(5));
+    pratigaccha 0;
+}

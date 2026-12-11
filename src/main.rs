@@ -41,6 +41,10 @@ enum Commands {
         /// Active les contrôles d'overflow arithmétique en mode debug (implicite avec -O 0)
         #[arg(long)]
         debug: bool,
+
+        /// Produire une bibliothèque partagée (.so) des fonctions `export` (P3) ; `main` devient optionnel
+        #[arg(long)]
+        shared: bool,
     },
 
     /// Vérifie la syntaxe et le typage statique sans produire de binaire
@@ -61,6 +65,12 @@ enum Commands {
         /// Arguments transmis au programme, après `--`
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<OsString>,
+    },
+
+    /// Affiche les jetons d'un fichier (référence pour le lexer auto-hébergé)
+    Lex {
+        /// Fichier source Agni (.ag)
+        file: PathBuf,
     },
 
     /// Diagnostique l'environnement : llc, gcc, bibliothèque standard
@@ -101,6 +111,7 @@ fn main() {
             emit_llvm,
             opt_level,
             debug,
+            shared,
         } => {
             println!(
                 "🔥 Compilation d'Agni : {:?} [Opt: {}] ...",
@@ -115,6 +126,7 @@ fn main() {
                 emit_llvm,
                 opt_level,
                 debug_checks: debug,
+                shared,
             }) {
                 Ok(out_path) => {
                     println!("✨ Succès ! Binaire natif généré : {:?}", out_path);
@@ -143,6 +155,27 @@ fn main() {
         }
         Commands::Lsp => {
             exit(agni::lsp::serve());
+        }
+        Commands::Lex { file } => {
+            let src = match fs::read_to_string(&file) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("❌ Impossible de lire {:?} : {}", file, e);
+                    exit(1);
+                }
+            };
+            match agni::lexer::Lexer::named(&file.to_string_lossy(), &src).tokenize() {
+                Ok(tokens) => {
+                    for tok in tokens {
+                        println!("{:?}", tok.kind);
+                    }
+                }
+                Err(e) => {
+                    eprint!("❌ ");
+                    agni::diag::print(&e);
+                    exit(1);
+                }
+            }
         }
         Commands::Fetch { file, force } => match agni::fetch::fetch_imports(&file, force) {
             Ok(installed) => {

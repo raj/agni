@@ -1232,6 +1232,8 @@ impl Mono {
             spec_key.clone(),
             Function {
                 name: spec_short,
+                recursive: template.recursive,
+                exported: template.exported,
                 type_params: Vec::new(),
                 params,
                 return_type: return_type.clone(),
@@ -1375,6 +1377,8 @@ impl Mono {
 
         let spec_fn = Function {
             name: spec_method_name.clone(),
+            recursive: method.recursive,
+            exported: method.exported,
             type_params: Vec::new(),
             params,
             return_type: return_type.clone(),
@@ -2371,6 +2375,8 @@ impl Mono {
                 let ret_ty = expected_ret.unwrap_or(body_ty);
                 let func = Function {
                     name: synth.clone(),
+                    recursive: false,
+                    exported: false,
                     type_params: Vec::new(),
                     params: resolved_params.clone(),
                     return_type: ret_ty.clone(),

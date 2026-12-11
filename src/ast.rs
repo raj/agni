@@ -670,6 +670,11 @@ pub struct Param {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     pub name: String,
+    /// Marqueur `recursive` (P3) : la fonction promet de ne pas conserver de
+    /// conteneur croissant local vivant à travers ses appels récursifs.
+    pub recursive: bool,
+    /// Marqueur `export` (P3) : fonction exposée en ABI C (`--shared`).
+    pub exported: bool,
     pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub return_type: Type,

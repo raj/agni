@@ -1,0 +1,228 @@
+// Lexer Agni pur (amorçage selfhost, P3) : produit le même flux de jetons
+// que le lexer Rust (`agnic lex`) sur le sous-ensemble documenté
+// (identifiants ASCII + Devanāgarī, entiers décimaux, chaînes, commentaires,
+// ponctuation). Comparaison : selfhost/check-lexer.sh.
+
+karyam lx_alpha(b: u8) -> satyam {
+    pratigaccha (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128;
+}
+karyam lx_digit(b: u8) -> satyam { pratigaccha b >= 48 && b <= 57; }
+karyam lx_hex(b: u8) -> purnanka {
+    yadi (b >= 48 && b <= 57) { pratigaccha (b - 48) as purnanka; }
+    yadi (b >= 97 && b <= 102) { pratigaccha (b - 87) as purnanka; }
+    yadi (b >= 65 && b <= 70) { pratigaccha (b - 55) as purnanka; }
+    pratigaccha 0;
+}
+karyam lx_keyword(w: vakyam) -> vakyam {
+    yadi (w == "karyam" || w == "कार्यम्") { pratigaccha "Karyam"; }
+    yadi (w == "mukhyam" || w == "मुख्यम्") { pratigaccha "Mukhyam"; }
+    yadi (w == "purnanka" || w == "पूर्णाङ्कः") { pratigaccha "Purnanka"; }
+    yadi (w == "dashamsha" || w == "dashamshah" || w == "दशांशः") { pratigaccha "Dashamsha"; }
+    yadi (w == "vakyam" || w == "वाक्यम्") { pratigaccha "Vakya"; }
+    yadi (w == "shunyam" || w == "void" || w == "शून्यम्") { pratigaccha "Shunyam"; }
+    yadi (w == "mana" || w == "मान") { pratigaccha "Mana"; }
+    yadi (w == "parivartya" || w == "परिवर्त्य") { pratigaccha "Parivartya"; }
+    yadi (w == "yadi" || w == "यदि") { pratigaccha "Yadi"; }
+    yadi (w == "tarhi" || w == "तर्हि") { pratigaccha "Tarhi"; }
+    yadi (w == "anyatha" || w == "अन्यथा" || w == "else") { pratigaccha "Anyatha"; }
+    yadi (w == "yavat" || w == "यावत्") { pratigaccha "Yavat"; }
+    yadi (w == "prati" || w == "प्रति") { pratigaccha "Prati"; }
+    yadi (w == "anu" || w == "अनु") { pratigaccha "Anu"; }
+    yadi (w == "pratigaccha" || w == "प्रतिगच्छ") { pratigaccha "Pratigaccha"; }
+    yadi (w == "mudraya" || w == "मुद्रय") { pratigaccha "Mudraya"; }
+    yadi (w == "tyaj" || w == "break" || w == "त्यज") { pratigaccha "Tyaj"; }
+    yadi (w == "punah" || w == "continue" || w == "पुनः") { pratigaccha "Punah"; }
+    yadi (w == "satyam" || w == "सत्यम्") { pratigaccha "Satyam"; }
+    yadi (w == "mithya" || w == "मिथ्या") { pratigaccha "Mithya"; }
+    yadi (w == "rupam" || w == "रूपम्") { pratigaccha "Rupam"; }
+    yadi (w == "dharma" || w == "धर्म") { pratigaccha "Dharma"; }
+    yadi (w == "sadhayati" || w == "साधयति") { pratigaccha "Sadhayati"; }
+    yadi (w == "idam" || w == "इदम्") { pratigaccha "Idam"; }
+    yadi (w == "jati" || w == "जाति") { pratigaccha "Jati"; }
+    yadi (w == "pariksha" || w == "परीक्ष") { pratigaccha "Pariksha"; }
+    yadi (w == "kshetram" || w == "क्षेत्रम्") { pratigaccha "Kshetram"; }
+    yadi (w == "shreni" || w == "श्रेणी") { pratigaccha "Shreni"; }
+    yadi (w == "asamakalika" || w == "असमकालिक" || w == "async") { pratigaccha "Asamakalika"; }
+    yadi (w == "pratikshasva" || w == "प्रतीक्षस्व" || w == "await") { pratigaccha "Pratikshasva"; }
+    yadi (w == "nadi" || w == "नाडी") { pratigaccha "Nadi"; }
+    yadi (w == "aayaata" || w == "import" || w == "आयात") { pratigaccha "Ayaata"; }
+    yadi (w == "as") { pratigaccha "As"; }
+    yadi (w == "guard" || w == "रक्षा") { pratigaccha "Guard"; }
+    yadi (w == "defer" || w == "स्थगितम्") { pratigaccha "Defer"; }
+    yadi (w == "vidhi" || w == "विधिः") { pratigaccha "Vidhi"; }
+    yadi (w == "global" || w == "वैश्विकम्") { pratigaccha "Global"; }
+    yadi (w == "gupta" || w == "गुप्त") { pratigaccha "Gupta"; }
+    yadi (w == "prakata" || w == "pub" || w == "प्रकट") { pratigaccha "Prakata"; }
+    yadi (w == "null" || w == "रिक्तम्") { pratigaccha "Null"; }
+    yadi (w == "namespace" || w == "नामस्थानम्") { pratigaccha "Namespace"; }
+    yadi (w == "nityam" || w == "नित्यम्") { pratigaccha "Nityam"; }
+    yadi (w == "prakara" || w == "प्रकार") { pratigaccha "Prakara"; }
+    yadi (w == "nishchayam" || w == "निश्चयम्") { pratigaccha "Nishchayam"; }
+    yadi (w == "matra" || w == "मात्रा") { pratigaccha "Matra"; }
+    yadi (w == "visthapanam" || w == "विस्थापनम्") { pratigaccha "Visthapanam"; }
+    pratigaccha "Ident";
+}
+
+karyam mukhyam() -> purnanka {
+    mana argv: shreni[vakyam] = args();
+    yadi (argv.dairghyam() < 2) {
+        mudraya("usage : lexer.ag <fichier.ag>\n");
+        pratigaccha 1;
+    }
+    mana data: shreni[u8] = os_read_bytes(argv[1]);
+    parivartya i: purnanka = 0;
+    parivartya n: purnanka = data.dairghyam();
+    yavat (i < n) {
+        mana b: u8 = data[i];
+        yadi (b == 32 || b == 9 || b == 13 || b == 10) {
+            i = i + 1;
+        }
+        anyatha yadi (b == 47 && i + 1 < n && data[i + 1] == 47) {
+            yavat (i < n && data[i] != 10) { i = i + 1; }
+        }
+        anyatha yadi (b == 47 && i + 1 < n && data[i + 1] == 42) {
+            i = i + 2;
+            parivartya closed: satyam = mithya;
+            yavat (i + 1 < n && !closed) {
+                yadi (data[i] == 42 && data[i + 1] == 47) { closed = satyam; i = i + 2; }
+                anyatha { i = i + 1; }
+            }
+        }
+        anyatha yadi (b == 34) {
+            i = i + 1;
+            mana val: shreni[u8] = [];
+            parivartya done_s: satyam = mithya;
+            yavat (!done_s && i < n) {
+                yadi (data[i] == 34) { done_s = satyam; i = i + 1; }
+                anyatha yadi (data[i] == 92 && i + 1 < n) {
+                    mana e: u8 = data[i + 1];
+                    yadi (e == 110) { val.yojaya(10); i = i + 2; }
+                    anyatha yadi (e == 116) { val.yojaya(9); i = i + 2; }
+                    anyatha yadi (e == 114) { val.yojaya(13); i = i + 2; }
+                    anyatha yadi (e == 120 && i + 3 < n) {
+                        val.yojaya(((lx_hex(data[i + 2]) * 16) + lx_hex(data[i + 3])) as u8);
+                        i = i + 4;
+                    }
+                    anyatha { val.yojaya(e); i = i + 2; }
+                }
+                anyatha { val.yojaya(data[i]); i = i + 1; }
+            }
+            // Échappement Rust Debug de la chaîne décodée.
+            mana esc: shreni[u8] = [];
+            parivartya k: purnanka = 0;
+            yavat (k < val.dairghyam()) {
+                mana c: u8 = val[k];
+                yadi (c == 34 || c == 92) { esc.yojaya(92); esc.yojaya(c); }
+                anyatha yadi (c == 10) { esc.yojaya(92); esc.yojaya(110); }
+                anyatha yadi (c == 9) { esc.yojaya(92); esc.yojaya(116); }
+                anyatha yadi (c == 13) { esc.yojaya(92); esc.yojaya(114); }
+                anyatha { esc.yojaya(c); }
+                k = k + 1;
+            }
+            mudraya("StringLit(\"%s\")\n", esc);
+        }
+        anyatha yadi (b == 39) {
+            i = i + 1;
+            parivartya v: purnanka = 0;
+            yadi (i < n && data[i] == 92 && i + 1 < n) {
+                mana e2: u8 = data[i + 1];
+                yadi (e2 == 110) { v = 10; }
+                anyatha yadi (e2 == 116) { v = 9; }
+                anyatha yadi (e2 == 114) { v = 13; }
+                anyatha { v = e2 as purnanka; }
+                i = i + 2;
+            }
+            anyatha yadi (i < n) { v = data[i] as purnanka; i = i + 1; }
+            yadi (i < n && data[i] == 39) { i = i + 1; }
+            mudraya("IntLit(%ld)\n", v);
+        }
+        anyatha yadi (lx_digit(b) || (b == 224 && i + 2 < n && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175)) {
+            parivartya num: purnanka = 0;
+            parivartya done_n: satyam = mithya;
+            yavat (!done_n && i < n) {
+                yadi (lx_digit(data[i])) {
+                    num = num * 10 + (data[i] - 48) as purnanka;
+                    i = i + 1;
+                }
+                anyatha yadi (data[i] == 224 && i + 2 < n && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175) {
+                    num = num * 10 + (data[i + 2] - 166) as purnanka;
+                    i = i + 3;
+                }
+                anyatha { done_n = satyam; }
+            }
+            mudraya("IntLit(%ld)\n", num);
+        }
+        anyatha yadi (lx_alpha(b)) {
+            parivartya start2: purnanka = i;
+            yavat (i < n && (lx_alpha(data[i]) || lx_digit(data[i]))) { i = i + 1; }
+            mana word: vakyam = data[start2..i];
+            yadi (word.dairghyam() == 1 && word[0] == 95) {
+                mudraya("Underscore\n");
+            }
+            anyatha {
+                mana kind: vakyam = lx_keyword(word);
+                yadi (kind == "Ident") {
+                    mudraya("Ident(\"%s\")\n", word);
+                }
+                anyatha { mudraya("%s\n", kind); }
+            }
+        }
+        anyatha yadi (b == 61 && i + 1 < n && data[i + 1] == 61) { mudraya("EqualEqual\n"); i = i + 2; }
+        anyatha yadi (b == 33 && i + 1 < n && data[i + 1] == 61) { mudraya("BangEqual\n"); i = i + 2; }
+        anyatha yadi (b == 60 && i + 1 < n && data[i + 1] == 61) { mudraya("LessEqual\n"); i = i + 2; }
+        anyatha yadi (b == 62 && i + 1 < n && data[i + 1] == 61) { mudraya("GreaterEqual\n"); i = i + 2; }
+        anyatha yadi (b == 60 && i + 1 < n && data[i + 1] == 60) { mudraya("Shl\n"); i = i + 2; }
+        anyatha yadi (b == 62 && i + 1 < n && data[i + 1] == 62) { mudraya("Shr\n"); i = i + 2; }
+        anyatha yadi (b == 38 && i + 1 < n && data[i + 1] == 38) { mudraya("LogicalAnd\n"); i = i + 2; }
+        anyatha yadi (b == 124 && i + 1 < n && data[i + 1] == 124) { mudraya("LogicalOr\n"); i = i + 2; }
+        anyatha yadi (b == 61 && i + 1 < n && data[i + 1] == 62) { mudraya("FatArrow\n"); i = i + 2; }
+        anyatha yadi (b == 58 && i + 1 < n && data[i + 1] == 58) { mudraya("DoubleColon\n"); i = i + 2; }
+        anyatha yadi (b == 46 && i + 2 < n && data[i + 1] == 46 && data[i + 2] == 61) { mudraya("DotDotEqual\n"); i = i + 3; }
+        anyatha yadi (b == 46 && i + 1 < n && data[i + 1] == 46) { mudraya("DotDot\n"); i = i + 2; }
+        anyatha yadi (b == 43 && i + 1 < n && data[i + 1] == 43) { mudraya("PlusPlus\n"); i = i + 2; }
+        anyatha yadi (b == 45 && i + 1 < n && data[i + 1] == 45) { mudraya("MinusMinus\n"); i = i + 2; }
+        anyatha yadi (b == 45 && i + 1 < n && data[i + 1] == 62) { mudraya("Arrow\n"); i = i + 2; }
+        anyatha yadi (b == 60 && i + 2 < n && data[i + 1] == 60 && data[i + 2] == 61) { mudraya("ShlEqual\n"); i = i + 3; }
+        anyatha yadi (b == 62 && i + 2 < n && data[i + 1] == 62 && data[i + 2] == 61) { mudraya("ShrEqual\n"); i = i + 3; }
+        anyatha yadi (b == 46 && i + 2 < n && data[i + 1] == 61 && data[i + 2] == 61) { mudraya("DotEqEq\n"); i = i + 3; }
+        anyatha yadi (b == 46 && i + 2 < n && data[i + 1] == 33 && data[i + 2] == 61) { mudraya("DotBangEq\n"); i = i + 3; }
+        anyatha yadi (b == 46 && i + 1 < n && data[i + 1] == 61) { mudraya("DotEqual\n"); i = i + 2; }
+        anyatha yadi (b == 43 && i + 1 < n && data[i + 1] == 61) { mudraya("PlusEqual\n"); i = i + 2; }
+        anyatha yadi (b == 45 && i + 1 < n && data[i + 1] == 61) { mudraya("MinusEqual\n"); i = i + 2; }
+        anyatha yadi (b == 42 && i + 1 < n && data[i + 1] == 61) { mudraya("StarEqual\n"); i = i + 2; }
+        anyatha yadi (b == 47 && i + 1 < n && data[i + 1] == 61) { mudraya("SlashEqual\n"); i = i + 2; }
+        anyatha yadi (b == 37 && i + 1 < n && data[i + 1] == 61) { mudraya("PercentEqual\n"); i = i + 2; }
+        anyatha yadi (b == 38 && i + 1 < n && data[i + 1] == 61) { mudraya("BitAndEqual\n"); i = i + 2; }
+        anyatha yadi (b == 124 && i + 1 < n && data[i + 1] == 61) { mudraya("BitOrEqual\n"); i = i + 2; }
+        anyatha yadi (b == 94 && i + 1 < n && data[i + 1] == 61) { mudraya("BitXorEqual\n"); i = i + 2; }
+        anyatha yadi (b == 43) { mudraya("Plus\n"); i = i + 1; }
+        anyatha yadi (b == 45) { mudraya("Minus\n"); i = i + 1; }
+        anyatha yadi (b == 42) { mudraya("Star\n"); i = i + 1; }
+        anyatha yadi (b == 47) { mudraya("Slash\n"); i = i + 1; }
+        anyatha yadi (b == 37) { mudraya("Percent\n"); i = i + 1; }
+        anyatha yadi (b == 61) { mudraya("Equal\n"); i = i + 1; }
+        anyatha yadi (b == 60) { mudraya("Less\n"); i = i + 1; }
+        anyatha yadi (b == 62) { mudraya("Greater\n"); i = i + 1; }
+        anyatha yadi (b == 38) { mudraya("BitAnd\n"); i = i + 1; }
+        anyatha yadi (b == 124) { mudraya("BitOr\n"); i = i + 1; }
+        anyatha yadi (b == 94) { mudraya("BitXor\n"); i = i + 1; }
+        anyatha yadi (b == 126) { mudraya("BitNot\n"); i = i + 1; }
+        anyatha yadi (b == 33) { mudraya("Bang\n"); i = i + 1; }
+        anyatha yadi (b == 63) { mudraya("Question\n"); i = i + 1; }
+        anyatha yadi (b == 46) { mudraya("Dot\n"); i = i + 1; }
+        anyatha yadi (b == 40) { mudraya("LParen\n"); i = i + 1; }
+        anyatha yadi (b == 41) { mudraya("RParen\n"); i = i + 1; }
+        anyatha yadi (b == 91) { mudraya("LBracket\n"); i = i + 1; }
+        anyatha yadi (b == 93) { mudraya("RBracket\n"); i = i + 1; }
+        anyatha yadi (b == 123) { mudraya("LBrace\n"); i = i + 1; }
+        anyatha yadi (b == 125) { mudraya("RBrace\n"); i = i + 1; }
+        anyatha yadi (b == 44) { mudraya("Comma\n"); i = i + 1; }
+        anyatha yadi (b == 58) { mudraya("Colon\n"); i = i + 1; }
+        anyatha yadi (b == 59) { mudraya("Semicolon\n"); i = i + 1; }
+        anyatha yadi (b == 35) { mudraya("Hash\n"); i = i + 1; }
+        anyatha yadi (b == 64) { mudraya("At\n"); i = i + 1; }
+        anyatha { i = i + 1; }
+    }
+    mudraya("Eof\n");
+    pratigaccha 0;
+}

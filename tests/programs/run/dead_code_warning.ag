@@ -1,0 +1,6 @@
+// P3 : warning de code mort (instruction après return), sans bloquer.
+karyam mukhyam() -> purnanka {
+    mudraya("%ld\n", 42);
+    pratigaccha 0;
+    mudraya("jamais\n");
+}

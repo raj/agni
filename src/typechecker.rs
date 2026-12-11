@@ -214,6 +214,7 @@ pub(crate) enum Builtin {
     OsReadBytes,
     OsWriteBytes,
     OsPlatform,
+    OsSpawn,
     OsIsDir,
     OsIsFile,
     BinaryF64Bytes,
@@ -277,6 +278,7 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["os_read_bytes"], Builtin::OsReadBytes),
     (&["os_write_bytes"], Builtin::OsWriteBytes),
     (&["os_platform"], Builtin::OsPlatform),
+    (&["os_spawn"], Builtin::OsSpawn),
     (&["os_is_dir"], Builtin::OsIsDir),
     (&["os_is_file"], Builtin::OsIsFile),
     (&["binary_f64_bytes"], Builtin::BinaryF64Bytes),
@@ -383,6 +385,7 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
             true,
         ),
         Builtin::OsWriteBytes => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
+        Builtin::OsSpawn => (vec![Utf8Family, AnyShreni], RetSpec::Ty(p), false),
         Builtin::OsPlatform => (vec![], RetSpec::Ty(v), true),
         Builtin::BinaryF64Bytes => (
             vec![Ty(Type::Float(FloatKind::F64)), Ty(Type::Satyam)],
@@ -828,6 +831,14 @@ struct VarInfo {
     nonnull: bool,
 }
 
+/// Fait de bornes prouvé par le flot (BCE, P3) : `0 <= index < len(container)`,
+/// clés structurelles des expressions (voir `expr_key`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct BoundFact {
+    container: String,
+    index: String,
+}
+
 #[derive(Debug, Clone)]
 struct Env {
     vars: HashMap<String, VarInfo>,
@@ -837,6 +848,9 @@ struct Env {
     /// flot) : chemins `b.r` raffinés par un test `!= null`. Jointures en
     /// intersection, invalidés aux mutations de leur racine.
     nonnull_places: HashSet<FieldPath>,
+    /// Faits de bornes courants (BCE) : intersection aux jointures, invalidés
+    /// aux mutations des racines et aux appels.
+    bounds: HashSet<BoundFact>,
 }
 
 impl Env {
@@ -859,6 +873,7 @@ impl Env {
         // qu'aux chemins qui la conservent toutes).
         self.nonnull_places
             .retain(|p| child.nonnull_places.contains(p));
+        self.bounds.retain(|b| child.bounds.contains(b));
     }
 
     /// Retire les lieux prouvés enracinés à `root` (mutation de la racine :
@@ -866,6 +881,21 @@ impl Env {
     fn invalidate_root(&mut self, root: &str) {
         self.nonnull_places
             .retain(|p| !matches!(p.first(), Some(PathSeg::Root(r)) if r == root));
+        self.bounds.retain(|b| {
+            Self::bound_root(&b.container) != root && Self::bound_root(&b.index) != root
+        });
+    }
+
+    fn bound_root(key: &str) -> &str {
+        let rest = key.strip_prefix("v:").unwrap_or(key);
+        let end = rest.find(['.', '[']).unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    fn invalidate_bounds_root(&mut self, root: &str) {
+        self.bounds.retain(|b| {
+            Self::bound_root(&b.container) != root && Self::bound_root(&b.index) != root
+        });
     }
 
     fn provs(&self) -> Vec<(String, Prov)> {
@@ -1492,6 +1522,10 @@ struct FnCtx {
     in_defer: bool,
     /// Fichier du corps en cours de vérification (visibilité).
     file: u32,
+    /// Marqueur `recursive` (P3) de la fonction courante.
+    recursive_marked: bool,
+    /// Nom qualifié de la fonction courante (détection des appels récursifs).
+    self_name: Option<String>,
 }
 
 impl FnCtx {
@@ -1559,6 +1593,11 @@ pub struct TypeChecker {
     /// pendant la vérification, dédoublonné à l'export. L'intérieur est
     /// muté via `RefCell` car `check_expr`/`check_statement` prennent `&self`.
     symbols: std::cell::RefCell<Vec<SymbolInfo>>,
+    /// Spans d'indexation prouvés en bornes par le flot (BCE) : transmis au
+    /// codegen qui supprime le contrôle correspondant.
+    proven_bounds: std::cell::RefCell<HashSet<Span>>,
+    /// Compilation `--shared` (P3) : `main` devient optionnel.
+    allow_no_main: bool,
 }
 
 impl Default for TypeChecker {
@@ -1612,7 +1651,15 @@ impl TypeChecker {
             cur_file: std::cell::Cell::new(0),
             summaries: HashMap::new(),
             symbols: std::cell::RefCell::new(Vec::new()),
+            proven_bounds: std::cell::RefCell::new(HashSet::new()),
+            allow_no_main: false,
         }
+    }
+
+    /// Builder : autorise l'absence de `main` (compilation `--shared`, P3).
+    pub fn allow_no_main(mut self, v: bool) -> Self {
+        self.allow_no_main = v;
+        self
     }
 
     pub fn check(self, program: &Program) -> Result<(), Diag> {
@@ -1632,10 +1679,16 @@ impl TypeChecker {
     /// collectés pendant la vérification (types inférés et racines, pour le
     /// LSP). Les occurrences sont triées et dédoublonnées : la vérification
     /// par point fixe revérifie les corps, seul le dernier passage compte.
-    pub fn check_concrete_with_symbols(
+    pub fn check_concrete_with_symbols(self, program: &Program) -> Result<Vec<SymbolInfo>, Diag> {
+        self.check_concrete_with_info(program).map(|(syms, _)| syms)
+    }
+
+    /// Comme [`TypeChecker::check_concrete_with_symbols`], mais rend en plus
+    /// les spans d'indexation prouvés en bornes (BCE pour le codegen).
+    pub fn check_concrete_with_info(
         mut self,
         program: &Program,
-    ) -> Result<Vec<SymbolInfo>, Diag> {
+    ) -> Result<(Vec<SymbolInfo>, HashSet<Span>), Diag> {
         self.register_types(program)?;
         self.check_recursive_types(program)?;
         self.validate_type_defs(program)?;
@@ -1647,6 +1700,7 @@ impl TypeChecker {
         self.register_consts(program)?;
         self.register_globals(program)?;
         self.check_bodies_fixpoint(program)?;
+        self.check_dead_code(program);
         self.check_return_paths(program)?;
         let mut syms = std::mem::take(&mut *self.symbols.borrow_mut());
         syms.retain(|s| s.span.end > s.span.start);
@@ -1661,7 +1715,8 @@ impl TypeChecker {
         syms.dedup_by(|later, earlier| {
             later.span == earlier.span && later.name == earlier.name && later.scope == earlier.scope
         });
-        Ok(syms)
+        let bounds = std::mem::take(&mut *self.proven_bounds.borrow_mut());
+        Ok((syms, bounds))
     }
 
     // ---------------------------------------------------------------------
@@ -2240,6 +2295,14 @@ impl TypeChecker {
                 TypePos::Return,
                 &format!("le type de retour de {}", owner),
             )?;
+            // `export fn` (P3) : seuls les types de la frontière C sont
+            // admissibles (scalaires, T&, vakya en paramètre), comme extern.
+            if func.exported {
+                for p in &func.params {
+                    self.validate_extern_type(&p.ty, false, &func.name)?;
+                }
+                self.validate_extern_type(&func.return_type, true, &func.name)?;
+            }
             self.fn_origin.insert(key.clone(), func.origin);
             self.functions.insert(
                 key,
@@ -2250,14 +2313,16 @@ impl TypeChecker {
             );
         }
 
-        let main = program
-            .functions
-            .iter()
-            .find(|f| fn_key(f) == "main")
-            .ok_or_else(|| {
+        let main = program.functions.iter().find(|f| fn_key(f) == "main");
+        let Some(main) = main else {
+            if self.allow_no_main {
+                return Ok(());
+            }
+            return Err(
                 "Erreur de typage : la fonction principale 'मुख्यम्' (main) est absente du programme"
-                    .to_string()
-            })?;
+                    .to_string(),
+            );
+        };
         if !main.params.is_empty() {
             return Err(
                 "Erreur de typage : la fonction principale 'मुख्यम्' (main) n'accepte aucun paramètre"
@@ -2502,11 +2567,14 @@ impl TypeChecker {
             vars: HashMap::new(),
             level: 1,
             nonnull_places: HashSet::new(),
+            bounds: HashSet::new(),
         };
         let mut cx = FnCtx {
             kind: CtxKind::Function(String::new()),
             ret_type: Type::Shunyam,
             summary: Summary::default(),
+            recursive_marked: false,
+            self_name: None,
             diverges: false,
             field_views: HashSet::new(),
             container_views: Vec::new(),
@@ -2681,6 +2749,7 @@ impl TypeChecker {
         for _ in 0..max_rounds {
             // Ne garder que les symboles du dernier passage stable.
             self.symbols.borrow_mut().clear();
+            self.proven_bounds.borrow_mut().clear();
             // Point fixe monotone : on repart des résumés accumulés et on
             // absorbe le calcul du tour. Une erreur de typage n'est relevée
             // qu'au passage stable : avant, un résumé encore incomplet peut
@@ -2699,6 +2768,7 @@ impl TypeChecker {
                         kind,
                         Some(&s_key),
                         method.origin.file,
+                        method.recursive,
                     ) {
                         Ok(s) if s != Summary::default() => new
                             .entry(Callee::Method(s_key.clone(), method.name.clone()))
@@ -2724,6 +2794,7 @@ impl TypeChecker {
                     kind,
                     None,
                     func.origin.file,
+                    func.recursive,
                 ) {
                     Ok(s) if s != Summary::default() => {
                         new.entry(Callee::Func(f_key)).or_default().absorb(&s)
@@ -2750,6 +2821,7 @@ impl TypeChecker {
         self.summaries.get(callee).cloned().unwrap_or_default()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_callable_body(
         &self,
         params: &[Param],
@@ -2758,12 +2830,14 @@ impl TypeChecker {
         kind: CtxKind,
         receiver: Option<&String>,
         file: u32,
+        recursive_marked: bool,
     ) -> Result<Summary, Diag> {
         self.cur_file.set(file);
         let mut env = Env {
             vars: HashMap::new(),
             level: 1,
             nonnull_places: HashSet::new(),
+            bounds: HashSet::new(),
         };
         if let Some(s_name) = receiver {
             // इदम् pointe vers l'objet de l'appelant : stockage EXTERNE.
@@ -2856,6 +2930,11 @@ impl TypeChecker {
             shrink_fields: translate_paths(&direct_shrinks),
             ..Summary::default()
         };
+        let self_name = match &kind {
+            CtxKind::Function(n) => Some(n.clone()),
+            CtxKind::Method(s, m) => Some(format!("{s}.{m}")),
+            _ => None,
+        };
         let mut cx = FnCtx {
             kind,
             ret_type: ret_type.clone(),
@@ -2866,6 +2945,8 @@ impl TypeChecker {
             param_index,
             in_defer: false,
             file,
+            recursive_marked,
+            self_name,
         };
         for stmt in body {
             self.check_statement(stmt, &mut env, &mut cx)?;
@@ -2876,6 +2957,75 @@ impl TypeChecker {
     // ---------------------------------------------------------------------
     // Chemins de retour (une fonction non-void doit toujours retourner)
     // ---------------------------------------------------------------------
+
+    /// Détection de code mort (P3) : instructions après une sortie
+    /// inconditionnelle (`return`/`break`/`continue`) dans le même bloc —
+    /// warnings non bloquants via `diag::warn_at`.
+    fn check_dead_code(&self, program: &Program) {
+        fn dead_in_expr(e: &Expr) {
+            match e.kind() {
+                ExprKind::Block { stmts, .. } => dead_in_block(stmts),
+                ExprKind::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    dead_in_expr(then_branch);
+                    if let Some(eb) = else_branch {
+                        dead_in_expr(eb);
+                    }
+                }
+                ExprKind::Match { arms, .. } => {
+                    for arm in arms {
+                        dead_in_expr(&arm.body);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn dead_in_block(stmts: &[Statement]) {
+            let mut terminated = false;
+            for stmt in stmts {
+                if terminated {
+                    crate::diag::warn_at(
+                        stmt.span,
+                        "code mort : instruction inatteignable après une sortie (return/break/continue)",
+                    );
+                }
+                match stmt.kind() {
+                    StatementKind::Scope(b)
+                    | StatementKind::Async { body: b, .. }
+                    | StatementKind::While { body: b, .. }
+                    | StatementKind::For { body: b, .. }
+                    | StatementKind::Defer { body: b } => dead_in_block(b),
+                    StatementKind::Guard { else_body: b, .. } => dead_in_block(b),
+                    StatementKind::VarDecl { init, .. }
+                    | StatementKind::TupleDecl { init, .. }
+                    | StatementKind::Assign { expr: init, .. }
+                    | StatementKind::RefAssign { expr: init, .. }
+                    | StatementKind::AssignOp { expr: init, .. }
+                    | StatementKind::Assert { cond: init, .. }
+                    | StatementKind::Expr(init) => dead_in_expr(init),
+                    StatementKind::Return(Some(e)) => dead_in_expr(e),
+                    _ => {}
+                }
+                if matches!(
+                    stmt.kind(),
+                    StatementKind::Return(_) | StatementKind::Break | StatementKind::Continue
+                ) {
+                    terminated = true;
+                }
+            }
+        }
+        for f in &program.functions {
+            dead_in_block(&f.body);
+        }
+        for imp in &program.impls {
+            for m in &imp.methods {
+                dead_in_block(&m.body);
+            }
+        }
+    }
 
     fn check_return_paths(&self, program: &Program) -> Result<(), Diag> {
         for func in &program.functions {
@@ -2948,6 +3098,45 @@ impl TypeChecker {
                         return false;
                     }
                     let res = s.fields.iter().any(|(_, f)| self.holds_ds_rec(f, visiting));
+                    visiting.remove(name);
+                    return res;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Un type contient-il une référence ou une tranche (shared-nothing P3 :
+    /// elles ne traversent pas les tâches) ?
+    fn type_contains_ref(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
+        match ty {
+            Type::Ref { .. } | Type::Slice(_) => true,
+            Type::FixedArray(e, k) | Type::BoundedArray(e, k) => {
+                *k > 0 && self.type_contains_ref(e, visiting)
+            }
+            Type::Tuple(ts) => ts.iter().any(|t| self.type_contains_ref(t, visiting)),
+            Type::Custom(name) => {
+                if let Some(e) = self.enums.get(name) {
+                    if !visiting.insert(name.clone()) {
+                        return false;
+                    }
+                    let res = e.variants.iter().any(|v| {
+                        v.payload_ty
+                            .as_ref()
+                            .is_some_and(|t| self.type_contains_ref(t, visiting))
+                    });
+                    visiting.remove(name);
+                    return res;
+                }
+                if let Some(s) = self.structs.get(name) {
+                    if !visiting.insert(name.clone()) {
+                        return false;
+                    }
+                    let res = s
+                        .fields
+                        .iter()
+                        .any(|(_, f)| self.type_contains_ref(f, visiting));
                     visiting.remove(name);
                     return res;
                 }
@@ -3112,6 +3301,125 @@ impl TypeChecker {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Clé structurelle d'une expression de lieu (BCE) : variable, champ,
+    /// élément indexé par une clé simple, longueur d'un conteneur.
+    fn expr_key(e: &Expr) -> Option<String> {
+        match e.kind() {
+            ExprKind::Variable(name) => Some(format!("v:{name}")),
+            ExprKind::Idam => Some(format!("v:{IDAM}")),
+            ExprKind::FieldAccess { object, field } => {
+                Some(format!("{}.{}", Self::expr_key(object)?, field))
+            }
+            ExprKind::IndexAccess { array, index } => {
+                if matches!(index.kind(), ExprKind::Range { .. }) {
+                    return None;
+                }
+                Some(format!(
+                    "{}[{}]",
+                    Self::expr_key(array)?,
+                    Self::expr_key(index)?
+                ))
+            }
+            ExprKind::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            } if args.is_empty() && is_len_method(method) => Self::expr_key(object),
+            ExprKind::Cast { expr, .. } | ExprKind::RefOf(expr) => Self::expr_key(expr),
+            ExprKind::Number(n) => Some(format!("n:{n}")),
+            _ => None,
+        }
+    }
+
+    fn int_literal(e: &Expr) -> Option<i64> {
+        match e.kind() {
+            ExprKind::Number(n) => Some(*n),
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                expr,
+            } => Self::int_literal(expr).map(|n| -n),
+            _ => None,
+        }
+    }
+
+    /// Raffine les faits de bornes (BCE) d'une condition vraie :
+    /// conjonctions de `0 <= index` (ou index non signé) et `index < len(conteneur)`.
+    fn refine_bounds(&self, env: &mut Env, cond: &Expr) {
+        fn collect_and<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+            if let ExprKind::Binary {
+                op: BinOp::And,
+                left,
+                right,
+            } = e.kind()
+            {
+                collect_and(left, out);
+                collect_and(right, out);
+            } else {
+                out.push(e);
+            }
+        }
+        let mut atoms = Vec::new();
+        collect_and(cond, &mut atoms);
+        let mut lowers: HashSet<String> = HashSet::new();
+        let mut uppers: Vec<(String, String)> = Vec::new();
+        for atom in atoms {
+            let ExprKind::Binary { op, left, right } = atom.kind() else {
+                continue;
+            };
+            let (idx_expr, len_expr): (&Expr, &Expr) = match op {
+                BinOp::Lt => (left, right),
+                BinOp::Gt => (right, left),
+                _ => (left, right),
+            };
+            match op {
+                BinOp::Lt | BinOp::Gt => {
+                    if let (Some(ik), Some(ck)) =
+                        (Self::expr_key(idx_expr), Self::expr_key(len_expr))
+                    {
+                        uppers.push((ck, ik));
+                    }
+                }
+                BinOp::Ge => {
+                    if Self::int_literal(right) == Some(0)
+                        && let Some(ik) = Self::expr_key(left)
+                    {
+                        lowers.insert(ik);
+                    }
+                }
+                _ => {}
+            }
+            // `index > -1` lu comme Gt(len=-1...) est capturé par le motif
+            // supérieur inversé seulement si le membre droit est une longueur ;
+            // le cas explicite est traité ici :
+            if *op == BinOp::Gt
+                && Self::int_literal(right) == Some(-1)
+                && let Some(ik) = Self::expr_key(left)
+            {
+                lowers.insert(ik);
+            }
+        }
+        for (ck, ik) in uppers {
+            let idx_name: &str = ik.strip_prefix("v:").unwrap_or(&ik);
+            let unsigned = match env.vars.get(idx_name) {
+                Some(info) => match &info.ty {
+                    Type::Int(k) => !k.is_signed(),
+                    Type::Ref { pointee, .. } => {
+                        matches!(&**pointee, Type::Int(k) if !k.is_signed())
+                    }
+                    _ => false,
+                },
+                None => false,
+            };
+            if unsigned || lowers.contains(&ik) {
+                env.bounds.insert(BoundFact {
+                    container: ck,
+                    index: ik,
+                });
+            }
         }
     }
 
@@ -4066,6 +4374,32 @@ impl TypeChecker {
     fn check_statement(&self, stmt: &Statement, env: &mut Env, cx: &mut FnCtx) -> Result<(), Diag> {
         // Les erreurs levées ici désignent cette instruction.
         let _span = crate::diag::enter(stmt.span);
+        // BCE : toute réaffectation/déclaration invalide les faits de bornes
+        // touchant la racine concernée.
+        match stmt.kind() {
+            StatementKind::VarDecl { name, .. }
+            | StatementKind::Assign { name, .. }
+            | StatementKind::RefAssign { name, .. }
+            | StatementKind::AssignOp { name, .. } => env.invalidate_bounds_root(name),
+            StatementKind::TupleDecl { names, .. } => {
+                for n in names.iter().flatten() {
+                    env.invalidate_bounds_root(n);
+                }
+            }
+            StatementKind::FieldAssign { object, .. }
+            | StatementKind::FieldAssignOp { object, .. } => {
+                if let Some(r) = Self::place_root(object) {
+                    env.invalidate_bounds_root(&r);
+                }
+            }
+            StatementKind::IndexAssign { array, .. }
+            | StatementKind::IndexAssignOp { array, .. } => {
+                if let Some(r) = Self::place_root(array) {
+                    env.invalidate_bounds_root(&r);
+                }
+            }
+            _ => {}
+        }
         match stmt.kind() {
             StatementKind::VarDecl {
                 name,
@@ -5052,6 +5386,7 @@ impl TypeChecker {
                     return Err(diag);
                 }
                 Self::refine_null(env, cond, true);
+                self.refine_bounds(env, cond);
                 Ok(())
             }
             StatementKind::ConstFor { .. } => Err(
@@ -5078,6 +5413,7 @@ impl TypeChecker {
                     self.check_condition(cond, env, cx, "'यावत्' (tant que)")?;
                     let mut body_env = env.clone();
                     Self::refine_null(&mut body_env, cond, true);
+                    self.refine_bounds(&mut body_env, cond);
                     self.check_block(body, &mut body_env, cx)?;
                     env.join_from(&body_env);
                     let after_flow: Vec<(String, bool, Option<Root>)> = env
@@ -5224,6 +5560,17 @@ impl TypeChecker {
                 result_ty,
                 body,
             } => {
+                // Shared-nothing (P3) : une référence ou une tranche (vue sur
+                // le stockage de l'appelant) ne traverse pas une tâche ; les
+                // valeurs (y compris les conteneurs) sont capturées par copie.
+                for (name, info) in &env.vars {
+                    if self.type_contains_ref(&info.ty, &mut HashSet::new()) {
+                        return Err(format!(
+                            "Erreur de typage : la référence '{}' ne peut pas être capturée par une tâche असमकालिक (shared-nothing) : passez la valeur visée par copie ou par un canal नाडी/queue",
+                            name
+                        ));
+                    }
+                }
                 // Corps de tâche : fonction séparée ; toutes les variables
                 // visibles sont capturées par valeur, en lecture seule, et
                 // référencent des objets EXTERNES à la tâche.
@@ -5256,11 +5603,14 @@ impl TypeChecker {
                     vars,
                     level: 1,
                     nonnull_places: HashSet::new(),
+            bounds: HashSet::new(),
                 };
                 let mut task_cx = FnCtx {
                     kind: CtxKind::Task,
                     ret_type: result_ty.clone(),
                     summary: Summary::default(),
+                    recursive_marked: false,
+                    self_name: None,
                     diverges: false,
                     field_views: cx.field_views.clone(),
                     container_views: cx.container_views.clone(),
@@ -5327,6 +5677,7 @@ impl TypeChecker {
                 // La suite ne s'exécute que si la condition est vraie :
                 // raffinement de flot comme après un garde (P2 vague 2).
                 Self::refine_null(env, cond, true);
+                self.refine_bounds(env, cond);
                 Ok(())
             }
             StatementKind::Expr(e) => {
@@ -6958,6 +7309,16 @@ ExprKind::ArrayLit(elements) => {
                         idx_ty
                     ));
                 }
+                // BCE : index prouvé en bornes par le flot (assert/garde/branche).
+                if let (Some(ck), Some(ik)) = (Self::expr_key(array), Self::expr_key(index))
+                    && env.bounds.contains(&BoundFact {
+                        container: ck,
+                        index: ik,
+                    })
+                {
+                    self.proven_bounds.borrow_mut().insert(expr.span);
+                    self.proven_bounds.borrow_mut().insert(index.span);
+                }
                 match arr_ty {
                     Type::Shreni(elem_ty)
                     | Type::FrozenArray(elem_ty)
@@ -7091,6 +7452,7 @@ ExprKind::ArrayLit(elements) => {
                 let mut then_env = env.clone();
                 let mut else_env = env.clone();
                 Self::refine_null(&mut then_env, cond, true);
+                self.refine_bounds(&mut then_env, cond);
                 let (then_ty, then_prov) = self.check_expr(then_branch, &mut then_env, cx)?;
                 let then_diverges = std::mem::take(&mut cx.diverges);
                 // Sans 'अन्यथा', un यदि ne rend pas de valeur.
@@ -7176,6 +7538,7 @@ ExprKind::ArrayLit(elements) => {
                     Self::refine_null(env, cond, false);
                 } else if else_diverges && !then_diverges {
                     Self::refine_null(env, cond, true);
+                    self.refine_bounds(env, cond);
                 }
                 cx.diverges = both_diverge;
                 Ok(result)
@@ -7352,6 +7715,17 @@ ExprKind::ArrayLit(elements) => {
                 type_args,
                 args,
             } => {
+                // Contrôle `recursive fn` (P3) : pas de conteneur croissant
+                // local vivant à travers un appel récursif direct.
+                if cx.recursive_marked
+                    && cx.self_name.as_deref() == Some(explicit_global(func))
+                    && env.vars.values().any(|i| i.growable)
+                {
+                    return Err(format!(
+                        "Erreur de typage : appel récursif à '{}' alors qu'un conteneur croissant local est vivant — une fonction marquée `recursive` ne doit pas conserver de tableau redimensionnable local à travers l'appel récursif",
+                        func
+                    ));
+                }
                 if let Some((b, canonical)) = lookup_builtin(explicit_global(func)) {
                     return self.check_builtin_call(b, func, canonical, type_args, args, env, cx);
                 }
@@ -7411,6 +7785,7 @@ ExprKind::ArrayLit(elements) => {
                         ds_args.push(p);
                     }
                 }
+                env.bounds.clear();
                 let summary = self.summary_of(&Callee::Func(explicit_global(func).to_string()));
                 let arg_paths: Vec<Option<FieldPath>> = args.iter().map(container_path).collect();
                 self.check_interproc_mut_guard(
@@ -7858,6 +8233,7 @@ ExprKind::ArrayLit(elements) => {
                 ds_args.push(p);
             }
         }
+        env.bounds.clear();
         let summary = Summary {
             fresh: true,
             leak_fresh: true,
@@ -7996,6 +8372,7 @@ ExprKind::ArrayLit(elements) => {
                 ds_args.push(p);
             }
         }
+        env.bounds.clear();
         let summary = self.summary_of(&Callee::Func(key.clone()));
         let mut arg_paths: Vec<Option<FieldPath>> = vec![container_path(object)];
         arg_paths.extend(args.iter().map(container_path));
@@ -8020,6 +8397,21 @@ ExprKind::ArrayLit(elements) => {
         let level = env.level;
         let (obj_ty, obj_prov) = self.check_expr(object, env, cx)?;
         self.check_deref_usable(object, &obj_ty, env, "recevoir un appel de méthode")?;
+        // Contrôle `recursive fn` (P3) pour les méthodes : appel à soi-même
+        // via `idam` avec un conteneur croissant local vivant.
+        if cx.recursive_marked
+            && matches!(object.kind(), ExprKind::Idam)
+            && cx
+                .self_name
+                .as_deref()
+                .is_some_and(|n| n.rsplit('.').next() == Some(method))
+            && env.vars.values().any(|i| i.growable)
+        {
+            return Err(format!(
+                "Erreur de typage : appel récursif à la méthode '{}' alors qu'un conteneur croissant local est vivant — une méthode marquée `recursive` ne doit pas conserver de tableau redimensionnable local à travers l'appel récursif",
+                method
+            ));
+        }
         // Accès transparent au travers d'une référence (étape 9) : le receveur
         // est le désigné ; une référence constante n'admet que les lectures
         // (len) — pas de méthode (toutes mutent `idam` en Agni), pas de push.
@@ -8472,6 +8864,7 @@ ExprKind::ArrayLit(elements) => {
                         ds_args.push(p);
                     }
                 }
+                env.bounds.clear();
                 let summary = self.summary_of(&Callee::Method(s_name.clone(), method.to_string()));
                 let receiver_path = container_path(object);
                 let arg_paths: Vec<Option<FieldPath>> = args.iter().map(container_path).collect();

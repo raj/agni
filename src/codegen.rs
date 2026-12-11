@@ -150,6 +150,11 @@ pub struct CodeGen {
     /// Mode debug : émission des contrôles de débordement (+ - * et négation)
     /// sur les पूर्णाङ्कः. La division est TOUJOURS vérifiée.
     debug_checks: bool,
+    /// Spans d'indexation prouvés en bornes par le typeur (BCE, P3).
+    proven_bounds: std::collections::HashSet<crate::diag::Span>,
+    /// Suppression du prochain contrôle de bornes (posé par les sites
+    /// d'indexation prouvés BCE, consommé par `emit_bounds_check`).
+    suppress_bounds: bool,
     /// Vrai dès qu'un intrinsic d'arithmétique vérifiée a été émis (pour ne
     /// déclarer les @llvm.s*.with.overflow que s'ils sont réellement utilisés).
     /// Intrinsics `@llvm.s*.with.overflow.iN` réellement émis, pour ne déclarer
@@ -166,6 +171,8 @@ pub struct CodeGen {
     /// Symboles C des déclarations externes : nom qualifié -> symbole brut
     /// (le nom écrit, latin, sans espace de noms).
     extern_symbols: HashMap<String, String>,
+    /// Symboles C des fonctions `export` (P3) : nom qualifié -> symbole C.
+    export_symbols: HashMap<String, String>,
     /// Fonctions de tâches (corps असमकालिक), émises après les autres.
     aux_functions: String,
     /// Helpers de promotion récursive au retour (`type_key` -> nom `@agni_promote.N`).
@@ -185,9 +192,36 @@ pub struct CodeGen {
 }
 
 impl CodeGen {
+    /// Fournit les spans d'indexation prouvés en bornes (BCE, P3) : les
+    /// contrôles correspondants seront omis à la génération.
+    pub fn set_proven_bounds(&mut self, bounds: std::collections::HashSet<crate::diag::Span>) {
+        self.proven_bounds = bounds;
+    }
+
+    /// Symbole LLVM d'une fonction par son nom qualifié : symbole C brut si
+    /// la fonction est `export` (P3), sinon le symbole interne habituel.
+    fn fn_symbol(&self, key: &str) -> String {
+        match self.export_symbols.get(key) {
+            Some(s) => s.clone(),
+            None => function_symbol(key),
+        }
+    }
+
+    /// Émet un contrôle de bornes, sauf si le site courant est prouvé (BCE).
+    fn emit_bounds_check(&mut self, idx: &str, len: &str, out: &mut String) {
+        if !self.suppress_bounds {
+            out.push_str(&format!(
+                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+                idx, len
+            ));
+        }
+    }
+
     pub fn new(debug_checks: bool) -> Self {
         Self {
             debug_checks,
+            proven_bounds: std::collections::HashSet::new(),
+            suppress_bounds: false,
             overflow_intrinsics: BTreeSet::new(),
             strings: Vec::new(),
             string_map: HashMap::new(),
@@ -198,6 +232,7 @@ impl CodeGen {
             method_map: HashMap::new(),
             fn_sigs: HashMap::new(),
             extern_symbols: HashMap::new(),
+            export_symbols: HashMap::new(),
             aux_functions: String::new(),
             promote_helpers: HashMap::new(),
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
@@ -274,6 +309,10 @@ impl CodeGen {
 
         // 3. Collecte des signatures de toutes les fonctions globales
         for function in &program.functions {
+            if function.exported {
+                self.export_symbols
+                    .insert(fn_key(function), export_symbol(function));
+            }
             self.fn_sigs.insert(
                 fn_key(function),
                 FnSig {
@@ -713,10 +752,7 @@ impl CodeGen {
         out: &mut String,
     ) -> String {
         let len = self.bounded_header_len(slot, ty, out);
-        out.push_str(&format!(
-            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-            idx, len
-        ));
+        self.emit_bounds_check(idx, &len, out);
         self.emit_array_element_ptr_unchecked(slot, idx, elem_ty, out)
     }
 
@@ -768,10 +804,7 @@ impl CodeGen {
             "  {} = call i64 @agni_array_len(i64* {})\n",
             len, arr
         ));
-        out.push_str(&format!(
-            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-            idx, len
-        ));
+        self.emit_bounds_check(idx, &len, out);
         self.dyn_elem_ptr_unchecked(arr, idx, elem_ty, out)
     }
 
@@ -820,10 +853,7 @@ impl CodeGen {
             "  {} = call i64 @agni_array_len(i64* {})\n",
             len, arr
         ));
-        out.push_str(&format!(
-            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-            idx, len
-        ));
+        self.emit_bounds_check(idx, &len, out);
         self.emit_array_element_ptr_unchecked(arr, idx, elem_ty, out)
     }
 
@@ -873,10 +903,7 @@ impl CodeGen {
             let Type::FixedArray(_, k) = container_ty else {
                 unreachable!("conteneur fixe vérifié par l'appelant")
             };
-            out.push_str(&format!(
-                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-                idx, k
-            ));
+            self.emit_bounds_check(idx, &k.to_string(), out);
         }
         let ty_str = self.llvm_type(container_ty);
         let ptr = self.new_reg();
@@ -2101,7 +2128,9 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
-                match &arr_ty {
+                self.suppress_bounds = self.proven_bounds.contains(&expr.span)
+                    || self.proven_bounds.contains(&index.span);
+                let result = match &arr_ty {
                     Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
                         let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, elem_ty, out);
                         Ok((ptr, (**elem_ty).clone()))
@@ -2112,10 +2141,7 @@ impl CodeGen {
                     }
                     Type::Slice(elem_ty) => {
                         let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
-                        out.push_str(&format!(
-                            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-                            idx_val, len
-                        ));
+                        self.emit_bounds_check(&idx_val, &len, out);
                         let ptr = self.emit_elem_gep(&base, &idx_val, elem_ty, out);
                         Ok((ptr, (**elem_ty).clone()))
                     }
@@ -2135,7 +2161,9 @@ impl CodeGen {
                         "Référence (`&`) sur un élément : conteneur non-tableau, trouvé {}",
                         other
                     )),
-                }
+                };
+                self.suppress_bounds = false;
+                result
             }
             other => Err(format!(
                 "`&` (référence) exige un emplacement (variable, champ ou élément), pas {:?}",
@@ -2650,6 +2678,34 @@ impl CodeGen {
             (
                 "define i32 @main(i32 %argc, i8** %argv)".to_string(),
                 FnKind::Main,
+            )
+        } else if f.exported {
+            // ABI C (P3) : symbole brut, booléens `zeroext i1` (SysV _Bool).
+            let ret = if f.return_type == Type::Satyam {
+                "zeroext i1".to_string()
+            } else {
+                self.llvm_type(&f.return_type)
+            };
+            let params: Vec<String> = self
+                .param_list(&f.params)
+                .into_iter()
+                .zip(&f.params)
+                .map(|(p, param)| {
+                    if param.ty == Type::Satyam {
+                        p.replacen("i1", "zeroext i1", 1)
+                    } else {
+                        p
+                    }
+                })
+                .collect();
+            (
+                format!(
+                    "define {} @{}({})",
+                    ret,
+                    self.fn_symbol(&fn_key(f)),
+                    params.join(", ")
+                ),
+                FnKind::Normal,
             )
         } else {
             (
@@ -3750,10 +3806,7 @@ impl CodeGen {
                     Some(ct) => match ct {
                         Type::Slice(elem_ty) => {
                             let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
-                            out.push_str(&format!(
-                                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-                                idx_val, len
-                            ));
+                            self.emit_bounds_check(&idx_val, &len, out);
                             self.emit_elem_gep(&base, &idx_val, elem_ty, out)
                         }
                         Type::BoundedArray(elem_ty, _) => {
@@ -3868,10 +3921,7 @@ impl CodeGen {
                     Some(ct) => match ct {
                         Type::Slice(elem_ty) => {
                             let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
-                            out.push_str(&format!(
-                                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-                                idx_val, len
-                            ));
+                            self.emit_bounds_check(&idx_val, &len, out);
                             self.emit_elem_gep(&base, &idx_val, elem_ty, out)
                         }
                         Type::BoundedArray(elem_ty, _) => {
@@ -6011,7 +6061,7 @@ impl CodeGen {
                         "  {} = bitcast {}* @{} to i8*\n",
                         r,
                         fnty,
-                        function_symbol(&key)
+                        self.fn_symbol(&key)
                     ));
                     return Ok((
                         r,
@@ -6221,7 +6271,7 @@ impl CodeGen {
                             self.generate_args(args, &sig.params[1..], locals, out)?,
                         );
                         return Ok(self.emit_call(
-                            &format!("@{}", function_symbol(&key)),
+                            &format!("@{}", self.fn_symbol(&key)),
                             &sig.return_type,
                             &arg_parts,
                             out,
@@ -6483,14 +6533,13 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
+                self.suppress_bounds = self.proven_bounds.contains(&expr.span)
+                    || self.proven_bounds.contains(&index.span);
                 let ptr = match &fixed_container {
                     Some(ct) => match ct {
                         Type::Slice(elem_ty) => {
                             let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
-                            out.push_str(&format!(
-                                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-                                idx_val, len
-                            ));
+                            self.emit_bounds_check(&idx_val, &len, out);
                             self.emit_elem_gep(&base, &idx_val, elem_ty, out)
                         }
                         Type::BoundedArray(elem_ty, _) => {
@@ -6504,6 +6553,7 @@ impl CodeGen {
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
+                self.suppress_bounds = false;
                 // Pour une रूपम् / जाति / tableau fixe / tranche, on retourne
                 // l'adresse de l'élément (pointeur), pas la valeur chargée.
                 if matches!(
@@ -7593,6 +7643,22 @@ impl CodeGen {
                 ));
                 Ok((r, Type::Float(FloatKind::F64)))
             }
+            "os_spawn" => {
+                let path = args
+                    .first()
+                    .ok_or_else(|| "La fonction 'os_spawn' attend un chemin".to_string())?;
+                let argv = args.get(1).ok_or_else(|| {
+                    "La fonction 'os_spawn' attend une liste d'arguments".to_string()
+                })?;
+                let path_c = self.gen_u8_cstr(path, locals, out)?;
+                let (argv_val, _argv_ty) = self.generate_expr(argv, locals, out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_os_spawn(i8* {}, i64* {})\n",
+                    r, path_c, argv_val
+                ));
+                Ok((r, Type::Int(IntKind::I64)))
+            }
             "os_env" => {
                 let a = args
                     .first()
@@ -7968,7 +8034,7 @@ impl CodeGen {
                 }
                 let arg_parts = self.generate_args(args, &sig.params, locals, out)?;
                 Ok(self.emit_call(
-                    &format!("@{}", function_symbol(func)),
+                    &format!("@{}", self.fn_symbol(func)),
                     &sig.return_type,
                     &arg_parts,
                     out,
@@ -8662,6 +8728,7 @@ declare i64* @agni_env_get(i8*)
 declare i64* @agni_os_read_dir(i8*)
 declare i64* @agni_os_read_bytes(i8*)
 declare i64 @agni_os_write_bytes(i8*, i8*, i64)
+declare i64 @agni_os_spawn(i8*, i64*)
 declare i8* @agni_os_platform()
 declare i64 @agni_os_is_dir(i8*)
 declare i64* @agni_f64_bytes(double, i64)
@@ -9049,6 +9116,22 @@ pub fn function_symbol(name: &str) -> String {
     }
 }
 
+/// Symbole C d'une fonction `export` (P3) : nom brut si ASCII sûr,
+/// sinon mangling habituel ; espace de noms joint par `_`.
+pub fn export_symbol(f: &Function) -> String {
+    fn part(s: &str) -> String {
+        if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            s.to_string()
+        } else {
+            mangle(s)
+        }
+    }
+    match &f.namespace {
+        Some(ns) => format!("{}_{}", part(ns), part(&f.name)),
+        None => part(&f.name),
+    }
+}
+
 /// Symbole d'une méthode d'une रूपम् désignée par son nom résolu :
 /// `agni_m.[<espace>.]<structure>.<méthode>`.
 pub fn method_symbol(struct_name: &str, method: &str) -> String {
@@ -9084,8 +9167,9 @@ mod tests {
             program = crate::monomorph::monomorphize(&program).unwrap();
         }
         let typechecker = TypeChecker::new();
-        typechecker.check_concrete(&program).unwrap();
-        let codegen = CodeGen::new(debug_checks);
+        let (_syms, bounds) = typechecker.check_concrete_with_info(&program).unwrap();
+        let mut codegen = CodeGen::new(debug_checks);
+        codegen.set_proven_bounds(bounds);
         codegen.generate(&program).unwrap()
     }
 
@@ -11224,6 +11308,40 @@ mod tests {
             ir.contains("@agni_bounds_check(i64 1, i64 4)")
                 || ir.contains("@agni_bounds_check(i64 0, i64 4)"),
             "bornes contre k :\n{ir}"
+        );
+    }
+
+    #[test]
+    fn test_bce_assert_suppresses_bounds_check() {
+        // BCE (P3) : assert(i >= 0 && i < a.dairghyam()) prouve l'indexation.
+        let ir = generate_ir(
+            r#"
+        karyam f(a: shreni[purnanka], i: purnanka) -> purnanka {
+            nishchayam(i >= 0 && i < a.dairghyam());
+            pratigaccha a[i] ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f([10, 20], 1) ; }
+        "#,
+            false,
+        );
+        let f = function_body(&ir, "@agni_f.f(");
+        assert!(
+            !f.contains("@agni_bounds_check"),
+            "contrôle de bornes éliminé après assert :\n{f}"
+        );
+        // Sans preuve, le contrôle subsiste.
+        let ir2 = generate_ir(
+            r#"
+        karyam f(a: shreni[purnanka], i: purnanka) -> purnanka {
+            pratigaccha a[i] ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f([10, 20], 1) ; }
+        "#,
+            false,
+        );
+        assert!(
+            function_body(&ir2, "@agni_f.f(").contains("@agni_bounds_check"),
+            "contrôle conservé sans preuve :\n{ir2}"
         );
     }
 

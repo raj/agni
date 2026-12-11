@@ -1,0 +1,18 @@
+// P3 — validation de tampons plats : varints canoniques et tags bornés.
+aayaata "std/binary.ag";
+karyam mukhyam() -> purnanka {
+    mana buf: shreni[u8] = binary_concat(binary_u64_bytes(65 as u64, satyam), varint_encodage(300 as varint));
+    mana tagbuf: shreni[u8] = [];
+    tagbuf.yojaya(3);
+    mana tagged: shreni[u8] = binary_concat(tagbuf, varint_encodage(7 as varint));
+    mana overlong: shreni[u8] = [128, 0];
+    mana truncated: shreni[u8] = [128];
+    mudraya("%ld %ld %ld %ld %ld %ld\n",
+        binary_validate_varints(buf),
+        binary_validate_varints(overlong),
+        binary_validate_varints(truncated),
+        binary_validate_tagged(tagged, 5),
+        binary_validate_tagged(tagged, 2),
+        buf.dairghyam());
+    pratigaccha 0;
+}

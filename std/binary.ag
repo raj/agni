@@ -92,6 +92,78 @@ karyam binary_read_i32(b: vakyam, offset: purnanka, little_endian: satyam) -> Op
     pratigaccha result;
 }
 
+// --- Sérialisation validée de tampons plats (P3) ---
+
+karyam binary_concat(a: vakyam, b: vakyam) -> shreni[u8] {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < a.dairghyam()) {
+        out.yojaya(a[i]);
+        i = i + 1;
+    }
+    parivartya j: purnanka = 0;
+    yavat (j < b.dairghyam()) {
+        out.yojaya(b[j]);
+        j = j + 1;
+    }
+    pratigaccha out;
+}
+
+// Suite complète de varints LEB128 non signés bien formés (tronqués,
+// débordants ou sur-enco​dés refusés) ?
+karyam binary_validate_varints(b: vakyam) -> satyam {
+    parivartya i: purnanka = 0;
+    parivartya ok: satyam = satyam;
+    yavat (i < b.dairghyam() && ok) {
+        parivartya value: u64 = 0;
+        parivartya shift: purnanka = 0;
+        parivartya count: purnanka = 0;
+        parivartya done: satyam = mithya;
+        yavat (!done) {
+            yadi (i >= b.dairghyam() || count >= 10) {
+                ok = mithya;
+                done = satyam;
+            }
+            anyatha {
+                mana byte: u8 = b[i];
+                yadi (count == 9 && ((byte & 254) != 0)) { ok = mithya; }
+                value = value | (((byte & 127) as u64) << (shift as u64));
+                i = i + 1;
+                count = count + 1;
+                shift = shift + 7;
+                yadi ((byte & 128) == 0) {
+                    done = satyam;
+                    // Forme minimale exigée (refus des sur-encodages).
+                    parivartya minimal: purnanka = 1;
+                    parivartya rest: u64 = value >> 7;
+                    yavat (rest > 0) {
+                        minimal = minimal + 1;
+                        rest = rest >> 7;
+                    }
+                    yadi (count != minimal) {
+                        ok = mithya;
+                    }
+                }
+            }
+        }
+    }
+    pratigaccha ok;
+}
+
+// Tampon tagué : premier octet = tag (<= max_tag), suite = varints valides.
+karyam binary_validate_tagged(b: vakyam, max_tag: u8) -> satyam {
+    yadi (b.dairghyam() == 0 || b[0] > max_tag) {
+        pratigaccha mithya;
+    }
+    mana rest: shreni[u8] = [];
+    parivartya i: purnanka = 1;
+    yavat (i < b.dairghyam()) {
+        rest.yojaya(b[i]);
+        i = i + 1;
+    }
+    pratigaccha binary_validate_varints(rest);
+}
+
 // --- base64 standard {{{}
 
 karyam base64_val(b: u8) -> purnanka {

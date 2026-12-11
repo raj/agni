@@ -1,0 +1,15 @@
+// P3 — module ui : Button (test de passage, bord droit/bas exclusifs),
+// pile verticale en copie (géométrie d'origine inchangée), hauteur totale.
+aayaata "std/ui.ag";
+karyam mukhyam() -> purnanka {
+    mana ok = ui_button(10, 10, 80, 24, "OK");
+    mudraya("%s %ld %ld\n", ok.label, ok.hit_test(10, 10), ok.hit_test(89, 33));
+    mudraya("%ld %ld %ld\n", ok.hit_test(90, 33), ok.hit_test(50, 34), ok.with_label("Non").hit_test(9, 10));
+    mana vide: shreni[Button] = [];
+    mana boutons: shreni[Button] = [ui_button(0, 0, 50, 10, "a"), ui_button(5, 5, 60, 20, "b"), ui_button(9, 9, 70, 30, "c")];
+    mana pile = ui_stack_vertical(boutons, 100, 200, 5);
+    mudraya("%ld %ld %ld %ld\n", pile.dairghyam(), pile[0].rect.y, pile[1].rect.y, pile[2].rect.y);
+    mudraya("%ld %ld %s %ld\n", pile[1].rect.x, pile[1].rect.w, pile[1].label, boutons[1].rect.x);
+    mudraya("%ld %ld %ld %ld\n", ui_stack_total_height(boutons, 5), ui_stack_total_height(vide, 5), ui_stack_vertical(vide, 0, 0, 5).dairghyam(), ui_button(0, 0, 0, 10, "x").hit_test(0, 5));
+    pratigaccha 0;
+}

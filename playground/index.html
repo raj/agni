@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agni playground</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 880px; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  textarea { width: 100%; height: 18rem; font-family: ui-monospace, monospace; font-size: 0.95rem; }
+  button { margin: 0.75rem 0; padding: 0.4rem 1.2rem; font-size: 1rem; }
+  button:disabled { opacity: 0.5; }
+  #status { color: #555; margin-left: 0.75rem; }
+  pre { background: #111; color: #eee; padding: 1rem; min-height: 6rem;
+        white-space: pre-wrap; word-break: break-word; }
+  pre.error { color: #ffb3b3; }
+</style>
+</head>
+<body>
+<h1>Agni playground</h1>
+<p>Write Agni source, press Run. The server checks it with <code>agnic check</code>,
+then runs it with <code>agnic run</code> (5&nbsp;s limit per stage).</p>
+
+<textarea id="source" spellcheck="false">// Namaste Jagat ! (Latin transliteration — Devanagari works too)
+karyam mukhyam() -&gt; purnanka {
+    mana ka = 10;
+    mana kha = 25;
+    mudraya("ka + kha = %ld\n", ka + kha);
+    yadi (ka + kha > 30) {
+        mudraya("plus grand que 30\n");
+    } anyatha {
+        mudraya("30 ou moins\n");
+    }
+    pratigaccha 0;
+}
+</textarea>
+<br>
+<button id="run" type="button">Run</button><span id="status"></span>
+
+<pre id="output" aria-live="polite"></pre>
+
+<script>
+"use strict";
+const sourceEl = document.getElementById("source");
+const runBtn = document.getElementById("run");
+const statusEl = document.getElementById("status");
+const outputEl = document.getElementById("output");
+
+runBtn.addEventListener("click", async () => {
+  runBtn.disabled = true;
+  statusEl.textContent = "running…";
+  outputEl.classList.remove("error");
+  outputEl.textContent = "";
+  try {
+    const response = await fetch("/compile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: sourceEl.value }),
+    });
+    const result = await response.json();
+    const out = (result.stdout || "") + (result.stderr || "");
+    outputEl.textContent = out || "(no output)";
+    outputEl.classList.toggle("error", !result.ok);
+    let where = result.ok ? "ok" : "failed";
+    if (result.stage) where += " at stage “" + result.stage + "”";
+    if (result.exit_code !== null && result.exit_code !== undefined) {
+      where += " (exit code " + result.exit_code + ")";
+    }
+    statusEl.textContent = where;
+  } catch (err) {
+    outputEl.classList.add("error");
+    outputEl.textContent = "request failed: " + err;
+    statusEl.textContent = "request failed";
+  } finally {
+    runBtn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

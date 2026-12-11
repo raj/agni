@@ -1,0 +1,25 @@
+// P3 — module gfx : Color packée RGBA8888, Rect (contenance bord exclusif,
+// intersection, boîte englobante, aire), réctangles vides.
+aayaata "std/gfx.ag";
+karyam mukhyam() -> purnanka {
+    mana c = gfx_color(16, 128, 64, 255);
+    mudraya("%ld %ld %ld %ld %ld\n", c.r, c.g, c.b, c.a, c.packed() as i64);
+    mana pale = gfx_color_rgb(16, 128, 64).with_alpha(0);
+    mudraya("%ld %ld\n", pale.a, pale.packed() as i64);
+    mana neg = gfx_rect(2, 3, -5, 10);
+    mudraya("%ld %ld %ld\n", neg.w, neg.is_empty(), neg.area());
+    mana r = gfx_rect(10, 20, 30, 40);
+    mudraya("%ld %ld %ld %ld\n", r.right(), r.bottom(), r.area(), r.contains_point(39, 59));
+    mudraya("%ld %ld %ld\n", r.contains_point(40, 59), r.contains_point(9, 20), r.contains_point(10, 20));
+    mana a = gfx_rect(0, 0, 10, 10);
+    mana b = gfx_rect(5, 5, 10, 10);
+    mana inter = a.intersection(b);
+    mudraya("%ld %ld %ld %ld %ld %ld\n", a.intersects(b), inter.x, inter.y, inter.w, inter.h, inter.area());
+    mana loin = gfx_rect(20, 0, 5, 5);
+    mana vide = a.intersection(loin);
+    mudraya("%ld %ld %ld %ld %ld\n", a.intersects(loin), vide.x, vide.w, vide.is_empty(), a.intersects(gfx_rect(10, 0, 5, 10)));
+    mana boite = a.bounding_box(loin);
+    mana boite_vide = a.bounding_box(gfx_rect(0, 0, 0, 0));
+    mudraya("%ld %ld %ld %ld %ld %ld\n", boite.x, boite.y, boite.w, boite.h, boite_vide.w, boite_vide.h);
+    pratigaccha 0;
+}

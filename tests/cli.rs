@@ -189,11 +189,13 @@ fn temporary_files_are_removed_on_success_and_failure() {
     );
 
     // Échec de llc : le répertoire temporaire est quand même supprimé.
+    // (AGNI_NO_CACHE : sinon le binaire déjà caché serait réutilisé.)
     let o = w
         .agnic()
         .arg("run")
         .arg(&ok)
         .env("AGNI_LLC", "/bin/false")
+        .env("AGNI_NO_CACHE", "1")
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
@@ -214,6 +216,7 @@ fn temporary_files_are_removed_on_success_and_failure() {
         .arg("run")
         .arg(&ok)
         .env("AGNI_LLC", w.path().join("absent"))
+        .env("AGNI_NO_CACHE", "1")
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(1));
@@ -260,6 +263,7 @@ fn runtime_object_is_cached() {
     let objs: Vec<_> = fs::read_dir(&cache)
         .unwrap()
         .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("runtime-"))
         .collect();
     assert_eq!(objs.len(), 1, "{:?}", objs);
     let name = objs[0].file_name().to_string_lossy().into_owned();
@@ -269,10 +273,18 @@ fn runtime_object_is_cached() {
         name
     );
 
-    // Deuxième exécution : réutilise le même objet (pas de nouveau fichier).
+    // Deuxième exécution : réutilise le même objet runtime (pas de nouveau
+    // fichier runtime ; le binaire de run est lui-même mis en cache P3).
     let o = w.agnic().arg("run").arg(&src).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&o.stdout), "namaste\n");
-    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("runtime-"))
+            .count(),
+        1
+    );
 
     // Cache inutilisable (XDG_CACHE_HOME pointe vers un fichier) : repli.
     let file = w.write("pas_un_dossier", "x");

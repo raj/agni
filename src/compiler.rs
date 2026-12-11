@@ -14,6 +14,7 @@ use crate::diag::{self, Diag, Err, Span};
 use crate::lexer::Lexer;
 use crate::parser::{Parser, std_dir};
 use crate::typechecker::TypeChecker;
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
@@ -122,6 +123,9 @@ pub struct CompilerOptions {
     /// Active les vérifications arithmétiques à l'exécution (débordement i64).
     /// Également impliqué par `-O 0`.
     pub debug_checks: bool,
+    /// Produire une bibliothèque partagée (.so) des fonctions `export` (P3) :
+    /// `main` devient optionnel.
+    pub shared: bool,
 }
 
 pub struct Compiler;
@@ -129,7 +133,17 @@ pub struct Compiler;
 impl Compiler {
     /// Compile `input_file` en exécutable natif ; renvoie le chemin du binaire.
     pub fn compile(options: CompilerOptions) -> Result<PathBuf, Diag> {
-        let output_bin = resolve_output_path(&options.input_file, options.output_file.as_deref())?;
+        let output_bin = match options.output_file.as_deref() {
+            Some(o) => resolve_output_path(&options.input_file, Some(o))?,
+            None if options.shared => {
+                let stem = options.input_file.file_stem().unwrap_or_default();
+                let ext = if cfg!(windows) { "dll" } else { "so" };
+                options
+                    .input_file
+                    .with_file_name(format!("{}.{}", stem.to_string_lossy(), ext))
+            }
+            None => resolve_output_path(&options.input_file, None)?,
+        };
         let ll_dest = if options.emit_llvm {
             let ll = llvm_ir_path_for(&output_bin);
             ensure_not_input(&options.input_file, &ll)?;
@@ -145,6 +159,7 @@ impl Compiler {
             &output_bin,
             options.opt_level,
             options.debug_checks,
+            options.shared,
             ll_dest.as_deref(),
             &tmp,
         )?;
@@ -166,10 +181,32 @@ impl Compiler {
         debug_checks: bool,
         args: &[OsString],
     ) -> Result<ExitStatus, Diag> {
+        // Cache de binaires (P3) : un second `agnic run` du même source
+        // (mêmes sources importées et stdlib) réutilise le binaire compilé.
+        let cached = cached_run_bin(input_file, debug_checks);
+        if let Some(bin) = cached.as_ref().filter(|p| p.is_file()) {
+            return Command::new(bin).args(args).status().map_err(|e| {
+                Diag::error(format!("Erreur lors de l'exécution du binaire : {}", e))
+            });
+        }
         let tmp = TempDir::new("agni-run")
             .map_err(|e| format!("Impossible de créer le répertoire temporaire : {}", e))?;
         let bin = tmp.path().join("programme");
-        build(input_file, &bin, OptLevel::O2, debug_checks, None, &tmp)?;
+        build(
+            input_file,
+            &bin,
+            OptLevel::O2,
+            debug_checks,
+            false,
+            None,
+            &tmp,
+        )?;
+        if let Some(cache_path) = &cached {
+            if let Some(parent) = cache_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::copy(&bin, cache_path);
+        }
 
         Command::new(&bin)
             .args(args)
@@ -177,6 +214,70 @@ impl Compiler {
             .map_err(|e| Diag::error(format!("Erreur lors de l'exécution du binaire : {}", e)))
         // `tmp` (et donc le binaire) est supprimé après la fin du programme.
     }
+}
+
+/// Clé du cache `agnic run` (P3) : FNV-1a sur la version, le mode debug, le
+/// source d'entrée, tous les `.ag` de son répertoire (imports relatifs) et
+/// ceux de la stdlib. `None` si le cache est désactivé ou illisible.
+fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
+    if cache_disabled() {
+        return None;
+    }
+    let dir = cache_dir()?;
+    fn collect_ag(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for entry in entries {
+            if entry.is_dir() {
+                let name = entry.file_name().unwrap_or_default();
+                if !matches!(
+                    name.to_string_lossy().as_ref(),
+                    ".git" | "target" | ".agni-packages"
+                ) {
+                    collect_ag(&entry, out);
+                }
+            } else if entry.extension().is_some_and(|e| e == "ag") {
+                out.push(entry);
+            }
+        }
+    }
+    let mut files: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+    files.insert(input_file.to_path_buf());
+    if let Some(parent) = input_file.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let mut v = Vec::new();
+        collect_ag(parent, &mut v);
+        files.extend(v);
+    } else {
+        let mut v = Vec::new();
+        collect_ag(Path::new("."), &mut v);
+        files.extend(v);
+    }
+    let mut std_files = Vec::new();
+    collect_ag(&std_dir(), &mut std_files);
+    files.extend(std_files);
+
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in (bytes.len() as u64).to_le_bytes().iter().chain(bytes) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    feed(b"agni-run-v2");
+    feed(AGNIC_VERSION.as_bytes());
+    feed(&[debug_checks as u8]);
+    feed(input_file.to_string_lossy().as_bytes());
+    for f in &files {
+        feed(f.to_string_lossy().as_bytes());
+        feed(&fs::read(f).ok()?);
+    }
+    let name = if cfg!(windows) {
+        format!("run-{h:016x}.exe")
+    } else {
+        format!("run-{h:016x}")
+    };
+    Some(dir.join(name))
 }
 
 /// Frontend sur un source déjà lu : 1. analyse lexicale, 2. analyse syntaxique
@@ -196,6 +297,16 @@ pub fn frontend_str_with_symbols(
     name: &str,
     base_dir: Option<PathBuf>,
 ) -> Result<(Program, Vec<crate::typechecker::SymbolInfo>), Diag> {
+    frontend_with_info(source, name, base_dir, false).map(|(program, syms, _)| (program, syms))
+}
+
+/// Frontend complet : programme, symboles LSP et spans BCE prouvés (P3).
+pub(crate) fn frontend_with_info(
+    source: &str,
+    name: &str,
+    base_dir: Option<PathBuf>,
+    allow_no_main: bool,
+) -> Result<(Program, Vec<crate::typechecker::SymbolInfo>, HashSet<Span>), Diag> {
     // Nouvelle compilation : oublier les sources de la précédente.
     diag::reset();
     // 1. Analyse lexicale
@@ -212,9 +323,11 @@ pub fn frontend_str_with_symbols(
     if crate::monomorph::has_generics(&ast) {
         ast = crate::monomorph::monomorphize(&ast)?;
     }
-    let symbols = TypeChecker::new().check_concrete_with_symbols(&ast)?;
+    let (symbols, bounds) = TypeChecker::new()
+        .allow_no_main(allow_no_main)
+        .check_concrete_with_info(&ast)?;
 
-    Ok((ast, symbols))
+    Ok((ast, symbols, bounds))
 }
 
 /// Module LLVM IR complet d'un source, produit entièrement en mémoire : aucun
@@ -226,9 +339,14 @@ pub fn compile_to_ir(
     base_dir: Option<PathBuf>,
     debug_checks: bool,
 ) -> Result<String, Diag> {
-    let ast = frontend_str(source, name, base_dir)?;
+    let (ast, _symbols, bounds) = frontend_with_info(source, name, base_dir, false)?;
+    for w in diag::take_warnings() {
+        eprintln!("{w}");
+    }
     diag::set_current(Span::NONE);
-    CodeGen::new(debug_checks).generate(&ast)
+    let mut cg = CodeGen::new(debug_checks);
+    cg.set_proven_bounds(bounds);
+    cg.generate(&ast)
 }
 
 /// Frontend commun à `compile`, `check` et `run` : lecture du fichier, puis
@@ -243,7 +361,31 @@ fn frontend(input_file: &Path) -> Result<Program, Diag> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    frontend_str(&source, &input_file.to_string_lossy(), Some(parent_dir))
+    let program = frontend_str(&source, &input_file.to_string_lossy(), Some(parent_dir))?;
+    for w in diag::take_warnings() {
+        eprintln!("{w}");
+    }
+    Ok(program)
+}
+
+/// Comme [`frontend`], avec les spans BCE (P3) pour le codegen.
+fn frontend_info(input_file: &Path, allow_no_main: bool) -> Result<(Program, HashSet<Span>), Diag> {
+    let source = fs::read_to_string(input_file)
+        .map_err(|e| format!("Impossible de lire le fichier {:?}: {}", input_file, e))?;
+
+    let parent_dir = input_file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let (program, _symbols, bounds) = frontend_with_info(
+        &source,
+        &input_file.to_string_lossy(),
+        Some(parent_dir),
+        allow_no_main,
+    )?;
+    Ok((program, bounds))
 }
 
 /// Chaîne complète : frontend → LLVM IR → llc → gcc. Les intermédiaires sont
@@ -254,10 +396,11 @@ fn build(
     output_bin: &Path,
     opt: OptLevel,
     debug_checks: bool,
+    shared: bool,
     ll_dest: Option<&Path>,
     tmp: &TempDir,
 ) -> Result<(), Diag> {
-    let ast = frontend(input_file)?;
+    let (ast, bounds) = frontend_info(input_file, shared)?;
 
     // 4. Génération du code LLVM IR
     // Mode debug : les contrôles d'overflow arithmétique sont émis si
@@ -265,7 +408,9 @@ fn build(
     // demandée (-O 0) — un build non optimisé est un build de debug.
     let debug_checks = debug_checks || opt == OptLevel::O0;
     diag::set_current(Span::NONE);
-    let llvm_ir = CodeGen::new(debug_checks).generate(&ast)?;
+    let mut codegen = CodeGen::new(debug_checks);
+    codegen.set_proven_bounds(bounds);
+    let llvm_ir = codegen.generate(&ast)?;
 
     let ll_path = tmp.path().join("module.ll");
     fs::write(&ll_path, &llvm_ir).map_err(|e| {
@@ -298,6 +443,9 @@ fn build(
     // après `-lm -pthread`, dans l'ordre de déclaration, dédoublonnées.
     let runtime_obj = runtime_object(tmp, opt)?;
     let mut gcc = Command::new("gcc");
+    if shared {
+        gcc.arg("-shared").arg("-fPIC");
+    }
     gcc.arg(&obj_path)
         .arg(&runtime_obj)
         .arg("-lm")

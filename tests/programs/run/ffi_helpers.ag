@@ -1,0 +1,14 @@
+// P3 — module ffi : strlen/strcmp via vakyam, abs i32 saturé sur INT_MIN,
+// paramètre de sortie T& de frexp (libm).
+aayaata "std/ffi.ag";
+karyam mukhyam() -> purnanka {
+    mana s = "bon" + "jour";
+    mudraya("%ld %ld %ld %ld\n", ffi_cstr_len("abc"), ffi_cstr_len(""), ffi_cstr_len(s), ffi_cstr_is_empty(""));
+    mudraya("%ld %ld %ld\n", ffi_cstr_compare("abc", "abd"), ffi_cstr_compare("b", "a"), ffi_cstr_compare("x", "x"));
+    mudraya("%ld %ld %ld\n", ffi_cstr_equal("mula", "mula"), ffi_cstr_equal("mula", "autre"), ffi_cstr_is_empty("z"));
+    mudraya("%ld %ld %ld\n", ffi_abs_i32(-7 as i32) as i64, ffi_abs_i32(9 as i32) as i64, ffi_abs_i32((0 - 2147483647 - 1) as i32) as i64);
+    parivartya e = 0;
+    mana m = ffi_frexp(8.0, &e);
+    mudraya("%f %ld\n", m, e);
+    pratigaccha 0;
+}

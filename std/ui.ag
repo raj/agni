@@ -1,0 +1,67 @@
+// 🔥 मूल ui (mula::ui) - Widget bouton et pile verticale (P3, purs)
+//
+// Button : un Rect (voir std/gfx.ag) et un label. Le test de passage
+// suit la sémantique du Rect : bord gauche/haut inclus, bord droit/bas
+// exclus, bouton vide intouchable. `ui_stack_vertical` réempile une
+// copie des boutons à x fixe, hauteurs inchangées, `gap` entre chacun
+// (gap négatif ramené à 0) ; la pile d'origine n'est pas modifiée.
+
+aayaata "std/gfx.ag";
+
+rupam Button { rect: Rect, label: vakyam }
+
+karyam ui_button(x: purnanka, y: purnanka, w: purnanka, h: purnanka, label: vakyam) -> Button {
+    pratigaccha Button { rect: gfx_rect(x, y, w, h), label: label };
+}
+
+karyam ui_button_at(rect: Rect, label: vakyam) -> Button {
+    pratigaccha Button { rect: rect, label: label };
+}
+
+sadhayati Button {
+    karyam hit_test(px: purnanka, py: purnanka) -> satyam {
+        pratigaccha idam.rect.contains_point(px, py);
+    }
+
+    karyam with_label(label: vakyam) -> Button {
+        pratigaccha Button { rect: idam.rect, label: label };
+    }
+}
+
+// Copie réempilée verticalement à partir de (x, y) ; chaque bouton
+// garde sa largeur, sa hauteur et son label.
+karyam ui_stack_vertical(buttons: shreni[Button], x: purnanka, y: purnanka, gap: purnanka) -> shreni[Button] {
+    parivartya step: purnanka = gap;
+    yadi (step < 0) {
+        step = 0;
+    }
+    mana out: shreni[Button] = [];
+    parivartya cursor: purnanka = y;
+    parivartya i: purnanka = 0;
+    yavat (i < buttons.dairghyam()) {
+        mana b: Button = buttons[i];
+        b.rect = gfx_rect(x, cursor, b.rect.w, b.rect.h);
+        out.yojaya(b);
+        cursor = cursor + b.rect.h + step;
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+// Hauteur totale de la pile : somme des hauteurs + gap * (n - 1) ; 0 si vide.
+karyam ui_stack_total_height(buttons: shreni[Button], gap: purnanka) -> purnanka {
+    yadi (buttons.dairghyam() == 0) {
+        pratigaccha 0;
+    }
+    parivartya step: purnanka = gap;
+    yadi (step < 0) {
+        step = 0;
+    }
+    parivartya total: purnanka = 0;
+    parivartya i: purnanka = 0;
+    yavat (i < buttons.dairghyam()) {
+        total = total + buttons[i].rect.h;
+        i = i + 1;
+    }
+    pratigaccha total + step * (buttons.dairghyam() - 1);
+}

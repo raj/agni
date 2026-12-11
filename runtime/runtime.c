@@ -15,6 +15,7 @@
 #include <math.h>
 #include <time.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -1708,6 +1709,47 @@ int64_t* agni_os_read_bytes(const char* path) {
     size_t got = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     return agni_bytes_wrap(buf, (int64_t)got, 1);
+}
+
+// Sous-processus (P3) : fork/execvp + attente ; renvoie le code de sortie,
+// 128+signal si tué, -1 si l'exécution n'a pas pu démarrer. `args` est une
+// श्रेणी[vakyam] ([len][pointeurs…]) ; chaque élément est copié en chaîne C.
+int64_t agni_os_spawn(const char* path, int64_t* args) {
+    if (!path || !args) return -1;
+    int64_t n = args[0];
+    if (n < 0) return -1;
+    char** argv = (char**)agni_stack_alloc((uint64_t)(n + 2) * sizeof(char*));
+    argv[0] = (char*)path;
+    const int64_t* elems = (const int64_t*)((const char*)args + 8);
+    for (int64_t i = 0; i < n; i++) {
+        const int64_t* elem = (const int64_t*)(intptr_t)elems[i];
+        if (!elem) {
+            argv[i + 1] = (char*)"";
+            continue;
+        }
+        int64_t len = elem[0];
+        if (len < 0) len = 0;
+        char* copy = (char*)agni_stack_alloc((uint64_t)len + 1);
+        memcpy(copy, (const char*)elem + 8, (size_t)len);
+        copy[len] = '\0';
+        argv[i + 1] = copy;
+    }
+    argv[n + 1] = NULL;
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        execvp(path, argv);
+        _exit(127);
+    }
+    int status = 0;
+    pid_t w;
+    do {
+        w = waitpid(pid, &status, 0);
+    } while (w < 0 && errno == EINTR);
+    if (w < 0) return -1;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return -1;
 }
 
 // Écriture binaire par longueur explicite ; 1 si tout est écrit.

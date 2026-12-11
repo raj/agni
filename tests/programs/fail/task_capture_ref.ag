@@ -1,0 +1,7 @@
+// P3 shared-nothing : une référence ne peut pas être capturée par une tâche.
+karyam mukhyam() -> purnanka {
+    parivartya x: purnanka = 5;
+    parivartya r: purnanka& = &x;
+    mana t = asamakalika { pratigaccha r; };
+    pratigaccha pratikshasva(t);
+}

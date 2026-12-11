@@ -717,14 +717,14 @@ fn is_danda(c: char) -> bool {
 }
 
 fn is_ident_start(c: char) -> bool {
-    !is_danda(c) && (c.is_alphabetic() || c == '_' || ('\u{0900}'..='\u{097F}').contains(&c))
+    !is_danda(c) && (c.is_alphabetic() || c == '_' || ('\u{0900}'..='\u{0DFF}').contains(&c))
 }
 
 fn is_ident_continue(c: char) -> bool {
     !is_danda(c)
         && (c.is_alphanumeric()
             || c == '_'
-            || ('\u{0900}'..='\u{097F}').contains(&c)
+            || ('\u{0900}'..='\u{0DFF}').contains(&c)
             || ('\u{A8E0}'..='\u{A8FF}').contains(&c) // Devanagari Extended
             // Marques combinantes (normalisées ensuite en NFC) :
             || crate::unicode_nfc::combining_class(c) != 0
@@ -786,6 +786,22 @@ pub fn normalize_nfc(input: &str) -> String {
         return input.to_string();
     }
     let mut chars: Vec<char> = input.chars().collect();
+    // Ligatures latines repliées (ﬁ -> fi) : même jeton que la séquence.
+    if chars.iter().any(|c| ('\u{FB00}'..='\u{FB06}').contains(c)) {
+        let mut folded: Vec<char> = Vec::with_capacity(chars.len());
+        for ch in chars {
+            match ch {
+                '\u{FB00}' => folded.extend("ff".chars()),
+                '\u{FB01}' => folded.extend("fi".chars()),
+                '\u{FB02}' => folded.extend("fl".chars()),
+                '\u{FB03}' => folded.extend("ffi".chars()),
+                '\u{FB04}' => folded.extend("ffl".chars()),
+                '\u{FB05}' | '\u{FB06}' => folded.extend("st".chars()),
+                _ => folded.push(ch),
+            }
+        }
+        chars = folded;
+    }
     // Décompositions canoniques singletones d'abord (ex. Å U+212B -> U+00C5).
     for ch in chars.iter_mut() {
         while let Some(to) = crate::unicode_nfc::canonical_singleton(*ch) {
@@ -848,6 +864,137 @@ fn hangul_compose(a: char, b: char) -> Option<char> {
         return char::from_u32(a + (b - 0x11A7));
     }
     None
+}
+
+/// Mots-clés translittérés en écritures tamoule et bengalie (P3) :
+/// mêmes tokens que le devanāgarī et le latin.
+const EXTRA_SCRIPT_KEYWORDS: &[(&str, TokenKind)] = &[
+    // Tamoul (தமிழ்)
+    ("காரியம்", TokenKind::Karyam),
+    ("முக்யம்", TokenKind::Mukhyam),
+    ("பூர்ணாங்கம்", TokenKind::Purnanka),
+    ("தசாம்சம்", TokenKind::Dashamsha),
+    ("வாக்கியம்", TokenKind::Vakya),
+    ("சூன்யம்", TokenKind::Shunyam),
+    ("மன", TokenKind::Mana),
+    ("பரிவர்த்ய", TokenKind::Parivartya),
+    ("யதி", TokenKind::Yadi),
+    ("அன்யதா", TokenKind::Anyatha),
+    ("யாவத்", TokenKind::Yavat),
+    ("பிரதி", TokenKind::Prati),
+    ("அனு", TokenKind::Anu),
+    ("பிரதிகச்ச", TokenKind::Pratigaccha),
+    ("முத்ரய", TokenKind::Mudraya),
+    ("ரூபம்", TokenKind::Rupam),
+    ("ஜாதி", TokenKind::Jati),
+    ("பரீக்ஷா", TokenKind::Pariksha),
+    ("க்ஷேத்ரம்", TokenKind::Kshetram),
+    ("ஸ்ரேணி", TokenKind::Shreni),
+    ("சத்யம்", TokenKind::Satyam),
+    ("மித்யா", TokenKind::Mithya),
+    ("த்யஜ", TokenKind::Tyaj),
+    ("புனஃ", TokenKind::Punah),
+    // Bengali (বাংলা)
+    ("কার্যম্", TokenKind::Karyam),
+    ("মুখ্যম্", TokenKind::Mukhyam),
+    ("পূর্ণাঙ্কঃ", TokenKind::Purnanka),
+    ("দশাংশঃ", TokenKind::Dashamsha),
+    ("বাক্যম্", TokenKind::Vakya),
+    ("শূন্যম্", TokenKind::Shunyam),
+    ("মান", TokenKind::Mana),
+    ("পরিবর্ত্য", TokenKind::Parivartya),
+    ("যদি", TokenKind::Yadi),
+    ("অন্যথা", TokenKind::Anyatha),
+    ("যবত্", TokenKind::Yavat),
+    ("প্রতি", TokenKind::Prati),
+    ("অনু", TokenKind::Anu),
+    ("প্রতিগচ্ছ", TokenKind::Pratigaccha),
+    ("মুদ্রয়", TokenKind::Mudraya),
+    ("রূপম্", TokenKind::Rupam),
+    ("সাধয়তি", TokenKind::Sadhayati),
+    ("ইদম্", TokenKind::Idam),
+    ("জাতি", TokenKind::Jati),
+    ("পরীক্ষা", TokenKind::Pariksha),
+    ("ক্ষেত্রম্", TokenKind::Kshetram),
+    ("শ্রেণী", TokenKind::Shreni),
+    ("সত্যম্", TokenKind::Satyam),
+    ("মিথ্যা", TokenKind::Mithya),
+    ("ত্যজ", TokenKind::Tyaj),
+    ("পুনঃ", TokenKind::Punah),
+];
+
+/// Mots-clés supplémentaires depuis un fichier externe (P3, extensibilité) :
+/// `$AGNI_KEYWORDS_FILE`, lignes `mot<TAB>NomDuToken` (ex. `Karyam`).
+/// Chargé une seule fois par processus ; les introspections sont ignorées en cas d'erreur.
+fn extra_keyword_file(ident: &str) -> Option<TokenKind> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<HashMap<String, TokenKind>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut map = HashMap::new();
+        if let Some(path) = std::env::var_os("AGNI_KEYWORDS_FILE").filter(|v| !v.is_empty())
+            && let Ok(text) = std::fs::read_to_string(path)
+        {
+            for line in text.lines() {
+                let mut parts = line.splitn(2, ['\t', ' ']);
+                let (Some(word), Some(name)) = (parts.next(), parts.next()) else {
+                    continue;
+                };
+                let tok = match name.trim() {
+                    "Karyam" => TokenKind::Karyam,
+                    "Mukhyam" => TokenKind::Mukhyam,
+                    "Purnanka" => TokenKind::Purnanka,
+                    "Dashamsha" => TokenKind::Dashamsha,
+                    "Vakya" => TokenKind::Vakya,
+                    "Shunyam" => TokenKind::Shunyam,
+                    "Mana" => TokenKind::Mana,
+                    "Parivartya" => TokenKind::Parivartya,
+                    "Yadi" => TokenKind::Yadi,
+                    "Tarhi" => TokenKind::Tarhi,
+                    "Anyatha" => TokenKind::Anyatha,
+                    "Yavat" => TokenKind::Yavat,
+                    "Prati" => TokenKind::Prati,
+                    "Anu" => TokenKind::Anu,
+                    "Pratigaccha" => TokenKind::Pratigaccha,
+                    "Mudraya" => TokenKind::Mudraya,
+                    "Tyaj" => TokenKind::Tyaj,
+                    "Punah" => TokenKind::Punah,
+                    "Satyam" => TokenKind::Satyam,
+                    "Mithya" => TokenKind::Mithya,
+                    "Rupam" => TokenKind::Rupam,
+                    "Dharma" => TokenKind::Dharma,
+                    "Sadhayati" => TokenKind::Sadhayati,
+                    "Idam" => TokenKind::Idam,
+                    "Jati" => TokenKind::Jati,
+                    "Pariksha" => TokenKind::Pariksha,
+                    "Kshetram" => TokenKind::Kshetram,
+                    "Shreni" => TokenKind::Shreni,
+                    "Asamakalika" => TokenKind::Asamakalika,
+                    "Pratikshasva" => TokenKind::Pratikshasva,
+                    "Nadi" => TokenKind::Nadi,
+                    "Ayaata" => TokenKind::Ayaata,
+                    "Bahyam" => TokenKind::Bahyam,
+                    "Guard" => TokenKind::Guard,
+                    "Defer" => TokenKind::Defer,
+                    "Vidhi" => TokenKind::Vidhi,
+                    "Global" => TokenKind::Global,
+                    "Gupta" => TokenKind::Gupta,
+                    "Prakata" => TokenKind::Prakata,
+                    "Null" => TokenKind::Null,
+                    "Namespace" => TokenKind::Namespace,
+                    "Nityam" => TokenKind::Nityam,
+                    "Prakara" => TokenKind::Prakara,
+                    "Nishchayam" => TokenKind::Nishchayam,
+                    "Matra" => TokenKind::Matra,
+                    "Visthapanam" => TokenKind::Visthapanam,
+                    _ => continue,
+                };
+                map.insert(word.trim().to_string(), tok);
+            }
+        }
+        map
+    });
+    table.get(ident).cloned()
 }
 
 fn match_keyword_or_ident(ident: &str) -> TokenKind {
@@ -947,7 +1094,15 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "मात्रा" | "matra" => TokenKind::Matra,
         "विस्थापनम्" | "visthapanam" => TokenKind::Visthapanam,
 
-        _ => TokenKind::Ident(ident.to_string()),
+        _ => {
+            if let Some((_, tok)) = EXTRA_SCRIPT_KEYWORDS.iter().find(|(w, _)| *w == ident) {
+                tok.clone()
+            } else if let Some(tok) = extra_keyword_file(ident) {
+                tok
+            } else {
+                TokenKind::Ident(ident.to_string())
+            }
+        }
     }
 }
 
@@ -1393,6 +1548,23 @@ mod tests {
         assert_eq!(normalize_nfc("e\u{302}\u{301}"), "\u{1ebf}");
         // Décomposition canonique singletons : ANGSTROM SIGN -> Å précomposé.
         assert_eq!(normalize_nfc("\u{212b}"), "\u{c5}");
+        // Ligature ﬁ repliée : même jeton que la séquence « fi ».
+        assert_eq!(kinds("a\u{fb01}b"), kinds("afib"));
+        // Conjointe devanāgarī (क + virama + ष) : un seul identifiant, inchangé.
+        assert_eq!(
+            normalize_nfc("\u{915}\u{94d}\u{937}"),
+            "\u{915}\u{94d}\u{937}"
+        );
+        assert!(matches!(
+            kinds("\u{915}\u{94d}\u{937}")[0],
+            TokenKind::Ident(_)
+        ));
+        // Mots-clés tamouls/bengalis (P3) : mêmes tokens qu'en devanāgarī.
+        assert_eq!(
+            kinds("\u{0b95}\u{0bbe}\u{0bb0}\u{0bbf}\u{0baf}\u{0bae}\u{0bcd} x")[0],
+            TokenKind::Karyam
+        );
+        assert_eq!(kinds("\u{9ae}\u{9be}\u{9a8} x")[0], TokenKind::Mana);
         assert_eq!(normalize_nfc("\u{1100}\u{1161}"), "\u{ac00}");
         // क + nukta : composition exclue en Unicode, NFC le laisse décomposé.
         assert_eq!(normalize_nfc("\u{915}\u{93c}"), "\u{915}\u{93c}");

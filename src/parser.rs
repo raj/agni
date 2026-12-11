@@ -169,7 +169,10 @@ fn resolve_versioned_import_in(
     if let Some(base) = base_dir {
         let installed = base
             .join(".agni-packages")
-            .join(format!("{repo}@{version}"))
+            .join(format!(
+                "{}@{version}",
+                crate::fetch::sanitized_package_name(repo)
+            ))
             .join(format!("{nom}.ag"));
         if installed.exists() {
             return Ok(installed);
@@ -449,6 +452,12 @@ impl Parser {
                         Some(TokenKind::Jati) => enums.push(self.parse_enum()?),
                         Some(TokenKind::Dharma) => traits.push(self.parse_trait()?),
                         Some(TokenKind::Karyam) => functions.push(self.parse_function()?),
+                        Some(TokenKind::Ident(s)) if s == "recursive" || s == "export" => {
+                            functions.push(self.parse_function()?);
+                        }
+                        Some(TokenKind::Ident(s)) if s == "casefn" => {
+                            functions.push(self.parse_case_function()?);
+                        }
                         Some(TokenKind::Nityam) => consts.push(self.parse_const()?),
                         Some(TokenKind::Global) => globals.push(self.parse_global()?),
                         Some(TokenKind::Bahyam) | Some(TokenKind::Ident(_)) if next_is_extern => {
@@ -480,6 +489,12 @@ impl Parser {
                 }
                 TokenKind::Sadhayati => {
                     impls.push(self.parse_impl()?);
+                }
+                TokenKind::Ident(s) if s == "casefn" => {
+                    functions.push(self.parse_case_function()?);
+                }
+                TokenKind::Ident(s) if s == "recursive" || s == "export" => {
+                    functions.push(self.parse_function()?);
                 }
                 TokenKind::Ident(_) => {
                     if self.looks_like_impl_after_ident() {
@@ -1080,6 +1095,22 @@ impl Parser {
     fn parse_function(&mut self) -> Result<Function, Diag> {
         let private = self.parse_visibility_prefix();
         let origin = self.origin_here(private);
+        // Marqueurs contextuels `recursive` / `export` (P3), dans tout ordre.
+        let mut recursive = false;
+        let mut exported = false;
+        loop {
+            match self.peek().kind.clone() {
+                TokenKind::Ident(s) if s == "recursive" => {
+                    recursive = true;
+                    self.advance();
+                }
+                TokenKind::Ident(s) if s == "export" => {
+                    exported = true;
+                    self.advance();
+                }
+                _ => break,
+            }
+        }
         self.expect(&TokenKind::Karyam, "attendu mot-clé 'कार्यम्' ou 'karyam'")?;
 
         // Nom de la fonction (soit un identifiant, soit 'mukhyam' / 'मुख्यम्' qui correspond à main)
@@ -1121,10 +1152,88 @@ impl Parser {
 
         Ok(Function {
             name,
+            recursive,
+            exported,
             type_params,
             params,
             return_type,
             body,
+            namespace: self.current_namespace.clone(),
+            origin,
+        })
+    }
+
+    /// Fonction `case` (P3) : `casefn nom(p: T) -> R { Variante(x) => expr; … }`
+    /// désucrée en fonction ordinaire dont le corps est
+    /// `return pariksha(p) { … }` — l'exhaustivité suit celle du match.
+    fn parse_case_function(&mut self) -> Result<Function, Diag> {
+        let private = self.parse_visibility_prefix();
+        let origin = self.origin_here(private);
+        self.advance(); // consume 'casefn'
+        let name_tok = self.advance().clone();
+        let name = match name_tok.kind {
+            TokenKind::Mukhyam => "main".to_string(),
+            TokenKind::Ident(n) => n,
+            other => {
+                return Err(format!(
+                    "Nom de fonction 'case' invalide {:?} à {}:{}",
+                    other, name_tok.line, name_tok.col
+                ));
+            }
+        };
+        let mut type_params = self.parse_optional_type_params()?;
+        self.expect(
+            &TokenKind::LParen,
+            "attendu '(' après le nom de la fonction 'case'",
+        )?;
+        let params = self.parse_params(true, &mut type_params)?;
+        self.expect(&TokenKind::RParen, "attendu ')' après les paramètres")?;
+        if params.len() != 1 {
+            return Err(format!(
+                "Erreur à {}:{} : une fonction 'case' prend exactement un paramètre à dispatcher",
+                name_tok.line, name_tok.col
+            ));
+        }
+        let mut return_type = Type::Shunyam;
+        if self.match_token(&TokenKind::Arrow) || self.match_token(&TokenKind::Colon) {
+            return_type = self.parse_return_type()?;
+        }
+        self.expect(
+            &TokenKind::LBrace,
+            "attendu '{' pour ouvrir les bras de la fonction 'case'",
+        )?;
+        let saved_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        let mut arms = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            arms.push(self.parse_match_arm()?);
+            self.match_token(&TokenKind::Comma);
+            self.match_token(&TokenKind::Semicolon);
+        }
+        self.loop_depth = saved_loop_depth;
+        let end_span = self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' fermant les bras de la fonction 'case'",
+        )?;
+        let scrut = Expr::new(ExprKind::Variable(params[0].name.clone()), name_tok.span);
+        let match_expr = Expr::new(
+            ExprKind::Match {
+                expr: Box::new(scrut),
+                arms,
+            },
+            name_tok.span.to(end_span.span),
+        );
+        Ok(Function {
+            name,
+            recursive: false,
+            exported: false,
+            type_params,
+            params,
+            return_type,
+            body: vec![Statement::new(
+                StatementKind::Return(Some(match_expr)),
+                name_tok.span.to(end_span.span),
+            )],
             namespace: self.current_namespace.clone(),
             origin,
         })
@@ -4978,6 +5087,18 @@ mod tests {
         );
         assert!(e.contains("attendu 'अन्यथा' (else)"), "err={e}");
     }
+    #[test]
+    fn test_parse_recursive_and_export_markers() {
+        let prog = parse_ok(
+            "recursive karyam f(n: purnanka) -> purnanka { pratigaccha n; }\n\
+             export karyam g() -> purnanka { pratigaccha 1; }\n\
+             prakata recursive karyam h() -> purnanka { pratigaccha 2; }",
+        );
+        assert!(prog.functions[0].recursive && !prog.functions[0].exported);
+        assert!(prog.functions[1].exported && !prog.functions[1].recursive);
+        assert!(prog.functions[2].recursive);
+    }
+
     #[test]
     fn test_parse_defer() {
         // P2 vague 4 : enregistrement, loop_depth remis à 0 dans le corps.

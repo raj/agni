@@ -1,0 +1,7 @@
+// P3 — sous-processus : os_run lance une commande et rend son code de sortie.
+aayaata "std/os.ag";
+karyam mukhyam() -> purnanka {
+    mana code: purnanka = os_run("echo", ["bonjour", "monde"]);
+    mudraya("code=%ld\n", code);
+    pratigaccha 0;
+}

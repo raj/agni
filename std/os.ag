@@ -4,7 +4,8 @@
 // os_read_dir(path) -> shreni[vakyam], os_read_bytes(path) -> shreni[u8],
 // os_write_bytes(path, data) -> purnanka, os_platform() -> vakyam,
 // os_is_dir(path) / os_is_file(path) -> satyam.
-// Ci-dessous : existence, suppression et création via libc (extern).
+// Ci-dessous : existence, suppression, création via libc (extern) et
+// lancement de sous-processus via le builtin os_spawn.
 
 extern fn access(path: vakyam, mode: i32) -> i32;
 extern fn remove(path: vakyam) -> i32;
@@ -20,4 +21,11 @@ karyam os_remove(path: vakyam) -> purnanka {
 
 karyam os_mkdir(path: vakyam) -> purnanka {
     pratigaccha mkdir(path, 511 as u32) as purnanka;
+}
+
+// Lance un sous-processus (fork/execvp côté runtime), attend sa fin et
+// renvoie son code de sortie (128+signal si tué, -1 si non démarré).
+// `args` ne contient pas le nom du programme (argv[0] = path).
+karyam os_run(path: vakyam, args: shreni[vakyam]) -> purnanka {
+    pratigaccha os_spawn(path, args);
 }

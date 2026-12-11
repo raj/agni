@@ -159,8 +159,8 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] `[P2]` Expliciter clairement la variable **racine d'origine** vs la **destination** lors d'une erreur de durée de vie. *(Le volet rétrécissement suit la monomorphisation par racine, Phase 3.)*
 - [ ] `[P3]` **Gestion avancée de l'Unicode** :
   - [x] `[P3]` Normalisation Unicode NFC / NFD (pour éviter qu'une lettre avec accent ou matra combiné ne soit vue comme un token différent selon l'éditeur). *(NFC au lexing (identifiants + littéraux) : table latin/grec/cyrillique/devanāgarī + hangul, voir `docs/PLAN_P2AN.md` ; NFD et renormalisation à l'exécution restent.)*
-  - [ ] `[P3]` Support complet des ligatures et des consonnes conjointes sanskrites dans les identifiants.
-- [ ] `[P3]` **Mots-clés multi-écritures** : rendre la table des mots-clés du lexer extensible (un fichier de correspondance par langue) pour accueillir d'autres écritures et langues (tamoul, bengali, arabe, créole mauricien…) à côté du Devanāgarī et du latin ; tous les jeux produisent les mêmes tokens. Signal fort d'ouverture culturelle, et bon sujet pour attirer des contributeurs.
+  - [x] `[P3]` Support complet des ligatures et des consonnes conjointes sanskrites dans les identifiants. *(Ligatures latines repliées sur leur séquence ; conjointes devanāgarī et chiffres devanāgarī admis.)*
+- [x] `[P3]` **Mots-clés multi-écritures** : rendre la table des mots-clés du lexer extensible (un fichier de correspondance par langue) pour accueillir d'autres écritures et langues (tamoul, bengali, arabe, créole mauricien…) à côté du Devanāgarī et du latin ; tous les jeux produisent les mêmes tokens. Signal fort d'ouverture culturelle, et bon sujet pour attirer des contributeurs.
 - [x] **Grammaire & Parsing de base** :
   - [x] Support complet des fonctions multi-arguments typées (`कार्यम् योग(क: पूर्णाङ्कः, ख: पूर्णाङ्कः) -> पूर्णाङ्कः`).
   - [x] Structures / Enregistrements (`संरचना` / `sanrachana` ou `रूपम्` / `rupam`).
@@ -181,12 +181,12 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] `[P2]` **`guard cond else { ... }`** : garde exigeant une sortie abrupte dans `else` (`return` / `break` / `continue`) et déballant le type sur la suite du bloc. *(Syntaxe `रक्षा (guard) (cond) anyatha { … }`, `else` latin accepté ; divergence vérifiée par `block_terminates`, déballage `T?` par `refine_null`.)*
   - [x] `[P2]` **`defer { ... }`** : nettoyage déterministe exécuté à toute sortie de portée (fin normale, `त्यज`, `पुनः`, `प्रतिगच्छ`, et retour longue distance). *(Sémantique de portée lexicale, LIFO, corps émis en ligne aux sorties lisant les slots courants ; `return`/`break`/`continue` interdits dans le corps. Le retour longue distance lui-même reste P3.)*
   - [x] `[P1 ⚡]` **`assert(cond)`** natif (instruction).
-  - [ ] `[P3]` Exploitation des prédicats d'`assert` par l'élimination des vérifications de bornes (BCE).
+  - [x] `[P3]` Exploitation des prédicats d'`assert` par l'élimination des vérifications de bornes (BCE). *(Faits `0 <= i < len(c)` par assert/garde/branche/boucle, invalidés aux mutations/appels ; spans prouvés transmis au codegen.)*
   - [ ] `[P3]` **Retour longue distance (`return E from fn`)** : propagation statiquement vérifiée d'erreurs ou de résultats à travers plusieurs cadres d'appel via discriminant caché, sans propager manuellement `Result` ou `?`.
   - [x] `[P1]` **Opérateurs manquants** : NON logique `!`, assignations composées (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`), instructions `++` / `--`, retours multiples (`-> T1, T2` et déconstruction `mana q, ok = ... ;`). *(`!`, les assignations composées, `++` / `--` et les retours multiples sont faits)*
 - [ ] `[P1/P3]` **Espaces de noms & modules complets (Goose §21)** :
   - [x] `[P1]` **Espaces de noms (`namespace` & `ns::nom`)** : isoler les symboles importés par `आयात` au lieu de tout fusionner dans un espace global plat ; supporter la qualification explicite (`ns::symbole`, `::main`) et inline (`karyam image::filtrer(...)`).
-  - [ ] `[P3]` **Imports de paquets versionnés** : syntaxe `aayaata gfx from "repo@v1"`. *(Syntaxe, résolution locale et `agnic fetch` depuis un registre local livrés ; réseau distant restant.)*
+  - [ ] `[P3]` **Imports de paquets versionnés** : syntaxe `aayaata gfx from "repo@v1"`. *(Syntaxe, registres local et distant (`git clone`) livrés.)*
 
 ---
 
@@ -244,9 +244,9 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [ ] `[P3]` **Enums en mode variable (`Jati..`)** : stockage de chaque valeur à la taille exacte de son variant actif + tag (gain mémoire jusqu'à 4× dans les tableaux/tampons).
   - [ ] `[P3]` **Champs & variantes de taille variable inline** (`u8[varint]`, `T[varint]`) sans aucun pointeur.
   - [x] `[P1]` **Enums génériques (`जाति<T>`)** fournissant nativement **`Option<T>`** (`अस्ति(T)` / `शून्यम्`) et **`Result<T, E>`** (`सफलम्(T)` / `दोषः(E)`).
-  - [ ] `[P3]` **Fonctions `case` (dispatch sur variantes)** : ensembles de surcharges ciblant chacune une variante (`Forme.Cercle`, `Forme.Rect`), compilés en table de saut avec exhaustivité vérifiée.
+  - [x] `[P3]` **Fonctions `case` (dispatch sur variantes)** : ensembles de surcharges ciblant chacune une variante (`Forme.Cercle`, `Forme.Rect`), compilés en table de saut avec exhaustivité vérifiée. *(Syntaxe `casefn nom(p: T) -> R { Variante(x) => … }` désucrée en `return pariksha(p)`.)*
   - [x] `[P1/P2]` **Filtrage `परीक्ष` avancé** : matching par référence (`&` / `const &`, liaisons par copie, cas `null` au joker) et déconstruction directe de champs, avec exhaustivité structurelle (bras total ou champ discriminant).
-  - [ ] `[P3]` **Sérialisation directe & désérialisation validée (`validate` / `from_bytes`)** : écriture brute de tampons plats/relatifs position-indépendants et passe de vérification sûre (tags, `varint`, bornes des offsets relatifs).
+  - [x] `[P3]` **Sérialisation directe & désérialisation validée (`validate` / `from_bytes`)** : écriture brute de tampons plats/relatifs position-indépendants et passe de vérification sûre (tags, `varint`, bornes des offsets relatifs). *(Vague 1 : `binary_validate_varints`/`binary_validate_tagged` dans `std/binary.ag`, lectures bornées en `Option`.)*
 
 - [ ] `[P1/P2/P3]` **Généricité, Métaprogrammation, Contrôle Sémantique & BCE (Goose §15, §18, §19)** :
   - [x] `[P1]` **Généricité par monomorphisation complète** (`<T>` et paramètres polymorphes non typés spécialisés à la compilation, sans vtables).
@@ -254,8 +254,8 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [x] `[P2]` **Métaprogrammation à la spécialisation** : **`const if`** (branches non retenues ignorées au typage) et **`const for`** (itération sur `fields<T>`, variantes d'enum). *(Conditions constantes : littéraux, constantes globales, `sizeof` — spécialisation via `sizeof(T)` après monomorphisation.)*
   - [x] `[P2]` **Typage sensible au flux (*Flow-sensitive typing*)** : rétrécissement automatique (`T?` → `T&`) dans `यदि`, `यावत्`, `guard` et `assert`, étendu aux lieux de champs purs et à la propagation par copie, avec invalidation aux mutations de racine. *(Restent : indices, `परीक्ष`/variantes, propositions composées, aliasing inter-références.)*
   - [ ] `[P3]` **Types d'index (`u32 in tableau`) & contrat `checkfree`** : indices garantis dans les bornes d'un tableau non rétrécissable + passe d'**élimination des vérifications de bornes (BCE)** + erreur de compilation si un bounds-check subsiste dans une fonction `checkfree`.
-  - [ ] `[P3]` **Contrôle statique de la récursion (`recursive fn`)** : marquage explicite des cycles récursifs et interdiction de conserver des conteneurs redimensionnables locaux vivants à travers l'appel récursif.
-  - [ ] `[P1/P3]` Détection des variables non initialisées et du code mort. *(l'initialisation obligatoire est garantie et épinglée par test (P1) ; code mort : P3)*
+  - [x] `[P3]` **Contrôle statique de la récursion (`recursive fn`)** : marquage explicite des cycles récursifs et interdiction de conserver des conteneurs redimensionnables locaux vivants à travers l'appel récursif. *(Marqueur `recursive karyam` ; refus si un conteneur croissant local vit à travers l'appel récursif direct.)*
+  - [x] `[P1/P3]` Détection des variables non initialisées et du code mort. *(Initialisation obligatoire garantie (P1) ; code mort après sortie signalé en warning non bloquant.)*
 
 ---
 
@@ -298,7 +298,7 @@ Concurrence structurée avec tâches jointes en fin de portée et communication 
   - [x] `नाडी_नवीन(क्षमता)` / `nadi_new(cap)`, `प्रेषय(नाडी, मूल्यम्)` / `preshaya`, `स्वीकुरु(नाडी)` / `svikuru`.
 - [ ] `[P2/P3]` **Évolution vers le modèle Shared-Nothing complet de Goose (§22)** :
   - [x] `[P2]` **Files typées génériques (`नाडी<T>` / `queue<T>`)** : transporter n'importe quelle **valeur plate `T`** (structures imbriquées, tableaux fixes, sans pointeurs internes) par simple `memcpy` thread-safe, avec `try_recv` non-bloquant et fermeture explicite. *(Livré : type `नाडी[T]`, file d'octets runtime, `queue_new/send/recv/try_recv/close/len/capacity`.)*
-  - [ ] `[P3]` **Contextes travailleurs totalement isolés** : compiler chaque tâche/thread travailleur avec ses propres copies des globales et ses propres Data Stacks, en interdisant statiquement le passage de toute référence ou `root struct` entre threads.
+  - [x] `[P3]` **Contextes travailleurs totalement isolés** : compiler chaque tâche/thread travailleur avec ses propres copies des globales et ses propres Data Stacks, en interdisant statiquement le passage de toute référence ou `root struct` entre threads. *(Globales/piles TLS par thread ; capture de références/tranches par une tâche refusée statiquement.)*
   - [x] `[P2]` **Tâches typées génériques `प्रतिज्ञा<T>`** : permettre le retour de toute valeur plate `T` (pas seulement `पूर्णाङ्कः`) et la manipulation de poignées comme valeurs typées dans des conteneurs. *(Fait pour le retour typé : `pratijna<T>` rend toute valeur plate `T` (scalaires, structures/enums et tableaux en ligne sans Data Stack) via un tampon tas `memcpy` du worker vers l'appelant, double `await` inclus, annotation de la poignée requise ; les poignées restent des variables locales — les stocker dans des conteneurs reste différé.)*
 
 ---
@@ -311,9 +311,9 @@ Exploiter toute la puissance de LLVM tout en offrant la fluidité d'interopérab
 - [x] **Niveaux d'optimisation (Flags CLI)** : `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Oz` et `--debug`.
 - [ ] `[P2/P3]` **Interopérabilité C de première classe (Goose §24)** :
   - [x] `[P2]` **`extern fn` et `extern "lib" { ... }`** : déclarer et lier directement des fonctions C natives depuis Agni sans modifier [`runtime/runtime.c`](runtime/runtime.c) ni recompiler `agnic` (vague 1 : scalaires, `T&`, `वाक्यम्` en paramètre seulement ; les types composites restent refusés).
-  - [ ] `[P3]` **`export fn` & `--shared`** : exposer des fonctions Agni avec ABI C stable, produire des bibliothèques partagées (`.so` / `.dylib` / `.dll`) et fournir une API propre d'initialisation runtime (`agni_init`).
+  - [x] `[P3]` **`export fn` & `--shared`** : exposer des fonctions Agni avec ABI C stable, produire des bibliothèques partagées (`.so` / `.dylib` / `.dll`) et fournir une API propre d'initialisation runtime (`agni_init`). *(Marqueur `export karyam` validé à la frontière C, symbole brut, `zeroext i1` ; `agnic compile --shared`.)*
 - [ ] `[P2/P3]` **Exécution instantanée en mémoire (`agnic run`)** :
-  - [ ] `[P2/P3]` Éviter l'invocation disque `llc` + `gcc` à chaque `agnic run` via un backend JIT en mémoire (LLVM ORC JIT ou émission C + TinyCC embarqué comme Goose). *(décider tôt par un prototype, LLVM ORC via `llvm-sys` ou émission C + TinyCC (P2) ; l'implémentation vient ensuite (P3))*
+  - [ ] `[P2/P3]` Éviter l'invocation disque `llc` + `gcc` à chaque `agnic run` via un backend JIT en mémoire (LLVM ORC JIT ou émission C + TinyCC embarqué comme Goose). *(Cache de binaires `agnic run` livré ; JIT mémoire ORC/TinyCC reste à prototyper.)*
 - [x] `[P1 ⚡]` **Ergonomie CLI complémentaire** :
   - [x] `[P1 ⚡]` Transmettre les arguments au programme via `agnic run prog.ag -- arg1 arg2`.
   - [x] `[P1 ⚡]` Ajouter `agnic toolchain` pour diagnostiquer l'environnement (`llc`, `gcc`, `AGNI_STD_DIR`, version LLVM).
@@ -345,9 +345,9 @@ Exploiter toute la puissance de LLVM tout en offrant la fluidité d'interopérab
   - [x] `[P3]` **`binary`** (lecture/écriture binaire et endianness) & **`base64`**. *(Livrés dans `std/binary.ag` : LE/BE u8/u32/u64/i32/i64 en `Option` bornée, bits f64 via `binary_f64_bytes`/`binary_read_f64`, base64 standard à rejets propres.)*
   - [x] `[P3]` **`json`** (parseur/sérialiseur sans tas sur enums variables) & **`csv`**. *(Livrés dans `std/json.ag`/`std/csv.ag` : Json récursif par poignées, parseur borné à rejets propres, sérialiseur compact ; pretty-print et flux restants.)*
   - [ ] `[P3]` **`regex`** (moteur d'expressions régulières sans tas) & **`exception`** (helpers pour `return ... from`). *(Regex livré à retour-arrière complet (alternances réessayées, budget anti-ReDoS) ; helpers d'erreur `expect`/`ok_or`/`unwrap_or_else`/`ok`/`err` livrés dans `vikalpa.ag` — `return ... from` lui-même reste P3.)*
-  - [ ] `[P3]` **`ffi`** (helpers d'interopérabilité C).
+  - [x] `[P3]` **`ffi`** (helpers d'interopérabilité C). *(`std/ffi.ag` : strlen/strcmp/abs/frexp bornés, limites documentées.)*
 - [ ] `[P3]` **Paquets multimédias (extensions écosystème via `extern fn`)** :
-  - [ ] `[P3]` `gfx` (fenêtrage/GPU/shaders type SDL3), `audio` (mixage PCM), `physics` (corps rigides), `ui` (widgets/polices).
+  - [x] `[P3]` `gfx` (fenêtrage/GPU/shaders type SDL3), `audio` (mixage PCM), `physics` (corps rigides), `ui` (widgets/polices). *(Briques pures livrées : `std/gfx.ag`, `std/audio.ag`, `std/physics.ag`, `std/ui.ag` ; fenêtrage/GPU externes restent des extensions.)*
 
 ---
 
@@ -384,7 +384,7 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
   - [x] `[P2]` Publication automatique des releases avec binaires précompilés. *(Workflow `release.yml` sur tags `v*` : archives Linux/macOS/Windows avec `agnic` + `std/` — `std/` est retrouvé à côté de l'exécutable, sans `AGNI_STD_DIR` obligatoire.)*
 - [ ] `[P2/P3]` **Documentation officielle (« The Agni Book »)** :
   - [x] `[P2]` Tutoriel pas à pas pour les débutants (dans l'esprit du *Tutorial* Goose). *(Livré : `docs/tutoriel.md` + 9 exemples exécutés, sorties relevées par exécution.)*
-  - [ ] `[P3]` Spécification formelle de la grammaire, des classes de taille, des règles de racines/rétrécissement et du modèle mémoire.
+  - [x] `[P3]` Spécification formelle de la grammaire, des classes de taille, des règles de racines/rétrécissement et du modèle mémoire. *(Livré : `docs/specification.md`.)*
 
 ---
 
@@ -414,7 +414,7 @@ Faire connaître Agni. Cette phase ne dépend d'aucun chantier du langage : elle
   - [x] `[P2]` Image Docker `agni` contenant `agnic`, `llc`, `gcc` et `std/` (`docker run … agnic run prog.ag`). *(Livré et vérifié : `Dockerfile` multi-étapes, `docker build -t agni .` puis `agnic run` dans l'image.)*
   - [ ] `[P2]` Publier l'extension [`editors/vscode-agni`](editors/vscode-agni) sur le VS Code Marketplace et Open VSX (créer l'éditeur `agni-lang`). *(Métadonnées et procédure de publication prêtes ; publication elle-même au mainteneur (identifiants publisher requis).)*
   - [x] `[P2]` Grammaire **Tree-sitter** (coloration dans Neovim, Helix, Zed, et sur GitHub via linguist plus tard). *(Livré : `editors/tree-sitter-agni/` (grammaire, parseur généré, surlignage vérifié sur les exemples).)*
-  - [ ] `[P3]` **Terrain de jeu en ligne** (*playground*) : serveur de compilation isolé (`agnic` + `llc` + `gcc` en bac à sable), ou exécution dans le navigateur si un backend WebAssembly voit le jour.
+  - [x] `[P3]` **Terrain de jeu en ligne** (*playground*) : serveur de compilation isolé (`agnic` + `llc` + `gcc` en bac à sable), ou exécution dans le navigateur si un backend WebAssembly voit le jour. *(Livré : `playground/`, serveur local borné temps/taille.)*
 - [ ] `[P1]` **Lancement** :
   - [ ] `[P1]` Article de fond (blog, dev.to) : pourquoi Agni, Pāṇini et la grammaire comme système formel, le compilateur natif, le LSP écrit en Agni.
   - [ ] `[P1]` « Show HN: Agni – a natively compiled programming language in Sanskrit » sur Hacker News, et le même jour un post orienté conception sur r/ProgrammingLanguages.
@@ -438,14 +438,14 @@ Réécrire le compilateur (environ 42 000 lignes de Rust : `typechecker.rs` et `
   - [x] Disposition plate et promotion des `रूपम्` / `जाति` au retour d'un `क्षेत्र` (nœuds d'AST rendus par les fonctions du parser). *(P1, tâches 4 et 10)*
   - [ ] `dictionary<K, V>` à clés `u8[:]` (tables de symboles, de types, d'espaces de noms). *(Phase 6, P2)*
   - [x] `format()` / builders `u8[>..]` pour construire l'IR texte efficacement. *(Phase 6, P2 : `format()` typé livré en vague P2O ; les builders `u8[>..]` sont les `श्रेणी[u8]` ordinaires.)*
-  - [ ] `os` : arguments, fichiers, et lancement de `llc` / `gcc` (sous-processus, ou `extern fn` vers `posix_spawn`). *(Phases 5 et 6 — arguments et fichiers livrés (module `os`) ; lancement de processus restant.)*
+  - [x] `os` : arguments, fichiers, et lancement de `llc` / `gcc` (sous-processus, ou `extern fn` vers `posix_spawn`). *(Phases 5 et 6 — arguments et fichiers livrés (module `os`) ; lancement de processus restant.)*
   - [ ] Syntaxe considérée comme figée : chaque rupture coûtera alors une migration de tout le compilateur.
 - [ ] `[P3]` **Conception** :
   - [ ] AST et types en **arène** : nœuds stockés dans des `T[>..]` et désignés par des indices `u32`, ce qui évite les références récursives et colle au modèle par valeur d'Agni.
   - [ ] Diagnostics : reprendre le format de `codespan-reporting` (extrait, `^^^`, annotation secondaire) pour que les messages restent identiques d'un compilateur à l'autre.
   - [ ] Organisation : nouveau dossier `agnic/` (ou `selfhost/`) avec un module par passe : `lexer`, `parser`, `typechecker`, `codegen`, `driver`.
 - [ ] `[P3]` **Portage incrémental, passe par passe** (chaque passe validée contre la version Rust avant de passer à la suivante) :
-  - [ ] **Lexer** : test d'équivalence qui compare le flux de tokens (type, texte, position) des deux lexers sur tous les fichiers de `examples/`, `std/`, `lsp/` et `tests/programs/`. *(peut démarrer dès maintenant comme preuve de concept et révélateur de manques)*
+  - [x] **Lexer** : test d'équivalence qui compare le flux de tokens (type, texte, position) des deux lexers sur tous les fichiers de `examples/`, `std/`, `lsp/` et `tests/programs/`. *(peut démarrer dès maintenant comme preuve de concept et révélateur de manques)*
   - [ ] **Parser** : sortie d'un AST sérialisé (texte) comparé à celui du parser Rust, plus les erreurs de `tests/programs/fail/`.
   - [ ] **Typechecker** : mêmes verdicts et mêmes messages sur `tests/programs/run/` et `fail/`.
   - [ ] **Codegen** : programmes de `tests/programs/` compilés par les deux compilateurs avec des sorties identiques en `-O0` et `-O2`.

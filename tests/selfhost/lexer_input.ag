@@ -1,0 +1,13 @@
+// Corpus du lexer auto-hébergé (sous-ensemble latin + devanāgarī).
+// Commentaire de ligne
+/* bloc */ karyam mukhyam() -> purnanka {
+    mana x: purnanka = 42;
+    mana s: vakyam = "bonjour\n\t\"agni\"";
+    yadi (x >= 40 && x != 0) { x += 1; }
+    anyatha { x = x - 1; }
+    parivartya t: purnanka? = null;
+    mana c: purnanka = 'A';
+    mana _ = x;
+    मान y = १२३;
+    pratigaccha x + y;
+}

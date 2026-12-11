@@ -1,0 +1,18 @@
+// P3 — module audio : saturation [-1, 1], silence, mixage mono, entrelacé
+// stéréo (canal absent = silence), pic et RMS déterministes.
+aayaata "std/audio.ag";
+karyam mukhyam() -> purnanka {
+    mudraya("%f %f %f\n", audio_clamp_sample(-2.0), audio_clamp_sample(0.25), audio_clamp_sample(2.0));
+    mana sil = audio_silence(3);
+    mudraya("%ld %f %f %ld\n", sil.dairghyam(), sil[0], sil[2], audio_silence(-1).dairghyam());
+    mana a: shreni[dashamsha] = [0.5, -0.25, 2.0];
+    mana b: shreni[dashamsha] = [0.75, 0.25];
+    mana mix = audio_mix_mono(a, b);
+    mudraya("%ld %f %f %f\n", mix.dairghyam(), mix[0], mix[1], mix[2]);
+    mana st = audio_to_stereo([0.5, -2.0], [0.25]);
+    mudraya("%ld %f %f %f %f\n", st.dairghyam(), st[0], st[1], st[2], st[3]);
+    mana cl = audio_clamped(a);
+    mudraya("%f %f %f\n", cl[0], cl[1], cl[2]);
+    mudraya("%f %f %f %f\n", audio_peak(a), audio_peak(audio_silence(2)), audio_rms([0.5, -0.5, 0.5, -0.5]), audio_rms(audio_silence(0)));
+    pratigaccha 0;
+}

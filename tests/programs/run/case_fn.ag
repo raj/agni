@@ -1,0 +1,15 @@
+// P3 — fonctions `case` : dispatch sur variantes désucré en match exhaustif.
+jati Forme {
+    Cercle(dashamsha),
+    Carre(dashamsha),
+    Vide
+}
+casefn aire(f: Forme) -> dashamsha {
+    Forme::Cercle(r) => 3.14159 * r * r;
+    Forme::Carre(c) => c * c;
+    Forme::Vide => 0.0;
+}
+karyam mukhyam() -> purnanka {
+    mudraya("%f %f\n", aire(Forme::Cercle(2.0)), aire(Forme::Carre(4.0)));
+    pratigaccha 0;
+}
