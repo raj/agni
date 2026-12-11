@@ -2916,8 +2916,8 @@ impl CodeGen {
         }
     }
 
-    /// Push dynamique (योजय) en position d'instruction : réécriture du
-    /// pointeur (déplacé en cas de recopie) dans le conteneur d'origine.
+    /// Push dynamique (योजय) en position d'instruction : la cible est une
+    /// variable `श्रेणी` croissante (pile propre) ou un champ de `रूपम्`.
     fn generate_push_statement(
         &mut self,
         object: &Expr,
@@ -2927,23 +2927,13 @@ impl CodeGen {
     ) -> Result<(), Diag> {
         let (new_ptr, _) = self.generate_shreni_push(object, args, locals, out)?;
         match object.kind() {
-            // Variable locale : stockage du pointeur étendu dans l'alloca
+            // Variable locale croissante : mise à jour de l'alloca (l'adresse
+            // reste identique sur sa pile propre).
             ExprKind::Variable(name) => {
                 let (slot, var_ty) = locals
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
-                // Étape 9 : push au travers d'une référence — réécrire le
-                // pointeur étendu dans le stockage désigné, pas dans le slot
-                // de la référence.
-                if matches!(var_ty, Type::Ref { .. }) {
-                    let ref_ptr = self.load_value(&var_ty, &slot, out);
-                    out.push_str(&format!(
-                        "  store i64* {}, i64** {}, align 8\n",
-                        new_ptr, ref_ptr
-                    ));
-                    return Ok(());
-                }
                 if !matches!(var_ty, Type::Shreni(_)) {
                     return Err(format!(
                         "La méthode 'योजय' (push) cible une variable non-tableau : '{}'",
@@ -2955,52 +2945,12 @@ impl CodeGen {
                     new_ptr, slot
                 ));
             }
-            // Case de tableau imbriqué : réécriture via GEP typé + store
-            ExprKind::IndexAccess { array, index } => {
-                let (outer_val, outer_ty) = self.generate_expr(array, locals, out)?;
-                let (outer_val, outer_ty) = self.deref_if_ref(outer_val, &outer_ty, out);
-                let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
-                let idx_val =
-                    self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
-                let ptr = match &outer_ty {
-                    Type::Shreni(elem_ty) => {
-                        self.emit_array_element_ptr(&outer_val, &idx_val, elem_ty, out)
-                    }
-                    Type::Slice(elem_ty) => {
-                        let (base, len) = self.slice_field_ptrs(&outer_val, elem_ty, out);
-                        out.push_str(&format!(
-                            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
-                            idx_val, len
-                        ));
-                        self.emit_elem_gep(&base, &idx_val, elem_ty, out)
-                    }
-                    _ => {
-                        return Err("Le push imbriqué attend un tableau de tableaux".to_string());
-                    }
-                };
-                out.push_str(&format!(
-                    "  store i64* {}, i64** {}, align 8\n",
-                    new_ptr, ptr
-                ));
-            }
-            // Champ de structure : stockage dans le créneau du champ
-            ExprKind::FieldAccess {
-                object: f_obj,
-                field,
-            } => {
-                let (obj_ptr, struct_name) = self.generate_struct_ptr(f_obj, locals, out)?;
-                let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
-                if !matches!(f_ty, Type::Shreni(_)) {
-                    return Err(format!("Le champ '{}' n'est pas une श्रेणी (tableau)", field));
-                }
-                out.push_str(&format!(
-                    "  store i64* {}, i64** {}, align 8\n",
-                    new_ptr, f_ptr
-                ));
-            }
+            // Champ de structure : le créneau du champ est déjà mis à jour par
+            // `generate_shreni_push` (y compris en position d'expression).
+            ExprKind::FieldAccess { .. } => {}
             other => {
                 return Err(format!(
-                    "Le push ('योजय') en instruction doit cibler une variable, une case de tableau ou un champ ; cible non supportée : {:?}",
+                    "Le push ('योजय') doit cibler une variable croissante ou un champ de रूपम् ; cible non supportée : {:?}",
                     other
                 ));
             }
@@ -3833,8 +3783,9 @@ impl CodeGen {
         Ok(ch)
     }
 
-    /// Génère l'appel au push dynamique (योजय / yojaya / push) sur une श्रेणी.
-    /// Retourne le registre du tableau étendu (nouveau pointeur en cas de recopie).
+    /// Génère l'appel au push dynamique (योजय / yojaya / push) sur une श्रेणी :
+    /// variable locale croissante (pile propre, jamais de recopie) ou champ de
+    /// `रूपम्` (pile commune, champ mis à jour en cas de recopie).
     fn generate_shreni_push(
         &mut self,
         object: &Expr,
@@ -3842,22 +3793,56 @@ impl CodeGen {
         locals: &Locals,
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
-        let (obj_val, obj_ty) = self.generate_expr(object, locals, out)?;
-        // Push au travers d'une référence (étape 9) : désigné = tableau.
-        let (obj_val, obj_ty) = self.deref_if_ref(obj_val, &obj_ty, out);
-        if !matches!(obj_ty, Type::Shreni(_)) {
-            return Err(format!(
-                "La méthode 'योजय' (yojaya / push) s'applique à une श्रेणी (tableau), trouvé '{}'",
-                obj_ty
-            ));
-        }
         if args.len() != 1 {
             return Err(
                 "La méthode 'योजय' (yojaya / push) attend exactement un argument".to_string(),
             );
         }
+        enum PushTarget {
+            OwnStack(i64),
+            FieldSlot(String),
+        }
+        let (obj_val, obj_ty, target) = match object.kind() {
+            ExprKind::Variable(name) => {
+                let (slot, var_ty) = locals
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let stack_id = self
+                    .ctx
+                    .growable_slots
+                    .get(&slot)
+                    .map(|(id, _)| *id)
+                    .ok_or_else(|| {
+                        format!(
+                            "Erreur interne du compilateur : la variable '{}' n'a pas de pile propre pour 'योजय'",
+                            name
+                        )
+                    })?;
+                let obj_val = self.load_value(&var_ty, &slot, out);
+                (obj_val, var_ty, PushTarget::OwnStack(stack_id))
+            }
+            ExprKind::FieldAccess {
+                object: f_obj,
+                field,
+            } => {
+                let (obj_ptr, struct_name) = self.generate_struct_ptr(f_obj, locals, out)?;
+                let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                let obj_val = self.load_value(&f_ty, &f_ptr, out);
+                (obj_val, f_ty, PushTarget::FieldSlot(f_ptr))
+            }
+            other => {
+                return Err(format!(
+                    "Erreur interne du compilateur : cible de 'योजय' non supportée : {:?}",
+                    other
+                ));
+            }
+        };
         let Type::Shreni(elem_ty) = &obj_ty else {
-            unreachable!("le type tableau vient d'être vérifié")
+            return Err(format!(
+                "La méthode 'योजय' (yojaya / push) s'applique à une श्रेणी (tableau), trouvé '{}'",
+                obj_ty
+            ));
         };
         let (val, val_ty) = self.generate_expr(&args[0], locals, out)?;
         let val = match self.try_shreni_convert(val.clone(), &val_ty, elem_ty, out) {
@@ -3871,24 +3856,14 @@ impl CodeGen {
             old_len, obj_val
         ));
         let new_ptr = self.new_reg();
-        // Variable croissante locale : extension O(1) sur sa pile propre,
-        // jamais de recopie (adresses stables).
-        let own_stack = if let ExprKind::Variable(name) = object.kind() {
-            locals
-                .get(name)
-                .and_then(|(slot, _)| self.ctx.growable_slots.get(slot).cloned())
-                .map(|(id, _)| id)
-        } else {
-            None
-        };
-        match own_stack {
-            Some(stack_id) => {
+        match &target {
+            PushTarget::OwnStack(stack_id) => {
                 out.push_str(&format!(
                     "  {} = call i64* @agni_array_push_id(i64 {}, i64* {}, i64 {})\n",
                     new_ptr, stack_id, obj_val, elem_size
                 ));
             }
-            None => {
+            PushTarget::FieldSlot(_) => {
                 out.push_str(&format!(
                     "  {} = call i64* @agni_array_push(i64* {}, i64 {})\n",
                     new_ptr, obj_val, elem_size
@@ -3908,6 +3883,12 @@ impl CodeGen {
                 elem_ty_str,
                 dst,
                 llvm_align(elem_ty)
+            ));
+        }
+        if let PushTarget::FieldSlot(f_ptr) = target {
+            out.push_str(&format!(
+                "  store i64* {}, i64** {}, align 8\n",
+                new_ptr, f_ptr
             ));
         }
         Ok((new_ptr, obj_ty))

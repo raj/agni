@@ -577,9 +577,10 @@ int64_t* agni_array_push(int64_t* arr, uint64_t elem_size) {
     uint64_t arr_bytes = 8 + (uint64_t)len * elem_size;
     char* arr_start = (char*)arr;
 
-    // Tableaux historiques : pile commune (id 0). Le repli ci-dessous reste
-    // nécessaire tant que des श्रेणी vivent sur la pile commune ; l'étape 8.3
-    // donnera aux variables `T[>..]` leur propre pile (push sans recopie).
+    // Champs श्रेणी d'une रूपम् sur la pile commune (id 0) : extension en
+    // place si le tableau est au sommet, repli par recopie sinon. Les
+    // variables locales `T[>..]` ont leur propre pile et passent par
+    // `agni_array_push_id` sans jamais recopier.
     AgniStack* common = (agni_stacks_count > 0) ? &agni_stacks[AGNI_STACK_COMMON_ID] : NULL;
     if (common != NULL && common->base != NULL
         && arr_start >= common->base
@@ -653,9 +654,9 @@ static void* agni_promote_bytes(const void* val, uint64_t bytes, uint64_t entry_
 }
 
 // Pousse un élément (non initialisé) sur la pile propre d'une variable
-// `T[>..]` (étape 8) : avancement exact, jamais de recopie — l'adresse de
-// l'en-tête (et donc des éléments) est stable pour toute la durée de vie de
-// la variable. Le codegen écrit ensuite la valeur à l'ancien indice.
+// `T[>..]` : avancement exact, jamais de recopie — l'adresse de l'en-tête
+// (et donc des éléments) est stable pour toute la durée de vie de la variable.
+// Le codegen écrit ensuite la valeur à l'ancien indice.
 int64_t* agni_array_push_id(int64_t id, int64_t* arr, uint64_t elem_size) {
     if (!arr) {
         agni_panic("Tentative d'ajout (योजय / push) dans un tableau nul (Null pointer)");
@@ -671,20 +672,12 @@ int64_t* agni_array_push_id(int64_t id, int64_t* arr, uint64_t elem_size) {
     }
     char* arr_start = (char*)arr;
     if (arr_start < st->base || arr_start >= st->base + st->cap) {
-        int64_t* res = agni_array_new(len + 1, elem_size);
-        memcpy(res + 1, arr + 1, (size_t)len * elem_size);
-        return res;
+        agni_panic("योजय (push) : erreur interne du compilateur (tableau hors de sa pile propre)");
     }
     uint64_t arr_off = (uint64_t)(arr_start - st->base);
     uint64_t arr_end = arr_off + 8 + (uint64_t)len * elem_size;
     if (arr_end != st->top) {
-        // Le tableau vit ailleurs que sur la pile propre de la variable :
-        // une réaffectation à travers une référence (`a.yojaya` sur `T&`)
-        // a pu le remplacer. Recopie sur la pile commune : l'invariant de
-        // la pile propre n'est pas réparable ici, mais la valeur reste juste.
-        int64_t* res = agni_array_new(len + 1, elem_size);
-        memcpy(res + 1, arr + 1, (size_t)len * elem_size);
-        return res;
+        agni_panic("योजय (push) : erreur interne du compilateur (tableau absent du sommet de sa pile propre)");
     }
     if (elem_size > st->cap - st->top) {
         agni_panic("Dépassement de capacité de la pile de données (Data Stack Overflow)");
