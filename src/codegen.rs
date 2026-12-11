@@ -460,6 +460,7 @@ impl CodeGen {
             | Type::DynBoundedArray(_)
             | Type::VarintArray(_)
             | Type::GrowShrinkArray(_) => "i64*".to_string(),
+            Type::Queue(_) => "i8*".to_string(),
             Type::FixedArray(elem, k) => format!("[{} x {}]", k, self.llvm_type(elem)),
             Type::BoundedArray(elem, k) => {
                 format!("{{ i64, [{} x {}] }}", k, self.llvm_type(elem))
@@ -510,6 +511,7 @@ impl CodeGen {
             | Type::DynBoundedArray(_)
             | Type::VarintArray(_)
             | Type::GrowShrinkArray(_)
+            | Type::Queue(_)
             | Type::Nadi
             | Type::Pratijna
             | Type::Ref { .. }
@@ -6381,7 +6383,11 @@ impl CodeGen {
                     out,
                 )
             }
-            ExprKind::Call { func, args, .. } => self.generate_call(func, args, locals, out),
+            ExprKind::Call {
+                func,
+                type_args,
+                args,
+            } => self.generate_call(func, type_args, args, locals, out),
             ExprKind::ArrayLit(elements) => {
                 self.generate_array_literal(elements, None, locals, out)
             }
@@ -7256,6 +7262,7 @@ impl CodeGen {
     fn generate_call(
         &mut self,
         func: &str,
+        type_args: &[Type],
         args: &[Expr],
         locals: &Locals,
         out: &mut String,
@@ -7288,6 +7295,149 @@ impl CodeGen {
                             r, val
                         ));
                         Ok((r, Type::Int(IntKind::I64)))
+                    }
+                }
+            }
+            "queue_new" => {
+                let elem = type_args.first().ok_or_else(|| {
+                    "Erreur interne : queue_new sans paramètre de type".to_string()
+                })?;
+                let (cap_val, cap_ty) = self.generate_expr(&args[0], locals, out)?;
+                let cap_val =
+                    self.emit_convert(&cap_val, &cap_ty, &Type::Int(IntKind::I64), out)?;
+                let (mut elem_size, _) = self.layout_size_and_align(elem)?;
+                if elem_size == 0 {
+                    elem_size = 1;
+                }
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i8* @agni_tqueue_new(i64 {}, i64 {})\n",
+                    r, cap_val, elem_size
+                ));
+                Ok((r, Type::Queue(Box::new(elem.clone()))))
+            }
+            "queue_send" | "queue_recv" | "queue_try_recv" | "queue_close" | "queue_len"
+            | "queue_capacity" => {
+                let (qv, qt) = self.generate_expr(&args[0], locals, out)?;
+                let (qv, qt) = self.deref_if_ref(qv, &qt, out);
+                let elem_ty = match &qt {
+                    Type::Queue(e) => (**e).clone(),
+                    other => {
+                        return Err(format!(
+                            "Erreur interne : '{func}' sur un non-canal typé '{other}'"
+                        ));
+                    }
+                };
+                let elem_str = self.llvm_type(&elem_ty);
+                match func {
+                    "queue_close" => {
+                        out.push_str(&format!(
+                            "  call void @agni_tqueue_close(i8* {})
+",
+                            qv
+                        ));
+                        Ok(("0".to_string(), Type::Shunyam))
+                    }
+                    "queue_len" | "queue_capacity" => {
+                        let fname = if func == "queue_len" {
+                            "agni_tqueue_len"
+                        } else {
+                            "agni_tqueue_capacity"
+                        };
+                        let r = self.new_reg();
+                        out.push_str(&format!("  {} = call i64 @{} (i8* {})\n", r, fname, qv));
+                        Ok((r, Type::Int(IntKind::I64)))
+                    }
+                    "queue_send" => {
+                        let (val, _) =
+                            self.generate_expr_for_target(&args[1], &elem_ty, locals, out)?;
+                        let tmp = self.alloca(&elem_ty);
+                        self.store_value(&elem_ty, &val, &tmp, out)?;
+                        let bc = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = bitcast {}* {} to i8*\n",
+                            bc, elem_str, tmp
+                        ));
+                        out.push_str(&format!(
+                            "  call void @agni_tqueue_send(i8* {}, i8* {})\n",
+                            qv, bc
+                        ));
+                        Ok(("0".to_string(), Type::Shunyam))
+                    }
+                    _ => {
+                        // recv / try_recv : tampon de sortie + défaut.
+                        let try_only = func == "queue_try_recv";
+                        let (dval, _) =
+                            self.generate_expr_for_target(&args[1], &elem_ty, locals, out)?;
+                        let def_slot = self.alloca(&elem_ty);
+                        self.store_value(&elem_ty, &dval, &def_slot, out)?;
+                        let out_slot = self.alloca(&elem_ty);
+                        let bc = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = bitcast {}* {} to i8*\n",
+                            bc, elem_str, out_slot
+                        ));
+                        let fname = if try_only {
+                            "agni_tqueue_try_recv"
+                        } else {
+                            "agni_tqueue_recv"
+                        };
+                        let status = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = call i64 @{} (i8* {}, i8* {})\n",
+                            status, fname, qv, bc
+                        ));
+                        let is_zero = self.new_reg();
+                        out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", is_zero, status));
+                        let copy_lbl = self.new_label("queue.defcopy");
+                        let done_lbl = self.new_label("queue.done");
+                        out.push_str(&format!(
+                            "  br i1 {}, label %{}, label %{}\n{}:\n",
+                            is_zero, copy_lbl, done_lbl, copy_lbl
+                        ));
+                        let dloaded = self.load_value(&elem_ty, &def_slot, out);
+                        self.store_value(&elem_ty, &dloaded, &out_slot, out)?;
+                        out.push_str(&format!("  br label %{}\n{}:\n", done_lbl, done_lbl));
+                        if try_only {
+                            let ok = self.new_reg();
+                            out.push_str(&format!("  {} = trunc i64 {} to i1\n", ok, status));
+                            let value = if matches!(
+                                elem_ty,
+                                Type::Custom(_)
+                                    | Type::FixedArray(_, _)
+                                    | Type::Slice(_)
+                                    | Type::BoundedArray(_, _)
+                            ) {
+                                let r = self.new_reg();
+                                out.push_str(&format!(
+                                    "  {} = load {}, {}* {}, align {}\n",
+                                    r,
+                                    elem_str,
+                                    elem_str,
+                                    out_slot,
+                                    llvm_align(&elem_ty)
+                                ));
+                                r
+                            } else {
+                                self.load_value(&elem_ty, &out_slot, out)
+                            };
+                            let ret_ty = Type::Tuple(vec![elem_ty.clone(), Type::Satyam]);
+                            let ty_str = self.llvm_type(&ret_ty);
+                            let base = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = insertvalue {} zeroinitializer, {} {}, 0\n",
+                                base, ty_str, elem_str, value
+                            ));
+                            let agg = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = insertvalue {} {}, i1 {}, 1\n",
+                                agg, ty_str, base, ok
+                            ));
+                            Ok((agg, ret_ty))
+                        } else {
+                            let value = self.load_value(&elem_ty, &out_slot, out);
+                            Ok((value, elem_ty))
+                        }
                     }
                 }
             }
@@ -8330,6 +8480,13 @@ declare i64 @agni_task_await(i8*)
 declare i64 @agni_task_mark()
 declare void @agni_task_join_from(i64)
 declare i8* @agni_nadi_new(i64)
+declare i8* @agni_tqueue_new(i64, i64)
+declare void @agni_tqueue_send(i8*, i8*)
+declare i64 @agni_tqueue_recv(i8*, i8*)
+declare i64 @agni_tqueue_try_recv(i8*, i8*)
+declare void @agni_tqueue_close(i8*)
+declare i64 @agni_tqueue_len(i8*)
+declare i64 @agni_tqueue_capacity(i8*)
 declare void @agni_nadi_send(i8*, i64)
 declare i64 @agni_nadi_recv(i8*)
 declare double @agni_vargamulam(double)

@@ -1539,7 +1539,18 @@ impl Parser {
         let global = self.match_token(&TokenKind::DoubleColon);
         let tok = self.advance().clone();
         match tok.kind {
-            TokenKind::Nadi => Ok(Type::Nadi),
+            TokenKind::Nadi => {
+                if self.match_token(&TokenKind::Less) {
+                    let inner = self.parse_type()?;
+                    self.expect(
+                        &TokenKind::Greater,
+                        "attendu '>' après le type d'élément de नाडी<...>",
+                    )?;
+                    Ok(Type::Queue(Box::new(inner)))
+                } else {
+                    Ok(Type::Nadi)
+                }
+            }
             TokenKind::Purnanka => Ok(Type::Int(IntKind::I64)),
             TokenKind::Dashamsha => Ok(Type::Float(FloatKind::F64)),
             TokenKind::Satyam => Ok(Type::Satyam),

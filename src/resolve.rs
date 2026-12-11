@@ -294,6 +294,7 @@ impl Names {
             Type::GrowShrinkArray(elem) => {
                 Type::GrowShrinkArray(Box::new(self.expand(elem, ns, tp, path)?))
             }
+            Type::Queue(elem) => Type::Queue(Box::new(self.expand(elem, ns, tp, path)?)),
             Type::FixedArray(elem, k) => {
                 Type::FixedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
             }

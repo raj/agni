@@ -14,7 +14,7 @@ use crate::diag::{self, Diag};
 use crate::resolve::{explicit_global, fn_key, qname};
 use crate::ty::{FloatKind, IntKind};
 use crate::typechecker::{
-    RetSpec, builtin_sig, expr_terminates, is_len_method, is_push_method, lookup_builtin,
+    Builtin, RetSpec, builtin_sig, expr_terminates, is_len_method, is_push_method, lookup_builtin,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -68,6 +68,7 @@ fn ty_has_generic(ty: &Type) -> bool {
         | Type::DynBoundedArray(e)
         | Type::VarintArray(e)
         | Type::GrowShrinkArray(e)
+        | Type::Queue(e)
         | Type::Slice(e) => ty_has_generic(e),
         Type::Ref { pointee, .. } => ty_has_generic(pointee),
         Type::Vidhi { params, ret } => params.iter().any(ty_has_generic) || ty_has_generic(ret),
@@ -244,6 +245,7 @@ pub fn type_key(ty: &Type) -> String {
         Type::DynBoundedArray(e) => format!("{}[..]", type_key(e)),
         Type::VarintArray(e) => format!("{}[varint]", type_key(e)),
         Type::GrowShrinkArray(e) => format!("{}[>..<]", type_key(e)),
+        Type::Queue(e) => format!("queue<{}>", type_key(e)),
         Type::Slice(e) => format!("{}[:]", type_key(e)),
         Type::Vidhi { params, ret } => format!(
             "vidhi[{}]->{}",
@@ -797,6 +799,7 @@ impl Mono {
             | Type::DynBoundedArray(e)
             | Type::VarintArray(e)
             | Type::GrowShrinkArray(e)
+            | Type::Queue(e)
             | Type::Slice(e) => self.prevalidate_type(e, active_tp),
             Type::Ref { pointee, .. } => self.prevalidate_type(pointee, active_tp),
             Type::Tuple(ts) => ts
@@ -901,6 +904,7 @@ impl Mono {
             | Type::DynBoundedArray(e)
             | Type::VarintArray(e)
             | Type::GrowShrinkArray(e)
+            | Type::Queue(e)
             | Type::Slice(e)
             | Type::Ref { pointee: e, .. } => 1 + self.type_complexity(e),
             Type::Tuple(ts) => 1 + ts.iter().map(|t| self.type_complexity(t)).sum::<usize>(),
@@ -951,6 +955,7 @@ impl Mono {
             Type::GrowShrinkArray(e) => {
                 Type::GrowShrinkArray(Box::new(self.instantiate_type(e, subst)?))
             }
+            Type::Queue(e) => Type::Queue(Box::new(self.instantiate_type(e, subst)?)),
             Type::Slice(e) => Type::Slice(Box::new(self.instantiate_type(e, subst)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -1424,6 +1429,7 @@ impl Mono {
             Type::GrowShrinkArray(e) => {
                 Type::GrowShrinkArray(Box::new(self.subst_type_rec(*e, subst)?))
             }
+            Type::Queue(e) => Type::Queue(Box::new(self.subst_type_rec(*e, subst)?)),
             Type::Slice(e) => Type::Slice(Box::new(self.subst_type_rec(*e, subst)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -2844,6 +2850,62 @@ impl Mono {
         env: &mut LocalEnv,
     ) -> Result<Type, LowerErr> {
         if let Some((b, canonical)) = lookup_builtin(explicit_global(func)) {
+            // Files typées (P2 vague 29) : new explicite par type_args,
+            // send/recv spécialisés sur le canal.
+            if matches!(
+                b,
+                Builtin::QueueNew
+                    | Builtin::QueueSend
+                    | Builtin::QueueRecv
+                    | Builtin::QueueTryRecv
+                    | Builtin::QueueClose
+                    | Builtin::QueueLen
+                    | Builtin::QueueCapacity
+            ) {
+                let mut queue_elem = |env: &mut LocalEnv| -> Result<Type, LowerErr> {
+                    let qt = deref_type(&self.lower_expr(&mut args[0], None, env)?);
+                    match qt {
+                        Type::Queue(e) => Ok(*e),
+                        other => Err(LowerErr::Diag(Diag::error(format!(
+                            "Erreur de typage : '{canonical}' attend une file typée नाडी[T], trouvé '{other}'"
+                        )))),
+                    }
+                };
+                return Ok(match b {
+                    Builtin::QueueNew => {
+                        if type_args.len() != 1 {
+                            return Err(LowerErr::Diag(Diag::error(format!(
+                                "Erreur de typage : '{canonical}' exige un type explicite : {canonical}<T>(capacité)"
+                            ))));
+                        }
+                        self.lower_expr(&mut args[0], None, env)?;
+                        Type::Queue(Box::new(type_args[0].clone()))
+                    }
+                    Builtin::QueueSend => {
+                        let elem = queue_elem(env)?;
+                        self.lower_expr(&mut args[1], Some(&elem), env)?;
+                        Type::Shunyam
+                    }
+                    Builtin::QueueRecv => {
+                        let elem = queue_elem(env)?;
+                        self.lower_expr(&mut args[1], Some(&elem), env)?;
+                        elem
+                    }
+                    Builtin::QueueTryRecv => {
+                        let elem = queue_elem(env)?;
+                        self.lower_expr(&mut args[1], Some(&elem), env)?;
+                        Type::Tuple(vec![elem, Type::Satyam])
+                    }
+                    Builtin::QueueClose => {
+                        queue_elem(env)?;
+                        Type::Shunyam
+                    }
+                    _ => {
+                        queue_elem(env)?;
+                        Type::Int(IntKind::I64)
+                    }
+                });
+            }
             if !type_args.is_empty() {
                 return Err(LowerErr::Diag(Diag::error(format!(
                     "Erreur de typage : la fonction intégrée '{}' n'accepte pas de paramètres de type",
@@ -3200,6 +3262,7 @@ impl Mono {
             Type::GrowShrinkArray(e) => {
                 Type::GrowShrinkArray(Box::new(self.partial_subst(e, bindings)))
             }
+            Type::Queue(e) => Type::Queue(Box::new(self.partial_subst(e, bindings))),
             Type::Slice(e) => Type::Slice(Box::new(self.partial_subst(e, bindings))),
             Type::Ref {
                 pointee,
@@ -3270,6 +3333,7 @@ impl Mono {
                 | Type::FixedArray(a, _)
                 | Type::BoundedArray(a, _),
             ) => self.unify_type(p, a, is_lit, bindings),
+            (Type::Queue(p), Type::Queue(a)) => self.unify_type(p, a, is_lit, bindings),
             (Type::FixedArray(p, k1), Type::FixedArray(a, k2)) if k1 == k2 => {
                 self.unify_type(p, a, is_lit, bindings)
             }

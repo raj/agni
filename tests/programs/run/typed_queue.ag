@@ -1,0 +1,35 @@
+// PLAN_P2AQ — files typées नाडी[T] : producteur en tâche sur
+// queue[purnanka] (fermeture puis défaut), struct plate, try_recv vide.
+rupam Bits { a: purnanka, b: purnanka }
+karyam mukhyam() -> purnanka {
+    mana q = queue_new<purnanka>(4);
+    mana t = asamakalika {
+        parivartya i: purnanka = 0;
+        yavat (i < 10) {
+            queue_send(q, i * i);
+            i = i + 1;
+        }
+        queue_close(q);
+        pratigaccha 0;
+    };
+    parivartya somme: purnanka = 0;
+    parivartya n: purnanka = 0;
+    parivartya done: satyam = mithya;
+    yavat (!done) {
+        mana v: purnanka = queue_recv(q, -1);
+        yadi (v < 0) {
+            done = satyam;
+        }
+        anyatha {
+            somme = somme + v;
+            n = n + 1;
+        }
+    }
+    mana attente: purnanka = pratikshasva(t);
+    mana qs = queue_new<Bits>(2);
+    queue_send(qs, Bits { a: 3, b: 4 });
+    mana recu = queue_recv(qs, Bits { a: 0, b: 0 });
+    mana vide, okvide = queue_try_recv(qs, Bits { a: -1, b: -1 });
+    mudraya("%ld %ld %ld %ld %ld %ld\n", somme, n, queue_len(q), queue_capacity(q), recu.a + recu.b, okvide);
+    pratigaccha 0;
+}

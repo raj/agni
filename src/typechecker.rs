@@ -218,6 +218,13 @@ pub(crate) enum Builtin {
     OsIsFile,
     BinaryF64Bytes,
     BinaryReadF64,
+    QueueNew,
+    QueueSend,
+    QueueRecv,
+    QueueTryRecv,
+    QueueClose,
+    QueueLen,
+    QueueCapacity,
 }
 
 /// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
@@ -273,6 +280,13 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["os_is_file"], Builtin::OsIsFile),
     (&["binary_f64_bytes"], Builtin::BinaryF64Bytes),
     (&["binary_read_f64"], Builtin::BinaryReadF64),
+    (&["queue_new"], Builtin::QueueNew),
+    (&["queue_send"], Builtin::QueueSend),
+    (&["queue_recv"], Builtin::QueueRecv),
+    (&["queue_try_recv"], Builtin::QueueTryRecv),
+    (&["queue_close"], Builtin::QueueClose),
+    (&["queue_len"], Builtin::QueueLen),
+    (&["queue_capacity"], Builtin::QueueCapacity),
 ];
 
 /// Recherche une fonction intégrée par n'importe lequel de ses noms ;
@@ -343,9 +357,17 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
         Builtin::VakyaTulana => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::VakyaSankhya => (vec![Ty(p)], RetSpec::Ty(v), true),
         // Spécialisés dans check_builtin_call (types polymorphes).
-        Builtin::Copy | Builtin::Memcpy | Builtin::Memset | Builtin::Print => {
-            (vec![], RetSpec::Ty(Type::Shunyam), false)
-        }
+        Builtin::Copy
+        | Builtin::Memcpy
+        | Builtin::Memset
+        | Builtin::Print
+        | Builtin::QueueNew
+        | Builtin::QueueSend
+        | Builtin::QueueRecv
+        | Builtin::QueueTryRecv
+        | Builtin::QueueClose
+        | Builtin::QueueLen
+        | Builtin::QueueCapacity => (vec![], RetSpec::Ty(Type::Shunyam), false),
         Builtin::Format => (vec![], RetSpec::Ty(Type::Shunyam), true),
         // LEB128 explicite (P2 vague 16) : encodage alloué, décodage
         // en préfixe rendant (valeur, consommés).
@@ -1683,7 +1705,8 @@ impl TypeChecker {
             Type::Shreni(elem)
             | Type::FrozenArray(elem)
             | Type::DynBoundedArray(elem)
-            | Type::GrowShrinkArray(elem) => self.validate_type(elem, TypePos::Element, ctx),
+            | Type::GrowShrinkArray(elem)
+            | Type::Queue(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::VarintArray(elem) => {
                 // Vague 13 limitée : `u8[varint]` uniquement.
                 if **elem != Type::Int(IntKind::U8) {
@@ -7030,9 +7053,13 @@ ExprKind::ArrayLit(elements) => {
                 let prov = Prov::NONE;
                 Ok((ty, prov))
             }
-            ExprKind::Call { func, args, .. } => {
+            ExprKind::Call {
+                func,
+                type_args,
+                args,
+            } => {
                 if let Some((b, canonical)) = lookup_builtin(explicit_global(func)) {
-                    return self.check_builtin_call(b, func, canonical, args, env, cx);
+                    return self.check_builtin_call(b, func, canonical, type_args, args, env, cx);
                 }
                 // Le nom est qualifié par la résolution (`ns::f`, ou `f` dans
                 // l'espace global). À défaut de fonction déclarée, une
@@ -8002,6 +8029,134 @@ ExprKind::ArrayLit(elements) => {
     }
 
     /// `copy(x)` / `प्रतिलिपि(x)` (P2 vague 4) : copie profonde explicite.
+    /// Type d'élément d'une file typée lue depuis une expression
+    /// (référence déréférencée), pour les builtins `queue_*`.
+    fn queue_elem_of(&self, expr: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<Type, Diag> {
+        let (ty, _) = self.check_expr(expr, env, cx)?;
+        let dt = match &ty {
+            Type::Ref { pointee, .. } => (**pointee).clone(),
+            t => t.clone(),
+        };
+        match dt {
+            Type::Queue(e) => Ok(*e),
+            other => Err(format!(
+                "Erreur de typage : une file typée नाडी[T] est attendue ici, trouvé '{}'",
+                other
+            )),
+        }
+    }
+
+    /// Builtins de files typées (P2 vague 29) : nouveau explicite par
+    /// paramètres de type, envoi/réception spécialisés sur le canal.
+    fn check_queue_call(
+        &self,
+        b: Builtin,
+        canonical: &str,
+        type_args: &[Type],
+        args: &[Expr],
+        env: &mut Env,
+        cx: &mut FnCtx,
+    ) -> Result<(Type, Prov), Diag> {
+        let arity = |want: usize| -> Result<(), Diag> {
+            if args.len() == want {
+                Ok(())
+            } else {
+                Err(format!(
+                    "La fonction intégrée '{}' attend exactement {} argument(s), trouvé {}",
+                    canonical,
+                    want,
+                    args.len()
+                ))
+            }
+        };
+        match b {
+            Builtin::QueueNew => {
+                arity(1)?;
+                let Some(elem) = type_args.first() else {
+                    return Err(format!(
+                        "Erreur de typage : '{canonical}' exige un type explicite : {canonical}<T>(capacité)"
+                    ));
+                };
+                if type_args.len() > 1 {
+                    return Err(format!(
+                        "Erreur de typage : '{canonical}' attend un seul paramètre de type"
+                    ));
+                }
+                self.validate_type(elem, TypePos::Element, "l'élément de la file")?;
+                let (cap_ty, _) = self.check_expr(&args[0], env, cx)?;
+                if !cap_ty.is_integer() {
+                    return Err(format!(
+                        "Incohérence de type : la capacité de '{canonical}' doit être un entier, trouvé '{}'",
+                        cap_ty
+                    ));
+                }
+                Ok((Type::Queue(Box::new(elem.clone())), Prov::NONE))
+            }
+            Builtin::QueueSend => {
+                arity(2)?;
+                let elem = self.queue_elem_of(&args[0], env, cx)?;
+                let (v_ty, _) = self.check_expr_as(&args[1], &elem, env, cx)?;
+                if !self.accepts(&elem, &args[1], &v_ty, env) {
+                    return Err(Self::mismatch(
+                        &elem,
+                        &args[1],
+                        format!(
+                            "Incohérence de type pour l'argument de 'queue_send' : la file contient '{}', trouvé '{}'",
+                            elem, v_ty
+                        ),
+                    ));
+                }
+                Ok((Type::Shunyam, Prov::NONE))
+            }
+            Builtin::QueueRecv => {
+                arity(2)?;
+                let elem = self.queue_elem_of(&args[0], env, cx)?;
+                let (d_ty, _) = self.check_expr_as(&args[1], &elem, env, cx)?;
+                if !self.accepts(&elem, &args[1], &d_ty, env) {
+                    return Err(Self::mismatch(
+                        &elem,
+                        &args[1],
+                        format!(
+                            "Incohérence de type pour la valeur par défaut de 'queue_recv' : la file contient '{}', trouvé '{}'",
+                            elem, d_ty
+                        ),
+                    ));
+                }
+                Ok((elem, Prov::NONE))
+            }
+            Builtin::QueueTryRecv => {
+                arity(2)?;
+                let elem = self.queue_elem_of(&args[0], env, cx)?;
+                let (d_ty, _) = self.check_expr_as(&args[1], &elem, env, cx)?;
+                if !self.accepts(&elem, &args[1], &d_ty, env) {
+                    return Err(Self::mismatch(
+                        &elem,
+                        &args[1],
+                        format!(
+                            "Incohérence de type pour la valeur par défaut de 'queue_try_recv' : la file contient '{}', trouvé '{}'",
+                            elem, d_ty
+                        ),
+                    ));
+                }
+                Ok((Type::Tuple(vec![elem, Type::Satyam]), Prov::NONE))
+            }
+            Builtin::QueueClose => {
+                arity(1)?;
+                self.queue_elem_of(&args[0], env, cx)?;
+                Ok((Type::Shunyam, Prov::NONE))
+            }
+            Builtin::QueueLen | Builtin::QueueCapacity => {
+                arity(1)?;
+                self.queue_elem_of(&args[0], env, cx)?;
+                Ok((Type::Int(IntKind::I64), Prov::NONE))
+            }
+            _ => Err(format!(
+                "Erreur interne : builtin de file inattendu '{}'",
+                canonical
+            )),
+        }
+    }
+
     fn check_copy(
         &self,
         args: &[Expr],
@@ -8121,11 +8276,13 @@ ExprKind::ArrayLit(elements) => {
         Ok((Type::Shunyam, Prov::NONE))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_builtin_call(
         &self,
         b: Builtin,
         func: &str,
         canonical: &str,
+        type_args: &[Type],
         args: &[Expr],
         env: &mut Env,
         cx: &mut FnCtx,
@@ -8144,6 +8301,15 @@ ExprKind::ArrayLit(elements) => {
             Builtin::Copy => return self.check_copy(args, env, cx),
             Builtin::Memcpy => return self.check_memcpy(args, env, cx),
             Builtin::Memset => return self.check_memset(args, env, cx),
+            Builtin::QueueNew
+            | Builtin::QueueSend
+            | Builtin::QueueRecv
+            | Builtin::QueueTryRecv
+            | Builtin::QueueClose
+            | Builtin::QueueLen
+            | Builtin::QueueCapacity => {
+                return self.check_queue_call(b, canonical, type_args, args, env, cx);
+            }
             _ => {}
         }
         let sig = builtin_sig(b);

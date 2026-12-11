@@ -44,6 +44,9 @@ pub enum Type {
     /// pile propre et représentation que `श्रेणी[T]`, mais seul type
     /// `<`-croissant autorisant `pop`/`clear`/`resize`.
     GrowShrinkArray(Box<Type>),
+    /// File typée `नाडी[T]` (P2 vague 29) : poignée opaque `i8*` vers
+    /// une file d'octets runtime générique (cf. `Type::Nadi` i64).
+    Queue(Box<Type>),
     /// Référence `T&` / `const T&` (étape 9) : pointeur vers le stockage du
     /// type désigné (`pointee`), accès transparent, racine = variable hôte.
     Ref {
@@ -175,6 +178,7 @@ impl std::fmt::Display for Type {
             Type::DynBoundedArray(elem) => write!(f, "{}[..]", elem),
             Type::VarintArray(elem) => write!(f, "{}[varint]", elem),
             Type::GrowShrinkArray(elem) => write!(f, "{}[>..<]", elem),
+            Type::Queue(elem) => write!(f, "नाडी[{}]", elem),
             Type::Ref {
                 pointee,
                 is_const,

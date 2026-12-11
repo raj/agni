@@ -31,14 +31,14 @@ fermeture explicite. Le canal historique `नाडी` (i64) reste inchangé.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Type `Queue` : AST/affichage, layout poignée 8, parseur
+- [x] Type `Queue` : AST/affichage, layout poignée 8, parseur
   `नाडी<…>`, résolution, monomorphisation, validation.
-- [ ] Runtime C : `agni_tqueue_new/send/recv/try_recv/close/len/
+- [x] Runtime C : `agni_tqueue_new/send/recv/try_recv/close/len/
   capacity`.
-- [ ] Typeur : builtins `queue_*` (nouveau/typed via type_args,
+- [x] Typeur : builtins `queue_*` (nouveau/typed via type_args,
   send/recv spécialisés sur le canal), codegen (temporaires
   typés, tuple try_recv).
-- [ ] Fixture `run/typed_queue.ag` (producteur/consommateur par
+- [x] Fixture `run/typed_queue.ag` (producteur/consommateur par
   tâche sur `queue[purnanka]`, struct plate, try_recv vide,
   fermeture puis défaut, len/capacity).
 - [ ] Docs : § Concurrence, TODO ligne 300 cochée, bilan.

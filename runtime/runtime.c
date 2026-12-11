@@ -1279,6 +1279,129 @@ typedef struct {
     pthread_cond_t not_full;
 } agni_nadi_t;
 
+// File typée générique (P2 vague 29) : tampon circulaire d'octets,
+// mêmes sémantiques mutex/conditions que le canal i64 ci-dessus.
+typedef struct {
+    uint8_t* buffer;
+    int64_t capacity;
+    int64_t elem_size;
+    int64_t head;
+    int64_t tail;
+    int64_t count;
+    int closed;
+    pthread_mutex_t mutex;
+    pthread_cond_t not_empty;
+    pthread_cond_t not_full;
+} agni_tqueue_t;
+
+static agni_tqueue_t* agni_tqueue_check(void* q, const char* what) {
+    if (!q) {
+        agni_panic(what);
+    }
+    return (agni_tqueue_t*)q;
+}
+
+void* agni_tqueue_new(int64_t cap, int64_t elem_size) {
+    if (cap <= 0) {
+        agni_panic("queue_new : capacité invalide (doit être > 0)");
+    }
+    if (elem_size < 0) {
+        agni_panic("queue_new : taille d'élément invalide");
+    }
+    uint64_t esz = elem_size == 0 ? 1 : (uint64_t)elem_size;
+    agni_tqueue_t* q = (agni_tqueue_t*)malloc(sizeof(agni_tqueue_t));
+    if (!q) {
+        agni_panic("queue_new : mémoire insuffisante");
+    }
+    q->buffer = (uint8_t*)malloc((uint64_t)cap * esz);
+    if (!q->buffer) {
+        free(q);
+        agni_panic("queue_new : mémoire insuffisante");
+    }
+    q->capacity = cap;
+    q->elem_size = (int64_t)esz;
+    q->head = 0;
+    q->tail = 0;
+    q->count = 0;
+    q->closed = 0;
+    pthread_mutex_init(&q->mutex, NULL);
+    pthread_cond_init(&q->not_empty, NULL);
+    pthread_cond_init(&q->not_full, NULL);
+    return q;
+}
+
+void agni_tqueue_send(void* qptr, const void* val) {
+    agni_tqueue_t* q = agni_tqueue_check(qptr, "queue_send sur une file nulle (Null pointer)");
+    pthread_mutex_lock(&q->mutex);
+    while (q->count == q->capacity && !q->closed) {
+        pthread_cond_wait(&q->not_full, &q->mutex);
+    }
+    if (q->closed) {
+        pthread_mutex_unlock(&q->mutex);
+        agni_panic("Envoi sur une file fermée (queue_send)");
+    }
+    memcpy(q->buffer + q->tail * q->elem_size, val, (size_t)q->elem_size);
+    q->tail = (q->tail + 1) % q->capacity;
+    q->count++;
+    pthread_cond_signal(&q->not_empty);
+    pthread_mutex_unlock(&q->mutex);
+}
+
+int64_t agni_tqueue_recv(void* qptr, void* out) {
+    agni_tqueue_t* q = agni_tqueue_check(qptr, "queue_recv sur une file nulle (Null pointer)");
+    pthread_mutex_lock(&q->mutex);
+    while (q->count == 0 && !q->closed) {
+        pthread_cond_wait(&q->not_empty, &q->mutex);
+    }
+    if (q->count == 0 && q->closed) {
+        pthread_mutex_unlock(&q->mutex);
+        return 0;
+    }
+    memcpy(out, q->buffer + q->head * q->elem_size, (size_t)q->elem_size);
+    q->head = (q->head + 1) % q->capacity;
+    q->count--;
+    pthread_cond_signal(&q->not_full);
+    pthread_mutex_unlock(&q->mutex);
+    return 1;
+}
+
+int64_t agni_tqueue_try_recv(void* qptr, void* out) {
+    agni_tqueue_t* q = agni_tqueue_check(qptr, "queue_try_recv sur une file nulle (Null pointer)");
+    pthread_mutex_lock(&q->mutex);
+    if (q->count == 0) {
+        pthread_mutex_unlock(&q->mutex);
+        return 0;
+    }
+    memcpy(out, q->buffer + q->head * q->elem_size, (size_t)q->elem_size);
+    q->head = (q->head + 1) % q->capacity;
+    q->count--;
+    pthread_cond_signal(&q->not_full);
+    pthread_mutex_unlock(&q->mutex);
+    return 1;
+}
+
+void agni_tqueue_close(void* qptr) {
+    agni_tqueue_t* q = agni_tqueue_check(qptr, "queue_close sur une file nulle (Null pointer)");
+    pthread_mutex_lock(&q->mutex);
+    q->closed = 1;
+    pthread_cond_broadcast(&q->not_empty);
+    pthread_cond_broadcast(&q->not_full);
+    pthread_mutex_unlock(&q->mutex);
+}
+
+int64_t agni_tqueue_len(void* qptr) {
+    agni_tqueue_t* q = agni_tqueue_check(qptr, "queue_len sur une file nulle (Null pointer)");
+    pthread_mutex_lock(&q->mutex);
+    int64_t n = q->count;
+    pthread_mutex_unlock(&q->mutex);
+    return n;
+}
+
+int64_t agni_tqueue_capacity(void* qptr) {
+    agni_tqueue_t* q = agni_tqueue_check(qptr, "queue_capacity sur une file nulle (Null pointer)");
+    return q->capacity;
+}
+
 agni_nadi_t* agni_nadi_new(int64_t cap) {
     if (cap <= 0) cap = 1;
     if ((uint64_t)cap > SIZE_MAX / sizeof(int64_t)) {

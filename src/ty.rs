@@ -379,6 +379,7 @@ fn layout_size_and_align_rec(
         | Type::DynBoundedArray(_)
         | Type::VarintArray(_)
         | Type::GrowShrinkArray(_)
+        | Type::Queue(_)
         | Type::Pratijna
         | Type::Ref { .. }
         | Type::Vidhi { .. } => Ok((8, 8)),
@@ -464,6 +465,7 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             | Type::DynBoundedArray(_)
             | Type::VarintArray(_)
             | Type::GrowShrinkArray(_)
+            | Type::Queue(_)
             | Type::Pratijna
             | Type::Ref { .. }
             | Type::Vidhi { .. } => Ok(Some(8)),
