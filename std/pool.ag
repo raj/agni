@@ -1,0 +1,127 @@
+// 🔥 मूल पूल (mula::pool) - Allocateurs arène et slots (P2 vague 27)
+//
+// SlicePool : bump allocator sur un tampon croissant, reset sans
+// réallocation. SlotPool : slots à freelist LIFO pour entités à
+// durée de vie non-LIFO. Voir PLAN_P2AL pour les validités.
+
+आयात "std/vikalpa.ag";
+
+रूपम् SlicePool<T> {
+    buf: T[>..<],
+    used: purnanka,
+}
+
+karyam slice_pool_new<T>() -> SlicePool<T> {
+    pratigaccha SlicePool<T> { buf: [], used: 0 };
+}
+
+साधयति SlicePool<T> {
+    karyam alloc_slice(count: purnanka, fill: T) -> T[:] {
+        parivartya need: purnanka = idam.used + count;
+        yadi (idam.buf.dairghyam() < need) {
+            parivartya newcap: purnanka = idam.buf.dairghyam();
+            yadi (newcap < 8) {
+                newcap = 8;
+            }
+            yavat (newcap < need) {
+                newcap = newcap * 2;
+            }
+            idam.buf.resize(newcap);
+        }
+        parivartya start: purnanka = idam.used;
+        parivartya i: purnanka = start;
+        yavat (i < start + count) {
+            idam.buf[i] = fill;
+            i = i + 1;
+        }
+        idam.used = idam.used + count;
+        pratigaccha idam.buf[start..start + count];
+    }
+
+    karyam reset() -> shunyam {
+        idam.used = 0;
+    }
+
+    karyam used() -> purnanka {
+        pratigaccha idam.used;
+    }
+
+    karyam capacity() -> purnanka {
+        pratigaccha idam.buf.dairghyam();
+    }
+}
+
+रूपम् SlotPool<T> {
+    items: T[>..<],
+    free_list: purnanka[>..<],
+    live: purnanka[>..<],
+    n: purnanka,
+}
+
+karyam slot_pool_new<T>() -> SlotPool<T> {
+    pratigaccha SlotPool<T> { items: [], free_list: [], live: [], n: 0 };
+}
+
+साधयति SlotPool<T> {
+    karyam alloc(default_val: T) -> purnanka {
+        yadi (idam.free_list.dairghyam() > 0) {
+            mana idx: purnanka = idam.free_list.pop();
+            idam.items[idx] = default_val;
+            idam.live[idx] = 1;
+            idam.n = idam.n + 1;
+            pratigaccha idx;
+        }
+        idam.items.yojaya(default_val);
+        idam.live.yojaya(1);
+        idam.n = idam.n + 1;
+        pratigaccha idam.items.dairghyam() - 1;
+    }
+
+    karyam get(idx: purnanka) -> Option<T> {
+        yadi (idx >= 0 && idx < idam.live.dairghyam() && idam.live[idx] == 1) {
+            pratigaccha option_some(idam.items[idx]);
+        }
+        pratigaccha option_none();
+    }
+
+    karyam set(idx: purnanka, value: T) -> satyam {
+        yadi (idx >= 0 && idx < idam.live.dairghyam() && idam.live[idx] == 1) {
+            idam.items[idx] = value;
+            pratigaccha satyam;
+        }
+        pratigaccha mithya;
+    }
+
+    karyam free(idx: purnanka) -> satyam {
+        yadi (idx >= 0 && idx < idam.live.dairghyam() && idam.live[idx] == 1) {
+            idam.live[idx] = 0;
+            idam.free_list.yojaya(idx);
+            idam.n = idam.n - 1;
+            pratigaccha satyam;
+        }
+        pratigaccha mithya;
+    }
+
+    karyam len() -> purnanka {
+        pratigaccha idam.n;
+    }
+
+    karyam capacity() -> purnanka {
+        pratigaccha idam.items.dairghyam();
+    }
+
+    karyam clear() -> shunyam {
+        parivartya i: purnanka = 0;
+        yavat (i < idam.live.dairghyam()) {
+            idam.live[i] = 0;
+            i = i + 1;
+        }
+        idam.free_list.clear();
+        parivartya j: purnanka = 0;
+        yavat (j < idam.items.dairghyam()) {
+            idam.free_list.yojaya(j);
+            j = j + 1;
+        }
+        idam.n = 0;
+    }
+}

@@ -27,9 +27,9 @@ freelist. Implémentation en Agni pur dans `std/pool.ag`.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/pool.ag` : SlicePool et SlotPool génériques + méthodes ;
+- [x] `std/pool.ag` : SlicePool et SlotPool génériques + méthodes ;
   import dans `std/mula.ag`.
-- [ ] Fixture `run/pool_module.ag` (tranches successives, reset et
+- [x] Fixture `run/pool_module.ag` (tranches successives, reset et
   réutilisation, croissance ; slots : alloc/free/réallocation
   LIFO, double-free refusé, get absent en Option).
 - [ ] Docs : § stdlib, TODO ligne 340 cochée, bilan.

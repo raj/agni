@@ -1,0 +1,28 @@
+// PLAN_P2AL — SlicePool (bump/reset/croissance) et SlotPool
+// (freelist LIFO, double libération refusée, clear).
+aayaata "std/pool.ag";
+karyam mukhyam() -> purnanka {
+    mana sp = slice_pool_new<purnanka>();
+    mana s1 = sp.alloc_slice(3, 7);
+    mana s2 = sp.alloc_slice(2, 9);
+    mudraya("%ld %ld %ld %ld %ld %ld\n", s1[0], s1[2], s2[0], s2[1], sp.used(), sp.capacity());
+    sp.reset();
+    mana s3 = sp.alloc_slice(2, 1);
+    mudraya("%ld %ld %ld\n", s3[0], s3[1], sp.used());
+    mana big = sp.alloc_slice(20, 5);
+    mudraya("%ld %ld %ld\n", big.dairghyam(), big[19], sp.capacity());
+    mana pool = slot_pool_new<purnanka>();
+    mana a = pool.alloc(10);
+    mana b = pool.alloc(20);
+    mana c = pool.alloc(30);
+    mudraya("%ld %ld %ld %ld\n", a, b, c, pool.len());
+    mudraya("%ld %ld\n", pool.free(b), pool.free(b));
+    mana d = pool.alloc(99);
+    mudraya("%ld %ld %ld %ld\n", d, pool.get(d).unwrap_or(-1), pool.get(77).is_some(), pool.len());
+    mudraya("%ld %ld\n", pool.set(a, 11), pool.get(a).unwrap_or(-1));
+    pool.clear();
+    mudraya("%ld %ld %ld\n", pool.len(), pool.capacity(), pool.get(a).is_some());
+    mana e = pool.alloc(5);
+    mudraya("%ld %ld\n", e, pool.get(e).unwrap_or(-1));
+    pratigaccha 0;
+}
