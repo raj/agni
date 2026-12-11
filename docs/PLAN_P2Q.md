@@ -42,8 +42,13 @@ puis figé**, en-tête `len` inline.
   runtime, conversion depuis `श्रेणी`, tranche, itération, écriture
   d'élément), `fail/` (`push` refusé, `pop` refusé), test unitaire
   typeur.
-- [ ] Docs : § Tableaux, TODO ligne 171, bilan.
+- [x] Docs : § Tableaux, TODO ligne 171, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan T[] (rempli en clôture, commit de base `2e679eb`).**
+>
+> - **Tests unitaires** : 292 → 293. **Fixtures ajoutées** : `run/frozen_array.ag`, `fail/frozen_push.ag`, `fail/frozen_pop.ag`.
+> - **Livré** : type figé `T[]` (poignée `[len][éléments…]` exactement dimensionnée) — littéraux/répétitions contre cible, conversions de famille par copie exacte, indexation et écriture d'élément, tranches, itération, `len`/`cap`, champ/paramètre/retour promus, `copy()` figé, génériques `T[]<T>` (et `T[..k]` génériques réparés au passage).
+> - **Inattendus** : `BoundedArray` manquait aux récursions génériques de monomorphisation/résolution (ajouté avec `FrozenArray`) ; `try_shreni_convert` a dû être généralisé en conversions de poignées famille↔famille avec garde anti-identité.
+> - **Reste** : `T[..]` capacité runtime (ligne 173), `T[>..<]` (ligne 175), en-tête `u32` éventuel.

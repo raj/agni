@@ -26,7 +26,7 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 | :--- | :--- | :--- |
 | **Piles de données** | 1 pile commune de 64 Mo/thread (`mmap` + repli `malloc`) + une pile dédiée par variable croissante (`T[>..]`) ; `malloc` encore présent pour tâches/canaux/env/`getline` | $N$ piles par thread assignées statiquement, réservations virtuelles multi-Go à la demande, **0 `malloc` dans le runtime** |
 | **Disposition mémoire** | Empaquetage **plat et contigu** en ligne (éléments de `श्रेणी`, champs de `रूपम्`, payloads de `जाति` et captures `असमकालिक` sans créneaux `i64`) | Stockage **plat et contigu sans pointeurs cachés**, éléments empaquetés à leur taille réelle |
-| **Tableaux & tranches** | `T[k]`, `T[>..]` (= `श्रेणी[T]`) et tranches zéro-copie `T[:]` ; manquent `T[]`, `T[..k]`, `T[..]`, `T[>..<]` | Famille complète (`T[k]`, `T[]`, `T[..k]`, `T[..]`, `T[>..]`, `T[>..<]`) + tranches zéro-copie `T[:]` |
+| **Tableaux & tranches** | `T[k]`, `T[]`, `T[..k]`, `T[>..]` (= `श्रेणी[T]`) et tranches zéro-copie `T[:]` ; manquent `T[..]` (capacité runtime), `T[>..<]` | Famille complète (`T[k]`, `T[]`, `T[..k]`, `T[..]`, `T[>..]`, `T[>..<]`) + tranches zéro-copie `T[:]` |
 | **Références & durées de vie** | `T&`, `const T&`, `.=`, `.==`, déréférencement transparent, inférence racines / dépôts / droits d'écriture (§9.5, substitution au site d'appel), diagnostics racine ↔ destination (P2 vague 1) et références optionnelles `T?` à coût nul avec rétrécissement statique de vague 1 (P2 vague 2) ; reste le typage sensible au flux général | Références transparentes `T&`, `.=`, optionnels `T?`, inférence globale de racines/stores, références relatives `T&<u32>` |
 | **Types scalaires & mutabilité** | `i8..u64`, `f32`, `f64`, `satyam`, `vakyam` ; `मान` immuable / `परिवर्त्य` mutable ; manque `varint` | `i8..i64`, `u8..u64`, `f32`, `f64`, `varint`, `bool` ; `मान` immuable vs mutable explicite (`परिवर्त्य`) |
 | **Enums & sérialisation** | `जाति` en ligne à taille fixe (tag `i64` + payload max, sans récursivité par valeur) | Enums en mode **fixe** et **variable (`Jati..`)**, `u8[varint]` inline, sérialisation brute + `validate` |
@@ -168,7 +168,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] Système de modules et d'imports de fichiers (`आयात` / `aayaata` = `import`).
 - [ ] `[P1/P2]` **Famille complète des tableaux (`श्रेणी`), tranches & syntaxe associée (Goose §5-7)** :
   - [x] `[P1]` `T[k]` : tableau de **taille fixe** connue à la compilation (0 octet de métadonnée, inline sur pile d'appel ou dans une `रूपम्`).
-  - [ ] `[P2]` `T[]` : tableau **dimensionné à la construction puis figé** (en-tête `len` sur `u32` inline).
+  - [x] `[P2]` `T[]` : tableau **dimensionné à la construction puis figé** (allocation exactement dimensionnée sur la pile de données ; en-tête `len` i64 en vague 1).
   - [x] `[P2]` `T[..k]` : tableau à **capacité maximale statique $k$** et longueur variable (stockage inline sans Data Stack). *(En-tête `{len, [k × T]}` ; push borné par panic, rétrécissements par en-tête avec blocage des vues.)*
   - [ ] `[P2]` `T[..]` : tableau à **capacité dynamique fixée à la construction** et longueur variable bornée.
   - [x] `[P1]` `T[>..]` : tableau **croissant uniquement** (*grow-only* au sommet d'une Data Stack, références stables).
