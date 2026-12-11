@@ -99,7 +99,7 @@ But : chaque référence porte sa racine ; le dépôt se résout au travers des 
 
 ### I.1 — Racines portées par les variables, dépôt résolu
 
-- [ ] Ajouter le type et la résolution (à côté de `place_root`, ≈ 1812) :
+- [x] Ajouter le type et la résolution (à côté de `place_root`, ≈ 1812) :
 
 ```rust
 /// Racine d'une référence : la variable qui possède le stockage visé.
@@ -113,28 +113,28 @@ enum Root {
 }
 ```
 
-- [ ] `VarInfo` gagne `root: Option<Root>` pour les variables de type référence ; poser la racine à la création (`parivartya r = <expr ref>` → racine de l'expression), la propager à la copie de référence (`r2 = r`) et à la réaffectation (`r .= &x`).
-- [ ] `resolve_root(place) -> Option<Root>` : `Variable(v)` → si `v` est une référence, sa racine (récursif), sinon `Var(v)` ; `Idam` → `Idam` ; `FieldAccess`/`IndexAccess` → récursif. C'est la résolution de racine à l'extraction (Goose §9.5) : « évaluer les variables candidates en portée » = remonter à la racine du conteneur.
-- [ ] Corriger `place_dies_at_return` (≈ 1875) et `container_dies_at_return` : pour une **variable référence**, le dépôt est celui de sa racine — `dies` = `info.prov.dies` (déjà exact : la provenance d'une référence est posée à sa création à partir de la valeur) ; pour `Var(v)` non référence, règle actuelle (`decl >= 1`) ; `Idam` → faux. Supprimer le cas « paramètre = meurt » pour les références.
-- [ ] Mettre `place_root` en retrait au profit de `resolve_root` aux sites où la racine sert à un message ou à une règle (≈ 2361, 3194, 4126).
-- [ ] **Scaffold conservateur** : pendant que les résumés ne substituent pas encore, une référence **rendue par un appel** est traitée comme de racine inconnue — refusée au stockage dans un objet qui lui survit. Ainsi R2 reste refusé après I.1 (et R1 le reste provisoirement) : aucune vérification n'est affaiblie entre deux sous-étapes.
-- [ ] Tests unitaires typechecker (création, copie, extraction, récursivité) ; suite complète verte (R1 toujours refusé à ce stade, message inchangé).
+- [x] `VarInfo` gagne `root: Option<Root>` pour les variables de type référence ; poser la racine à la création (`parivartya r = <expr ref>` → racine de l'expression), la propager à la copie de référence (`r2 = r`) et à la réaffectation (`r .= &x`).
+- [x] `resolve_root(place) -> Option<Root>` : `Variable(v)` → si `v` est une référence, sa racine (récursif), sinon `Var(v)` ; `Idam` → `Idam` ; `FieldAccess`/`IndexAccess` → récursif. C'est la résolution de racine à l'extraction (Goose §9.5) : « évaluer les variables candidates en portée » = remonter à la racine du conteneur.
+- [x] Corriger `place_dies_at_return` (≈ 1875) et `container_dies_at_return` : pour une **variable référence**, le dépôt est celui de sa racine — `dies` = `info.prov.dies` (déjà exact : la provenance d'une référence est posée à sa création à partir de la valeur) ; pour `Var(v)` non référence, règle actuelle (`decl >= 1`) ; `Idam` → faux. Supprimer le cas « paramètre = meurt » pour les références.
+- [x] Mettre `place_root` en retrait au profit de `resolve_root` aux sites où la racine sert à un message ou à une règle (≈ 2361, 3194, 4126).
+- [x] **Scaffold conservateur** : *inutile, vérifié empiriquement.* La provenance du résultat d'appel joint déjà tous les arguments : R2 reste refusé après I.1 sans scaffold, et R1 y est déjà accepté (la correction de `place_dies_at_return` suffit).
+- [x] Tests unitaires typechecker (création, copie, extraction, récursivité) ; suite complète verte. *Constat : R1 est accepté dès I.1 (message inchangé pour R2, encore générique).*
 
 ### I.2 — Résumés de racines et substitution au site d'appel
 
-- [ ] Étendre `Summary` (≈ 493) : `ret_roots: Vec<RetRoot>` avec `RetRoot { Arg(usize), Idam, Locale }`, trié dédoublonné, calculé au retour quand l'expression rendue est une référence : racine = `resolve_root(expr)` ; `Var(p)` avec `p` paramètre d'indice `k` → `Arg(k)` ; `Idam` → `Idam` ; locale → déjà refusée par `place_dies_at_return` (case `Locale` pour robustesse). Les branches (`yadi` qui rend deux vues) font l'union.
-- [ ] Substitution au site d'appel (fonctions et méthodes) : `Arg(k)` → racine de l'argument `k` chez l'appelant (`resolve_root` de l'expression argument, récursivement si c'est une variable référence) ; `Idam` → racine du récepteur (pour une méthode : racine de l'expression avant `.méthode`) ; `Locale` → référence morte, refus.
-- [ ] Les résumés de racines entrent dans le point fixe existant : monotones (l'union ne fait que croître), erreurs relevées seulement au passage stable (comme `leak_args` aujourd'hui). Cas récursif/mutuel : au premier passage, `ret_roots` vide → conservateur, convergence au passage suivant.
-- [ ] Vérifier la destination avec la racine substituée : stockage (variable, champ, élément) et retour — la racine doit vivre au moins aussi longtemps que la destination ; message racine ↔ destination (I.3).
-- [ ] R1 accepté : fixture `run/ref_view_of_arg.ag` (programme R1, sortie `99`). R2 refusé : fixture `fail/ref_root_dies_via_call.ag` (+ `.err`). Méthode : fixture `run/ref_view_of_idam.ag` (`sadhayati Boite { karyam vue() -> purnanka& { pratigaccha &idam.v ; } }` rangée dans une variable puis une `श्रेणी` — racine `Idam` = objet de l'appelant).
-- [ ] Le reste de la suite verte : `ref_stored_into_caller`, `ref_return_local`, `push_*`, tranches (R3) inchangés.
+- [x] Étendre `Summary` (≈ 493) : `ret_roots: Vec<RetRoot>` avec `RetRoot { Arg(usize), Idam, Locale }`, trié dédoublonné, calculé au retour quand l'expression rendue est une référence : racine = `resolve_root(expr)` ; `Var(p)` avec `p` paramètre d'indice `k` → `Arg(k)` ; `Idam` → `Idam` ; locale → déjà refusée par `place_dies_at_return` (case `Locale` pour robustesse). Les branches (`yadi` qui rend deux vues) font l'union.
+- [x] Substitution au site d'appel (fonctions et méthodes) : `Arg(k)` → racine de l'argument `k` chez l'appelant (`resolve_root` de l'expression argument, récursivement si c'est une variable référence) ; `Idam` → racine du récepteur (pour une méthode : racine de l'expression avant `.méthode`) ; `Locale` → référence morte, refus.
+- [x] Les résumés de racines entrent dans le point fixe existant : monotones (l'union ne fait que croître), erreurs relevées seulement au passage stable (comme `leak_args` aujourd'hui). Cas récursif/mutuel : au premier passage, `ret_roots` vide → conservateur, convergence au passage suivant.
+- [x] Vérifier la destination avec la racine substituée : stockage (variable, champ, élément) et retour — la racine doit vivre au moins aussi longtemps que la destination ; message racine ↔ destination (I.3).
+- [x] R1 accepté : fixture `run/ref_view_of_arg.ag` (programme R1, sortie `99`). R2 refusé : fixture `fail/ref_root_dies_via_call.ag` (+ `.err`). Méthode : fixture `run/ref_view_of_idam.ag` (`sadhayati Boite { karyam vue() -> purnanka& { pratigaccha &idam.v ; } }` rangée dans une variable puis une `श्रेणी` — racine `Idam` = objet de l'appelant).
+- [x] Le reste de la suite verte : `ref_stored_into_caller`, `ref_return_local`, `push_*`, tranches (R3) inchangés.
 
 ### I.3 — Messages racine ↔ destination (diagnostics)
 
-- [ ] Toute erreur de durée de vie nomme **les deux positions** : « la référence (racine `b`, déclarée ligne …) ne peut pas être rangée dans `r` (ligne …) : sa racine est plus courte que la destination » ; pour un retour : « … que la destination : le retour de `f` ». Conserver la note existante sur la recopie automatique quand elle s'applique.
-- [ ] Appliquer aux erreurs de stockage, de retour et d'échappement de tâche qui passent par `store_check` (≈ 1963) ; les `.err` des fixtures touchées sont mis à jour (aucune logique changée).
-- [ ] Cocher l'item diagnostics du TODO (ligne 159).
-- [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` verts ; commit.
+- [x] Toute erreur de durée de vie nomme **les deux positions** : « la référence (racine `b`, déclarée ligne …) ne peut pas être rangée dans `r` (ligne …) : sa racine est plus courte que la destination » ; pour un retour : « … que la destination : le retour de `f` ». Conserver la note existante sur la recopie automatique quand elle s'applique.
+- [x] Appliquer aux erreurs de stockage, de retour et d'échappement de tâche qui passent par `store_check` (≈ 1963) ; les `.err` des fixtures touchées sont mis à jour (aucune logique changée).
+- [x] Cocher l'item diagnostics du TODO (ligne 159).
+- [x] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` verts ; commit.
 
 ### I.4 — Bilan
 

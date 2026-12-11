@@ -156,7 +156,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
 - [ ] `[P0/P1/P2]` **Diagnostics enrichis (Style Rust / Clang)** :
   - [x] `[P0]` Intégrer une bibliothèque de diagnostics visuels (ex: `miette` ou `codespan-reporting`).
   - [x] `[P1]` Afficher des extraits du code source avec pointeurs colorés (`^^^`), numéro de ligne, colonne et suggestions de correction (« *Vouliez-vous dire प्रतिगच्छ ?* »).
-  - [ ] `[P2]` Expliciter clairement la variable **racine d'origine** vs la **destination** lors d'une erreur de durée de vie ou de rétrécissement.
+  - [x] `[P2]` Expliciter clairement la variable **racine d'origine** vs la **destination** lors d'une erreur de durée de vie. *(Le volet rétrécissement suit la monomorphisation par racine, Phase 3.)*
 - [ ] `[P3]` **Gestion avancée de l'Unicode** :
   - [ ] `[P3]` Normalisation Unicode NFC / NFD (pour éviter qu'une lettre avec accent ou matra combiné ne soit vue comme un token différent selon l'éditeur).
   - [ ] `[P3]` Support complet des ligatures et des consonnes conjointes sanskrites dans les identifiants.

@@ -953,6 +953,34 @@ impl Default for TypeChecker {
     }
 }
 
+/// Destination d'un stockage, pour les diagnostics de durée de vie : le
+/// groupe nominal de la phrase, l'emplacement de la destination, et la
+/// fonction appelée quand l'appelé peut stocker dans un objet de
+/// l'appelant (résumé « fuyant »).
+struct StoreDest {
+    label: String,
+    span: Span,
+    call: Option<String>,
+}
+
+impl StoreDest {
+    fn new(label: impl Into<String>, span: Span) -> Self {
+        StoreDest {
+            label: label.into(),
+            span,
+            call: None,
+        }
+    }
+
+    fn call(noun: &str, callee: &str, span: Span) -> Self {
+        StoreDest {
+            label: format!("{} de l'appel à '{}'", noun, callee),
+            span,
+            call: Some(callee.to_string()),
+        }
+    }
+}
+
 impl TypeChecker {
     pub fn new() -> Self {
         Self {
@@ -2115,6 +2143,22 @@ impl TypeChecker {
         if roots.len() == 1 { roots.pop() } else { None }
     }
 
+    /// Racine d'une valeur qui est une vue (`T&` / `T[:]`), pour les
+    /// diagnostics ; `None` pour un composite (les racines par champ ne sont
+    /// pas suivies) et pour les valeurs sans vue.
+    fn value_root_of(
+        expr: &Expr,
+        ty: &Type,
+        env: &Env,
+        summaries: &HashMap<Callee, Summary>,
+    ) -> Option<Root> {
+        if matches!(ty, Type::Ref { .. } | Type::Slice(_)) {
+            Self::unique_root(Self::roots_of_expr(expr, env, summaries))
+        } else {
+            None
+        }
+    }
+
     /// Niveau de vie du stockage d'une valeur रूपम् désignée par `place`
     /// (là où l'on écrit pour `place.champ = v`).
     fn place_storage(&self, place: &Expr, env: &mut Env, cx: &mut FnCtx) -> Result<usize, Diag> {
@@ -2269,58 +2313,125 @@ impl TypeChecker {
     /// Règle de stockage : la valeur `v` est écrite dans un emplacement dont
     /// la durée de vie est le niveau `c`. `call` : nom de l'appelé quand le
     /// stockage est effectué par une fonction « fuyante » au site d'appel.
+    /// Diagnostic d'échappement nommant les deux positions : la valeur (avec
+    /// sa racine et la déclaration de celle-ci) et la destination.
+    fn lifetime_diag(
+        message: String,
+        env: &Env,
+        value_root: Option<&Root>,
+        value_span: Span,
+        value_label: &str,
+        dest: &StoreDest,
+    ) -> Diag {
+        let mut diag = Diag::error(message);
+        if value_span != Span::NONE {
+            let label = match value_root {
+                Some(Root::Var(n)) => format!("la référence est enracinée à `{n}`"),
+                Some(Root::Idam) => {
+                    "la référence est enracinée à इदम् (objet de l'appelant)".to_string()
+                }
+                None => value_label.to_string(),
+            };
+            diag = diag.with_label(value_span, label);
+        }
+        if let Some(Root::Var(n)) = value_root
+            && let Some(info) = env.vars.get(n)
+            && info.decl_span != Span::NONE
+            && info.decl_span != value_span
+        {
+            diag = diag.with_label(info.decl_span, format!("racine `{n}` déclarée ici"));
+        }
+        if dest.span != Span::NONE && dest.span != value_span {
+            diag = diag.with_label(dest.span, format!("destination : {}", dest.label));
+        }
+        diag
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn store_check(
         &self,
         v: Prov,
         c: usize,
         cx: &mut FnCtx,
-        target: &str,
-        call: Option<&str>,
+        env: &Env,
+        value_span: Span,
+        value_root: Option<&Root>,
+        dest: &StoreDest,
     ) -> Result<(), Diag> {
-        let task_err = || match call {
+        let task_err = || match &dest.call {
             Some(f) => format!(
                 "Incohérence d'échappement : dans une tâche असमकालिक, l'appel à '{}' peut stocker une valeur pointant vers la Data Stack dans un objet capturé (visible hors de la tâche)",
                 f
             ),
             None => format!(
                 "Incohérence d'échappement : une tâche असमकालिक ne peut pas stocker une valeur pointant vers la Data Stack dans {} (visible hors de la tâche)",
-                target
+                dest.label
             ),
         };
         if v.dies && c == 0 {
-            return Err(match call {
+            let message = match &dest.call {
                 Some(f) => format!(
                     "Incohérence d'échappement : dans une tâche असमकालिक, l'appel à '{}' peut ranger, dans un objet capturé, une référence vers un stockage local à la tâche",
                     f
                 ),
                 None => format!(
                     "Incohérence d'échappement : la valeur rangée dans {} référence un stockage local à la fonction (variable locale ou pile propre d'une श्रेणी), qui ne survit pas à son retour ; elle serait pendante chez l'appelant. Rendez la valeur depuis une fonction (elle est recopiée) plutôt que de la ranger dans un objet de l'appelant",
-                    target
+                    dest.label
                 ),
-            });
+            };
+            return Err(Self::lifetime_diag(
+                message,
+                env,
+                value_root,
+                value_span,
+                "valeur rangée ici",
+                dest,
+            ));
         }
         if v.hi > c {
             if c == 0 && cx.is_task() {
-                return Err(task_err());
+                return Err(Self::lifetime_diag(
+                    task_err(),
+                    env,
+                    value_root,
+                    value_span,
+                    "valeur rangée ici",
+                    dest,
+                ));
             }
             if c == 0 && v.hi == 1 {
                 cx.summary.leak_fresh = true;
             } else {
-                return Err(match call {
+                let message = match &dest.call {
                     Some(f) => format!(
                         "Incohérence d'échappement : l'appel à '{}' peut stocker une valeur allouée dans le क्षेत्र dans un argument (ou l'objet receveur) qui survit au क्षेत्र ; effectuez l'appel hors du क्षेत्र, ou passez-lui des valeurs déclarées dans le क्षेत्र",
                         f
                     ),
                     None => format!(
                         "Incohérence d'échappement : la valeur allouée dans le क्षेत्र serait libérée à sa sortie alors que {} lui survit (déclaration hors du क्षेत्र) ; déclarez la श्रेणी / le वाक्यम् dans le क्षेत्र, ou allouez-la à l'extérieur avant d'y entrer",
-                        target
+                        dest.label
                     ),
-                });
+                };
+                return Err(Self::lifetime_diag(
+                    message,
+                    env,
+                    value_root,
+                    value_span,
+                    "valeur rangée ici",
+                    dest,
+                ));
             }
         }
         if c == 0 && v.all == 0 {
             if cx.is_task() {
-                return Err(task_err());
+                return Err(Self::lifetime_diag(
+                    task_err(),
+                    env,
+                    value_root,
+                    value_span,
+                    "valeur rangée ici",
+                    dest,
+                ));
             }
             cx.summary.leak_args = true;
         }
@@ -2330,6 +2441,7 @@ impl TypeChecker {
     /// Site d'appel d'une fonction / méthode « fuyante » : elle peut stocker
     /// une allocation (au niveau courant) ou une référence reçue dans les
     /// objets transmis.
+    #[allow(clippy::too_many_arguments)]
     fn check_leaky_call(
         &self,
         summary: &Summary,
@@ -2338,10 +2450,12 @@ impl TypeChecker {
         env: &Env,
         cx: &mut FnCtx,
         label: &str,
+        call_span: Span,
     ) -> Result<(), Diag> {
         if !(summary.leak_fresh || summary.leak_args) {
             return Ok(());
         }
+        let dest = StoreDest::call("un argument (ou l'objet receveur)", label, call_span);
         let mut c = INF;
         let mut args_hi = 0;
         let mut args_all = INF;
@@ -2363,9 +2477,17 @@ impl TypeChecker {
             && c == 0
             && (args.iter().any(|a| a.dies) || receiver.as_ref().is_some_and(|(rp, _)| rp.dies))
         {
-            return Err(format!(
+            let message = format!(
                 "Incohérence d'échappement : l'appel à '{}' peut ranger un argument dans un objet de l'appelant, mais un argument référence un stockage local à la fonction courante (variable locale ou pile propre d'une श्रेणी) qui ne survit pas à son retour",
                 label
+            );
+            return Err(Self::lifetime_diag(
+                message,
+                env,
+                None,
+                call_span,
+                "valeur renvoyée par l'appel",
+                &dest,
             ));
         }
         if c == INF {
@@ -2379,7 +2501,7 @@ impl TypeChecker {
             v.hi = v.hi.max(args_hi);
             v.all = v.all.min(args_all);
         }
-        self.store_check(v, c, cx, "", Some(label))
+        self.store_check(v, c, cx, env, Span::NONE, None, &dest)
     }
 
     // ---------------------------------------------------------------------
@@ -2574,12 +2696,17 @@ impl TypeChecker {
                         ));
                     }
                     let v = self.mask(&pointee, expr_prov);
+                    let value_root = Self::value_root_of(expr, &pointee, env, &self.summaries);
+                    let dest =
+                        StoreDest::new(format!("le référé de la variable '{}'", name), stmt.span);
                     self.store_check(
                         v,
                         info.prov.top,
                         cx,
-                        &format!("le référé de '{}'", name),
-                        None,
+                        env,
+                        expr.span,
+                        value_root.as_ref(),
+                        &dest,
                     )?;
                     return Ok(());
                 }
@@ -2629,7 +2756,9 @@ impl TypeChecker {
                 } else {
                     self.mask(&info.ty, expr_prov)
                 };
-                self.store_check(v, info.decl, cx, &format!("la variable '{}'", name), None)?;
+                let value_root = Self::value_root_of(expr, &info.ty, env, &self.summaries);
+                let dest = StoreDest::new(format!("la variable '{}'", name), info.decl_span);
+                self.store_check(v, info.decl, cx, env, expr.span, value_root.as_ref(), &dest)?;
                 if let Some(i) = env.vars.get_mut(name) {
                     i.prov = v;
                 }
@@ -2689,16 +2818,21 @@ impl TypeChecker {
                         .as_deref()
                         .map(|r| format!("`{}`", r))
                         .unwrap_or_else(|| "une variable locale".to_string());
-                    return Err(Diag::error(format!(
-                        "Incohérence d'échappement : référence enracinée à {root_shown}, rangée dans '{name}' qui ne lui survit pas (la racine meurt à la sortie de son bloc, la référence resterait pendante)"
-                    ))
-                    .with_label(
+                    let dest_span = if info.decl_span != Span::NONE {
+                        info.decl_span
+                    } else {
+                        stmt.span
+                    };
+                    let dest = StoreDest::new(format!("la variable '{}'", name), dest_span);
+                    return Err(Self::lifetime_diag(
+                        format!(
+                            "Incohérence d'échappement : référence enracinée à {root_shown}, rangée dans '{name}' qui ne lui survit pas — sa racine est plus courte que la destination (la racine meurt à la sortie de son bloc, la référence resterait pendante)"
+                        ),
+                        env,
+                        new_root.as_ref(),
                         expr.span,
-                        format!("référence enracinée à {root_shown}"),
-                    )
-                    .with_label(
-                        stmt.span,
-                        format!("rangée dans '{name}' qui ne lui survit pas"),
+                        "référence rangée ici",
+                        &dest,
                     ));
                 }
                 if let Some(i) = env.vars.get_mut(name) {
@@ -2773,12 +2907,19 @@ impl TypeChecker {
                 };
                 if through {
                     // Le stockage modifié est celui du référé, pas la struct.
+                    let value_root = Self::value_root_of(expr, &f_ty, env, &self.summaries);
+                    let dest = StoreDest::new(
+                        format!("le référé du champ '{}' de '{}'", field, s_name),
+                        stmt.span,
+                    );
                     self.store_check(
                         v,
                         obj_prov.inner().top,
                         cx,
-                        &format!("le référé du champ '{}' de '{}'", field, s_name),
-                        None,
+                        env,
+                        expr.span,
+                        value_root.as_ref(),
+                        &dest,
                     )?;
                     return Ok(());
                 }
@@ -2790,7 +2931,9 @@ impl TypeChecker {
                     Some(r) => format!("le champ '{}' de '{}'", field, r),
                     None => format!("le champ '{}'", field),
                 };
-                self.store_check(v, c, cx, &target, None)?;
+                let value_root = Self::value_root_of(expr, &target_ty, env, &self.summaries);
+                let dest = StoreDest::new(target, object.span);
+                self.store_check(v, c, cx, env, expr.span, value_root.as_ref(), &dest)?;
                 Self::absorb_into_root(&root, v, env);
                 Ok(())
             }
@@ -2860,12 +3003,16 @@ impl TypeChecker {
                 }
                 if through {
                     let v = self.mask(&elem_ty, expr_prov);
+                    let value_root = Self::value_root_of(expr, &elem_ty, env, &self.summaries);
+                    let dest = StoreDest::new("le référé d'un élément de la श्रेणी", stmt.span);
                     self.store_check(
                         v,
                         arr_prov.inner().top,
                         cx,
-                        "le référé d'un élément de la श्रेणी",
-                        None,
+                        env,
+                        expr.span,
+                        value_root.as_ref(),
+                        &dest,
                     )?;
                     return Ok(());
                 }
@@ -2882,7 +3029,9 @@ impl TypeChecker {
                     Some(r) => format!("un élément de la श्रेणी '{}'", r),
                     None => "un élément de la श्रेणी".to_string(),
                 };
-                self.store_check(v, c, cx, &target, None)?;
+                let value_root = Self::value_root_of(expr, &elem_ty, env, &self.summaries);
+                let dest = StoreDest::new(target, stmt.span);
+                self.store_check(v, c, cx, env, expr.span, value_root.as_ref(), &dest)?;
                 Self::absorb_into_root(&root, v, env);
                 Ok(())
             }
@@ -2953,7 +3102,14 @@ impl TypeChecker {
                     } else {
                         info.decl
                     };
-                    self.store_check(v, storage, cx, &format!("la variable '{}'", name), None)?;
+                    let value_root = Self::value_root_of(expr, var_ty, env, &self.summaries);
+                    let dest_label = if through_ref {
+                        format!("le référé de la variable '{}'", name)
+                    } else {
+                        format!("la variable '{}'", name)
+                    };
+                    let dest = StoreDest::new(dest_label, info.decl_span);
+                    self.store_check(v, storage, cx, env, expr.span, value_root.as_ref(), &dest)?;
                     if !through_ref && let Some(i) = env.vars.get_mut(name) {
                         i.prov = v;
                     }
@@ -3053,7 +3209,9 @@ impl TypeChecker {
                         Some(r) => format!("le champ '{}' de '{}'", field, r),
                         None => format!("le champ '{}'", field),
                     };
-                    self.store_check(v, c, cx, &target, None)?;
+                    let value_root = Self::value_root_of(expr, &f_ty, env, &self.summaries);
+                    let dest = StoreDest::new(target, object.span);
+                    self.store_check(v, c, cx, env, expr.span, value_root.as_ref(), &dest)?;
                     if !through {
                         Self::absorb_into_root(&root, v, env);
                     }
@@ -3159,7 +3317,9 @@ impl TypeChecker {
                         Some(r) => format!("un élément de la श्रेणी '{}'", r),
                         None => "un élément de la श्रेणी".to_string(),
                     };
-                    self.store_check(v, c, cx, &target, None)?;
+                    let value_root = Self::value_root_of(expr, &elem_ty, env, &self.summaries);
+                    let dest = StoreDest::new(target, array.span);
+                    self.store_check(v, c, cx, env, expr.span, value_root.as_ref(), &dest)?;
                     if !through {
                         Self::absorb_into_root(&root, v, env);
                     }
@@ -3445,13 +3605,22 @@ impl TypeChecker {
                 }
                 let v = self.mask(expected, prov);
                 if matches!(expected, Type::Ref { .. } | Type::Slice(_)) && v.hi >= 1 {
-                    return Err(
-                        "Incohérence d'échappement : référence/tranche vers un stockage local rendue dans un retour multiple — elle ne survivrait pas au retour"
-                            .to_string(),
-                    );
+                    let mut diag = Diag::error(format!(
+                        "Incohérence d'échappement : référence/tranche vers un stockage local rendue dans un retour multiple — sa racine est plus courte que la destination (le retour de '{label}') : elle ne survivrait pas au retour"
+                    ));
+                    if item.span != Span::NONE {
+                        diag = diag.with_label(item.span, "référence rendue ici");
+                    }
+                    return Err(diag);
                 }
                 // Élément d'un retour multiple : jamais promu par le codegen.
-                self.check_value_leaves_function(expected, v, false)?;
+                self.check_value_leaves_function(
+                    expected,
+                    v,
+                    false,
+                    item.span,
+                    &format!("le retour de '{}'", label),
+                )?;
                 if v.hi >= 1 {
                     cx.summary.fresh = true;
                 }
@@ -3546,14 +3715,19 @@ impl TypeChecker {
                         .as_deref()
                         .map(|r| format!("`{}`", r))
                         .unwrap_or_else(|| "une variable locale".to_string());
-                    let mut diag = Diag::error(format!(
-                        "Incohérence d'échappement : référence enracinée à {root_shown}, rendue par la fonction — le stockage visé est local à la fonction et ne survivrait pas au retour"
+                    let label = cx.label();
+                    let dying = returned_roots.iter().find(|r| r.dies_at_return(env));
+                    let dest = StoreDest::new(format!("le retour de '{}'", label), Span::NONE);
+                    return Err(Self::lifetime_diag(
+                        format!(
+                            "Incohérence d'échappement : référence enracinée à {root_shown}, rendue par la fonction — sa racine est plus courte que la destination (le retour de '{label}') : le stockage visé est local à la fonction et ne survivrait pas au retour"
+                        ),
+                        env,
+                        dying,
+                        expr_opt.map(|e| e.span).unwrap_or(Span::NONE),
+                        "référence rendue ici",
+                        &dest,
                     ));
-                    if let Some(e) = expr_opt {
-                        diag =
-                            diag.with_label(e.span, format!("référence enracinée à {root_shown}"));
-                    }
-                    return Err(diag);
                 }
                 // Une valeur qui référence un stockage mort au retour ne peut
                 // sortir de la fonction que RECOPIÉE : seule une श्रेणी dont
@@ -3563,7 +3737,14 @@ impl TypeChecker {
                 let precise_view = matches!(&ret_type, Type::Ref { .. } | Type::Slice(_))
                     && !returned_roots.is_empty();
                 if !precise_view {
-                    self.check_value_leaves_function(&ret_type, v, true)?;
+                    let dest_retour = format!("le retour de '{}'", cx.label());
+                    self.check_value_leaves_function(
+                        &ret_type,
+                        v,
+                        true,
+                        expr_opt.map(|e| e.span).unwrap_or(Span::NONE),
+                        &dest_retour,
+                    )?;
                 }
                 // Fraîcheur interprocédurale : un retour qui référence une
                 // allocation de la fonction (niveau >= 1).
@@ -3583,9 +3764,14 @@ impl TypeChecker {
                             Type::Shreni(_) | Type::Custom(_) | Type::FixedArray(_, _)
                         );
                     if !promotable {
-                        return Err(
-                            "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; une valeur retournée depuis un क्षेत्र ne peut pas contenir de vue locale (T& / T[:]) — sortez du क्षेत्र ou retournez une copie indépendante".to_string(),
-                        );
+                        let mut diag = Diag::error(format!(
+                            "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; une valeur retournée depuis un क्षेत्र ne peut pas contenir de vue locale (T& / T[:]) — destination : le retour de '{}' ; sortez du क्षेत्र ou retournez une copie indépendante",
+                            cx.label()
+                        ));
+                        if let Some(e) = expr_opt {
+                            diag = diag.with_label(e.span, "valeur rendue depuis le क्षेत्र");
+                        }
+                        return Err(diag);
                     }
                 }
                 // Résumé des racines rendues, dans le vocabulaire de
@@ -3648,7 +3834,14 @@ impl TypeChecker {
     /// le codegen la recopie : un retour simple (श्रेणी, रूपम्, जाति ou
     /// tableau fixe) sans vue locale est promu automatiquement.
     /// `promoted` : vrai pour un retour simple, faux pour un élément d'un retour multiple.
-    fn check_value_leaves_function(&self, ty: &Type, v: Prov, promoted: bool) -> Result<(), Diag> {
+    fn check_value_leaves_function(
+        &self,
+        ty: &Type,
+        v: Prov,
+        promoted: bool,
+        value_span: Span,
+        dest_label: &str,
+    ) -> Result<(), Diag> {
         if !v.dies {
             return Ok(());
         }
@@ -3661,10 +3854,14 @@ impl TypeChecker {
         if copied {
             return Ok(());
         }
-        Err(
-            "Incohérence d'échappement : la valeur rendue référence un stockage local à la fonction (variable locale, champ embarqué, ou pile propre d'une श्रेणी), qui ne survit pas au retour ; elle serait pendante chez l'appelant. Rendez une recopie : une श्रेणी, रूपम् ou जाति rendue seule sans vue locale est recopiée automatiquement"
-                .to_string(),
-        )
+        let message = format!(
+            "Incohérence d'échappement : la valeur rendue référence un stockage local à la fonction (variable locale, champ embarqué, ou pile propre d'une श्रेणी), qui ne survit pas au retour ; elle serait pendante chez l'appelant — destination : {dest_label}. Rendez une recopie : une श्रेणी, रूपम् ou जाति rendue seule sans vue locale est recopiée automatiquement"
+        );
+        let mut diag = Diag::error(message);
+        if value_span != Span::NONE {
+            diag = diag.with_label(value_span, "valeur rendue ici");
+        }
+        Err(diag)
     }
 
     /// Type de la variable d'une boucle sur intervalle : le type de la borne
@@ -4219,7 +4416,7 @@ impl TypeChecker {
                 method,
                 args,
                 ..
-            } => self.check_method_call(object, method, args, env, cx),
+            } => self.check_method_call(object, method, args, expr.span, env, cx),
             ExprKind::ArrayLit(elements) => {
                 if elements.is_empty() {
                     return Ok((
@@ -4649,7 +4846,7 @@ impl TypeChecker {
                     }
                 }
                 let summary = self.summary_of(&Callee::Func(explicit_global(func).to_string()));
-                self.check_leaky_call(&summary, &ds_args, None, env, cx, func)?;
+                self.check_leaky_call(&summary, &ds_args, None, env, cx, func, expr.span)?;
                 let prov = self.call_result_prov(&sig.return_type, &summary, &ds_args, None, level);
                 Ok((sig.return_type.clone(), prov))
             }
@@ -4859,6 +5056,7 @@ impl TypeChecker {
         object: &Expr,
         method: &str,
         args: &[Expr],
+        call_span: Span,
         env: &mut Env,
         cx: &mut FnCtx,
     ) -> Result<(Type, Prov), Diag> {
@@ -4945,12 +5143,20 @@ impl TypeChecker {
                             // L'élément poussé doit survivre au niveau de la
                             // variable (sa pile propre ne le protège pas des
                             // références internes à la Data Stack).
+                            let value_root =
+                                Self::value_root_of(&args[0], elem_ty, env, &self.summaries);
+                            let dest = StoreDest::new(
+                                format!("l'élément poussé dans '{}'", obj_name),
+                                object.span,
+                            );
                             self.store_check(
                                 xp,
                                 decl,
                                 cx,
-                                &format!("l'élément poussé dans '{}'", obj_name),
-                                None,
+                                env,
+                                args[0].span,
+                                value_root.as_ref(),
+                                &dest,
                             )?;
                             if let Some(info) = env.vars.get_mut(obj_name) {
                                 info.prov = new_prov;
@@ -4984,15 +5190,23 @@ impl TypeChecker {
                                 dies: obj_prov.dies,
                             };
                             let c = self.place_storage(inner, env, cx)?;
+                            let value_root =
+                                Self::value_root_of(&args[0], elem_ty, env, &self.summaries);
+                            let dest = StoreDest::new(
+                                format!(
+                                    "le champ '{}' étendu par '{}' (योजय / push)",
+                                    field, method
+                                ),
+                                object.span,
+                            );
                             self.store_check(
                                 new_prov,
                                 c,
                                 cx,
-                                &format!(
-                                    "le champ '{}' étendu par '{}' (योजय / push)",
-                                    field, method
-                                ),
-                                None,
+                                env,
+                                args[0].span,
+                                value_root.as_ref(),
+                                &dest,
                             )?;
                             Self::absorb_into_root(&root, new_prov, env);
                             return Ok((obj_ty.clone(), new_prov));
@@ -5108,6 +5322,7 @@ impl TypeChecker {
                     env,
                     cx,
                     &format!("{}.{}", s_name, method),
+                    call_span,
                 )?;
                 let prov = self.call_result_prov(
                     &m_info.return_type,
