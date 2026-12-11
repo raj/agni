@@ -1405,6 +1405,8 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 
 <h2 id="d">Annexe D. Saisie du devanāgarī</h2>
 
+<p><strong>Normalisation NFC.</strong> Les identifiants et les littéraux de chaînes sont normalisés en NFC au lexing (table de composition latin/grec/cyrillique/devanāgarī + hangul) : une lettre accentuée ou un matra combiné écrit en forme décomposée désigne le même nom et la même chaîne que sa forme composée. Les diagnostics gardent le texte source d'origine.</p>
+
 <p><strong>Aucune obligation d'utiliser un clavier devanāgarī.</strong> Toute la syntaxe d'Agni — mots-clés, types, fonctions natives, chiffres (<code>0</code>–<code>9</code>) et terminateurs d'instructions (<code>;</code>) — dispose d'une translittération latine ASCII exacte (voir <a href="#a">l'annexe A</a>). Les deux écritures sont strictement équivalentes et peuvent être mélangées dans un même fichier source.</p>
 
 <h3>Dispositions de clavier</h3>

@@ -35,9 +35,14 @@ chose que sa forme composée.
   chaîne `e`+U+0301 ≡ `é`, jamos hangul, paire devanāgarī.
 - [x] Fixture `run/nfc_source.ag` (source en décomposé, sortie en
   octets composés attendue).
-- [ ] Docs : annexe D de la référence (mention NFC), TODO ligne
+- [x] Docs : annexe D de la référence (mention NFC), TODO ligne
   160 annotée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan NFC (rempli en clôture, commit de base `39ce4b1`).**
+>
+> - **Tests unitaires** : 309 → 310. **Fixture ajoutée** : `run/nfc_source.ag` (identifiant et littéral décomposés, sortie composée de 5 octets).
+> - **Livré** : `normalize_nfc` dans le lexer (réordonnancement canonique par classe + composition primaire par table générée et hangul L/V/T), appliquée aux identifiants (avant les mots-clés) et aux littéraux de chaînes ; marques combinantes admises dans les identifiants.
+> - **Inattendus** : (1) les marques combinantes n'étaient pas admises en continuation d'identifiant (`is_alphanumeric` faux pour U+0301) — le lexer les rejetait avant toute normalisation ; (2) la paire devanāgarī क+ nukta est une composition *exclue* en Unicode : NFC la laisse décomposée, la table générée est fidèle et le test l'épingle.
+> - **Reste** : NFD, renormalisation des chaînes construites à l'exécution, ligatures/conjointes (ligne 161).

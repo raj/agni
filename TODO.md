@@ -158,7 +158,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
   - [x] `[P1]` Afficher des extraits du code source avec pointeurs colorés (`^^^`), numéro de ligne, colonne et suggestions de correction (« *Vouliez-vous dire प्रतिगच्छ ?* »).
   - [x] `[P2]` Expliciter clairement la variable **racine d'origine** vs la **destination** lors d'une erreur de durée de vie. *(Le volet rétrécissement suit la monomorphisation par racine, Phase 3.)*
 - [ ] `[P3]` **Gestion avancée de l'Unicode** :
-  - [ ] `[P3]` Normalisation Unicode NFC / NFD (pour éviter qu'une lettre avec accent ou matra combiné ne soit vue comme un token différent selon l'éditeur).
+  - [x] `[P3]` Normalisation Unicode NFC / NFD (pour éviter qu'une lettre avec accent ou matra combiné ne soit vue comme un token différent selon l'éditeur). *(NFC au lexing (identifiants + littéraux) : table latin/grec/cyrillique/devanāgarī + hangul, voir `docs/PLAN_P2AN.md` ; NFD et renormalisation à l'exécution restent.)*
   - [ ] `[P3]` Support complet des ligatures et des consonnes conjointes sanskrites dans les identifiants.
 - [ ] `[P3]` **Mots-clés multi-écritures** : rendre la table des mots-clés du lexer extensible (un fichier de correspondance par langue) pour accueillir d'autres écritures et langues (tamoul, bengali, arabe, créole mauricien…) à côté du Devanāgarī et du latin ; tous les jeux produisent les mêmes tokens. Signal fort d'ouverture culturelle, et bon sujet pour attirer des contributeurs.
 - [x] **Grammaire & Parsing de base** :
