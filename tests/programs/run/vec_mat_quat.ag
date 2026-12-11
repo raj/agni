@@ -1,0 +1,19 @@
+// PLAN_P2AJ — Mat2/Mat3 (determinant, trace, transposée, translation)
+// et quaternion (rotation 90° autour de z), Vec2.cross.
+aayaata "std/vec.ag";
+karyam mukhyam() -> purnanka {
+    mana m2 = Mat2 { m: [2.0, 1.0, 1.0, 3.0] };
+    mudraya("%f %f\n", m2.determinant(), m2.trace());
+    mana p2 = m2.transform_point(Vec2 { x: 1.0, y: 1.0 });
+    mudraya("%f %f %f\n", p2.x, p2.y, Vec2 { x: 2.0, y: 3.0 }.cross(Vec2 { x: 4.0, y: 5.0 }));
+    mana m3 = Mat3 { m: [1.0, 2.0, 3.0, 0.0, 1.0, 4.0, 5.0, 6.0, 0.0] };
+    mudraya("%f %f %f\n", m3.determinant(), m3.trace(), m3.transpose().m[1]);
+    mana tr = mat3_identity();
+    tr.m[2] = 10.0;
+    mana pt = tr.transform_point(Vec3 { x: 1.0, y: 2.0, z: 3.0 });
+    mudraya("%f %f %f\n", pt.x, pt.y, pt.z);
+    mana q = quaternion_from_axis_angle(Vec3 { x: 0.0, y: 0.0, z: 1.0 }, PI / 2.0);
+    mana rot = q.rotate(Vec3 { x: 1.0, y: 0.0, z: 0.0 });
+    mudraya("%f %f %f %f\n", rot.x, rot.y, rot.z, q.norm());
+    pratigaccha 0;
+}

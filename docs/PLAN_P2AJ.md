@@ -27,9 +27,9 @@ matrices `mat2`/`mat3` et quaternions, même style `std/vec.ag`.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/vec.ag` : Mat2, Mat3, Quaternion, `Vec2.cross` ;
+- [x] `std/vec.ag` : Mat2, Mat3, Quaternion, `Vec2.cross` ;
   import `std/ganita.ag` pour sin/cos.
-- [ ] Fixture `run/vec_mat_quat.ag` (déterminants connus,
+- [x] Fixture `run/vec_mat_quat.ag` (déterminants connus,
   translation Mat3, rotation quaternion 90° autour de z).
 - [ ] Docs : § stdlib, TODO ligne 343 cochée, bilan.
 

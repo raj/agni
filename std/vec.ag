@@ -175,3 +175,181 @@ sadhayati Mat4 {
         pratigaccha idam.m[0] + idam.m[5] + idam.m[10] + idam.m[15];
     }
 }
+
+// --- Mat2 / Mat3 (row-major) et quaternions (P2 vague 26) ---
+
+आयात "std/ganita.ag";
+
+रूपम् Mat2 { m: dashamsha[4] }
+रूपम् Mat3 { m: dashamsha[9] }
+रूपम् Quaternion { x: dashamsha, y: dashamsha, z: dashamsha, w: dashamsha }
+
+karyam mat2_zero() -> Mat2 {
+    pratigaccha Mat2 { m: [0.0, 0.0, 0.0, 0.0] };
+}
+
+karyam mat2_identity() -> Mat2 {
+    pratigaccha Mat2 { m: [1.0, 0.0, 0.0, 1.0] };
+}
+
+sadhayati Mat2 {
+    karyam multiply(other: Mat2) -> Mat2 {
+        mana out: Mat2 = mat2_zero();
+        parivartya i: purnanka = 0;
+        yavat (i < 2) {
+            parivartya j: purnanka = 0;
+            yavat (j < 2) {
+                parivartya sum: dashamsha = 0.0;
+                parivartya k: purnanka = 0;
+                yavat (k < 2) {
+                    sum = sum + idam.m[i * 2 + k] * other.m[k * 2 + j];
+                    k = k + 1;
+                }
+                out.m[i * 2 + j] = sum;
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        pratigaccha out;
+    }
+
+    karyam transform_point(v: Vec2) -> Vec2 {
+        pratigaccha Vec2 {
+            x: idam.m[0] * v.x + idam.m[1] * v.y,
+            y: idam.m[2] * v.x + idam.m[3] * v.y
+        };
+    }
+
+    karyam transform_vector(v: Vec2) -> Vec2 {
+        pratigaccha idam.transform_point(v);
+    }
+
+    karyam transpose() -> Mat2 {
+        pratigaccha Mat2 { m: [idam.m[0], idam.m[2], idam.m[1], idam.m[3]] };
+    }
+
+    karyam trace() -> dashamsha {
+        pratigaccha idam.m[0] + idam.m[3];
+    }
+
+    karyam determinant() -> dashamsha {
+        pratigaccha idam.m[0] * idam.m[3] - idam.m[1] * idam.m[2];
+    }
+}
+
+karyam mat3_zero() -> Mat3 {
+    pratigaccha Mat3 { m: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
+}
+
+karyam mat3_identity() -> Mat3 {
+    pratigaccha Mat3 { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] };
+}
+
+sadhayati Mat3 {
+    karyam multiply(other: Mat3) -> Mat3 {
+        mana out: Mat3 = mat3_zero();
+        parivartya i: purnanka = 0;
+        yavat (i < 3) {
+            parivartya j: purnanka = 0;
+            yavat (j < 3) {
+                parivartya sum: dashamsha = 0.0;
+                parivartya k: purnanka = 0;
+                yavat (k < 3) {
+                    sum = sum + idam.m[i * 3 + k] * other.m[k * 3 + j];
+                    k = k + 1;
+                }
+                out.m[i * 3 + j] = sum;
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        pratigaccha out;
+    }
+
+    karyam transform_point(v: Vec3) -> Vec3 {
+        pratigaccha Vec3 {
+            x: idam.m[0] * v.x + idam.m[1] * v.y + idam.m[2] * v.z,
+            y: idam.m[3] * v.x + idam.m[4] * v.y + idam.m[5] * v.z,
+            z: idam.m[6] * v.x + idam.m[7] * v.y + idam.m[8] * v.z
+        };
+    }
+
+    karyam transform_vector(v: Vec3) -> Vec3 {
+        pratigaccha idam.transform_point(v);
+    }
+
+    karyam transpose() -> Mat3 {
+        mana out: Mat3 = mat3_zero();
+        parivartya i: purnanka = 0;
+        yavat (i < 3) {
+            parivartya j: purnanka = 0;
+            yavat (j < 3) {
+                out.m[j * 3 + i] = idam.m[i * 3 + j];
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        pratigaccha out;
+    }
+
+    karyam trace() -> dashamsha {
+        pratigaccha idam.m[0] + idam.m[4] + idam.m[8];
+    }
+
+    karyam determinant() -> dashamsha {
+        pratigaccha idam.m[0] * (idam.m[4] * idam.m[8] - idam.m[5] * idam.m[7])
+            - idam.m[1] * (idam.m[3] * idam.m[8] - idam.m[5] * idam.m[6])
+            + idam.m[2] * (idam.m[3] * idam.m[7] - idam.m[4] * idam.m[6]);
+    }
+}
+
+sadhayati Vec2 {
+    karyam cross(other: Vec2) -> dashamsha {
+        pratigaccha idam.x * other.y - idam.y * other.x;
+    }
+}
+
+karyam quaternion_from_axis_angle(axis: Vec3, angle: dashamsha) -> Quaternion {
+    mana n: Vec3 = axis.normalized();
+    parivartya half: dashamsha = angle / 2.0;
+    parivartya s: dashamsha = ganita_sin(half);
+    pratigaccha Quaternion { x: n.x * s, y: n.y * s, z: n.z * s, w: ganita_cos(half) };
+}
+
+sadhayati Quaternion {
+    karyam multiply(other: Quaternion) -> Quaternion {
+        pratigaccha Quaternion {
+            x: idam.w * other.x + idam.x * other.w + idam.y * other.z - idam.z * other.y,
+            y: idam.w * other.y - idam.x * other.z + idam.y * other.w + idam.z * other.x,
+            z: idam.w * other.z + idam.x * other.y - idam.y * other.x + idam.z * other.w,
+            w: idam.w * other.w - idam.x * other.x - idam.y * other.y - idam.z * other.z
+        };
+    }
+
+    karyam conjugate() -> Quaternion {
+        pratigaccha Quaternion { x: -idam.x, y: -idam.y, z: -idam.z, w: idam.w };
+    }
+
+    karyam norm_squared() -> dashamsha {
+        pratigaccha idam.x * idam.x + idam.y * idam.y + idam.z * idam.z + idam.w * idam.w;
+    }
+
+    karyam norm() -> dashamsha {
+        pratigaccha vargamulam(idam.norm_squared());
+    }
+
+    karyam normalized() -> Quaternion {
+        parivartya n: dashamsha = idam.norm();
+        yadi (n == 0.0) {
+            pratigaccha Quaternion { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+        }
+        pratigaccha Quaternion { x: idam.x / n, y: idam.y / n, z: idam.z / n, w: idam.w / n };
+    }
+
+    karyam rotate(v: Vec3) -> Vec3 {
+        mana q: Quaternion = idam.normalized();
+        mana p: Quaternion = Quaternion { x: v.x, y: v.y, z: v.z, w: 0.0 };
+        mana r: Quaternion = q.multiply(p.multiply(q.conjugate()));
+        pratigaccha Vec3 { x: r.x, y: r.y, z: r.z };
+    }
+}
