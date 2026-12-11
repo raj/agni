@@ -47,3 +47,21 @@ Plusieurs informaticiens et linguistes modernes (dont Noam Chomsky, et autour de
 ## Faut-il installer un clavier devanāgarī pour essayer Agni ?
 
 Non. Chaque mot-clé, fonction native, chiffre et séparateur d'instruction existe en translittération latine exacte (`karyam`, `mana`, `0`–`9`, `;`), et chaque programme dans `examples/` possède sa version `<nom>_latin.ag`. Si vous souhaitez toutefois écrire en devanāgarī, consultez le guide pratique en **[annexe D de `docs/reference.html`](docs/reference.html#d)**.
+
+---
+
+## Pourquoi puis-je rendre une référence vers mon argument, mais pas vers une variable locale ?
+
+Parce que chaque référence a une **racine** — la variable qui possède le stockage visé — et qu'elle ne peut pas survivre à sa racine. Dans `karyam g(b: Boite&) -> purnanka& { pratigaccha &b.v; }`, la racine de `&b.v` n'est pas le paramètre local `b` : l'extraction remonte au travers de la référence, jusqu'à l'objet de l'appelant. Le résumé de `g` dit « racine = argument 0 » et le site d'appel substitue la racine réelle — la référence rendue peut donc légitimement être rangée ou retournée tant que l'objet de l'appelant vit.
+
+À l'inverse, `&x` sur une locale de la fonction a pour racine `x` elle-même, qui meurt au retour : le compilateur refuse, en nommant les deux positions (« référence enracinée à `x`… sa racine est plus courte que la destination (le retour de …) »). La même substitution attrape le cas indirect : rendre `g(&b)` où `b` est une locale d'un `क्षेत्र` est refusé, parce que la racine substituée `b` meurt à la sortie du bloc, avant le retour. Voir la section « Racines et extraction » de la [référence](docs/reference.html#s6-ref-roots).
+
+Notez qu'Agni ne vérifie **pas** l'exclusivité façon Rust : deux références en écriture sur la même racine sont légales. Seules les durées de vie sont contrôlées.
+
+---
+
+## Que peut casser une fonction C appelée via `extern fn` ?
+
+La frontière est **crue côté C, vérifiée côté Agni**. Côté Agni, tout est contrôlé avant l'appel : seuls les types de la vague 1 traversent (scalaires, `T&`, `वाक्यम्` en paramètre), et les règles d'échappement et de capture s'appliquent aux arguments comme pour un appel ordinaire. Côté C, rien n'est analysé : la fonction peut écrire au travers d'un `T&` (y compris corrompre une `रूपम्` si son hypothèse de layout est fausse), lire ou écrire le tampon d'un `वाक्यम्` jusqu'au premier octet nul, conserver un pointeur passé par l'appelant, ou planter le processus. C'est à vous de choisir des signatures dont vous connaissez le contrat.
+
+Ce que C **ne peut pas** faire à travers la signature déclarée : recevoir une poignée Agni forgée (les `श्रेणी`, tranches, `नाडी` et poignées de tâche sont refusées à la frontière), rendre une chaîne dont la durée de vie serait insuivissable (`वाक्यम्` en retour est refusé), ni passer inaperçu auprès de l'éditeur de liens — une bibliothèque absente est une erreur explicite `-l…`, pas un silence. Voir la section « Fonctions externes C » de la [référence](docs/reference.html#s10-ffi).

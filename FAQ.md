@@ -49,3 +49,21 @@ Agni salutes that scientific milestone by pairing formal systems engineering wit
 ## Do I have to install a Devanāgarī keyboard to try Agni?
 
 No. Every keyword, built-in function, number, and statement separator has an exact Latin transliteration (`karyam`, `mana`, `0`–`9`, `;`), and `examples/` ships paired versions (`<name>.ag` in Devanāgarī and `<name>_latin.ag` in Latin). If you would like to type Devanāgarī anyway, see the input guide in **[Annexe D of `docs/reference.html`](docs/reference.html#d)**.
+
+---
+
+## Why can I return a reference to my argument, but not to a local variable?
+
+Because every reference has a **root** — the variable that owns the targeted storage — and a reference cannot outlive its root. In `karyam g(b: Boite&) -> purnanka& { pratigaccha &b.v; }`, the root of `&b.v` is not the local parameter `b`: extraction walks through the reference up to the caller's object. `g`'s summary says "root = argument 0", and the call site substitutes the real root — so the returned reference may legitimately be stored or returned while the caller's object lives.
+
+Conversely, `&x` on a function local has `x` itself as its root, and `x` dies at return: the compiler refuses, naming both positions ("reference rooted at `x`… its root is shorter than the destination (the return of …)"). The same substitution catches the indirect case: returning `g(&b)` where `b` is a local of a `क्षेत्र` is refused, because the substituted root `b` dies at block exit, before the return. See the "Racines et extraction" section of the [reference](docs/reference.html#s6-ref-roots).
+
+Note that Agni does **not** enforce Rust-style exclusivity: two writable references to the same root are legal. Only lifetimes are checked.
+
+---
+
+## What can a C function called via `extern fn` break?
+
+The boundary is **raw on the C side, checked on the Agni side**. On the Agni side, everything is verified before the call: only wave-1 types cross (scalars, `T&`, `वाक्यम्` as a parameter), and escape and capture rules apply to arguments exactly as for an ordinary call. On the C side, nothing is analyzed: the function may write through a `T&` (including corrupting a `रूपम्` if its layout assumption is wrong), read or write a `वाक्यम्` buffer up to the first NUL byte, retain a pointer handed in by the caller, or crash the process. Choosing signatures whose contract you know is your responsibility.
+
+What C **cannot** do through a declared signature: receive a forged Agni handle (`श्रेणी`, slices, `नाडी` and task handles are refused at the boundary), return a string whose lifetime would be untrackable (`वाक्यम्` in return position is refused), or slip past the linker — a missing library is an explicit `-l…` error, not silence. See the "Fonctions externes C" section of the [reference](docs/reference.html#s10-ffi).

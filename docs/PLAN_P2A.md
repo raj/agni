@@ -138,7 +138,7 @@ enum Root {
 
 ### I.4 — Bilan
 
-> À remplir en fin d'étape : nombre de refus changés (faux refus corrigés / refus précisés), fixtures ajoutées, inattendus.
+> **Bilan I (rempli en clôture).** Faux refus corrigé : R1 (vue sur paramètre rendue — acceptée dès I.1 par la provenance des appels, précisée en I.2 par la substitution de racine). Refus précisés (même verdict, meilleure raison) : R2 (racine substituée `b` nommée), stockage chez l'appelant et retours multiples. Aucun refus affaibli : sondes de précision multi-arguments et chaînes de méthodes vérifiées. Fixtures : `run/ref_view_of_arg.ag`, `run/ref_view_of_idam.ag`, `fail/ref_root_dies_via_call.ag` ; 5 tests unitaires ajoutés (création/copie/extraction, substitution, méthode `इदम्`). Inattendu : le scaffold conservateur prévu pour I.1 s'est révélé inutile (annoté en I.1).
 
 ## Étape II — Droits d'écriture, aliasing multiple, §9.5 documenté
 
@@ -159,7 +159,7 @@ But : verrouiller par des fixtures ce qui existe déjà par signature, documente
 
 ### II.3 — Bilan
 
-> À remplir en fin d'étape.
+> **Bilan II (rempli en clôture).** Matrice complète : 1 fixture `run/` d'aliasing multiple légal et 7 fixtures `fail/` (const en paramètre/variable, méthode au travers d'une const, `&` de `mana` vers paramètre `T&`, vue d'élément chez l'appelant, retour de vue depuis une tâche). Inattendu majeur : la sonde de la matrice a trouvé un vrai trou — la constance ne se propageait pas aux extractions imbriquées (`&cr.a[0]` redevenait écriturable) — corrigé dans `place_is_const` et verrouillé par `ref_const_extract_nested.ag`. Revue complète de R1–R4 rejouée en IV : verdicts inchangés.
 
 ## Étape III — `extern fn` / `extern "lib"` (indépendant)
 
@@ -197,25 +197,25 @@ But : déclarer et lier des fonctions C sans toucher `runtime/runtime.c`. Une au
 
 ### III.6 — Bilan
 
-> À remplir en fin d'étape.
+> **Bilan III (rempli en clôture).** FFI vague 1 livrée : 3 fixtures `run/` (libc `strlen`, bloc `extern "m"` + `fmod`, `T&` de sortie `frexp`) et 8 `fail/` ; bibliothèques testées en exécution réelle à `-O0`/`-O2` : libc et libm. Sondes validées : `i32` (`abs`), retour `शून्यम्` (`srand`), `वाक्यम्` construit par `योजय` et tranche convertie passés à `strlen`, appel dans une tâche `असमकालिक` (mêmes règles `captured` que les appels Agni). Écarts assumés par rapport au texte D5 : (1) les formes latines `extern`/`bahyam` sont contextuelles et seul `बाह्यम्` est réservé — les rendre mots-clés cassait des programmes existants utilisant `extern`/`बाह्य` comme noms de variables (5 tests) ; (2) `printf`/`fflush`/`agni_*` sont refusés comme symboles externes (prototype variadique non exprimable, conflit avec les `declare` codés en dur), au lieu du « sans conflit » annoncé. `std/os.ag` non livré (hors vague, Phase 6). `agnic toolchain` inchangé.
 
 ## Étape IV — Clôture
 
 ### IV.1 — TODO et documentation
 
-- [ ] TODO ligne 230-232 (vérificateur de durées de vie) : cocher avec note « racines / dépôts / droits d'écriture, résolution §9.5, blocage survivant-à-la-racine ✔ ; monomorphisation par racine → Phase 3 ; blocage au rétrécissement → avec `.pop()`/`.resize()` (Phase 3) ».
-- [ ] TODO ligne 313 (`extern fn` / `extern "lib"`) : cocher avec note (types admis en vague 1, `export fn` reste P3).
-- [ ] FAQ : une entrée « pourquoi puis-je rendre une vue sur mon argument mais pas sur une locale ? » (R1/R2) et une entrée FFI (ce que C peut et ne peut pas casser).
-- [ ] Renuméroter/relire les renvois internes de `docs/reference.html` (sections Références et nouvelle section FFI).
+- [x] TODO ligne 230-232 (vérificateur de durées de vie) : cocher avec note « racines / dépôts / droits d'écriture, résolution §9.5, blocage survivant-à-la-racine ✔ ; monomorphisation par racine → Phase 3 ; blocage au rétrécissement → avec `.pop()`/`.resize()` (Phase 3) ».
+- [x] TODO ligne 313 (`extern fn` / `extern "lib"`) : cocher avec note (types admis en vague 1, `export fn` reste P3).
+- [x] FAQ : une entrée « pourquoi puis-je rendre une vue sur mon argument mais pas sur une locale ? » (R1/R2) et une entrée FFI (ce que C peut et ne peut pas casser).
+- [x] Renuméroter/relire les renvois internes de `docs/reference.html` (sections Références et nouvelle section FFI).
 
 ### IV.2 — Bilan de la vague
 
-- [ ] `cargo build --release` + une passe de `benches/programs/` : aucun changement de performance attendu (le typeur seulement, plus des `declare`) ; consigner dans le bilan et investiguer tout écart > 5 % sur deux passes calmes avant de conclure.
-- [ ] `cargo test` complet, fmt, clippy ; `git log` propre (un commit par sous-étape).
+- [x] `cargo build --release` + une passe de `benches/programs/` : aucun changement de performance attendu (le typeur seulement, plus des `declare`) ; consigner dans le bilan et investiguer tout écart > 5 % sur deux passes calmes avant de conclure.
+- [x] `cargo test` complet, fmt, clippy ; `git log` propre (un commit par sous-étape).
 
 ### IV.3 — Bilan
 
-> À remplir en fin d'étape.
+> **Bilan IV (rempli en clôture).** TODO 230-232 et 313 cochés avec leurs notes de report Phase 3 ; FAQ (EN+FR) : entrées R1/R2 et frontière FFI ; référence relue (ancres `s6-ref-roots`, `s10-ffi` — la section FFI est numérotée 10 bis, la généricité devient 10 ter). Benchmarks : voir le Bilan de la vague ci-dessous.
 
 ## Hors périmètre
 
@@ -236,4 +236,11 @@ But : déclarer et lier des fonctions C sans toucher `runtime/runtime.c`. Une au
 
 ## Bilan
 
-> À remplir en fin de vague : chiffres avant/après (tests, fixtures), faux refus corrigés, refus précisés, bibliothèques FFI testées, écarts de benchmark constatés.
+> **Bilan de la vague P2A (rempli en clôture, commit de base `1f96920`).**
+>
+> - **Tests** : 281 → 291 (unitaires 258 → 268, CLI 10, e2e 8, API 5) ; jamais un passage rouge en cours de vague.
+> - **Fixtures** : 165 → 187 (`run/` 70 → 76, `fail/` 80 → 96 ; `panic/` 9 et `debug_panic/` 6 inchangés), toutes vérifiées octet pour octet à `-O0` et `-O2`.
+> - **Faux refus corrigés** : R1 et sa famille (vues rendues sur paramètres `T&`, sur `इदम्` via méthodes, paramètres `श्रेणी` des données de l'appelant) ; un trou de sûreté corrigé au passage (constance des extractions imbriquées, II).
+> - **Refus précisés** : R2 et les erreurs de durée de vie nomment racine (déclarée) ↔ destination ; aucun `.err` existant n'a été modifié.
+> - **FFI testée en exécution** : libc (`strlen`, `abs`, `srand` en sondes), libm (`fmod`, `frexp` en fixtures), bloc `extern "m"` → `-lm` ; sondes `वाक्यम्` par concaténation/`योजय`/tranche.
+> - **Benchmarks** (`benches/run.sh`, release, 9 programmes) : contre `BASELINE.md` (8 déc., `agnic` 0.1.0) les écarts sont dominés par la dérive des conditions machine (charge ~7 au moment des passes ; deux passes HEAD consécutives s'écartent de ±30 %). Le contrôle décisif est l'A/B entrelacé `1f96920` ↔ tête de vague, programmes et runtime identiques : écarts de signes mêlés (de -21 % à +9 % selon le programme, `task_spawn` le plus volatil), frontend `agnic check` inchangé (min 3,7–4,7 ms des deux côtés). Aucune régression attribuable à la vague ; les passes n'étant pas « calmes » (charge ~7), la règle des deux passes calmes n'a pas pu être satisfaite et le verdict repose sur l'A/B entrelacé.

@@ -27,7 +27,7 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 | **Piles de données** | 1 pile commune de 64 Mo/thread (`mmap` + repli `malloc`) + une pile dédiée par variable croissante (`T[>..]`) ; `malloc` encore présent pour tâches/canaux/env/`getline` | $N$ piles par thread assignées statiquement, réservations virtuelles multi-Go à la demande, **0 `malloc` dans le runtime** |
 | **Disposition mémoire** | Empaquetage **plat et contigu** en ligne (éléments de `श्रेणी`, champs de `रूपम्`, payloads de `जाति` et captures `असमकालिक` sans créneaux `i64`) | Stockage **plat et contigu sans pointeurs cachés**, éléments empaquetés à leur taille réelle |
 | **Tableaux & tranches** | `T[k]`, `T[>..]` (= `श्रेणी[T]`) et tranches zéro-copie `T[:]` ; manquent `T[]`, `T[..k]`, `T[..]`, `T[>..<]` | Famille complète (`T[k]`, `T[]`, `T[..k]`, `T[..]`, `T[>..]`, `T[>..<]`) + tranches zéro-copie `T[:]` |
-| **Références & durées de vie** | `T&`, `const T&`, `.=`, `.==`, déréférencement transparent + analyse d'échappement locale par `क्षेत्र` ; manquent `T?` et l'inférence racines / dépôts / écriture | Références transparentes `T&`, `.=`, optionnels `T?`, inférence globale de racines/stores, références relatives `T&<u32>` |
+| **Références & durées de vie** | `T&`, `const T&`, `.=`, `.==`, déréférencement transparent, inférence racines / dépôts / droits d'écriture (§9.5, substitution au site d'appel) et diagnostics racine ↔ destination (P2 vague 1) ; manque `T?` | Références transparentes `T&`, `.=`, optionnels `T?`, inférence globale de racines/stores, références relatives `T&<u32>` |
 | **Types scalaires & mutabilité** | `i8..u64`, `f32`, `f64`, `satyam`, `vakyam` ; `मान` immuable / `परिवर्त्य` mutable ; manque `varint` | `i8..i64`, `u8..u64`, `f32`, `f64`, `varint`, `bool` ; `मान` immuable vs mutable explicite (`परिवर्त्य`) |
 | **Enums & sérialisation** | `जाति` en ligne à taille fixe (tag `i64` + payload max, sans récursivité par valeur) | Enums en mode **fixe** et **variable (`Jati..`)**, `u8[varint]` inline, sérialisation brute + `validate` |
 | **Contrôle de flux & erreurs** | Langage à expressions (blocs, `यदि`, `परीक्ष`), `for` + intervalles, `assert` ; manquent `defer`, `guard`, `return ... from` | Orienté **expressions**, `for`, `defer`, `guard`, `assert` (BCE), typage sensible au flux, `return ... from` |
@@ -227,9 +227,9 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [x] `[P1]` **Références typées (`T&`, `const T&`)** : déréférencement transparent (`r.champ` sans `*` ni `->`), opérateur de liaison/redirection **`.=`** et comparaison d'identité **`.==`**.
   - [ ] `[P2]` **Références optionnelles nullables (`T?`)** à coût nul (`null` = adresse `0`), inutilisables sans rétrécissement statique préalable.
   - [ ] `[P2]` **Vérificateur complet de durées de vie sans annotations (`'a` inexistant)** :
-    - [ ] `[P2]` Inférence statique des **racines (*roots*)**, **dépôts (*stores*)** et **droits d'écriture (*writability*)** pour chaque référence et tranche, avec monomorphisation des fonctions par racine.
-    - [ ] `[P2]` Résolution de racine lors de l'extraction d'une référence depuis un conteneur (évaluation des variables candidates en portée selon la spécification Goose §9.5).
-    - [ ] `[P2]` Autoriser l'aliasing multiple (zéro borrow checker exclusif à la Rust) tout en bloquant statiquement les références survivant à leur racine ou à un rétrécissement de conteneur.
+    - [x] `[P2]` Inférence statique des **racines (*roots*)**, **dépôts (*stores*)** et **droits d'écriture (*writability*)** pour chaque référence et tranche. *(Monomorphisation des fonctions par racine → Phase 3 : sans consommateur tant que le codegen ne spécialise pas par dépôt.)*
+    - [x] `[P2]` Résolution de racine lors de l'extraction d'une référence depuis un conteneur (évaluation des variables candidates en portée selon la spécification Goose §9.5) : résolution transitive, substitution des racines rendues au site d'appel (`Arg(k)` / `इदम्`), documentée dans la référence (« Racines et extraction »).
+    - [x] `[P2]` Autoriser l'aliasing multiple (zéro borrow checker exclusif à la Rust) tout en bloquant statiquement les références survivant à leur racine. *(Blocage au rétrécissement → avec `.pop()` / `.resize()`, Phase 3.)*
   - [ ] `[P3]` **Références relatives compactes (`T&<u32>`, `T&<i16>`, 1 / 2 / 4 octets)** : pointeurs relatifs typés et bornés (auto-relatifs au champ ou relatifs à un pool `T&<u32 in pool>`).
   - [ ] `[P3]` **Structures racines (`root struct`)** pouvant héberger plusieurs tableaux `T[>..]` indépendants côte à côte.
 
@@ -310,7 +310,7 @@ Exploiter toute la puissance de LLVM tout en offrant la fluidité d'interopérab
 - [x] **Pipeline LLVM de base** : Génération `.ll` -> Assemblage `llc` -> Liaison `gcc`.
 - [x] **Niveaux d'optimisation (Flags CLI)** : `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Oz` et `--debug`.
 - [ ] `[P2/P3]` **Interopérabilité C de première classe (Goose §24)** :
-  - [ ] `[P2]` **`extern fn` et `extern "lib" { ... }`** : déclarer et lier directement des fonctions et bibliothèques C natives depuis Agni sans modifier [`runtime/runtime.c`](runtime/runtime.c) ni recompiler `agnic`.
+  - [x] `[P2]` **`extern fn` et `extern "lib" { ... }`** : déclarer et lier directement des fonctions C natives depuis Agni sans modifier [`runtime/runtime.c`](runtime/runtime.c) ni recompiler `agnic` (vague 1 : scalaires, `T&`, `वाक्यम्` en paramètre seulement ; les types composites restent refusés).
   - [ ] `[P3]` **`export fn` & `--shared`** : exposer des fonctions Agni avec ABI C stable, produire des bibliothèques partagées (`.so` / `.dylib` / `.dll`) et fournir une API propre d'initialisation runtime (`agni_init`).
 - [ ] `[P2/P3]` **Exécution instantanée en mémoire (`agnic run`)** :
   - [ ] `[P2/P3]` Éviter l'invocation disque `llc` + `gcc` à chaque `agnic run` via un backend JIT en mémoire (LLVM ORC JIT ou émission C + TinyCC embarqué comme Goose). *(décider tôt par un prototype, LLVM ORC via `llvm-sys` ou émission C + TinyCC (P2) ; l'implémentation vient ensuite (P3))*

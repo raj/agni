@@ -164,8 +164,8 @@
 <li class="lvl1"><a href="#s8">8. Méthodes et traits (साधयति, धर्म)</a></li>
 <li class="lvl1"><a href="#s9">9. Enums et filtrage (जाति, परीक्ष)</a></li>
 <li class="lvl1"><a href="#s10">10. Fonctions (कार्यम्)</a></li>
-<li class="lvl1"><a href="#s10-ffi">10 ter. Fonctions externes C (बाह्यम् / extern)</a></li>
-<li class="lvl1"><a href="#s10-gen">10 bis. Généricité (&lt;T&gt;)</a></li>
+<li class="lvl1"><a href="#s10-ffi">10 bis. Fonctions externes C (बाह्यम् / extern)</a></li>
+<li class="lvl1"><a href="#s10-gen">10 ter. Généricité (&lt;T&gt;)</a></li>
 <li class="lvl1"><a href="#s11">11. Contrôle de flux</a></li>
 <li class="lvl1"><a href="#s12">12. Modèle mémoire (Data Stack)</a></li>
 <li class="lvl1"><a href="#s13">13. Concurrence (असमकालिक, नाडी)</a>
@@ -734,7 +734,7 @@ p.darshaya() ;</code></pre>
 
 <hr>
 
-<h2 id="s10-ffi"><span class="num">10 ter.</span>Fonctions externes C (बाह्यम् / extern)</h2>
+<h2 id="s10-ffi"><span class="num">10 bis.</span>Fonctions externes C (बाह्यम् / extern)</h2>
 
 <p>Une fonction C native se déclare au niveau supérieur, <strong>sans corps</strong>, et s'appelle comme une fonction Agni ordinaire&nbsp;:</p>
 
@@ -755,7 +755,7 @@ p.darshaya() ;</code></pre>
 
 <p><strong>Frontière crue.</strong> Ce que C fait des pointeurs reçus n'est pas analysé&nbsp;: les règles Agni (échappement, captures de tâches) s'appliquent aux arguments côté appelant, puis C est cru. Le nom déclaré <em>est</em> le symbole C&nbsp;: latin ASCII uniquement, déclaré une seule fois, distinct des fonctions Agni, des builtins (<code>mudraya</code>, <code>vakya_*</code>…) et des symboles du runtime (<code>agni_*</code>, <code>printf</code> déclaré en dur…). Ni <code>std/os.ag</code> ni <code>export fn</code> ne font encore partie de cette vague.</p>
 
-<h2 id="s10-gen"><span class="num">10 bis.</span>Généricité (&lt;T&gt;)</h2>
+<h2 id="s10-gen"><span class="num">10 ter.</span>Généricité (&lt;T&gt;)</h2>
 
 <p>Les fonctions, méthodes, <code>रूपम्</code>, <code>जाति</code> et blocs <code>साधयति</code> acceptent des paramètres de type entre chevrons <code>&lt;T&gt;</code>, <code>&lt;T, E&gt;</code>. La généricité est résolue statiquement par <strong>monomorphisation</strong> avant le vérificateur de types et LLVM (zéro coût à l'exécution, préservation complète des règles d'échappement)&nbsp;:</p>
 
