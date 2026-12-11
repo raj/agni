@@ -216,6 +216,8 @@ pub(crate) enum Builtin {
     OsPlatform,
     OsIsDir,
     OsIsFile,
+    BinaryF64Bytes,
+    BinaryReadF64,
 }
 
 /// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
@@ -269,6 +271,8 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
     (&["os_platform"], Builtin::OsPlatform),
     (&["os_is_dir"], Builtin::OsIsDir),
     (&["os_is_file"], Builtin::OsIsFile),
+    (&["binary_f64_bytes"], Builtin::BinaryF64Bytes),
+    (&["binary_read_f64"], Builtin::BinaryReadF64),
 ];
 
 /// Recherche une fonction intégrée par n'importe lequel de ses noms ;
@@ -355,6 +359,16 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
         ),
         Builtin::OsWriteBytes => (vec![Utf8Family, Utf8Family], RetSpec::Ty(p), false),
         Builtin::OsPlatform => (vec![], RetSpec::Ty(v), true),
+        Builtin::BinaryF64Bytes => (
+            vec![Ty(Type::Float(FloatKind::F64)), Ty(Type::Satyam)],
+            RetSpec::Ty(v.clone()),
+            true,
+        ),
+        Builtin::BinaryReadF64 => (
+            vec![Utf8Family, Ty(p.clone()), Ty(Type::Satyam)],
+            RetSpec::Ty(Type::Tuple(vec![Type::Float(FloatKind::F64), Type::Satyam])),
+            false,
+        ),
         Builtin::OsIsDir | Builtin::OsIsFile => {
             (vec![Utf8Family], RetSpec::Ty(Type::Satyam), false)
         }

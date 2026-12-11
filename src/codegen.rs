@@ -7389,6 +7389,66 @@ impl CodeGen {
                 ));
                 Ok((r, Type::Int(IntKind::I64)))
             }
+            "binary_f64_bytes" => {
+                let (vval, vty) = self.generate_expr(&args[0], locals, out)?;
+                let vval = self.emit_convert(&vval, &vty, &Type::Float(FloatKind::F64), out)?;
+                let (lval, lty) = self.generate_expr(&args[1], locals, out)?;
+                let lval = if matches!(lty, Type::Satyam) {
+                    let r = self.new_reg();
+                    out.push_str(&format!("  {} = zext i1 {} to i64\n", r, lval));
+                    r
+                } else {
+                    self.emit_convert(&lval, &lty, &Type::Int(IntKind::I64), out)?
+                };
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_f64_bytes(double {}, i64 {})\n",
+                    r, vval, lval
+                ));
+                Ok((r, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
+            }
+            "binary_read_f64" => {
+                let (bval, bty) = self.generate_expr(&args[0], locals, out)?;
+                let (bval, bty) = self.deref_if_ref(bval, &bty, out);
+                let (data, len) = self.u8_family_parts(&bval, &bty, out);
+                let (oval, oty) = self.generate_expr(&args[1], locals, out)?;
+                let oval = self.emit_convert(&oval, &oty, &Type::Int(IntKind::I64), out)?;
+                let (lval, lty) = self.generate_expr(&args[2], locals, out)?;
+                let lval = if matches!(lty, Type::Satyam) {
+                    let r = self.new_reg();
+                    out.push_str(&format!("  {} = zext i1 {} to i64\n", r, lval));
+                    r
+                } else {
+                    self.emit_convert(&lval, &lty, &Type::Int(IntKind::I64), out)?
+                };
+                let slot = self.alloca(&Type::Float(FloatKind::F64));
+                out.push_str(&format!("  store double 0.0, double* {}, align 8\n", slot));
+                let okraw = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_f64_from_bytes(i8* {}, i64 {}, i64 {}, i64 {}, double* {})\n",
+                    okraw, data, len, oval, lval, slot
+                ));
+                let value = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load double, double* {}, align 8\n",
+                    value, slot
+                ));
+                let ok = self.new_reg();
+                out.push_str(&format!("  {} = trunc i64 {} to i1\n", ok, okraw));
+                let ret_ty = Type::Tuple(vec![Type::Float(FloatKind::F64), Type::Satyam]);
+                let ty_str = self.llvm_type(&ret_ty);
+                let base = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = insertvalue {} zeroinitializer, double {}, 0\n",
+                    base, ty_str, value
+                ));
+                let agg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = insertvalue {} {}, i1 {}, 1\n",
+                    agg, ty_str, base, ok
+                ));
+                Ok((agg, ret_ty))
+            }
             "os_is_dir" | "os_is_file" => {
                 let a = args.first().ok_or_else(|| {
                     "La fonction 'os_is_dir'/'os_is_file' attend un argument".to_string()
@@ -8285,6 +8345,8 @@ declare i64* @agni_os_read_bytes(i8*)
 declare i64 @agni_os_write_bytes(i8*, i8*, i64)
 declare i8* @agni_os_platform()
 declare i64 @agni_os_is_dir(i8*)
+declare i64* @agni_f64_bytes(double, i64)
+declare i64 @agni_f64_from_bytes(i8*, i64, i64, i64, double*)
 declare i64 @agni_os_is_file(i8*)
 declare i64 @agni_sanchika_likha(i8*, i8*)
 declare i8* @agni_patha_pankti()

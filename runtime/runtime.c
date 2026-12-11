@@ -744,6 +744,29 @@ int64_t agni_varint_decode_bytes(const uint8_t* p, int64_t len, uint64_t* out) {
     return 0;
 }
 
+// Bits flottants <-> octets (P2 vague 25) : memcpy + permutation LE/BE.
+int64_t* agni_f64_bytes(double v, int64_t little_endian) {
+    uint64_t bits;
+    memcpy(&bits, &v, 8);
+    uint8_t tmp[8];
+    for (int i = 0; i < 8; i++) {
+        int shift = little_endian ? i * 8 : (7 - i) * 8;
+        tmp[i] = (uint8_t)((bits >> shift) & 0xff);
+    }
+    return agni_bytes_wrap(tmp, 8, 1);
+}
+
+int64_t agni_f64_from_bytes(const uint8_t* p, int64_t len, int64_t offset, int64_t little_endian, double* out) {
+    if (!out || offset < 0 || offset + 8 > len) return 0;
+    uint64_t bits = 0;
+    for (int i = 0; i < 8; i++) {
+        int shift = little_endian ? i * 8 : (7 - i) * 8;
+        bits |= (uint64_t)p[offset + i] << shift;
+    }
+    memcpy(out, &bits, 8);
+    return 1;
+}
+
 // Arguments du programme : tableau de chaînes (chaque élément est un
 // tableau d'octets en-tête, étape 11) ; [0] est le chemin du programme.
 int64_t* agni_args(void) {

@@ -15,5 +15,11 @@ karyam mukhyam() -> purnanka {
     mudraya("%ld %ld %ld %ld\n", le[0], le[7], be[0], be[7]);
     mudraya("%ld %ld\n", binary_read_u64(le, 0, satyam).unwrap_or(0) as purnanka, binary_read_u64(be, 0, mithya).unwrap_or(0) as purnanka);
     mudraya("%ld %ld %ld\n", binary_read_u32(le, 4, satyam).unwrap_or(0), binary_read_i64(le, 0, satyam).unwrap_or(0) as purnanka, binary_read_u64(le, 1, satyam).is_some());
+    mana fle = binary_f64_bytes(1.5, satyam);
+    mana fbe = binary_f64_bytes(1.5, mithya);
+    mudraya("%ld %ld %ld %ld\n", fle[6], fle[7], fbe[0], fbe[1]);
+    mana back, okback = binary_read_f64(fle, 0, satyam);
+    mana hors, okhors = binary_read_f64(fle, 1, satyam);
+    mudraya("%f %ld %ld\n", back, okback, okhors);
     pratigaccha 0;
 }

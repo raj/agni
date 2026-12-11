@@ -2,7 +2,7 @@
 //
 // Entiers <-> octets dans les deux bouts (petit/gros endian),
 // base64 standard à rejets propres (Option, jamais de panic).
-// Les flottants n'ont pas de conversion bits<->f64 en vague 1.
+// Les flottants : binary_f64_bytes / binary_read_f64 (builtins).
 
 आयात "std/vikalpa.ag";
 

@@ -23,11 +23,11 @@ builtins dédiés, sur le patron de `varint_decodage`.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Runtime C : `agni_f64_bytes`, `agni_f64_from_bytes` ;
+- [x] Runtime C : `agni_f64_bytes`, `agni_f64_from_bytes` ;
   déclarations LLVM.
-- [ ] Typeur+codegen : builtins `binary_f64_bytes`,
+- [x] Typeur+codegen : builtins `binary_f64_bytes`,
   `binary_read_f64` (tuple `(double, i1)` par `insertvalue`).
-- [ ] Fixture `run/binary_base64.ag` étendue (octets exacts de
+- [x] Fixture `run/binary_base64.ag` étendue (octets exacts de
   1.5 en LE/BE, aller-retour, borne Option-style en échec).
 - [ ] Docs : commentaire d'en-tête de `std/binary.ag`, § stdlib,
   bilan (la ligne TODO 345 reste cochée, mention complétée).
