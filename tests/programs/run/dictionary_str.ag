@@ -1,0 +1,29 @@
+// PLAN_P2AR — DictionaryStr : clés u8[:] (écrasement, absence,
+// suppression/réinsertion, croissance, keys() en somme).
+aayaata "std/dictionnaire.ag";
+karyam mukhyam() -> purnanka {
+    mana d = dictionary_str_new<purnanka>();
+    d.update("pomme", 10);
+    d.update("poire", 20);
+    d.update("pomme", 11);
+    mana cle: vakyam = "poire";
+    mudraya("%ld %ld %ld\n", d.len(), d.lookup("pomme").unwrap_or(-1), d.lookup(cle).is_some());
+    mudraya("%ld %ld\n", d.remove("pomme"), d.contains_key("pomme"));
+    d.update("pomme", 12);
+    parivartya i: purnanka = 0;
+    yavat (i < 30) {
+        d.update(vakya_sankhya(i), i);
+        i = i + 1;
+    }
+    mana ks = d.keys();
+    parivartya somme: purnanka = 0;
+    parivartya j: purnanka = 0;
+    yavat (j < ks.dairghyam()) {
+        somme = somme + d.lookup(ks[j]).unwrap_or(0);
+        j = j + 1;
+    }
+    mudraya("%ld %ld %ld %ld\n", d.len(), d.capacity(), d.lookup("7").unwrap_or(-1), somme);
+    d.clear();
+    mudraya("%ld %ld\n", d.len(), d.lookup("pomme").is_some());
+    pratigaccha 0;
+}

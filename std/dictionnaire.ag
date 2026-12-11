@@ -118,7 +118,7 @@ karyam dictionary_new<V>() -> Dictionary<V> {
                         yadi (tomb >= 0) {
                             at = tomb;
                         }
-                        idam.cles[at] = key;
+                        idam.cles[at] = copy(key);
                         idam.vals[at] = value;
                         idam.etats[at] = 1;
                         idam.n = idam.n + 1;
@@ -131,7 +131,7 @@ karyam dictionary_new<V>() -> Dictionary<V> {
                 }
                 yadi (!done) {
                     yadi (tomb >= 0) {
-                        idam.cles[tomb] = key;
+                        idam.cles[tomb] = copy(key);
                         idam.vals[tomb] = value;
                         idam.etats[tomb] = 1;
                         idam.n = idam.n + 1;
@@ -215,6 +215,221 @@ karyam dictionary_new<V>() -> Dictionary<V> {
         yavat (i < cap) {
             yadi (idam.etats[i] == 1) {
                 out.yojaya(idam.cles[i]);
+            }
+            i = i + 1;
+        }
+        pratigaccha out;
+    }
+}
+
+// --- DictionaryStr[V] : clés u8[:] zéro-copie (P2 vague 30) ---
+
+karyam dictionary_str_hash(key: u8[:]) -> u64 {
+    parivartya h: u64 = 14695981039346656037 as u64;
+    parivartya i: purnanka = 0;
+    yavat (i < key.dairghyam()) {
+        h = (h ^ (key[i] as u64)) * 1099511628211 as u64;
+        i = i + 1;
+    }
+    pratigaccha h;
+}
+
+रूपम् DictionaryStr<V> {
+    cles: vakyam[>..<],
+    vals: V[>..<],
+    etats: purnanka[>..<],
+    n: purnanka,
+}
+
+karyam dictionary_str_new<V>() -> DictionaryStr<V> {
+    mana vals: V[>..<] = [];
+    vals.resize(8);
+    mana cles: vakyam[>..<] = [];
+    cles.resize(8);
+    pratigaccha DictionaryStr<V> {
+        cles: cles,
+        vals: vals,
+        etats: [0; 8],
+        n: 0
+    };
+}
+
+साधयति DictionaryStr<V> {
+    karyam capacity() -> purnanka {
+        pratigaccha idam.cles.dairghyam();
+    }
+
+    karyam len() -> purnanka {
+        pratigaccha idam.n;
+    }
+
+    karyam dairghyam() -> purnanka {
+        pratigaccha idam.len();
+    }
+
+    karyam update(key: u8[:], value: V) -> shunyam {
+        parivartya again: satyam = satyam;
+        parivartya force: satyam = mithya;
+        yavat (again) {
+            again = mithya;
+            yadi (force || (idam.n + 1) * 10 > idam.capacity() * 7) {
+                force = mithya;
+                parivartya old_cap: purnanka = idam.capacity();
+                parivartya new_cap: purnanka = old_cap * 2;
+                idam.cles.resize(new_cap);
+                idam.vals.resize(new_cap);
+                idam.etats.resize(new_cap);
+                parivartya mask0: purnanka = new_cap - 1;
+                parivartya i0: purnanka = 0;
+                yavat (i0 < old_cap) {
+                    yadi (idam.etats[i0] == 1) {
+                        mana k0: u8[:] = idam.cles[i0];
+                        idam.etats[i0] = 0;
+                        idam.n = idam.n - 1;
+                        parivartya start0: purnanka =
+                            (dictionary_str_hash(k0) & (mask0 as u64)) as purnanka;
+                        parivartya placed0: satyam = mithya;
+                        parivartya t0: purnanka = 0;
+                        yavat (!placed0 && t0 < new_cap) {
+                            parivartya j: purnanka = (start0 + t0) & mask0;
+                            yadi (idam.etats[j] == 0) {
+                                idam.vals[j] = idam.vals[i0];
+                                idam.cles[j] = k0;
+                                idam.etats[j] = 1;
+                                idam.n = idam.n + 1;
+                                placed0 = satyam;
+                            }
+                            t0 = t0 + 1;
+                        }
+                    }
+                    i0 = i0 + 1;
+                }
+                again = satyam;
+            }
+            anyatha {
+                parivartya cap: purnanka = idam.capacity();
+                parivartya mask: purnanka = cap - 1;
+                parivartya start: purnanka =
+                    (dictionary_str_hash(key) & (mask as u64)) as purnanka;
+                parivartya tomb: purnanka = -1;
+                parivartya done: satyam = mithya;
+                parivartya i: purnanka = 0;
+                yavat (!done && i < cap) {
+                    parivartya j: purnanka = (start + i) & mask;
+                    mana etat: purnanka = idam.etats[j];
+                    yadi (etat == 1 && vakya_tulana(idam.cles[j], key) == 0) {
+                        idam.vals[j] = value;
+                        done = satyam;
+                    }
+                    anyatha yadi (etat == 0) {
+                        parivartya at: purnanka = j;
+                        yadi (tomb >= 0) {
+                            at = tomb;
+                        }
+                        idam.cles[at] = copy(key);
+                        idam.vals[at] = value;
+                        idam.etats[at] = 1;
+                        idam.n = idam.n + 1;
+                        done = satyam;
+                    }
+                    anyatha yadi (etat == 2 && tomb < 0) {
+                        tomb = j;
+                    }
+                    i = i + 1;
+                }
+                yadi (!done) {
+                    yadi (tomb >= 0) {
+                        idam.cles[tomb] = copy(key);
+                        idam.vals[tomb] = value;
+                        idam.etats[tomb] = 1;
+                        idam.n = idam.n + 1;
+                    }
+                    anyatha {
+                        force = satyam;
+                        again = satyam;
+                    }
+                }
+            }
+        }
+    }
+
+    karyam lookup(key: u8[:]) -> Option<V> {
+        parivartya cap: purnanka = idam.capacity();
+        parivartya mask: purnanka = cap - 1;
+        parivartya start: purnanka =
+            (dictionary_str_hash(key) & (mask as u64)) as purnanka;
+        parivartya result: Option<V> = option_none();
+        parivartya done: satyam = mithya;
+        parivartya i: purnanka = 0;
+        yavat (!done && i < cap) {
+            parivartya j: purnanka = (start + i) & mask;
+            mana etat: purnanka = idam.etats[j];
+            yadi (etat == 0) {
+                done = satyam;
+            }
+            anyatha yadi (etat == 1 && vakya_tulana(idam.cles[j], key) == 0) {
+                result = option_some(idam.vals[j]);
+                done = satyam;
+            }
+            i = i + 1;
+        }
+        pratigaccha result;
+    }
+
+    karyam contains_key(key: u8[:]) -> satyam {
+        pratigaccha idam.lookup(key).is_some();
+    }
+
+    karyam set(key: u8[:], value: V) -> satyam {
+        yadi (idam.contains_key(key)) {
+            idam.update(key, value);
+            pratigaccha satyam;
+        }
+        pratigaccha mithya;
+    }
+
+    karyam remove(key: u8[:]) -> satyam {
+        parivartya cap: purnanka = idam.capacity();
+        parivartya mask: purnanka = cap - 1;
+        parivartya start: purnanka =
+            (dictionary_str_hash(key) & (mask as u64)) as purnanka;
+        parivartya found: satyam = mithya;
+        parivartya done: satyam = mithya;
+        parivartya i: purnanka = 0;
+        yavat (!done && i < cap) {
+            parivartya j: purnanka = (start + i) & mask;
+            mana etat: purnanka = idam.etats[j];
+            yadi (etat == 0) {
+                done = satyam;
+            }
+            anyatha yadi (etat == 1 && vakya_tulana(idam.cles[j], key) == 0) {
+                idam.etats[j] = 2;
+                idam.n = idam.n - 1;
+                found = satyam;
+                done = satyam;
+            }
+            i = i + 1;
+        }
+        pratigaccha found;
+    }
+
+    karyam clear() -> shunyam {
+        parivartya cap: purnanka = idam.capacity();
+        parivartya i: purnanka = 0;
+        yavat (i < cap) {
+            idam.etats[i] = 0;
+            i = i + 1;
+        }
+        idam.n = 0;
+    }
+
+    karyam keys() -> shreni[vakyam] {
+        mana out: shreni[vakyam] = [];
+        parivartya cap: purnanka = idam.capacity();
+        parivartya i: purnanka = 0;
+        yavat (i < cap) {
+            yadi (idam.etats[i] == 1) {
+                out.yojaya(copy(idam.cles[i]));
             }
             i = i + 1;
         }

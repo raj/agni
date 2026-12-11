@@ -9,7 +9,8 @@ elle doit rester valide tant que l'entrée vit.
 
 - **D1. Type compagnon.** `DictionaryStr<V>` dans
   `std/dictionnaire.ag` : tableaux parallèles `cles:
-  u8[:][>..<]`, `vals: V[>..<]`, `etats`, même adressage ouvert,
+  `vakyam[>..<]` (copies des clés à l'insertion — voir D3), `vals:
+  V[>..<]`, `etats`, même adressage ouvert,
   croissance ×2 en place et tombeaux que `Dictionary<V>`.
 - **D2. API.** `dictionary_str_new<V>()`, méthodes `update(key:
   u8[:], v)`, `lookup(key) -> Option<V>`, `remove`, `contains_key`,
@@ -17,14 +18,17 @@ elle doit rester valide tant que l'entrée vit.
   shreni[vakyam]` (copies des clés, indépendantes des vues).
   Hachage FNV-1a 64 sur les octets ; égalité par `vakya_tulana`.
 - **D3. Borne.** Pas de `K` générique arbitraire (égalité non
-  définie en général), pas de copie défensive des clés à
-  l'insertion (zéro-copie assumée et documentée).
+  définie en général). L'API prend des tranches `u8[:]` zéro-copie
+  à l'appel, mais le rangement stocke une **copie** de la clé : une
+  structure contenant des vues ne peut pas être rendue par un
+  constructeur (échappement), et les vues de l'appelant pourraient
+  mourir avant les entrées.
 
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/dictionnaire.ag` : `DictionaryStr<V>` complet.
-- [ ] Fixture `run/dictionary_str.ag` (clés chaînes, écrasement,
+- [x] `std/dictionnaire.ag` : `DictionaryStr<V>` complet.
+- [x] Fixture `run/dictionary_str.ag` (clés chaînes, écrasement,
   absence, suppression/réinsertion, croissance, `keys()`).
 - [ ] Docs : § stdlib, TODO ligne 339 cochée, bilan.
 
