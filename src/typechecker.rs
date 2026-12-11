@@ -867,8 +867,8 @@ impl TypeChecker {
 
     pub fn check_concrete(mut self, program: &Program) -> Result<(), Diag> {
         self.register_types(program)?;
+        self.check_recursive_types(program)?;
         self.validate_type_defs(program)?;
-        self.check_recursive_structs(program)?;
         self.register_traits(program)?;
         self.register_methods(program)?;
         self.validate_type_aliases(program)?;
@@ -1038,6 +1038,7 @@ impl TypeChecker {
     }
 
     fn validate_type_defs(&self, program: &Program) -> Result<(), Diag> {
+        let custom = |name: &str| self.custom_def(name);
         for s in &program.structs {
             for f in &s.fields {
                 self.validate_type(
@@ -1045,6 +1046,15 @@ impl TypeChecker {
                     TypePos::Field,
                     &format!("le champ '{}' de la structure '{}'", f.name, s.name),
                 )?;
+            }
+            let key = qname(s.namespace.as_deref(), &s.name);
+            if let std::result::Result::Err(e) =
+                crate::ty::check_inline_size(&Type::Custom(key), &custom)
+            {
+                return Err(format!(
+                    "Erreur de typage : {} pour la structure '{}'",
+                    e, s.name
+                ));
             }
         }
         for e in &program.enums {
@@ -1057,14 +1067,48 @@ impl TypeChecker {
                     )?;
                 }
             }
+            let key = qname(e.namespace.as_deref(), &e.name);
+            if let std::result::Result::Err(err) =
+                crate::ty::check_inline_size(&Type::Custom(key), &custom)
+            {
+                return Err(format!(
+                    "Erreur de typage : {} pour la जाति '{}'",
+                    err, e.name
+                ));
+            }
         }
         Ok(())
     }
 
-    /// Une रूपम् embarque ses champs रूपम् PAR VALEUR : un cycle (direct ou
-    /// indirect) donnerait un type de taille infinie. Les जाति et les श्रेणी
-    /// introduisent une indirection (pointeur) et coupent les cycles.
-    fn check_recursive_structs(&self, program: &Program) -> Result<(), Diag> {
+    /// Les `रूपम्` (champs) et les `जाति` (payloads en ligne) embarquent leurs
+    /// valeurs directement : un cycle par valeur (direct ou indirect, y compris
+    /// au travers d'un tableau fixe `T[k]` ou d'un n-uplet) donnerait un type
+    /// de taille infinie. Seules les indirections (`श्रेणी`, tranches,
+    /// références) coupent les cycles.
+    fn check_recursive_types(&self, program: &Program) -> Result<(), Diag> {
+        fn visit_ty(
+            tc: &TypeChecker,
+            ty: &Type,
+            state: &mut HashMap<String, u8>,
+            path: &mut Vec<String>,
+        ) -> Result<(), Diag> {
+            match ty {
+                Type::Custom(child) => {
+                    let child = explicit_global(child);
+                    if tc.structs.contains_key(child) || tc.enums.contains_key(child) {
+                        visit(tc, child, state, path)?;
+                    }
+                }
+                Type::FixedArray(elem, _) => visit_ty(tc, elem, state, path)?,
+                Type::Tuple(elems) => {
+                    for elem in elems {
+                        visit_ty(tc, elem, state, path)?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
         fn visit(
             tc: &TypeChecker,
             name: &str,
@@ -1077,8 +1121,15 @@ impl TypeChecker {
                     let start = path.iter().position(|n| n == name).unwrap_or(0);
                     let mut cycle: Vec<String> = path[start..].to_vec();
                     cycle.push(name.to_string());
+                    if tc.enums.contains_key(name) {
+                        return Err(format!(
+                            "Erreur de typage : la जाति '{}' est récursive par valeur ({}) ; les valeurs d'une जाति sont embarquées en ligne, rangez les nœuds dans une श्रेणी et désignez-les par index",
+                            name,
+                            cycle.join(" -> ")
+                        ));
+                    }
                     return Err(format!(
-                        "Erreur de typage : la structure '{}' est récursive par valeur ({}) ; un champ रूपम् est embarqué par valeur, utilisez une श्रेणी ou une जाति pour introduire une indirection",
+                        "Erreur de typage : la structure '{}' est récursive par valeur ({}) ; un champ रूपम् ou un payload de जाति est embarqué par valeur, utilisez une श्रेणी pour introduire une indirection",
                         name,
                         cycle.join(" -> ")
                     ));
@@ -1089,10 +1140,12 @@ impl TypeChecker {
             path.push(name.to_string());
             if let Some(info) = tc.structs.get(name) {
                 for (_, ty) in &info.fields {
-                    if let Type::Custom(child) = ty
-                        && tc.structs.contains_key(child)
-                    {
-                        visit(tc, child, state, path)?;
+                    visit_ty(tc, ty, state, path)?;
+                }
+            } else if let Some(edef) = tc.enums.get(name) {
+                for v in &edef.variants {
+                    if let Some(ty) = &v.payload_ty {
+                        visit_ty(tc, ty, state, path)?;
                     }
                 }
             }
@@ -1106,6 +1159,15 @@ impl TypeChecker {
             visit(
                 self,
                 &qname(s.namespace.as_deref(), &s.name),
+                &mut state,
+                &mut path,
+            )?;
+        }
+        for e in &program.enums {
+            let mut path = Vec::new();
+            visit(
+                self,
+                &qname(e.namespace.as_deref(), &e.name),
                 &mut state,
                 &mut path,
             )?;
@@ -5934,11 +5996,42 @@ mod tests {
             ),
             &["récursive par valeur"],
         );
-        // Indirection par श्रेणी ou par जाति : permis.
+        // Indirection par श्रेणी : permise (y compris via une जाति).
         ok(&format!(
-            "rupam N {{ v: purnanka, enfants: shreni[N] }} jati L {{ cons(Cell), nil }} rupam Cell {{ v: purnanka, suite: L }} {}",
+            "rupam N {{ v: purnanka, enfants: shreni[N] }} jati Node {{ Leaf(i64), Branch(Children) }} rupam Children {{ items: shreni[Node] }} {}",
             main
         ));
+        // Cycle passant par une जाति (payoads en ligne) : refusé (C1).
+        err(
+            &format!("jati L {{ nil, cons(L) }} {}", main),
+            &["récursive par valeur", "L -> L"],
+        );
+        err(
+            &format!(
+                "rupam Noeud {{ suivant: Opt }} jati Opt {{ Some(Noeud), None }} {}",
+                main
+            ),
+            &["récursive par valeur", "Noeud -> Opt -> Noeud"],
+        );
+        err(
+            "jati Option<T> { Some(T), None } rupam Noeud { suivant: Option<Noeud> } karyam mukhyam() -> purnanka { mana n = Noeud { suivant: Option::None } ; pratigaccha 0 ; }",
+            &["récursive par valeur", "Noeud"],
+        );
+        err(
+            &format!(
+                "jati L {{ cons(Cell), nil }} rupam Cell {{ v: purnanka, suite: L }} {}",
+                main
+            ),
+            &["récursive par valeur", "Cell -> L -> Cell"],
+        );
+        err(
+            &format!("jati E {{ A(E[2]), B }} {}", main),
+            &["récursive par valeur", "E -> E"],
+        );
+        err(
+            &format!("jati Gros {{ Petit(u8), Enorme(u8[104857600]) }} {}", main),
+            &["trop grand pour être alloué en ligne"],
+        );
         err(
             &format!("karyam f(x: Inconnu) -> shunyam {{ }} {}", main),
             &["type inconnu 'Inconnu'"],
