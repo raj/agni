@@ -1,0 +1,8 @@
+// PLAN_P2K — un motif `&` sur une valeur non-référence est refusé.
+karyam mukhyam() -> purnanka {
+    parivartya x = 3;
+    pariksha x {
+        &3 => { pratigaccha 1; }
+        _ => { pratigaccha 0; }
+    }
+}

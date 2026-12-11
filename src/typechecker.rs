@@ -4951,6 +4951,388 @@ impl TypeChecker {
     /// valeur ; les autres bras qui en rendent une doivent s'y convertir.
     /// Sur une जाति, les motifs sont des variantes ; sur un entier, des
     /// littéraux, des intervalles ou des alternatives.
+    /// Liaisons d'un motif (P2 vague 3) : valide la forme contre le type
+    /// et insère les variables liées (copies par valeur) dans `arm_env`.
+    /// Déréférencement automatique : un motif non-`&` sur une référence
+    /// voit le désigné. `binds` garde les noms déjà liés du bras.
+    fn check_pattern_bindings(
+        &self,
+        pattern: &Pattern,
+        ty: &Type,
+        prov: Prov,
+        arm_env: &mut Env,
+        binds: &mut HashSet<String>,
+        cx: &FnCtx,
+    ) -> Result<(), Diag> {
+        // Ergonomie : motif sans `&` sur une référence → désigné.
+        if !matches!(pattern, Pattern::Ref { .. })
+            && let Type::Ref { pointee, .. } = ty
+        {
+            return self.check_pattern_bindings(pattern, pointee, prov.inner(), arm_env, binds, cx);
+        }
+        match pattern {
+            Pattern::Wildcard => Ok(()),
+            Pattern::Ref { inner, .. } => match ty {
+                Type::Ref { pointee, .. } => {
+                    self.check_pattern_bindings(inner, pointee, prov.inner(), arm_env, binds, cx)
+                }
+                other => Err(format!(
+                    "Erreur de typage : le motif '&' ne s'applique pas : le type '{}' n'est pas une référence",
+                    other
+                )),
+            },
+            Pattern::Struct { name, fields, .. } => {
+                let Type::Custom(sn) = ty else {
+                    return Err(format!(
+                        "Erreur de typage : le motif de déconstruction '{}' ne s'applique pas au type '{}' (structure attendue)",
+                        name, ty
+                    ));
+                };
+                if explicit_global(name) != explicit_global(sn) {
+                    return Err(format!(
+                        "Erreur de typage : le motif de déconstruction '{}' ne correspond pas au type '{}' de la valeur filtrée",
+                        name, sn
+                    ));
+                }
+                let s_info = self
+                    .structs
+                    .get(explicit_global(sn))
+                    .ok_or_else(|| format!("Structure non déclarée : '{}'", sn))?;
+                for (fname, sub) in fields {
+                    let f_ty = s_info.get(fname).ok_or_else(|| {
+                        format!("Champ inconnu '{}' pour la structure '{}'", fname, sn)
+                    })?;
+                    self.check_field_visible(sn, fname, cx)?;
+                    let f_ty = f_ty.clone();
+                    self.check_pattern_bindings(sub, &f_ty, prov.inner(), arm_env, binds, cx)?;
+                }
+                Ok(())
+            }
+            Pattern::Variant {
+                enum_name,
+                variant,
+                bind_var,
+                ..
+            } => {
+                // Liaison libre : un nom nu sur un type non-énum lie la
+                // valeur entière (`champ: nom`), comme un motif variable.
+                let is_enum_ty =
+                    matches!(ty, Type::Custom(en) if self.enums.contains_key(explicit_global(en)));
+                if !is_enum_ty {
+                    if enum_name.is_some() || bind_var.is_some() {
+                        return Err(format!(
+                            "Erreur de typage : le motif de variante '{}' ne s'applique pas au type '{}' (जाति attendue)",
+                            variant, ty
+                        ));
+                    }
+                    if variant != "_" {
+                        if !binds.insert(variant.clone()) {
+                            return Err(format!(
+                                "Erreur de typage : la variable '{}' est liée plusieurs fois dans le même bras",
+                                variant
+                            ));
+                        }
+                        let decl = arm_env.level;
+                        arm_env.vars.insert(
+                            variant.clone(),
+                            VarInfo {
+                                ty: ty.clone(),
+                                decl,
+                                prov: self.mask(ty, prov),
+                                captured: false,
+                                mutable: false,
+                                growable: false,
+                                decl_span: Span::NONE,
+                                root: None,
+                                nonnull: matches!(
+                                    ty,
+                                    Type::Ref {
+                                        optional: false,
+                                        ..
+                                    }
+                                ),
+                            },
+                        );
+                    }
+                    return Ok(());
+                }
+                let Type::Custom(en) = ty else {
+                    unreachable!("is_enum_ty vérifié ci-dessus")
+                };
+                let enum_def = self.enums.get(explicit_global(en)).ok_or_else(|| {
+                    format!(
+                        "Erreur de typage : le motif de variante '{}' ne s'applique pas au type non-enum '{}'",
+                        variant, en
+                    )
+                })?;
+                let enum_qname = qname(enum_def.namespace.as_deref(), &enum_def.name);
+                if let Some(given) = enum_name
+                    && given != &enum_def.name
+                    && given != &enum_qname
+                {
+                    return Err(format!(
+                        "Erreur de typage : le motif '{}::{}' ne correspond pas au type '{}' de la valeur filtrée",
+                        given, variant, enum_def.name
+                    ));
+                }
+                let vdef = enum_def
+                    .variants
+                    .iter()
+                    .find(|v| &v.name == variant)
+                    .ok_or_else(|| {
+                        format!(
+                            "Variante inconnue '{}' pour la जाति '{}'",
+                            variant, enum_def.name
+                        )
+                    })?;
+                if let Some(var_name) = bind_var
+                    && var_name != "_"
+                {
+                    let payload_ty = vdef.payload_ty.as_ref().ok_or_else(|| {
+                        format!(
+                            "La variante '{}' ne transporte aucune valeur à lier à '{}'",
+                            variant, var_name
+                        )
+                    })?;
+                    if !binds.insert(var_name.clone()) {
+                        return Err(format!(
+                            "Erreur de typage : la variable '{}' est liée plusieurs fois dans le même bras",
+                            var_name
+                        ));
+                    }
+                    let decl = arm_env.level;
+                    arm_env.vars.insert(
+                        var_name.clone(),
+                        VarInfo {
+                            ty: payload_ty.clone(),
+                            decl,
+                            prov: self.mask(payload_ty, prov.inner()),
+                            captured: false,
+                            mutable: false,
+                            growable: false,
+                            decl_span: Span::NONE,
+                            root: None,
+                            nonnull: matches!(
+                                payload_ty,
+                                Type::Ref {
+                                    optional: false,
+                                    ..
+                                }
+                            ),
+                        },
+                    );
+                }
+                Ok(())
+            }
+            Pattern::Int(v) => {
+                if ty.is_integer() {
+                    Self::check_pattern_int(
+                        *v,
+                        match ty {
+                            Type::Int(k) => *k,
+                            _ => unreachable!("is_integer"),
+                        },
+                    )
+                } else {
+                    Err(format!(
+                        "Erreur de typage : le motif entier '{}' ne s'applique pas au type '{}'",
+                        v, ty
+                    ))
+                }
+            }
+            Pattern::IntRange { start, end, .. } => {
+                if ty.is_integer() {
+                    let k = match ty {
+                        Type::Int(k) => *k,
+                        _ => unreachable!("is_integer"),
+                    };
+                    Self::check_pattern_int(*start, k)?;
+                    Self::check_pattern_int(*end, k)
+                } else {
+                    Err(format!(
+                        "Erreur de typage : le motif d'intervalle '{}..{}' ne s'applique pas au type '{}'",
+                        start, end, ty
+                    ))
+                }
+            }
+            Pattern::Or(alts) => {
+                for alt in alts {
+                    let mut tmp_env = arm_env.clone();
+                    let mut tmp_binds = binds.clone();
+                    self.check_pattern_bindings(alt, ty, prov, &mut tmp_env, &mut tmp_binds, cx)?;
+                    if tmp_binds.len() > binds.len() {
+                        return Err(
+                            "Erreur de typage : la liaison de variables n'est pas permise dans une alternative de motifs ('… | …')"
+                                .to_string(),
+                        );
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Le motif couvre-t-il toutes les valeurs du type (pour l'exhaustivité
+    /// structurelle) ? Champs omis = joker implicite.
+    fn pattern_is_total(&self, pattern: &Pattern, ty: &Type) -> bool {
+        match pattern {
+            Pattern::Wildcard => true,
+            Pattern::Ref { inner, .. } => match ty {
+                Type::Ref { pointee, .. } => self.pattern_is_total(inner, pointee),
+                _ => false,
+            },
+            Pattern::Or(alts) => alts.iter().any(|a| self.pattern_is_total(a, ty)),
+            Pattern::Struct { fields, .. } => {
+                let base = match ty {
+                    Type::Ref { pointee, .. } => pointee.as_ref(),
+                    t => t,
+                };
+                let Type::Custom(sn) = base else {
+                    return false;
+                };
+                let Some(s_info) = self.structs.get(explicit_global(sn)) else {
+                    return false;
+                };
+                fields.iter().all(|(n, sub)| match s_info.get(n) {
+                    Some(ft) => self.pattern_is_total(sub, ft),
+                    None => false,
+                })
+            }
+            // Liaison libre (`champ: nom`) sur un non-énum : totale.
+            Pattern::Variant {
+                enum_name: None,
+                bind_var: None,
+                ..
+            } => {
+                let base = match ty {
+                    Type::Ref { pointee, .. } => pointee.as_ref(),
+                    t => t,
+                };
+                !matches!(base, Type::Custom(n) if self.enums.contains_key(explicit_global(n)))
+            }
+            Pattern::Variant { .. } => false,
+            _ => false,
+        }
+    }
+
+    /// Exhaustivité structurelle par champ discriminant (P2 vague 3) :
+    /// tous les bras déstructurent la même structure, un seul champ
+    /// (une जाति) varie et ses variantes couvrent l'énumération, les
+    /// autres champs sont totaux dans chaque bras.
+    fn struct_arms_exhaustive_by_field(
+        &self,
+        arms: &[MatchArm],
+        s_name: &str,
+        scrut_ty: &Type,
+    ) -> bool {
+        let Some(s_info) = self.structs.get(explicit_global(s_name)) else {
+            return false;
+        };
+        // Forme commune des bras : déconstruction directe (éventuellement
+        // sous une couche `&`), unique champ discriminant candidat.
+        let arm_struct_fields: Vec<Option<&Vec<(String, Pattern)>>> = arms
+            .iter()
+            .map(|a| {
+                let (core, _) = unwrap_ref_pattern(&a.pattern);
+                match core {
+                    Pattern::Struct { fields, .. } => Some(fields),
+                    _ => None,
+                }
+            })
+            .collect();
+        if arm_struct_fields.iter().any(|f| f.is_none()) {
+            return false;
+        }
+        for (disc_idx, (_disc_name, disc_ty)) in s_info.fields.iter().enumerate() {
+            let Type::Custom(en) = disc_ty else {
+                continue;
+            };
+            let Some(enum_def) = self.enums.get(explicit_global(en)) else {
+                continue;
+            };
+            let mut covered: HashSet<&str> = HashSet::new();
+            let mut ok = true;
+            for fields in arm_struct_fields.iter().map(|f| f.unwrap()) {
+                let mut disc_sub: Option<&Pattern> = None;
+                for (fname, sub) in fields.iter() {
+                    let f_idx = s_info.fields.iter().position(|(n, _)| n == fname);
+                    match f_idx {
+                        Some(i) if i == disc_idx => disc_sub = Some(sub),
+                        Some(i) => {
+                            if !self.pattern_is_total(sub, &s_info.fields[i].1) {
+                                ok = false;
+                            }
+                        }
+                        None => ok = false,
+                    }
+                    if !ok {
+                        break;
+                    }
+                }
+                if !ok {
+                    break;
+                }
+                // Le sous-motif du discriminant doit couvrir des variantes
+                // entières (liaison ou rien, pas de littéral de payload).
+                let Some(dsub) = disc_sub else {
+                    // Champ discriminant omis = total sur ce champ (et donc
+                    // sur tout le bras si les autres sont totaux).
+                    covered = enum_def.variants.iter().map(|v| v.name.as_str()).collect();
+                    break;
+                };
+                let (core, _) = unwrap_ref_pattern(dsub);
+                match core {
+                    Pattern::Wildcard => {
+                        covered = enum_def.variants.iter().map(|v| v.name.as_str()).collect();
+                    }
+                    Pattern::Variant {
+                        variant,
+                        bind_var,
+                        enum_name,
+                        ..
+                    } => {
+                        if enum_name.is_none() || bind_var.is_some() {
+                            covered.insert(variant.as_str());
+                        } else {
+                            ok = false;
+                        }
+                    }
+                    Pattern::Or(alts) => {
+                        for alt in alts {
+                            let (acore, _) = unwrap_ref_pattern(alt);
+                            if let Pattern::Variant {
+                                variant, bind_var, ..
+                            } = acore
+                            {
+                                if bind_var.is_none() {
+                                    covered.insert(variant.as_str());
+                                } else {
+                                    ok = false;
+                                }
+                            } else {
+                                ok = false;
+                            }
+                        }
+                    }
+                    _ => ok = false,
+                }
+                if !ok {
+                    break;
+                }
+            }
+            if ok
+                && enum_def
+                    .variants
+                    .iter()
+                    .all(|v| covered.contains(v.name.as_str()))
+            {
+                let _ = scrut_ty;
+                return true;
+            }
+        }
+        false
+    }
+
     fn check_match(
         &self,
         expr: &Expr,
@@ -4963,14 +5345,33 @@ impl TypeChecker {
         let mut result: Option<(Type, Prov, Span)> = None;
         let mut has_wildcard = false;
 
-        match &scrut_ty {
-            Type::Custom(name) => {
-                let enum_def = self.enums.get(name).ok_or_else(|| {
-                    format!(
-                        "Filtrage par motif (परीक्ष) impossible sur le type non-enum '{}'",
-                        name
-                    )
-                })?;
+        // Normalisation du scrutinee (P2 vague 3) : les couches de
+        // référence sont retirées pour la dispatche (les motifs `&` les
+        // traversent explicitement, les autres voient le désigné) ; une
+        // optionnelle ajoute le cas null, couvert seulement par un joker.
+        let (base_ty, ref_layers, ref_optional) = {
+            let mut cur = &scrut_ty;
+            let mut layers = 0usize;
+            let mut opt = false;
+            while let Type::Ref {
+                pointee, optional, ..
+            } = cur
+            {
+                if layers == 0 {
+                    opt = *optional;
+                }
+                layers += 1;
+                cur = pointee;
+            }
+            (cur.clone(), layers, opt)
+        };
+
+        match &base_ty {
+            Type::Custom(name) if self.enums.contains_key(name) => {
+                let enum_def = self
+                    .enums
+                    .get(name)
+                    .expect("enum vérifiée par la dispatche");
                 let mut seen: HashSet<&str> = HashSet::new();
                 for (i, arm) in arms.iter().enumerate() {
                     let mut arm_env = env.clone();
@@ -4988,7 +5389,14 @@ impl TypeChecker {
                             let mut atoms = Vec::new();
                             flatten_pattern(pattern, &mut atoms)?;
                             for atom in &atoms {
-                                match atom {
+                                let (core, layers) = unwrap_ref_pattern(atom);
+                                if layers > ref_layers {
+                                    return Err(format!(
+                                        "Erreur de typage : le motif '&' ne s'applique pas ici : la valeur filtrée '{}' n'est pas une référence",
+                                        scrut_ty
+                                    ));
+                                }
+                                match core {
                                     Pattern::Variant {
                                         enum_name,
                                         variant,
@@ -5090,6 +5498,12 @@ impl TypeChecker {
                     self.check_match_arm_body(&arm.body, &mut arm_env, cx, env, &mut result)?;
                 }
 
+                if ref_optional && !has_wildcard {
+                    return Err(format!(
+                        "Erreur de typage : परीक्ष non exhaustif sur la référence optionnelle '{}' : le cas null n'est couvert par aucun bras (ajoutez un joker '_' / 'अन्यथा')",
+                        scrut_ty
+                    ));
+                }
                 if !has_wildcard {
                     let missing: Vec<&str> = enum_def
                         .variants
@@ -5108,6 +5522,45 @@ impl TypeChecker {
                                 .join(", ")
                         ));
                     }
+                }
+            }
+            Type::Custom(s_name) if self.structs.contains_key(s_name) => {
+                // Déconstruction de structure (P2 vague 3) : liaisons
+                // récursives par champ, bras total exigé.
+                let mut any_total = false;
+                for (i, arm) in arms.iter().enumerate() {
+                    let mut arm_env = env.clone();
+                    match &arm.pattern {
+                        Pattern::Wildcard => {
+                            if i + 1 != arms.len() {
+                                return Err(
+                                    "Erreur de typage : le joker '_' / 'अन्यथा' doit être le dernier bras d'un परीक्ष".to_string(),
+                                );
+                            }
+                            any_total = true;
+                        }
+                        pattern => {
+                            let mut binds: HashSet<String> = HashSet::new();
+                            self.check_pattern_bindings(
+                                pattern,
+                                &scrut_ty,
+                                scrut_prov,
+                                &mut arm_env,
+                                &mut binds,
+                                cx,
+                            )?;
+                            if self.pattern_is_total(pattern, &scrut_ty) {
+                                any_total = true;
+                            }
+                        }
+                    }
+                    self.check_match_arm_body(&arm.body, &mut arm_env, cx, env, &mut result)?;
+                }
+                if !any_total && !self.struct_arms_exhaustive_by_field(arms, s_name, &scrut_ty) {
+                    return Err(format!(
+                        "Erreur de typage : परीक्ष non exhaustif sur la structure '{}' : ajoutez un bras total (joker '_' / 'अन्यथा' ou déconstruction complète)",
+                        s_name
+                    ));
                 }
             }
             ty if ty.is_integer() => {
@@ -5130,7 +5583,14 @@ impl TypeChecker {
                             let mut atoms = Vec::new();
                             flatten_pattern(pattern, &mut atoms)?;
                             for atom in &atoms {
-                                match atom {
+                                let (core, layers) = unwrap_ref_pattern(atom);
+                                if layers > ref_layers {
+                                    return Err(format!(
+                                        "Erreur de typage : le motif '&' ne s'applique pas ici : la valeur filtrée '{}' n'est pas une référence",
+                                        scrut_ty
+                                    ));
+                                }
+                                match core {
                                     Pattern::Int(v) => Self::check_pattern_int(*v, k)?,
                                     Pattern::IntRange { start, end, .. } => {
                                         Self::check_pattern_int(*start, k)?;
@@ -5145,6 +5605,18 @@ impl TypeChecker {
                                         return Err(format!(
                                             "Erreur de typage : le motif de variante '{}' ne s'applique pas à un entier",
                                             variant
+                                        ));
+                                    }
+                                    Pattern::Ref { inner, .. } => {
+                                        return Err(format!(
+                                            "Erreur de typage : le motif '&{}' ne s'applique pas à un entier",
+                                            pattern_label(inner)
+                                        ));
+                                    }
+                                    Pattern::Struct { name, .. } => {
+                                        return Err(format!(
+                                            "Erreur de typage : le motif de déconstruction '{}' ne s'applique pas à un entier",
+                                            name
                                         ));
                                     }
                                     Pattern::Or(_) => unreachable!("flatten_pattern"),
@@ -7079,6 +7551,18 @@ fn expr_breaks(e: &Expr) -> bool {
 }
 
 /// Aplatit les alternatives `A | B` d'un motif ; `out` reçoit les atomes.
+/// Retire les couches `&`/`const &` d'un motif : (motif interne, nombre
+/// de couches traversées).
+pub(crate) fn unwrap_ref_pattern(p: &Pattern) -> (&Pattern, usize) {
+    let mut cur = p;
+    let mut layers = 0;
+    while let Pattern::Ref { inner, .. } = cur {
+        cur = inner;
+        layers += 1;
+    }
+    (cur, layers)
+}
+
 pub(crate) fn flatten_pattern<'a>(p: &'a Pattern, out: &mut Vec<&'a Pattern>) -> Result<(), Diag> {
     match p {
         Pattern::Or(items) => {
@@ -7113,6 +7597,22 @@ pub(crate) fn pattern_label(p: &Pattern) -> String {
             .map(pattern_label)
             .collect::<Vec<_>>()
             .join(" | "),
+        Pattern::Ref { inner, is_const } => {
+            format!(
+                "{}{}",
+                if *is_const { "const &" } else { "&" },
+                pattern_label(inner)
+            )
+        }
+        Pattern::Struct { name, fields, .. } => format!(
+            "{} {{ {} }}",
+            name,
+            fields
+                .iter()
+                .map(|(f, p)| format!("{}: {}", f, pattern_label(p)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
@@ -11260,5 +11760,41 @@ mod tests {
         )
         .unwrap_err();
         assert!(bad.to_string().contains("const prati"), "{bad}");
+    }
+    #[test]
+    fn test_pariksha_struct_and_ref() {
+        // Déconstruction + liaison libre + payload imbriqué : acceptés.
+        let ok = parse_and_check(
+            r#"
+            jati Mode { rapide(purnanka), lent }
+            rupam Pt { x: purnanka, y: purnanka }
+            rupam Tache { mode: Mode, nom: vakyam }
+            karyam mukhyam() -> purnanka {
+                mana p = Pt { x: 0, y: 41 };
+                mana a = pariksha p {
+                    Pt { x: 0, y: v } => { v }
+                    Pt { x: aa, y: bb } => { aa + bb }
+                };
+                mana t = Tache { mode: Mode::rapide(9), nom: "n" };
+                mana b = pariksha t {
+                    Tache { mode: rapide(v), nom: _ } => { v }
+                    Tache { mode: lent, nom: nn } => { nn.dairghyam() }
+                };
+                pratigaccha a + b;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        // `&` sur un entier par valeur : refus.
+        let bad = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya x = 3;
+                pariksha x { &3 => { pratigaccha 1; } _ => { pratigaccha 0; } }
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(bad.to_string().contains("pas une référence"), "{bad}");
     }
 }

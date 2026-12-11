@@ -1,0 +1,25 @@
+// PLAN_P2K — motifs par référence : `&`/`const &` sur scrutinee `Opt?`
+// (le cas null tombe au joker) et sur référence d'entier.
+jati Opt { asti(purnanka), nasti }
+karyam lit(o: Opt?) -> purnanka {
+    pariksha o {
+        &Opt::asti(v) => { pratigaccha v + 1; }
+        const &Opt::nasti => { pratigaccha 0; }
+        _ => { pratigaccha -1; }
+    }
+}
+karyam via_int(r: purnanka&) -> purnanka {
+    pariksha r {
+        &0 => { pratigaccha 100; }
+        &1..=10 => { pratigaccha 200; }
+        _ => { pratigaccha 300; }
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana a = Opt::asti(41);
+    mana n = Opt::nasti;
+    parivartya x = 0;
+    parivartya y = 5;
+    mudraya("%ld %ld %ld %ld %ld\n", lit(&a), lit(&n), lit(null), via_int(&x), via_int(&y));
+    pratigaccha 0;
+}

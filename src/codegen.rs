@@ -3,7 +3,7 @@ use crate::const_eval::{self, ConstTypes, ConstValue};
 use crate::diag::{Diag, Err};
 use crate::resolve::{explicit_global, fn_key, qname};
 use crate::ty::{FloatKind, IntKind};
-use crate::typechecker::{flatten_pattern, pattern_label};
+use crate::typechecker::{flatten_pattern, pattern_label, unwrap_ref_pattern};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone)]
@@ -3108,20 +3108,32 @@ impl CodeGen {
         let merge_lbl = self.new_label("match.merge");
         let mut result: Option<(String, Type)> = None;
 
-        match scrut_ty.clone() {
+        // Normalisation (P2 vague 3) : la dispatche se fait sur le type
+        // désigné ; `scrut_val` reste le pointeur du scrutinee (sa
+        // représentation de valeur comme de référence est un pointeur
+        // vers le stockage). Le cas null d'une optionnelle est testé
+        // avant tout déréférencement, vers le joker.
+        let (base_ty, ref_optional) = {
+            let mut cur = scrut_ty.clone();
+            let mut opt = false;
+            let mut first = true;
+            while let Type::Ref {
+                pointee, optional, ..
+            } = &cur
+            {
+                if first {
+                    opt = *optional;
+                    first = false;
+                }
+                cur = (**pointee).clone();
+            }
+            (cur, opt)
+        };
+
+        match base_ty.clone() {
             Type::Custom(enum_name) if self.is_enum(&enum_name) => {
                 let enum_def = self.enum_map[&enum_name].clone();
                 let enum_ty_str = enum_type_name(&enum_name);
-                let tag_ptr = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
-                    tag_ptr, enum_ty_str, enum_ty_str, scrut_val
-                ));
-                let tag_val = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = load i64, i64* {}, align 8\n",
-                    tag_val, tag_ptr
-                ));
 
                 let labels: Vec<String> =
                     arms.iter().map(|_| self.new_label("match.arm")).collect();
@@ -3134,7 +3146,8 @@ impl CodeGen {
                             let mut atoms = Vec::new();
                             flatten_pattern(pattern, &mut atoms)?;
                             for atom in atoms {
-                                let Pattern::Variant { variant, .. } = atom else {
+                                let (core, _layers) = unwrap_ref_pattern(atom);
+                                let Pattern::Variant { variant, .. } = core else {
                                     return Err(format!(
                                         "परीक्ष sur une जाति : motif inattendu '{}'",
                                         pattern_label(atom)
@@ -3156,6 +3169,31 @@ impl CodeGen {
                     }
                 }
                 let default_target = default_lbl.clone().unwrap_or_else(|| merge_lbl.clone());
+                if ref_optional {
+                    let is_null = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = icmp eq {} {}, null\n",
+                        is_null,
+                        self.llvm_type(&scrut_ty),
+                        scrut_val
+                    ));
+                    let tag_lbl = self.new_label("match.tag");
+                    out.push_str(&format!(
+                        "  br i1 {}, label %{}, label %{}\n",
+                        is_null, default_target, tag_lbl
+                    ));
+                    out.push_str(&format!("{}:\n", tag_lbl));
+                }
+                let tag_ptr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+                    tag_ptr, enum_ty_str, enum_ty_str, scrut_val
+                ));
+                let tag_val = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load i64, i64* {}, align 8\n",
+                    tag_val, tag_ptr
+                ));
                 let case_list: Vec<String> = cases
                     .iter()
                     .map(|(tag, arm_i)| format!("i64 {}, label %{}", tag, labels[*arm_i]))
@@ -3170,11 +3208,12 @@ impl CodeGen {
                 for (i, arm) in arms.iter().enumerate() {
                     out.push_str(&format!("{}:\n", labels[i]));
                     let mut arm_locals = locals.clone();
+                    let (core_pat, _layers) = unwrap_ref_pattern(&arm.pattern);
                     if let Pattern::Variant {
                         variant,
                         bind_var: Some(var_name),
                         ..
-                    } = &arm.pattern
+                    } = core_pat
                     {
                         let variant_def = enum_def
                             .variants
@@ -3212,6 +3251,86 @@ impl CodeGen {
                     self.generate_branch(&arm.body, &mut arm_locals, &mut result, &merge_lbl, out)?;
                 }
             }
+            Type::Custom(s_name) if self.struct_map.contains_key(&s_name) => {
+                // Déconstruction de structure (P2 vague 3) : chaîne de tests
+                // séquentielle comme les entiers, liaisons par copie.
+                let labels: Vec<String> =
+                    arms.iter().map(|_| self.new_label("match.arm")).collect();
+                let mut wildcard_i: Option<usize> = None;
+                let mut non_wild: Vec<usize> = Vec::new();
+                for (i, arm) in arms.iter().enumerate() {
+                    if matches!(arm.pattern, Pattern::Wildcard) {
+                        wildcard_i = Some(i);
+                    } else {
+                        non_wild.push(i);
+                    }
+                }
+                let test_labels: Vec<String> = non_wild
+                    .iter()
+                    .map(|_| self.new_label("match.test"))
+                    .collect();
+                let default_lbl = self.new_label("match.default");
+                if test_labels.is_empty() {
+                    // Un seul bras joker.
+                    match wildcard_i {
+                        Some(i) => out.push_str(&format!("  br label %{}\n", labels[i])),
+                        None => out.push_str(&format!("  br label %{}\n", merge_lbl)),
+                    }
+                } else {
+                    out.push_str(&format!("  br label %{}\n", test_labels[0]));
+                }
+                for (n, i) in non_wild.iter().enumerate() {
+                    out.push_str(&format!("{}:\n", test_labels[n]));
+                    let next_lbl = if n + 1 < non_wild.len() {
+                        test_labels[n + 1].clone()
+                    } else {
+                        default_lbl.clone()
+                    };
+                    if ref_optional {
+                        let is_null = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = icmp eq {} {}, null\n",
+                            is_null,
+                            self.llvm_type(&scrut_ty),
+                            scrut_val
+                        ));
+                        let cond_lbl = self.new_label("match.scond");
+                        out.push_str(&format!(
+                            "  br i1 {}, label %{}, label %{}\n",
+                            is_null, next_lbl, cond_lbl
+                        ));
+                        out.push_str(&format!("{}:\n", cond_lbl));
+                    }
+                    let cond = self.generate_struct_pattern_condition(
+                        &scrut_val,
+                        &base_ty,
+                        &arms[*i].pattern,
+                        out,
+                    )?;
+                    out.push_str(&format!(
+                        "  br i1 {}, label %{}, label %{}\n",
+                        cond, labels[*i], next_lbl
+                    ));
+                }
+                out.push_str(&format!("{}:\n", default_lbl));
+                match wildcard_i {
+                    Some(i) => out.push_str(&format!("  br label %{}\n", labels[i])),
+                    None => out.push_str(&format!("  br label %{}\n", merge_lbl)),
+                }
+
+                for (i, arm) in arms.iter().enumerate() {
+                    out.push_str(&format!("{}:\n", labels[i]));
+                    let mut arm_locals = locals.clone();
+                    self.bind_pattern_vars(
+                        &arm.pattern,
+                        &base_ty,
+                        &scrut_val,
+                        &mut arm_locals,
+                        out,
+                    )?;
+                    self.generate_branch(&arm.body, &mut arm_locals, &mut result, &merge_lbl, out)?;
+                }
+            }
             Type::Int(_) => {
                 let labels: Vec<String> =
                     arms.iter().map(|_| self.new_label("match.arm")).collect();
@@ -3224,6 +3343,33 @@ impl CodeGen {
                         non_wild.push(i);
                     }
                 }
+
+                // Scrutinee par référence : test null d'abord (optionnelle),
+                // puis chargement du désigné pour les conditions.
+                let (scrut_val, scrut_ty) = if matches!(scrut_ty, Type::Ref { .. }) {
+                    if ref_optional {
+                        let is_null = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = icmp eq {} {}, null\n",
+                            is_null,
+                            self.llvm_type(&scrut_ty),
+                            scrut_val
+                        ));
+                        let null_lbl = match wildcard_i {
+                            Some(i) => labels[i].clone(),
+                            None => merge_lbl.clone(),
+                        };
+                        let not_null_lbl = self.new_label("match.notnull");
+                        out.push_str(&format!(
+                            "  br i1 {}, label %{}, label %{}\n",
+                            is_null, null_lbl, not_null_lbl
+                        ));
+                        out.push_str(&format!("{}:\n", not_null_lbl));
+                    }
+                    self.deref_if_ref(scrut_val, &scrut_ty, out)
+                } else {
+                    (scrut_val, scrut_ty)
+                };
 
                 // Chaîne de tests : test.0 -> test.1 -> … -> défaut. Le corps
                 // des bras est émis après tous les tests, chaque test sautant
@@ -3346,8 +3492,216 @@ impl CodeGen {
                 }
                 Ok(acc)
             }
-            Pattern::Wildcard | Pattern::Variant { .. } => {
+            Pattern::Ref { inner, .. } => {
+                let inner_ty = match ty {
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
+                    t => t.clone(),
+                };
+                self.generate_pattern_condition(val, &inner_ty, inner, out)
+            }
+            Pattern::Struct { .. } | Pattern::Wildcard | Pattern::Variant { .. } => {
                 Err("Erreur interne : motif non entier dans un परीक्ष entier".to_string())
+            }
+        }
+    }
+
+    /// Condition d'un motif de structure (P2 vague 3) : conjunction des
+    /// conditions de champs, `val` étant le pointeur du scrutinee (ou du
+    /// champ parent). Les chargements sont sûrs : un test `null` précède
+    /// la chaîne pour les scrutinees optionnels.
+    fn generate_struct_pattern_condition(
+        &mut self,
+        val: &str,
+        ty: &Type,
+        pattern: &Pattern,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        let deref_ty = |t: &Type| match t {
+            Type::Ref { pointee, .. } => (**pointee).clone(),
+            t => t.clone(),
+        };
+        match pattern {
+            Pattern::Wildcard => Ok("true".to_string()),
+            Pattern::Ref { inner, .. } => {
+                let ity = deref_ty(ty);
+                self.generate_struct_pattern_condition(val, &ity, inner, out)
+            }
+            Pattern::Struct { fields, .. } => {
+                let base = deref_ty(ty);
+                let Type::Custom(sn) = &base else {
+                    return Err(format!(
+                        "Erreur interne : déconstruction sur le type '{}'",
+                        ty
+                    ));
+                };
+                let mut acc: Option<String> = None;
+                for (fname, sub) in fields {
+                    let (f_ptr, f_ty) = self.field_ptr(val, sn, fname, out)?;
+                    let f_val = self.load_value(&f_ty, &f_ptr, out);
+                    let c = self.generate_struct_pattern_condition(&f_val, &f_ty, sub, out)?;
+                    acc = Some(match acc {
+                        None => c,
+                        Some(a) => {
+                            let r = self.new_reg();
+                            out.push_str(&format!("  {} = and i1 {}, {}\n", r, a, c));
+                            r
+                        }
+                    });
+                }
+                Ok(acc.unwrap_or_else(|| "true".to_string()))
+            }
+            Pattern::Variant { variant, .. } => {
+                let base = deref_ty(ty);
+                let Type::Custom(en) = &base else {
+                    // Liaison libre sur un non-énum : toujours vrai.
+                    return Ok("true".to_string());
+                };
+                if !self.is_enum(en) {
+                    return Ok("true".to_string());
+                }
+                let enum_def = self.enum_map[en].clone();
+                let v_idx = enum_def
+                    .variants
+                    .iter()
+                    .position(|v| &v.name == variant)
+                    .ok_or_else(|| format!("Variante inconnue '{}' pour '{}'", variant, en))?;
+                let enum_ty_str = enum_type_name(en);
+                let tag_ptr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+                    tag_ptr, enum_ty_str, enum_ty_str, val
+                ));
+                let tag_val = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load i64, i64* {}, align 8\n",
+                    tag_val, tag_ptr
+                ));
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = icmp eq i64 {}, {}\n", r, tag_val, v_idx));
+                Ok(r)
+            }
+            Pattern::Int(_) | Pattern::IntRange { .. } => {
+                self.generate_pattern_condition(val, ty, pattern, out)
+            }
+            Pattern::Or(items) => {
+                let mut acc: Option<String> = None;
+                for item in items {
+                    let c = self.generate_struct_pattern_condition(val, ty, item, out)?;
+                    acc = Some(match acc {
+                        None => c,
+                        Some(a) => {
+                            let r = self.new_reg();
+                            out.push_str(&format!("  {} = or i1 {}, {}\n", r, a, c));
+                            r
+                        }
+                    });
+                }
+                Ok(acc.unwrap_or_else(|| "false".to_string()))
+            }
+        }
+    }
+
+    /// Liaisons d'un bras de match structurel (P2 vague 3) : copie les
+    /// valeurs liées (champs, payloads de variantes imbriquées) dans des
+    /// slots du bras, comme la liaison de variante de la branche enum.
+    fn bind_pattern_vars(
+        &mut self,
+        pattern: &Pattern,
+        ty: &Type,
+        val: &str,
+        arm_locals: &mut Locals,
+        out: &mut String,
+    ) -> Result<(), Diag> {
+        let deref_ty = |t: &Type| match t {
+            Type::Ref { pointee, .. } => (**pointee).clone(),
+            t => t.clone(),
+        };
+        match pattern {
+            Pattern::Wildcard | Pattern::Int(_) | Pattern::IntRange { .. } => Ok(()),
+            Pattern::Ref { inner, .. } => {
+                let ity = deref_ty(ty);
+                self.bind_pattern_vars(inner, &ity, val, arm_locals, out)
+            }
+            Pattern::Or(items) => {
+                // Le typeur interdit les liaisons dans les alternatives ;
+                // on ne fait que valider la descente.
+                for item in items {
+                    self.bind_pattern_vars(item, ty, val, arm_locals, out)?;
+                }
+                Ok(())
+            }
+            Pattern::Variant {
+                variant,
+                bind_var: Some(var_name),
+                ..
+            } => {
+                if var_name == "_" {
+                    return Ok(());
+                }
+                let base = deref_ty(ty);
+                let Type::Custom(en) = &base else {
+                    return Err(format!(
+                        "Erreur interne : liaison de variante '{}' sur '{}'",
+                        variant, ty
+                    ));
+                };
+                let enum_def = self.enum_map[en].clone();
+                let vdef = enum_def
+                    .variants
+                    .iter()
+                    .find(|v| &v.name == variant)
+                    .ok_or_else(|| format!("Variante inconnue '{}' pour '{}'", variant, en))?;
+                let payload_ty = vdef.payload_ty.as_ref().ok_or_else(|| {
+                    format!(
+                        "La variante '{}' ne transporte aucune valeur à lier à '{}'",
+                        variant, var_name
+                    )
+                })?;
+                let slot = self.alloca(payload_ty);
+                let (p_size, _) = self.layout_size_and_align(payload_ty)?;
+                if p_size > 0 {
+                    let enum_ty_str = enum_type_name(en);
+                    let payload_ptr =
+                        self.emit_enum_payload_ptr(en, &enum_ty_str, val, payload_ty, out)?;
+                    let v = self.load_value(payload_ty, &payload_ptr, out);
+                    self.store_value(payload_ty, &v, &slot, out)?;
+                }
+                arm_locals.insert(var_name.clone(), (slot, payload_ty.clone()));
+                Ok(())
+            }
+            Pattern::Variant {
+                enum_name,
+                variant,
+                bind_var: None,
+                ..
+            } if enum_name.is_none() && variant != "_" => {
+                // Liaison libre (`champ: nom`) sur un non-énum : copie de
+                // la valeur du champ dans un slot du bras.
+                let base = deref_ty(ty);
+                let is_enum = matches!(&base, Type::Custom(en) if self.is_enum(en));
+                if is_enum {
+                    return Ok(());
+                }
+                let slot = self.alloca(ty);
+                self.store_value(ty, val, &slot, out)?;
+                arm_locals.insert(variant.clone(), (slot, ty.clone()));
+                Ok(())
+            }
+            Pattern::Variant { .. } => Ok(()),
+            Pattern::Struct { fields, .. } => {
+                let base = deref_ty(ty);
+                let Type::Custom(sn) = &base else {
+                    return Err(format!(
+                        "Erreur interne : déconstruction sur le type '{}'",
+                        ty
+                    ));
+                };
+                for (fname, sub) in fields {
+                    let (f_ptr, f_ty) = self.field_ptr(val, sn, fname, out)?;
+                    let f_val = self.load_value(&f_ty, &f_ptr, out);
+                    self.bind_pattern_vars(sub, &f_ty, &f_val, arm_locals, out)?;
+                }
+                Ok(())
             }
         }
     }

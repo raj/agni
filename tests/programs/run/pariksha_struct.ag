@@ -1,0 +1,25 @@
+// PLAN_P2K — déconstruction de champs : littéraux de champs, liaisons
+// libres et de payload imbriquées, bras total par déconstruction complète.
+jati Mode { rapide(purnanka), lent }
+rupam Pt { x: purnanka, y: purnanka }
+rupam Tache { mode: Mode, nom: vakyam }
+karyam decris(p: Pt) -> purnanka {
+    pariksha p {
+        Pt { x: 0, y: v } => { pratigaccha v; }
+        Pt { x: a, y: b } => { pratigaccha a + b; }
+    }
+}
+karyam decris_tache(t: Tache) -> vakyam {
+    pariksha t {
+        Tache { mode: rapide(v), nom: _ } => { pratigaccha "rapide"; }
+        Tache { mode: lent, nom: n } => { pratigaccha n; }
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana p = Pt { x: 0, y: 41 };
+    mana q = Pt { x: 1, y: 2 };
+    mana t1 = Tache { mode: Mode::rapide(9), nom: "a" };
+    mana t2 = Tache { mode: Mode::lent, nom: "bientot" };
+    mudraya("%ld %ld %s %s\n", decris(p), decris(q), decris_tache(t1), decris_tache(t2));
+    pratigaccha 0;
+}

@@ -1,0 +1,8 @@
+// PLAN_P2K — aucun bras total sur la structure : non exhaustif.
+rupam Pt { x: purnanka, y: purnanka }
+karyam mukhyam() -> purnanka {
+    mana p = Pt { x: 0, y: 1 };
+    pariksha p {
+        Pt { x: 0, y: _ } => { pratigaccha 1; }
+    }
+}

@@ -1723,6 +1723,28 @@ impl Parser {
     }
 
     fn parse_pattern_atom(&mut self) -> Result<Pattern, Diag> {
+        // Motifs par référence : `&motif` / `const &motif` (P2 vague 3).
+        if self.match_token(&TokenKind::BitAnd) {
+            let inner = self.parse_pattern_atom()?;
+            return Ok(Pattern::Ref {
+                inner: Box::new(inner),
+                is_const: false,
+            });
+        }
+        if matches!(self.peek_kind(), TokenKind::Ident(s) if s == "const")
+            && matches!(
+                self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                Some(TokenKind::BitAnd)
+            )
+        {
+            self.advance(); // const
+            self.advance(); // &
+            let inner = self.parse_pattern_atom()?;
+            return Ok(Pattern::Ref {
+                inner: Box::new(inner),
+                is_const: true,
+            });
+        }
         if self.match_token(&TokenKind::Underscore) || self.match_token(&TokenKind::Anyatha) {
             return Ok(Pattern::Wildcard);
         }
@@ -1760,8 +1782,17 @@ impl Parser {
             }
         };
 
+        // `Nom<T> { champ: motif, … }` : déconstruction générique sans `::`.
         let (enum_name, type_args, variant) = if self.match_token(&TokenKind::Less) {
             let type_args = self.parse_type_args()?;
+            if self.match_token(&TokenKind::LBrace) {
+                let fields = self.parse_pattern_fields()?;
+                return Ok(Pattern::Struct {
+                    name: first_name,
+                    type_args,
+                    fields,
+                });
+            }
             self.expect(
                 &TokenKind::DoubleColon,
                 "attendu '::' après '<...>' dans le motif",
@@ -1833,6 +1864,19 @@ impl Parser {
             (None, Vec::new(), first_name)
         };
 
+        if self.match_token(&TokenKind::LBrace) {
+            let fields = self.parse_pattern_fields()?;
+            let name = match &enum_name {
+                Some(e) => format!("{}::{}", e, variant),
+                None => variant,
+            };
+            return Ok(Pattern::Struct {
+                name,
+                type_args,
+                fields,
+            });
+        }
+
         let mut bind_var = None;
         if self.match_token(&TokenKind::LParen) {
             let b_tok = self.advance().clone();
@@ -1856,6 +1900,44 @@ impl Parser {
             variant,
             bind_var,
         })
+    }
+
+    /// Champs d'un motif de déconstruction (`{ champ: motif, … }`), le
+    /// `{` déjà consommé ; consomme le `}` fermant.
+    fn parse_pattern_fields(&mut self) -> Result<Vec<(String, Pattern)>, Diag> {
+        let mut fields = Vec::new();
+        if self.match_token(&TokenKind::RBrace) {
+            return Ok(fields);
+        }
+        loop {
+            let f_tok = self.advance().clone();
+            let f_name = match f_tok.kind {
+                TokenKind::Ident(n) => n,
+                other => {
+                    return Err(format!(
+                        "Nom de champ attendu dans le motif de déconstruction, trouvé {} à {}:{}",
+                        other, f_tok.line, f_tok.col
+                    ));
+                }
+            };
+            self.expect(
+                &TokenKind::Colon,
+                "attendu ':' après le nom de champ du motif",
+            )?;
+            let sub = self.parse_pattern()?;
+            fields.push((f_name, sub));
+            if !self.match_token(&TokenKind::Comma) {
+                break;
+            }
+            if self.check(&TokenKind::RBrace) {
+                break;
+            }
+        }
+        self.expect(
+            &TokenKind::RBrace,
+            "attendu '}' fermant le motif de déconstruction",
+        )?;
+        Ok(fields)
     }
 
     /// Après le début d'un motif entier : `..` / `..=` éventuel puis la fin.
@@ -4516,6 +4598,45 @@ mod tests {
         assert!(matches!(
             body[2].kind(),
             StatementKind::VarDecl { init, .. } if matches!(init.kind(), ExprKind::ArrayLit(_))
+        ));
+    }
+    #[test]
+    fn test_parse_ref_and_struct_patterns() {
+        // `&v`, `const &v`, déconstruction qualifiée et générique.
+        let pats = |head: &str| -> Pattern {
+            let prog = parse_ok(&format!(
+                "karyam mukhyam() -> purnanka {{ pariksha x {{ {head} => {{ pratigaccha 0; }} _ => {{ pratigaccha 1; }} }} }}"
+            ));
+            match &prog.functions[0].body[0].kind() {
+                StatementKind::Expr(e) => match e.kind() {
+                    ExprKind::Match { arms, .. } => arms[0].pattern.clone(),
+                    other => panic!("match attendu, trouvé {:?}", other),
+                },
+                other => panic!("instruction match attendue, trouvé {:?}", other),
+            }
+        };
+        assert!(matches!(
+            pats("&v"),
+            Pattern::Ref {
+                is_const: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            pats("const &v"),
+            Pattern::Ref { is_const: true, .. }
+        ));
+        assert!(matches!(
+            pats("Pt { x: 0, y: v }"),
+            Pattern::Struct { ref name, ref fields, .. } if name == "Pt" && fields.len() == 2
+        ));
+        assert!(matches!(
+            pats("geo::Pt { x: _ }"),
+            Pattern::Struct { ref name, .. } if name == "geo::Pt"
+        ));
+        assert!(matches!(
+            pats("Boite<T> { v: x }"),
+            Pattern::Struct { ref name, ref type_args, .. } if name == "Boite" && type_args.len() == 1
         ));
     }
 }

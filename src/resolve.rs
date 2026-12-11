@@ -773,6 +773,27 @@ impl Names {
                 }
                 Pattern::Or(out)
             }
+            Pattern::Ref { inner, is_const } => Pattern::Ref {
+                inner: Box::new(self.pattern(*inner, ns, tp)?),
+                is_const,
+            },
+            Pattern::Struct {
+                name,
+                type_args,
+                fields,
+            } => {
+                let name = self.qualified(ns, &name, |x| self.structs.contains(x));
+                let type_args = self.type_args(type_args, ns, tp)?;
+                let mut out_fields = Vec::with_capacity(fields.len());
+                for (fname, sub) in fields {
+                    out_fields.push((fname, self.pattern(sub, ns, tp)?));
+                }
+                Pattern::Struct {
+                    name,
+                    type_args,
+                    fields: out_fields,
+                }
+            }
             Pattern::Wildcard | Pattern::Int(_) | Pattern::IntRange { .. } => p,
         })
     }

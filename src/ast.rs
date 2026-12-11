@@ -447,6 +447,15 @@ pub enum Pattern {
     },
     /// Alternatives : `1 | 2`, `रक्त | हरित`.
     Or(Vec<Pattern>),
+    /// Motif par référence : `&motif` / `const &motif` (P2 vague 3) — une
+    /// couche de déréférencement du scrutinee.
+    Ref { inner: Box<Pattern>, is_const: bool },
+    /// Déconstruction de structure : `Nom { champ: motif, … }`.
+    Struct {
+        name: String,
+        type_args: Vec<Type>,
+        fields: Vec<(String, Pattern)>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

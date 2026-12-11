@@ -1,0 +1,9 @@
+// PLAN_P2K — sans joker, le cas null d'une optionnelle n'est pas couvert.
+jati Opt { asti(purnanka), nasti }
+karyam lit(o: Opt?) -> purnanka {
+    pariksha o {
+        &Opt::asti(v) => { pratigaccha v; }
+        &Opt::nasti => { pratigaccha 0; }
+    }
+}
+karyam mukhyam() -> purnanka { pratigaccha 0; }

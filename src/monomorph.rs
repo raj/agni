@@ -202,6 +202,14 @@ fn pattern_has_generic(p: &Pattern) -> bool {
             !type_args.is_empty() || type_args.iter().any(ty_has_generic)
         }
         Pattern::Or(items) => items.iter().any(pattern_has_generic),
+        Pattern::Ref { inner, .. } => pattern_has_generic(inner),
+        Pattern::Struct {
+            type_args, fields, ..
+        } => {
+            !type_args.is_empty()
+                || type_args.iter().any(ty_has_generic)
+                || fields.iter().any(|(_, p)| pattern_has_generic(p))
+        }
         Pattern::Wildcard | Pattern::Int(_) | Pattern::IntRange { .. } => false,
     }
 }
@@ -1679,6 +1687,19 @@ impl Mono {
                     self.subst_pattern(item, subst)?;
                 }
             }
+            Pattern::Ref { inner, .. } => {
+                self.subst_pattern(inner, subst)?;
+            }
+            Pattern::Struct {
+                type_args, fields, ..
+            } => {
+                for t in type_args {
+                    self.subst_type_shallow(t, subst)?;
+                }
+                for (_, sub) in fields {
+                    self.subst_pattern(sub, subst)?;
+                }
+            }
             Pattern::Wildcard | Pattern::Int(_) | Pattern::IntRange { .. } => {}
         }
         Ok(())
@@ -2222,6 +2243,27 @@ impl Mono {
         let empty = HashMap::new();
         let enum_qname = qname(enum_def.namespace.as_deref(), &enum_def.name);
         match pat {
+            Pattern::Ref { inner, .. } => {
+                let inner_ty = match scrut_ty {
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
+                    t => t.clone(),
+                };
+                self.lower_match_pattern(inner, &inner_ty, enum_def, env)?;
+            }
+            Pattern::Struct { fields, .. } => {
+                // Abaissement tolérant : la validation des champs et de
+                // leurs liaisons est faite par le typeur après
+                // monomorphisation ; ici on descend seulement dans les
+                // sous-motifs structurels éventuels.
+                for (_, sub) in fields {
+                    match sub {
+                        Pattern::Ref { .. } | Pattern::Struct { .. } | Pattern::Or(_) => {
+                            self.lower_match_pattern(sub, scrut_ty, enum_def, env)?;
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Pattern::Variant {
                 enum_name,
                 type_args,
