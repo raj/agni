@@ -22,8 +22,8 @@ en attendant le retour longue distance du langage.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/vikalpa.ag` : les cinq méthodes.
-- [ ] Fixtures `run/expect_helpers.ag` (chemins heureux) et
+- [x] `std/vikalpa.ag` : les cinq méthodes.
+- [x] Fixtures `run/expect_helpers.ag` (chemins heureux) et
   `panic/expect_none.ag` (`échec de l'assertion`).
 - [ ] Docs : § stdlib (lignes Option/Result), TODO ligne 347
   annotée, bilan.

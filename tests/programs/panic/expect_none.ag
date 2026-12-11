@@ -1,0 +1,7 @@
+// PLAN_P2AP — expect sur Option vide : message puis panic d'assertion.
+aayaata "std/vikalpa.ag";
+karyam mukhyam() -> purnanka {
+    mana b: Option<purnanka> = option_none();
+    mana v = b.expect("valeur manquante!");
+    pratigaccha v;
+}

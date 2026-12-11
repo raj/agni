@@ -1,0 +1,17 @@
+// PLAN_P2AP — helpers expect/ok_or/unwrap_or_else et conversions
+// ok()/err() : chemins heureux des deux types.
+aayaata "std/vikalpa.ag";
+karyam mukhyam() -> purnanka {
+    mana a: Option<purnanka> = option_some(3);
+    mana b: Option<purnanka> = option_none();
+    mudraya("%ld %ld\n", a.expect("present"), a.ok_or("absent").unwrap_or(-1));
+    mana e = b.ok_or("introuvable");
+    print(e.unwrap_err_or("?"));
+    mana r: Result<purnanka, vakyam> = result_ok(9);
+    mana msg: vakyam = "boum";
+    mana r2: Result<purnanka, vakyam> = result_err(msg);
+    mudraya("%ld %ld %ld\n", r.expect("present"), r2.unwrap_or_else((m: vakyam) => 42), r.ok().unwrap_or(-1));
+    print(r2.err().unwrap_or("?"));
+    mudraya("%ld\n", r2.ok().is_some());
+    pratigaccha 0;
+}

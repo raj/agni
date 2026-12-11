@@ -65,6 +65,24 @@
             Option::शून्यम् => fallback,
         };
     }
+
+    karyam expect(msg: vakyam) -> T {
+        pratigaccha परीक्ष इदम् {
+            Option::अस्ति(v) => v,
+            Option::शून्यम् => {
+                mudraya("%s\n", msg);
+                nishchayam(mithya);
+                idam.expect(msg)
+            },
+        };
+    }
+
+    karyam ok_or<E>(err: E) -> Result<T, E> {
+        pratigaccha परीक्ष इदम् {
+            Option::अस्ति(v) => Result<T, E>::सफलम्(v),
+            Option::शून्यम् => Result<T, E>::दोषः(err),
+        };
+    }
 }
 
 जाति Result<T, E> {
@@ -139,6 +157,38 @@
         pratigaccha परीक्ष इदम् {
             Result::सफलम्(v) => result_ok(v),
             Result::दोषः(e) => f(e),
+        };
+    }
+
+    karyam expect(msg: vakyam) -> T {
+        pratigaccha परीक्ष इदम् {
+            Result::सफलम्(v) => v,
+            Result::दोषः(e) => {
+                mudraya("%s\n", msg);
+                nishchayam(mithya);
+                idam.expect(msg)
+            },
+        };
+    }
+
+    karyam unwrap_or_else(f: vidhi[E] -> T) -> T {
+        pratigaccha परीक्ष इदम् {
+            Result::सफलम्(v) => v,
+            Result::दोषः(e) => f(e),
+        };
+    }
+
+    karyam ok() -> Option<T> {
+        pratigaccha परीक्ष इदम् {
+            Result::सफलम्(v) => Option<T>::अस्ति(v),
+            Result::दोषः(e) => Option<T>::शून्यम्,
+        };
+    }
+
+    karyam err() -> Option<E> {
+        pratigaccha परीक्ष इदम् {
+            Result::सफलम्(v) => Option<E>::शून्यम्,
+            Result::दोषः(e) => Option<E>::अस्ति(e),
         };
     }
 }
