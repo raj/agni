@@ -1152,6 +1152,7 @@ mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 <tr><td>—</td><td><code>Mat4</code>, <code>mat4_identity()</code>, <code>multiply</code>, <code>transform_point/vector</code>, <code>transpose</code>, <code>trace</code></td><td>matrices 4×4 row-major</td></tr>
 <tr><td>—</td><td><code>json_parse(s)</code>, <code>json_stringify(v)</code>, <code>json_get</code>, <code>json_as_int/float/str/bool</code></td><td>JSON sans tas : énumération <code>Json</code> récursive par poignées, échec en <code>Option</code> (<code>std/json.ag</code>)</td></tr>
 <tr><td>—</td><td><code>csv_parse(s)</code>, <code>csv_write(rows)</code></td><td>CSV virgule fixe, champs cités/échappés, CRLF</td></tr>
+<tr><td>—</td><td><code>regex_find(pattern, text)</code>, <code>regex_is_match(pattern, text)</code></td><td>motifs à retour-arrière : classes, groupes, alternation, <code>*</code>/<code>+</code>/<code>?</code>, ancres <code>^</code>/<code>$</code> (<code>std/regex.ag</code>)</td></tr>
 <tr><td><code>मूल_कालः()</code></td><td><code>vyavastha_time_ms()</code></td><td>horloge en millisecondes</td></tr>
 <tr><td><code>मूल_विश्राम(ms)</code></td><td><code>vyavastha_sleep(ms)</code></td><td>pause</td></tr>
 <tr><td><code>मूल_समर्पण()</code></td><td><code>vyavastha_yield()</code></td><td>cède la main</td></tr>
