@@ -525,6 +525,12 @@ b.yojaya(30) ;                  <span class="cm">// longueur 3, stockage fixe</s
 <span class="kw">mana</span> x = b.pop() ;               <span class="cm">// 30</span>
 b.resize(4) ;                   <span class="cm">// [10, 20, 0, 0]</span></code></pre>
 
+<p><strong>Tableaux à capacité runtime <code>T[..]</code>.</strong> Un <code>T[..]</code> alloue exactement sa capacité à la construction — la longueur du littéral, le compte de <code>[val; count]</code>, ou la longueur source d'une conversion (la capacité d'un borné <code>T[..k]</code> source est préservée) — puis sa longueur varie sous cette capacité&nbsp;: <code>push</code> en place y panique si elle est pleine, <code>pop</code>/<code>clear</code>/<code>resize</code> ajustent la longueur en place (même blocage des vues actives), <code>cap()</code> lit la capacité runtime. L'adresse ne bouge jamais&nbsp;:</p>
+
+<pre><code><span class="kw">parivartya</span> src: purnanka[..6] = [4, 5] ;
+<span class="kw">mana</span> b: purnanka[..] = src ;       <span class="cm">// capacité 6, longueur 2</span>
+b.resize(1) ; b.yojaya(9) ;          <span class="cm">// en place, sans recopie</span></code></pre>
+
 <p><strong>Tableaux figés <code>T[]</code>.</strong> Un figé est dimensionné à la construction (littéral, <code>[val; count]</code> ou conversion depuis la famille) puis sa <strong>longueur est fixe</strong>&nbsp;: <code>dairghyam()</code> et <code>cap()</code> lisent cette longueur, <code>push</code>/<code>pop</code>/<code>clear</code>/<code>resize</code> sont refusés au typage, mais les <strong>éléments restent mutables</strong>. Conversion vers une tranche (vue), une <code>श्रेणी</code> ou un borné&nbsp;: copie&nbsp;; <code>copy()</code> rend un figé&nbsp;:</p>
 
 <pre><code><span class="kw">mana</span> t: purnanka[] = [7; n] ;       <span class="cm">// répété n fois, longueur figée</span>

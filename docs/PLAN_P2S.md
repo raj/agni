@@ -52,8 +52,13 @@ la construction** et longueur variable bornée par cette capacité.
   pleine, pop/resize/clear, champ, paramètre/retour promu),
   `fail/` (rétrécissement sur vue active), `panic/` (push au-delà de
   la capacité runtime, resize au-delà), test unitaire typeur.
-- [ ] Docs : § Tableaux, TODO ligne 173, bilan.
+- [x] Docs : § Tableaux, TODO ligne 173, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan T[..] (rempli en clôture, commit de base `2dba4c8`).**
+>
+> - **Tests unitaires** : 300 → 301. **Fixtures ajoutées** : `run/dyn_bounded_array.ag`, `panic/dyn_push_full.ag`, `panic/dyn_resize_over.ag`, `fail/dyn_view_shrink.ag`.
+> - **Livré** : type dyn-borné `[len][cap][cap × T]` — création littérale/répétition/conversions (cap préservée depuis borné/dyn), push en place borné par panic, pop/clear/resize par en-tête avec blocage des vues, indexation/tranches/itération/famille u8, champ/paramètre, `copy()` cap préservée, promotion dédiée préservant len+cap, génériques.
+> - **Inattendus** : les bras littéral/répétition dyn ont failli être perdus dans un lot d'édition avorté (attrapés par le cas `u8[..]`) ; l'itération réutilise `ForContainer::Header` avec une base factice sur le slot `cap` (décalage +8 correct, contrôle contre cap inoffensif car idx < len ≤ cap).
+> - **Reste** : `T[>..<]` (ligne 175) — la `श्रेणी` couvre déjà croissance et rétrécissement, la distinction resterait formelle.
