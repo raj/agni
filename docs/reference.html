@@ -518,6 +518,13 @@ t[1] = 25 ;                            <span class="cm">// écriture par indice<
 
 <p>Un <code>T[k]</code> occupe exactement <code>k</code> éléments en ligne, dans la variable ou dans un champ de structure&nbsp;; l'indice est vérifié contre <code>k</code> à l'exécution. Le littéral annoté doit comporter exactement <code>k</code> éléments. Pas de <code>योजय</code> sur un tableau fixe (taille constante). Les suffixes se composent&nbsp;: <code>i32[2][3]</code>, <code>shreni[i32][&gt;..]</code>…</p>
 
+<p><strong>Tableaux bornés <code>T[..k]</code>.</strong> Un borné occupe <code>k</code> éléments en ligne précédés d'une longueur courante&nbsp;: <code>push</code> y est borné par la capacité (panic si pleine), <code>pop</code>/<code>clear</code>/<code>resize</code> ajustent la longueur en place (même blocage des vues actives que les <code>श्रेणी</code>), <code>cap()</code> rend <code>k</code> et l'indice est vérifié contre la longueur. Les littéraux annotés (et <code>[val; count]</code> à compte constant) ne peuvent pas dépasser <code>k</code>&nbsp;:</p>
+
+<pre><code><span class="kw">parivartya</span> b: purnanka[..4] = [10, 20] ;
+b.yojaya(30) ;                  <span class="cm">// longueur 3, stockage fixe</span>
+<span class="kw">mana</span> x = b.pop() ;               <span class="cm">// 30</span>
+b.resize(4) ;                   <span class="cm">// [10, 20, 0, 0]</span></code></pre>
+
 <h3 id="s6-ref">Références <code>T&amp;</code></h3>
 
 <pre><code><span class="kw">parivartya</span> x: purnanka = 10 ;

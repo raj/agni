@@ -45,4 +45,9 @@ et longueur variable, stockage inline sans Data Stack.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan T[..k] (rempli en clôture, commit de base `2e679eb`).**
+>
+> - **Tests unitaires** : 291 → 292. **Fixtures ajoutées** : `run/bounded_array.ag`, `fail/bounded_too_long.ag`, `fail/bounded_view_shrink.ag`, `panic/bounded_push_full.ag`.
+> - **Livré** : type borné inline `{i64 len, [k × T]}` — littéraux et répétitions bornés, indexation par en-tête, `push` borné par panic, `pop`/`clear`/`resize` par en-tête avec blocage des vues, `len`/`cap`, tranches, itération, paramètres/retours par valeur, conversions de famille par copie bornée, promotion au retour.
+> - **Inattendus** : le store-back du `push` (variable et champ) écrasait l'en-tête de longueur avec l'adresse du slot — réservé aux `श्रेणी` (corrigé, épinglé par la fixture) ; deux conditions de conversion dans `generate_expr_for_target` devaient chacune adopter le borné.
+> - **Reste** : `T[..]` capacité runtime (ligne 173), constantes bornées `नित्यम्`.

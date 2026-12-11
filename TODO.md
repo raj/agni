@@ -169,7 +169,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
 - [ ] `[P1/P2]` **Famille complète des tableaux (`श्रेणी`), tranches & syntaxe associée (Goose §5-7)** :
   - [x] `[P1]` `T[k]` : tableau de **taille fixe** connue à la compilation (0 octet de métadonnée, inline sur pile d'appel ou dans une `रूपम्`).
   - [ ] `[P2]` `T[]` : tableau **dimensionné à la construction puis figé** (en-tête `len` sur `u32` inline).
-  - [ ] `[P2]` `T[..k]` : tableau à **capacité maximale statique $k$** et longueur variable (stockage inline sans Data Stack).
+  - [x] `[P2]` `T[..k]` : tableau à **capacité maximale statique $k$** et longueur variable (stockage inline sans Data Stack). *(En-tête `{len, [k × T]}` ; push borné par panic, rétrécissements par en-tête avec blocage des vues.)*
   - [ ] `[P2]` `T[..]` : tableau à **capacité dynamique fixée à la construction** et longueur variable bornée.
   - [x] `[P1]` `T[>..]` : tableau **croissant uniquement** (*grow-only* au sommet d'une Data Stack, références stables).
   - [ ] `[P2]` `T[>..<]` : tableau **croissant et rétrécissant** (soumis aux règles de blocage de rétrécissement tant que des références/tranches sont actives).
