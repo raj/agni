@@ -12,6 +12,7 @@ celle avec Goose reste à mesurer quand le langage sera disponible ici.
 cargo build --release
 benches/run.sh                                  # mesure et affiche le rapport
 benches/run.sh --compare benches/BASELINE.md    # écart par rapport à la base
+benches/compare.sh --out benches/comparative/RESULTS.md  # Agni vs C vs Rust
 ```
 
 Le script compile chaque programme de `programs/` en `-O2`, vérifie sa ligne de
