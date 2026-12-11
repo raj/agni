@@ -32,9 +32,14 @@ ligne intentionnels de l'auteur.
   (indentation, accolades en chaînes/commentaires, idempotence).
 - [x] CLI : sous-commande `format` (+ `--check`) dans `main.rs` ;
   test CLI (réécriture puis `--check` vert, `--check` rouge avant).
-- [ ] Docs : § Compilation de la référence, TODO ligne 366
+- [x] Docs : § Compilation de la référence, TODO ligne 366
   annotée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan agnic format (rempli en clôture, commit de base `9088a04`).**
+>
+> - **Tests unitaires** : 311 → 316 (+5 format) ; CLI 11 → 12. Suite e2e/API verte.
+> - **Livré** : `agnic format` (sur place) et `--check` — indentation 2/profondeur d'accolades hors chaînes/commentaires, préservation des blocs et littéraux multi-lignes, CRLF/blancs/newline final normalisés, idempotent.
+> - **Inattendus** : aucun écart ; le formatage ne touche pas au contenu intra-ligne (D1 assumé) — les espacements fins attendront une passe lexicale.
+> - **Reste** : reflow intra-ligne (espaces opérateurs/virgules), formatage des longues chaînes multilignes construites à la main.

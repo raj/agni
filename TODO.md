@@ -364,7 +364,7 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 - [x] **Contrôle statique (`agnic check`)** :
   - [x] Commande `agnic check <fichier>` validant syntaxe, typage et échappement sans émission de binaire.
 - [ ] `[P3]` **Formateur officiel (`agnic format`)** :
-  - [ ] `[P3]` Formater automatiquement les fichiers `.ag` selon un style canonique (Devanāgarī, Latin, dandas `।`/`॥` / `;`), en respectant les sauts de ligne intentionnels de l'auteur.
+  - [x] `[P3]` Formater automatiquement les fichiers `.ag` selon un style canonique (Devanāgarī, Latin, dandas `।`/`॥` / `;`), en respectant les sauts de ligne intentionnels de l'auteur. *(Vague 1 livrée : indentation par accolades, CRLF, blancs, `--check` ; le reflow intra-ligne reste.)*
 - [ ] `[P3]` **Gestionnaire de paquets (`agnic fetch`)** :
   - [ ] `[P3]` Résoudre et télécharger les dépendances externes versionnées déclarées dans les projets Agni.
 

@@ -1221,6 +1221,7 @@ agnic check exemple.ag                    <span class="cm"># vérifie syntaxe + 
 agnic run exemple.ag                      <span class="cm"># compile et exécute</span>
 agnic run exemple.ag -- arg1 arg2         <span class="cm"># arguments transmis au programme, lus par args()</span>
 agnic toolchain                           <span class="cm"># outils trouvés : llc, gcc, bibliothèque standard</span>
+agnic format exemple.ag [--check]         <span class="cm"># indentation canonique (sur place ; --check pour la CI)</span>
 agnic lsp                                 <span class="cm"># serveur de langage LSP sur stdio (voir ci-dessous)</span></code></pre>
 
 <h3>Serveur de langage (<code>agnic lsp</code>)</h3>
