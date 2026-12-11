@@ -29,9 +29,14 @@ builtins dédiés, sur le patron de `varint_decodage`.
   `binary_read_f64` (tuple `(double, i1)` par `insertvalue`).
 - [x] Fixture `run/binary_base64.ag` étendue (octets exacts de
   1.5 en LE/BE, aller-retour, borne Option-style en échec).
-- [ ] Docs : commentaire d'en-tête de `std/binary.ag`, § stdlib,
+- [x] Docs : commentaire d'en-tête de `std/binary.ag`, § stdlib,
   bilan (la ligne TODO 345 reste cochée, mention complétée).
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan bits f64 (rempli en clôture, commit de base `866e7ab`).**
+>
+> - **Tests unitaires** : 309 inchangé (fixture e2e étendue, `-O0`/`-O2` par le harnais).
+> - **Livré** : `binary_f64_bytes`/`binary_read_f64` — octets exacts de 1.5 vérifiés (248/63), aller-retour et borne en échec `(0.0, mithya)`.
+> - **Inattendus** : `emit_convert` ne convertit pas `satyam -> i64` — le `zext` de l'argument endian est émis explicitement dans les deux bras.
+> - **Reste** : aucun pour ce périmètre ; la ligne TODO 345 est désormais complète au sens D5 du plan P2AD complété.
