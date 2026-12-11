@@ -53,8 +53,13 @@ Le type scalaire `varint` autonome reste hors vague.
   aux frontières LEB128), `fail/` (push refusé, élément non-u8
   refusé), test unitaire typeur + test runtime (aller-retour
   longueurs frontières via fixtures).
-- [ ] Docs : § Tableaux, TODO ligne 212 (annotée tranche limitée), bilan.
+- [x] Docs : § Tableaux, TODO ligne 212 (annotée tranche limitée), bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan u8[varint] (rempli en clôture, commit de base `0ae0b47`).**
+>
+> - **Tests unitaires** : 301 → 302. **Fixtures ajoutées** : `run/varint_array.ag`, `fail/varint_push.ag`, `fail/varint_elem.ag`, `panic/varint_index.ag`.
+> - **Livré** : `u8[varint]` — en-tête LEB128 validé dans une zone de 10 octets, données à offset fixe 10 ; littéraux/répétition/conversions exactes, len/cap décodés, indexation contrôlée, tranches, itération, famille u8, `copy()`/promotion dédiées, refus typés des mutations et des éléments non-u8.
+> - **Inattendus** : deux insertions de bras perdues dans des lots d'édition avortés (branche runtime de `try_shreni_convert` attrapée par l'IR : le wrap `श्रेणी` lu à offset 10 donnait des zéros) ; les insertions par motif large ont touché trois sites du codegen, réparés par contexte.
+> - **Reste** : scalaire `varint` autonome, `T[varint]` éléments non-u8, champs/variantes inline `u8[varint]` (lignes 245/249).

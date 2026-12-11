@@ -537,6 +537,11 @@ b.resize(1) ; b.yojaya(9) ;          <span class="cm">// en place, sans recopie<
 t[0] = 1 ;                          <span class="cm">// contenu mutable</span>
 <span class="cm">// t.yojaya(2) ;                    refusé au typage (figé)</span></code></pre>
 
+<p><strong>Longueurs <code>varint</code> : <code>u8[varint]</code>.</strong> Un <code>u8[varint]</code> range sa longueur encodée en LEB128 (1 à 10 octets, zone d'en-tête réservée de 10 octets) devant ses octets&nbsp;: les petites longueurs coûtent 1 octet d'en-tête au lieu de 8. <code>dairghyam()</code>/<code>cap()</code> décodent la longueur, l'indice est contrôlé contre elle, et <code>push</code>/<code>pop</code>/<code>clear</code>/<code>resize</code> sont refusés (longueur encodée à la construction). Conversions et affichage comme les autres familles <code>u8</code>&nbsp;:</p>
+
+<pre><code><span class="kw">mana</span> msg: u8[varint] = [104, 105] ;   <span class="cm">// "hi", en-tête 1 octet</span>
+print(msg) ;                          <span class="cm">// hi</span></code></pre>
+
 <h3 id="s6-ref">Références <code>T&amp;</code></h3>
 
 <pre><code><span class="kw">parivartya</span> x: purnanka = 10 ;
