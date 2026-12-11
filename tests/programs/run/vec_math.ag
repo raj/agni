@@ -1,0 +1,27 @@
+// PLAN_P2AF — Vec2/Vec3/Vec4 et Mat4 : produit vectoriel, norme,
+// translation sur point/vecteur, identité, transposée, trace.
+aayaata "std/vec.ag";
+karyam mukhyam() -> purnanka {
+    mana a = Vec3 { x: 1.0, y: 0.0, z: 0.0 };
+    mana b = Vec3 { x: 0.0, y: 1.0, z: 0.0 };
+    mana c = a.cross(b);
+    mudraya("%f %f %f %f\n", c.x, c.y, c.z, a.dot(b));
+    mana v = Vec3 { x: 3.0, y: 4.0, z: 0.0 };
+    mana n = v.normalized();
+    mudraya("%f %f %f %f\n", v.length(), n.x, n.y, n.length());
+    mana tr = mat4_identity();
+    tr.m[3] = 10.0;
+    tr.m[7] = 20.0;
+    mana p = tr.transform_point(Vec3 { x: 1.0, y: 2.0, z: 3.0 });
+    mana dir = tr.transform_vector(Vec3 { x: 1.0, y: 2.0, z: 3.0 });
+    mudraya("%f %f %f %f %f %f %f\n", p.x, p.y, p.z, dir.x, dir.y, dir.z, tr.trace());
+    mana id = mat4_identity();
+    mana prod = tr.multiply(id);
+    mana p2 = prod.transform_point(Vec3 { x: 1.0, y: 2.0, z: 3.0 });
+    mana tt = tr.transpose();
+    mudraya("%f %f %f %f\n", p2.x, p2.y, p2.z, tt.m[13]);
+    mana v2 = Vec2 { x: 1.0, y: 2.0 };
+    mana v4 = Vec4 { x: 1.0, y: 2.0, z: 2.0, w: 1.0 };
+    mudraya("%f %f\n", v2.add(Vec2 { x: 10.0, y: 20.0 }).y, v4.length());
+    pratigaccha 0;
+}

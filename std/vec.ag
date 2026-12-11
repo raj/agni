@@ -1,0 +1,177 @@
+// 🔥 मूल सदिश (mula::vec) - Vecteurs flottants et matrices 4x4 (P2 vague 22)
+//
+// Vec2/Vec3/Vec4 en dashamsha, Mat4 row-major (m[row*4 + col]).
+// A.multiply(B) applique B puis A ; transform_point utilise w = 1
+// (division par le w résultant s'il est non nul).
+
+रूपम् Vec2 { x: dashamsha, y: dashamsha }
+रूपम् Vec3 { x: dashamsha, y: dashamsha, z: dashamsha }
+रूपम् Vec4 { x: dashamsha, y: dashamsha, z: dashamsha, w: dashamsha }
+रूपम् Mat4 { m: dashamsha[16] }
+
+साधयति Vec2 {
+    karyam add(other: Vec2) -> Vec2 {
+        pratigaccha Vec2 { x: idam.x + other.x, y: idam.y + other.y };
+    }
+    karyam sub(other: Vec2) -> Vec2 {
+        pratigaccha Vec2 { x: idam.x - other.x, y: idam.y - other.y };
+    }
+    karyam scale(s: dashamsha) -> Vec2 {
+        pratigaccha Vec2 { x: idam.x * s, y: idam.y * s };
+    }
+    karyam neg() -> Vec2 {
+        pratigaccha Vec2 { x: -idam.x, y: -idam.y };
+    }
+    karyam dot(other: Vec2) -> dashamsha {
+        pratigaccha idam.x * other.x + idam.y * other.y;
+    }
+    karyam length_squared() -> dashamsha {
+        pratigaccha idam.dot(idam);
+    }
+    karyam length() -> dashamsha {
+        pratigaccha vargamulam(idam.length_squared());
+    }
+    karyam normalized() -> Vec2 {
+        parivartya len: dashamsha = idam.length();
+        yadi (len == 0.0) {
+            pratigaccha Vec2 { x: 0.0, y: 0.0 };
+        }
+        pratigaccha idam.scale(1.0 / len);
+    }
+}
+
+साधयति Vec3 {
+    karyam add(other: Vec3) -> Vec3 {
+        pratigaccha Vec3 { x: idam.x + other.x, y: idam.y + other.y, z: idam.z + other.z };
+    }
+    karyam sub(other: Vec3) -> Vec3 {
+        pratigaccha Vec3 { x: idam.x - other.x, y: idam.y - other.y, z: idam.z - other.z };
+    }
+    karyam scale(s: dashamsha) -> Vec3 {
+        pratigaccha Vec3 { x: idam.x * s, y: idam.y * s, z: idam.z * s };
+    }
+    karyam neg() -> Vec3 {
+        pratigaccha Vec3 { x: -idam.x, y: -idam.y, z: -idam.z };
+    }
+    karyam dot(other: Vec3) -> dashamsha {
+        pratigaccha idam.x * other.x + idam.y * other.y + idam.z * other.z;
+    }
+    karyam cross(other: Vec3) -> Vec3 {
+        pratigaccha Vec3 {
+            x: idam.y * other.z - idam.z * other.y,
+            y: idam.z * other.x - idam.x * other.z,
+            z: idam.x * other.y - idam.y * other.x
+        };
+    }
+    karyam length_squared() -> dashamsha {
+        pratigaccha idam.dot(idam);
+    }
+    karyam length() -> dashamsha {
+        pratigaccha vargamulam(idam.length_squared());
+    }
+    karyam normalized() -> Vec3 {
+        parivartya len: dashamsha = idam.length();
+        yadi (len == 0.0) {
+            pratigaccha Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+        }
+        pratigaccha idam.scale(1.0 / len);
+    }
+}
+
+साधयति Vec4 {
+    karyam add(other: Vec4) -> Vec4 {
+        pratigaccha Vec4 { x: idam.x + other.x, y: idam.y + other.y, z: idam.z + other.z, w: idam.w + other.w };
+    }
+    karyam sub(other: Vec4) -> Vec4 {
+        pratigaccha Vec4 { x: idam.x - other.x, y: idam.y - other.y, z: idam.z - other.z, w: idam.w - other.w };
+    }
+    karyam scale(s: dashamsha) -> Vec4 {
+        pratigaccha Vec4 { x: idam.x * s, y: idam.y * s, z: idam.z * s, w: idam.w * s };
+    }
+    karyam neg() -> Vec4 {
+        pratigaccha Vec4 { x: -idam.x, y: -idam.y, z: -idam.z, w: -idam.w };
+    }
+    karyam dot(other: Vec4) -> dashamsha {
+        pratigaccha idam.x * other.x + idam.y * other.y + idam.z * other.z + idam.w * other.w;
+    }
+    karyam length_squared() -> dashamsha {
+        pratigaccha idam.dot(idam);
+    }
+    karyam length() -> dashamsha {
+        pratigaccha vargamulam(idam.length_squared());
+    }
+    karyam normalized() -> Vec4 {
+        parivartya len: dashamsha = idam.length();
+        yadi (len == 0.0) {
+            pratigaccha Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 };
+        }
+        pratigaccha idam.scale(1.0 / len);
+    }
+}
+
+karyam mat4_zero() -> Mat4 {
+    pratigaccha Mat4 { m: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
+}
+
+karyam mat4_identity() -> Mat4 {
+    pratigaccha Mat4 { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] };
+}
+
+sadhayati Mat4 {
+    karyam multiply(other: Mat4) -> Mat4 {
+        mana out: Mat4 = mat4_zero();
+        parivartya i: purnanka = 0;
+        yavat (i < 4) {
+            parivartya j: purnanka = 0;
+            yavat (j < 4) {
+                parivartya sum: dashamsha = 0.0;
+                parivartya k: purnanka = 0;
+                yavat (k < 4) {
+                    sum = sum + idam.m[i * 4 + k] * other.m[k * 4 + j];
+                    k = k + 1;
+                }
+                out.m[i * 4 + j] = sum;
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        pratigaccha out;
+    }
+
+    karyam transform_point(v: Vec3) -> Vec3 {
+        parivartya x: dashamsha = idam.m[0] * v.x + idam.m[1] * v.y + idam.m[2] * v.z + idam.m[3];
+        parivartya y: dashamsha = idam.m[4] * v.x + idam.m[5] * v.y + idam.m[6] * v.z + idam.m[7];
+        parivartya z: dashamsha = idam.m[8] * v.x + idam.m[9] * v.y + idam.m[10] * v.z + idam.m[11];
+        parivartya w: dashamsha = idam.m[12] * v.x + idam.m[13] * v.y + idam.m[14] * v.z + idam.m[15];
+        yadi (w != 0.0 && w != 1.0) {
+            pratigaccha Vec3 { x: x / w, y: y / w, z: z / w };
+        }
+        pratigaccha Vec3 { x: x, y: y, z: z };
+    }
+
+    karyam transform_vector(v: Vec3) -> Vec3 {
+        pratigaccha Vec3 {
+            x: idam.m[0] * v.x + idam.m[1] * v.y + idam.m[2] * v.z,
+            y: idam.m[4] * v.x + idam.m[5] * v.y + idam.m[6] * v.z,
+            z: idam.m[8] * v.x + idam.m[9] * v.y + idam.m[10] * v.z
+        };
+    }
+
+    karyam transpose() -> Mat4 {
+        mana out: Mat4 = mat4_zero();
+        parivartya i: purnanka = 0;
+        yavat (i < 4) {
+            parivartya j: purnanka = 0;
+            yavat (j < 4) {
+                out.m[j * 4 + i] = idam.m[i * 4 + j];
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        pratigaccha out;
+    }
+
+    karyam trace() -> dashamsha {
+        pratigaccha idam.m[0] + idam.m[5] + idam.m[10] + idam.m[15];
+    }
+}

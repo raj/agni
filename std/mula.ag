@@ -13,3 +13,4 @@
 आयात "std/algo.ag" ;
 आयात "std/os.ag" ;
 आयात "std/binary.ag" ;
+आयात "std/vec.ag" ;

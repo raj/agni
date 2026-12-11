@@ -28,9 +28,9 @@ transformation affine usuelle).
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/vec.ag` : Vec2/Vec3/Vec4 + méthodes, Mat4 + méthodes ;
+- [x] `std/vec.ag` : Vec2/Vec3/Vec4 + méthodes, Mat4 + méthodes ;
   import dans `std/mula.ag` (après `algo.ag`/`os.ag`).
-- [ ] Fixture `run/vec_math.ag` (produit vectoriel/scalaire,
+- [x] Fixture `run/vec_math.ag` (produit vectoriel/scalaire,
   norme 3-4-5, normalisation, translation Mat4 sur point et
   vecteur, identité et transposée).
 - [ ] Docs : § stdlib, TODO ligne 343 annotée tranche limitée, bilan.
