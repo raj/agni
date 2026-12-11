@@ -1,0 +1,11 @@
+// PLAN_P2A II.1 — la constance se propage à l'extraction : `&cr.a[0]` au
+// travers d'une `const T&` est une `const T&`, même quand le champ
+// intermédiaire (`a: shreni`) n'est pas lui-même une référence.
+rupam Pt { x: purnanka, a: shreni[purnanka] }
+karyam lit(cr: const Pt&) -> purnanka {
+    mana e = &cr.a[0] ;
+    e = 9 ;
+    mudraya("%ld\n", e) ;
+    pratigaccha 0 ;
+}
+karyam mukhyam() -> purnanka { pratigaccha 0 ; }

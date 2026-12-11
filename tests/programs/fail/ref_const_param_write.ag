@@ -1,0 +1,7 @@
+// PLAN_P2A II.1 — une `const T&` reçue en paramètre interdit l'écriture.
+rupam Pt { x: purnanka }
+karyam lit(cr: const Pt&) -> purnanka {
+    cr.x = 5 ;
+    pratigaccha cr.x ;
+}
+karyam mukhyam() -> purnanka { pratigaccha 0 ; }

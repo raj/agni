@@ -509,6 +509,35 @@ r .= &amp;z ;                       <span class="cm">// réaffecte la référenc
 
 <p>Chaque référence a une <strong>racine</strong>&nbsp;: la variable qui possède le stockage visé. Une référence ne peut pas survivre à sa racine&nbsp;: la ranger (variable, retour) dans un emplacement de portée plus courte que sa racine est une erreur de compilation nommant les deux positions, et rendre une référence vers une variable locale d'une fonction est refusé. Une référence vers un <em>élément</em> d'une variable locale croissante reste valide après tout nombre de <code>योजय</code> (pile propre, jamais de recopie). Les références peuvent être paramètres, champs et éléments&nbsp;; les méthodes ne s'appellent pas au travers d'une <code>const T&amp;</code> (pas de méthodes <code>const</code>), et les références de références (<code>&amp;&amp;x</code>) sont refusées.</p>
 
+<h4 id="s6-ref-roots">Racines et extraction</h4>
+
+<p>La racine d'une référence se résout de façon <strong>transitive</strong>&nbsp;: une variable de type <code>T&amp;</code> a la racine de sa cible — <code>r .= &amp;z</code> change donc sa racine — et l'extraction remonte au propriétaire du stockage&nbsp;: <code>&amp;b.v</code> est enracinée à <code>b</code>, <code>&amp;m[i][j]</code> à <code>m</code>, et <code>&amp;idam.v</code> dans une méthode à l'objet de l'appelant (<code>इदम्</code>). Un champ intermédiaire n'interrompt pas la résolution&nbsp;: <code>&amp;b.boite.v</code> et <code>&amp;cr.a[0]</code> remontent jusqu'à la variable hôte&nbsp;; la constance suit le même chemin, donc l'extraction au travers d'une <code>const T&amp;</code> reste <code>const</code>.</p>
+
+<p>Une fonction qui rend une référence exprime la racine de son résultat dans le vocabulaire de l'appelant&nbsp;: « argument <code>k</code> », « <code>इदम्</code> » (le receveur d'une méthode) ou « locale ». Le site d'appel la substitue&nbsp;: une vue rendue par une fonction a la racine de l'argument correspondant, récursivement si cet argument est lui-même une vue. C'est ce qui rend la vue sur un paramètre <em>légale</em> (R1)&nbsp;:</p>
+
+<pre><code><span class="kw">rupam</span> Boite { v: purnanka }
+<span class="kw">karyam</span> g(b: Boite&amp;) -&gt; purnanka&amp; {
+    pratigaccha &amp;b.v ;          <span class="cm">// résumé : racine = argument 0</span>
+}
+<span class="kw">karyam</span> mukhyam() -&gt; purnanka {
+    <span class="kw">mana</span> b = Boite { v: 42 } ;
+    <span class="kw">parivartya</span> r = g(&amp;b) ;    <span class="cm">// substitution : racine b — accepté</span>
+    b.v = 99 ;
+    mudraya("%ld\n", r) ;       <span class="cm">// 99</span>
+    pratigaccha 0 ;
+}</code></pre>
+
+<p>…et la même vue <em>illégale</em> quand la racine substituée meurt avant la destination (R2)&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> f() -&gt; purnanka&amp; {
+    <span class="kw">kshetram</span> {
+        <span class="kw">mana</span> b = Boite { v: 42 } ;
+        pratigaccha g(&amp;b) ;    <span class="cm">// racine b : meurt à la sortie du क्षेत्र, avant le retour de f</span>
+    }
+}</code></pre>
+
+<p>Le diagnostic nomme les deux positions&nbsp;: « référence enracinée à <code>b</code>, rendue par la fonction — sa racine est plus courte que la destination (le retour de <code>f</code>) », avec la déclaration de <code>b</code>. Agni ne fait <strong>pas</strong> de vérification d'exclusivité à la Rust&nbsp;: deux <code>T&amp;</code> en écriture sur la même racine sont légales, une vue peut coexister avec l'écriture du champ vu, et une référence d'élément survit à tout nombre de <code>योजय</code>. Seule la durée de vie est contrôlée — une référence qui survivrait à sa racine est refusée.</p>
+
 <h3 id="s6-tranche">Tranches <code>T[:]</code></h3>
 
 <pre><code><span class="kw">mana</span> s = a[1..4] ;      <span class="cm">// éléments 1, 2, 3 de a</span>

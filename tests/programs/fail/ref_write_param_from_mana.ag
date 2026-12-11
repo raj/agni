@@ -1,0 +1,8 @@
+// PLAN_P2A II.1 — R4 : `&x` sur une variable immuable donne une `const T&`,
+// refusée pour un paramètre `T&` (qui autorise l'écriture).
+karyam set(r: purnanka&) -> shunyam { r = 7 ; }
+karyam mukhyam() -> purnanka {
+    mana x = 5 ;
+    set(&x) ;
+    pratigaccha x ;
+}

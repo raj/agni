@@ -1,0 +1,11 @@
+// PLAN_P2A II.1 — aucune méthode (toutes mutent `idam` en Agni) au travers
+// d'une référence constante.
+rupam Pt { x: purnanka }
+sadhayati Pt {
+    karyam double() -> shunyam { idam.x = idam.x * 2 ; }
+}
+karyam lit(cr: const Pt&) -> purnanka {
+    cr.double() ;
+    pratigaccha cr.x ;
+}
+karyam mukhyam() -> purnanka { pratigaccha 0 ; }

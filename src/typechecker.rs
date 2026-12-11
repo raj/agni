@@ -2262,13 +2262,19 @@ impl TypeChecker {
                 None => false,
             },
             ExprKind::Idam => false,
+            // La constance se propage le long de l'emplacement : une
+            // extraction (`&cr.a[0]`, `&m[i].x`) au travers d'une référence
+            // constante reste constante, même quand le champ intermédiaire
+            // n'est pas lui-même une référence.
             ExprKind::FieldAccess { object, .. } => {
                 let (obj_ty, _) = self.check_expr(object, env, cx)?;
                 matches!(obj_ty, Type::Ref { is_const: true, .. })
+                    || self.place_is_const(object, env, cx)?
             }
             ExprKind::IndexAccess { array, .. } => {
                 let (arr_ty, _) = self.check_expr(array, env, cx)?;
                 matches!(arr_ty, Type::Ref { is_const: true, .. })
+                    || self.place_is_const(array, env, cx)?
             }
             _ => false,
         })

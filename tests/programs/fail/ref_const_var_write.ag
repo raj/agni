@@ -1,0 +1,9 @@
+// PLAN_P2A II.1 — une `const T&` rangée dans une variable interdit l'écriture
+// au travers de cette variable.
+rupam Pt { x: purnanka }
+karyam mukhyam() -> purnanka {
+    mana p = Pt { x: 3 } ;
+    mana cr: const Pt& = &p ;
+    cr.x = 5 ;
+    pratigaccha p.x ;
+}

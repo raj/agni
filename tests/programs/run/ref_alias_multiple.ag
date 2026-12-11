@@ -1,0 +1,21 @@
+// PLAN_P2A II.1 — alias multiple LÉGAL : Agni ne garantit pas l'exclusivité
+// des références (comme Goose), seulement des durées de vie. Deux références
+// en écriture sur la même racine, une vue et l'écriture du champ vu, une
+// référence d'élément et un `योजय` sur la même श्रेणी coexistent.
+rupam Pt { x: purnanka, y: purnanka }
+karyam mukhyam() -> purnanka {
+    parivartya x: purnanka = 1 ;
+    parivartya a = &x ;
+    parivartya b = &x ;
+    a = 10 ;
+    b = 20 ;
+    mana p = Pt { x: 3, y: 4 } ;
+    parivartya r = &p.x ;
+    p.x = 30 ;
+    mana arr: shreni[purnanka] = [1] ;
+    parivartya e = &arr[0] ;
+    arr.yojaya(2) ;
+    e = 99 ;
+    mudraya("%ld %ld %ld %ld\n", x, r, arr[0], arr[1]) ;
+    pratigaccha 0 ;
+}

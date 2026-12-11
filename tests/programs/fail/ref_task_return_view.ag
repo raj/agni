@@ -1,0 +1,7 @@
+// PLAN_P2A II.1 — une tâche `असमकालिक` ne rend qu'un entier : une vue ne
+// peut donc pas survivre à la jointure (`प्रतीक्षस्व`).
+karyam mukhyam() -> purnanka {
+    parivartya x = 5 ;
+    mana t = asamakalika { pratigaccha &x ; } ;
+    pratigaccha pratikshasva(t) ;
+}

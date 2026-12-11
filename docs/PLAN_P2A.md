@@ -146,16 +146,16 @@ But : verrouiller par des fixtures ce qui existe déjà par signature, documente
 
 ### II.1 — Matrice de sûreté (fixtures)
 
-- [ ] Alias multiple **légal** : deux références en écriture sur la même racine ; une référence et un `योजय` sur la même variable (pile propre) ; une vue et une écriture du champ vu.
-- [ ] Alias bloqué : référence rendue depuis une chaîne d'appels (R2), référence dans un objet plus court que sa racine, référence à un élément rangée dans un objet qui survit à la variable (déjà couvert — fixture de plus si le message a changé).
-- [ ] Droits d'écriture : `const T&` en paramètre → écriture refusée ; extraction au travers d'une const → const ; const rangée dans une variable → écriture au travers refusée ; méthode au travers d'une `const T&` refusée (comportement documenté) ; `&v` scalaire immuable → `const T&` → refus au paramètre writable (R4).
-- [ ] Vues dans les tâches `असमकालिक` : racine capturée en lecture seule (existant), et une vue rendue par une tâche ne survit pas à la jointure — fixture si la règle n'est pas déjà couverte.
+- [x] Alias multiple **légal** : deux références en écriture sur la même racine ; une référence et un `योजय` sur la même variable (pile propre) ; une vue et une écriture du champ vu.
+- [x] Alias bloqué : référence rendue depuis une chaîne d'appels (R2), référence dans un objet plus court que sa racine, référence à un élément rangée dans un objet qui survit à la variable (déjà couvert — fixture de plus si le message a changé).
+- [x] Droits d'écriture : `const T&` en paramètre → écriture refusée ; extraction au travers d'une const → const ; const rangée dans une variable → écriture au travers refusée ; méthode au travers d'une `const T&` refusée (comportement documenté) ; `&v` scalaire immuable → `const T&` → refus au paramètre writable (R4).
+- [x] Vues dans les tâches `असमकालिक` : racine capturée en lecture seule (existant), et une vue rendue par une tâche ne survit pas à la jointure — fixture si la règle n'est pas déjà couverte.
 
 ### II.2 — La référence : résolution de racine à l'extraction
 
-- [ ] `docs/reference.html`, section Références (≈ ligne 510) : un paragraphe « Racines et extraction » qui décrit la résolution transitive (une variable référence a la racine de sa cible ; l'extraction `&b.v`, `&m[i][j]` remonte au propriétaire), la substitution au site d'appel (une vue rendue par une fonction a la racine de l'argument correspondant), l'aliasing multiple légal et le blocage « survivant à sa racine » — avec l'exemple R1/R2 et leur comportement exact.
-- [ ] Reprendre le vocabulaire du TODO (*roots* / *stores* / *writability*) pour que la doc et le TODO se répondent.
-- [ ] Commit avec les fixtures de II.1.
+- [x] `docs/reference.html`, section Références (≈ ligne 510) : un paragraphe « Racines et extraction » qui décrit la résolution transitive (une variable référence a la racine de sa cible ; l'extraction `&b.v`, `&m[i][j]` remonte au propriétaire), la substitution au site d'appel (une vue rendue par une fonction a la racine de l'argument correspondant), l'aliasing multiple légal et le blocage « survivant à sa racine » — avec l'exemple R1/R2 et leur comportement exact.
+- [x] Reprendre le vocabulaire du TODO (*roots* / *stores* / *writability*) pour que la doc et le TODO se répondent.
+- [x] Commit avec les fixtures de II.1.
 
 ### II.3 — Bilan
 

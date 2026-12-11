@@ -1,0 +1,10 @@
+// PLAN_P2A II.1 — variante « élément » du stockage chez l'appelant : la
+// racine d'une vue d'élément est la श्रेणी hôte, locale à la méthode.
+rupam B { r: purnanka& }
+B sadhayati {
+  karyam set() -> shunyam {
+    parivartya a: shreni[purnanka] = [42];
+    idam.r = &a[0];
+  }
+}
+karyam mukhyam() -> purnanka { pratigaccha 0; }
