@@ -204,7 +204,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [x] Construction d'un AST typé (*Typed AST*) entre le parsing et le codegen LLVM.
   - [x] Vérification stricte des types dans les opérations arithmétiques, comparaisons et retours de fonctions.
   - [x] Émission de messages d'erreurs de typage explicites en français avec position.
-  - [ ] `[P2]` Exportation des informations de types et racines vers `agnic lsp` (hover, autocomplétion contextuelle, go-to-definition, refactoring).
+  - [x] `[P2]` Exportation des informations de types et racines vers `agnic lsp` (hover, autocomplétion contextuelle, go-to-definition, refactoring). *(Vague 1 : `agnic lsp` Rust branché sur le frontend — diagnostics réels, hover par mot-clé/déclaration, définition par motif, complétion ; racines exportées, find references et refactoring restent.)*
 
 - [ ] `[P0/P1/P2]` **Types primitifs & scalaires complets (Goose §3, §6)** :
   - [x] `पूर्णाङ्कः` / `purnanka` (`i64`) et `दशांशः` / `dashamsha` (`f64`).
@@ -358,7 +358,7 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 - [x] **Prototype LSP natif écrit en Agni ([`lsp/mukhyam.ag`](lsp/mukhyam.ag) - `agni-lsp`) [Dogfooding]** :
   - [x] Binaire natif `lsp/agni-lsp` compilé avec `-O3`, communication JSON-RPC 2.0 sur `stdin` / `stdout` (`initialize`, `shutdown`, `exit`).
   - [x] Complétion et hover statiques sur les mots-clés bilingues, extension VS Code ([`editors/vscode-agni`](editors/vscode-agni)).
-- [ ] `[P2]` **Serveur LSP complet (`agnic lsp`) branché sur le vrai compilateur** :
+- [ ] `[P2]` **Serveur LSP complet (`agnic lsp`) branché sur le vrai compilateur** *(vague 1 livrée : diagnostics réels, hover/définition/complétion basiques — voir ligne 207 ; reste l'incrémental, les racines exportées et find references)* :
   - [ ] `[P2]` Remplacer les réponses JSON codées en dur (`id: 1`, `diagnostics: []`) par le lexer, le parser et le typechecker réels d'Agni.
   - [ ] `[P2]` Implémenter `publishDiagnostics` en direct, *Hover* avec types et racines inférés, *Go to Definition*, *Find References* et autocomplétion contextuelle (champs, méthodes, modules importés, mots-clés bilingues).
 - [x] **Contrôle statique (`agnic check`)** :

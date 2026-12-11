@@ -51,8 +51,13 @@ en Rust dans `agnic` lui-même.
   invalide puis corrigée, hover mot-clé et déclaration, définition,
   complétion après `.`) ; test CLI spawnant `agnic lsp`
   (initialize → didOpen → complétion → shutdown → exit, code 0).
-- [ ] Docs : § LSP de la référence, TODO ligne 207/361, bilan.
+- [x] Docs : § LSP de la référence, TODO ligne 207/361, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan LSP vague 1 (rempli en clôture, commit de base `f02cc33`).**
+>
+> - **Tests unitaires** : 293 → 300 (+7 dans `lsp`), **tests CLI** : 10 → 11 (session framée complète de bout en bout).
+> - **Livré** : `agnic lsp` JSON-RPC sur stdio (`serde_json`) — initialize/shutdown/exit conformes, didOpen/didChange/didClose avec publishDiagnostics réel (frontend_str, plages UTF-16), hover mots-clés bilingues + signatures de déclarations, définition par motif, complétion mots-clés/déclarations/méthodes après `.`.
+> - **Inattendus** : aucun écart de périmètre ; `strip_trailing_position` de `diag.rs` promue publique pour réemploi (même nettoyage de message que le rendu terminal). Vérifié à la main : `exit` sans `shutdown` → code 1.
+> - **Reste** : sync incrémentale, hover typé au curseur (types/racines exportés), find references, refactoring, décodage `%XX` des URI.
