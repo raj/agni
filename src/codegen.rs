@@ -1798,16 +1798,21 @@ impl CodeGen {
 
     /// Réserve un identifiant de pile propre pour une variable croissante et
     /// sauvegarde le sommet courant (restauration en sortie de portée).
-    fn declare_growable_slot(&mut self, out: &mut String) -> (i64, String) {
+    fn declare_growable_slot(&mut self, _out: &mut String) -> (i64, String) {
         let id = self.ctx.next_stack_id;
         self.ctx.next_stack_id += 1;
         let saved_slot = self.alloca(&Type::Int(IntKind::I64));
+        // Initialisation hissée en bloc d'entrée (avec l'alloca) : une
+        // variable croissante déclarée dans une branche non exécutée
+        // garde un sommet sauvegardé valide (celui de l'entrée, que
+        // rien n'a fait avancer sur cette pile) pour les restaurations
+        // inconditionnelles de sortie de fonction/boucle.
         let top = self.new_reg();
-        out.push_str(&format!(
+        self.ctx.pending_allocas.push(format!(
             "  {} = call i64 @agni_stack_top_id(i64 {})\n",
             top, id
         ));
-        out.push_str(&format!(
+        self.ctx.pending_allocas.push(format!(
             "  store i64 {}, i64* {}, align 8\n",
             top, saved_slot
         ));

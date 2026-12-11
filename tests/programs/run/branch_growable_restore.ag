@@ -1,0 +1,17 @@
+// Régression : une variable croissante déclarée dans une branche non
+// exécutée gardait un sommet de pile propre non initialisé, restauré
+// à la sortie de fonction (panic "Marque de pile invalide" à -O0).
+// L'initialisation du sommet est désormais hissée en bloc d'entrée
+// avec l'alloca (declare_growable_slot).
+karyam f(c: satyam) -> purnanka {
+    parivartya r: purnanka = 0;
+    yadi (c) {
+        mana t: shreni[purnanka] = [1, 2, 3];
+        r = t.dairghyam();
+    }
+    pratigaccha r;
+}
+karyam mukhyam() -> purnanka {
+    mudraya("%ld %ld\n", f(mithya), f(satyam));
+    pratigaccha 0;
+}
