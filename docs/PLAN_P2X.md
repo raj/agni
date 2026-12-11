@@ -37,9 +37,14 @@ Item P2 du TODO (ligne 339) : `dictionary<K, V>` sans tas,
   manquant, remove + réinsertion sur tombeau, croissance au-delà
   du chargement initial, clear, clés itérées en somme) vérifiée
   `-O0`/`-O2` par le harnais e2e.
-- [ ] Docs : § stdlib de la référence, TODO ligne 339 annotée
+- [x] Docs : § stdlib de la référence, TODO ligne 339 annotée
   tranche limitée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan Dictionary (rempli en clôture, commit de base `2d3591b`).**
+>
+> - **Tests unitaires** : 305 inchangé (module Agni pur, pas de code Rust nouveau hors les deux correctifs) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/dictionary.ag`.
+> - **Livré** : `std/dictionnaire.ag` — `Dictionary<V>` clés purnanka, adressage ouvert, tombeaux, croissance x2 en place au-delà de 70 %, `lookup -> Option<V>`, `keys()` ; importé par `mula.ag`.
+> - **Inattendus (correctifs compilateur)** : (1) les méthodes de structure nommées `clear`/`pop`/`push` étaient interceptées par le dispatch tableau du codegen — corrigé par type statique du receveur sans double évaluation ; (2) la promotion d'un élément `श्रेणी` nul (slot creux d'un tableau clairsemé) paniquait dans les helpers de clone — NULL renvoyé tel quel (clone_array/dyn/varint) ; (3) les locales `T[>..<]` déclarées dans une branche non exécutée de `update` perturbaient la restauration de pile — croissance réécrite en réinsertion en place sans tableau local.
+> - **Reste** : clés en tranches `u8[:]` zéro-copie et `K` générique (ligne 339 non cochée, annotée).

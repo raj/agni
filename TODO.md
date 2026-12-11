@@ -336,7 +336,7 @@ Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builti
   - [ ] `[P2]` `find`, `trim`, `split`, `words`, `join`, `replace`, `starts_with`, `ends_with`, `to_lower`, `to_upper`, `compare`.
   - [ ] `[P2]` Parsing non-paniquant (`parse_int`, `parse_float` retournant valeur + succès), formatage (`format_int`, `format_float`), `div_euclid`, `rem`, `sort`.
 - [ ] `[P2/P3]` **Structures de données & allocateurs spéciaux** :
-  - [ ] `[P2]` **`dictionary<K, V>`** : table de hachage sans tas supportant les clés en tranches `u8[:]` zéro-copie (`update`, `lookup`, `remove`, itération).
+  - [ ] `[P2]` **`dictionary<K, V>`** : table de hachage sans tas supportant les clés en tranches `u8[:]` zéro-copie (`update`, `lookup`, `remove`, itération). *(Tranche limitée livrée : `Dictionary<V>` à clés `purnanka` dans `std/dictionnaire.ag` — clés `u8[:]` et `K` générique restent.)*
   - [ ] `[P3]` **`slot_pool<T>` & `slice_pool<T>`** : gestion de graphes, caches et entités à durée de vie non-LIFO avec freelist.
 - [ ] `[P2/P3]` **Modules systèmes, mathématiques & formats (parité 16 modules Goose)** :
   - [ ] `[P2]` **`math`** complet : trigonométrie (`sin`, `cos`, `tan`, `atan2`…), `log`, `exp`, `floor`, `ceil`, `round`, `min`, `max`, `clamp`, constantes (`PI`, `E`, `TAU`), PRNG.
