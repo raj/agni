@@ -28,9 +28,9 @@ tranches `u8[:]` — `find`, `trim`, `split`, `words`, `join`,
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/vakya.ag` : helpers internes (`vakya_match_at`,
+- [x] `std/vakya.ag` : helpers internes (`vakya_match_at`,
   `vakya_slice_str`, `vakya_is_space`) + les dix fonctions.
-- [ ] Fixture `run/vakya_complete.ag` (chaque fonction, cas limites :
+- [x] Fixture `run/vakya_complete.ag` (chaque fonction, cas limites :
   aiguille vide/absente, remplacements recouvrants, champs vides).
 - [ ] Docs : § stdlib de la référence (lignes du tableau vakya),
   TODO ligne 336 annotée, bilan.

@@ -24,3 +24,186 @@ karyam string_contains(haystack: vakyam, needle: vakyam) -> purnanka {
 karyam int_to_string(n: purnanka) -> vakyam {
     pratigaccha vakya_sankhya(n) ;
 }
+
+// --- Recherche / découpage / casse (P2 vague 18, API latine) ---
+
+karyam vakya_is_space(b: u8) -> satyam {
+    pratigaccha b == 32 || b == 9 || b == 10 || b == 13;
+}
+
+karyam vakya_match_at(s: vakyam, i: purnanka, needle: vakyam) -> satyam {
+    yadi (i < 0 || i + needle.dairghyam() > s.dairghyam()) {
+        pratigaccha mithya;
+    }
+    parivartya ok: satyam = satyam;
+    parivartya j: purnanka = 0;
+    yavat (j < needle.dairghyam()) {
+        yadi (s[i + j] != needle[j]) {
+            ok = mithya;
+        }
+        j = j + 1;
+    }
+    pratigaccha ok;
+}
+
+karyam vakya_slice_str(s: vakyam, start: purnanka, end: purnanka) -> vakyam {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = start;
+    yavat (i < end) {
+        out.yojaya(s[i]);
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+karyam string_find(haystack: vakyam, needle: vakyam) -> purnanka {
+    mana n: purnanka = haystack.dairghyam();
+    mana m: purnanka = needle.dairghyam();
+    yadi (m == 0) {
+        pratigaccha 0;
+    }
+    parivartya i: purnanka = 0;
+    yavat (i + m <= n) {
+        yadi (vakya_match_at(haystack, i, needle)) {
+            pratigaccha i;
+        }
+        i = i + 1;
+    }
+    pratigaccha -1;
+}
+
+karyam string_starts_with(s: vakyam, prefix: vakyam) -> satyam {
+    pratigaccha vakya_match_at(s, 0, prefix);
+}
+
+karyam string_ends_with(s: vakyam, suffix: vakyam) -> satyam {
+    pratigaccha vakya_match_at(s, s.dairghyam() - suffix.dairghyam(), suffix);
+}
+
+karyam string_compare(a: vakyam, b: vakyam) -> purnanka {
+    pratigaccha vakya_tulana(a, b);
+}
+
+karyam string_trim(s: vakyam) -> vakyam {
+    parivartya lo: purnanka = 0;
+    parivartya hi: purnanka = s.dairghyam();
+    yavat (lo < hi && vakya_is_space(s[lo])) {
+        lo = lo + 1;
+    }
+    yavat (hi > lo && vakya_is_space(s[hi - 1])) {
+        hi = hi - 1;
+    }
+    pratigaccha vakya_slice_str(s, lo, hi);
+}
+
+karyam string_replace(s: vakyam, from: vakyam, to: vakyam) -> vakyam {
+    yadi (from.dairghyam() == 0) {
+        pratigaccha s;
+    }
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < s.dairghyam()) {
+        yadi (vakya_match_at(s, i, from)) {
+            parivartya j: purnanka = 0;
+            yavat (j < to.dairghyam()) {
+                out.yojaya(to[j]);
+                j = j + 1;
+            }
+            i = i + from.dairghyam();
+        }
+        anyatha {
+            out.yojaya(s[i]);
+            i = i + 1;
+        }
+    }
+    pratigaccha out;
+}
+
+karyam string_split(s: vakyam, sep: vakyam) -> shreni[vakyam] {
+    mana out: shreni[vakyam] = [];
+    yadi (sep.dairghyam() == 0) {
+        out.yojaya(s);
+        pratigaccha out;
+    }
+    parivartya start: purnanka = 0;
+    parivartya i: purnanka = 0;
+    yavat (i + sep.dairghyam() <= s.dairghyam()) {
+        yadi (vakya_match_at(s, i, sep)) {
+            out.yojaya(vakya_slice_str(s, start, i));
+            i = i + sep.dairghyam();
+            start = i;
+        }
+        anyatha {
+            i = i + 1;
+        }
+    }
+    out.yojaya(vakya_slice_str(s, start, s.dairghyam()));
+    pratigaccha out;
+}
+
+karyam string_words(s: vakyam) -> shreni[vakyam] {
+    mana out: shreni[vakyam] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < s.dairghyam()) {
+        yadi (!vakya_is_space(s[i])) {
+            parivartya start: purnanka = i;
+            yavat (i < s.dairghyam() && !vakya_is_space(s[i])) {
+                i = i + 1;
+            }
+            out.yojaya(vakya_slice_str(s, start, i));
+        }
+        anyatha {
+            i = i + 1;
+        }
+    }
+    pratigaccha out;
+}
+
+karyam string_join(parts: shreni[vakyam], sep: vakyam) -> vakyam {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < parts.dairghyam()) {
+        yadi (i > 0) {
+            parivartya j: purnanka = 0;
+            yavat (j < sep.dairghyam()) {
+                out.yojaya(sep[j]);
+                j = j + 1;
+            }
+        }
+        parivartya k: purnanka = 0;
+        yavat (k < parts[i].dairghyam()) {
+            out.yojaya(parts[i][k]);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+karyam string_to_lower(s: vakyam) -> vakyam {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < s.dairghyam()) {
+        parivartya b: u8 = s[i];
+        yadi (b >= 65 && b <= 90) {
+            b = (b + 32) as u8;
+        }
+        out.yojaya(b);
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+karyam string_to_upper(s: vakyam) -> vakyam {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < s.dairghyam()) {
+        parivartya b: u8 = s[i];
+        yadi (b >= 97 && b <= 122) {
+            b = (b - 32) as u8;
+        }
+        out.yojaya(b);
+        i = i + 1;
+    }
+    pratigaccha out;
+}

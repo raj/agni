@@ -1,0 +1,19 @@
+// PLAN_P2Z — vakya complet : find/starts_with/ends_with/trim/replace/
+// split/words/join/compare et casse ASCII (octets UTF-8 inchangés).
+aayaata "std/vakya.ag";
+karyam mukhyam() -> purnanka {
+    mana s: vakyam = "bonjour le monde";
+    mudraya("%ld %ld %ld %ld\n", string_find(s, "le"), string_find(s, "xyz"), string_find(s, ""), string_starts_with(s, "bon"));
+    mudraya("%ld %ld %ld\n", string_ends_with(s, "monde"), string_compare("abc", "abd") < 0, string_compare("abc", "abc"));
+    print(string_trim(" \t  salut \n "));
+    print(string_replace("aaa", "aa", "b"));
+    print(string_replace(s, "monde", "agni"));
+    mana defs = string_split("a,,b,", ",");
+    mudraya("%ld %ld %ld %ld %ld %s\n", defs.dairghyam(), defs[0].dairghyam(), defs[1].dairghyam(), defs[2].dairghyam(), defs[3].dairghyam(), defs[2]);
+    mana mots = string_words("  un  deux\ttrois  ");
+    mudraya("%ld %s %s %s\n", mots.dairghyam(), mots[0], mots[1], mots[2]);
+    print(string_join(mots, "-"));
+    print(string_to_lower("AbCÉXYz09"));
+    print(string_to_upper("aBcÉxy"));
+    pratigaccha 0;
+}
