@@ -31,19 +31,24 @@ Reste P2 de l'item TODO ligne 248 : matching par référence
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] AST/parseur/résolution/monomorphisation pour les deux motifs.
-- [ ] Typeur : normalisation du scrutinee (couches `Ref`), motifs `Ref`
+- [x] Plan (ce commit).
+- [x] AST/parseur/résolution/monomorphisation pour les deux motifs.
+- [x] Typeur : normalisation du scrutinee (couches `Ref`), motifs `Ref`
   dans les branches enum/entiers existantes, branche structure
   (récursion de liaison, totalité), exhaustivité `T?`.
-- [ ] Codegen : enum sur pointeur (+ test null), entiers sur référence
+- [x] Codegen : enum sur pointeur (+ test null), entiers sur référence
   optionnelle, branche structure en chaîne de tests avec liaisons.
-- [ ] Fixtures : `run/pariksha_ref.ag` (`&`/`const &`, enum par référence,
+- [x] Fixtures : `run/pariksha_ref.ag` (`&`/`const &`, enum par référence,
   optionnelle + joker), `run/pariksha_struct.ag` (déconstruction,
   littéraux de champs, imbriqué) ; `fail/` : `&` sur non-référence,
   structure non exhaustive, `T?` sans joker.
-- [ ] Tests unitaires parseur/typeur ; docs (§9, TODO 248) ; bilan.
+- [x] Tests unitaires parseur/typeur ; docs (§9, TODO 248) ; bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan परीक्ष avancé (rempli en clôture, commit de base `edb9027`).**
+>
+> - **Tests unitaires** : 284 → 286. **Fixtures ajoutées** : `run/pariksha_ref.ag`, `run/pariksha_struct.ag`, `fail/pariksha_ref_nonref.ag`, `fail/pariksha_struct_nonexaustive.ag`, `fail/pariksha_opt_no_wildcard.ag`.
+> - **Livré** : motifs `&`/`const &` (couches validées contre le scrutinee, déréférencement automatique, liaisons par copie), cas `null` des optionnelles testé avant déréférencement avec joker exigé, déconstruction de champs récursive (liaison libre, littéraux, payloads imbriqués) et exhaustivité structurelle (totale ou par champ discriminant).
+> - **Inattendus** : un nom nu en sous-motif (`champ: v`) est une liaison libre, pas une variante — l'ambiguïté se résout par le type du champ (énumération ⇒ variante, sinon liaison) ; les liaisons dans les alternatives restent interdites, comme pour les variantes.
+> - **Reste** : liaisons par référence (les copies suffisent en vague 1), exhaustivité multi-champs (deux discriminants).

@@ -727,6 +727,21 @@ p.translate(10) ;  <span class="cm">// geo::translate(&amp;p, 10) — mutation v
 
 <pre class="output">classe(0) = zéro, classe(42) = moyen, classe(100) = rond</pre>
 
+<p><strong>Motifs par référence.</strong> Sur un scrutinee <code>T&amp;</code> / <code>T?</code>, un motif peut traverser la référence avec <code>&amp;</code> (ou <code>const &amp;</code>)&nbsp;: sans <code>&amp;</code>, le motif voit automatiquement le désigné. Les liaisons copient les valeurs (pas de liaison par référence en vague 1)&nbsp;; sur une référence optionnelle, les bras sont testés seulement si la valeur est non nulle, et le cas <code>null</code> exige un joker&nbsp;:</p>
+
+<pre><code><span class="kw">pariksha</span> o {
+    &amp;Opt::asti(v) =&gt; { pratigaccha v + 1; }
+    const &amp;Opt::nasti =&gt; { pratigaccha 0; }
+    _ =&gt; { pratigaccha -1; }              <span class="cm">// couvre aussi o == null</span>
+}</code></pre>
+
+<p><strong>Déconstruction de structures.</strong> Un motif <code>Nom { champ: motif, … }</code> lie les champs nommés (les autres sont ignorés)&nbsp;; les sous-motifs récursent (liaison libre <code>champ: nom</code>, littéraux, payload de variante <code>champ: variante(x)</code>, déconstruction imbriquée). Le <code>परीक्ष</code> doit contenir un bras total — joker, déconstruction complète à sous-motifs totaux, ou couverture complète d'un champ <code>जाति</code> discriminant&nbsp;:</p>
+
+<pre><code><span class="kw">pariksha</span> p {
+    Pt { x: 0, y: v } =&gt; { pratigaccha v; }
+    Pt { x: a, y: b } =&gt; { pratigaccha a + b; }
+}</code></pre>
+
 <p>Comme les <code>रूपम्</code>, les valeurs <code>जाति</code> ont une sémantique de valeur (copie à l'affectation, au passage en paramètre et au retour — voir <a href="#s7-valeur">section 7</a>). En mémoire, une <code>जाति</code> est représentée en ligne par un tag <code>i64</code> suivi de la zone du plus grand payload (ou <code>{ i64 }</code> sans payload de taille positive), de taille totale <code>arrondi_sup(8 + taille_zone, 8)</code> et d'alignement 8. Une <code>जाति</code> récursive par valeur (directement ou au travers d'une <code>रूपम्</code>) n'a pas de taille finie et est refusée à la compilation&nbsp;: rangez les nœuds dans une <code>श्रेणी</code> et désignez-les par index.</p>
 
 <p><strong><code>परीक्ष</code> en expression.</strong> Un filtrage rend une valeur : celle du premier bras qui en produit une, comme un <code>यदि … अन्यथा …</code> (<a href="#s11">section 11</a>). Un bras peut donc s'écrire comme une <strong>expression seule</strong>, sans accolades&nbsp;:</p>

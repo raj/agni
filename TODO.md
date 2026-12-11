@@ -245,7 +245,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
   - [ ] `[P3]` **Champs & variantes de taille variable inline** (`u8[varint]`, `T[varint]`) sans aucun pointeur.
   - [x] `[P1]` **Enums génériques (`जाति<T>`)** fournissant nativement **`Option<T>`** (`अस्ति(T)` / `शून्यम्`) et **`Result<T, E>`** (`सफलम्(T)` / `दोषः(E)`).
   - [ ] `[P3]` **Fonctions `case` (dispatch sur variantes)** : ensembles de surcharges ciblant chacune une variante (`Forme.Cercle`, `Forme.Rect`), compilés en table de saut avec exhaustivité vérifiée.
-  - [ ] `[P1/P2]` **Filtrage `परीक्ष` avancé** : matching par référence (`&` / `const &`), motifs sur scalaires et plages (`1..10`, `1..`), motifs alternatifs (`A | B`), déconstruction directe de champs. *(motifs sur scalaires, plages et alternatives `A | B` : faits ; par référence et déconstruction des champs : P2)*
+  - [x] `[P1/P2]` **Filtrage `परीक्ष` avancé** : matching par référence (`&` / `const &`, liaisons par copie, cas `null` au joker) et déconstruction directe de champs, avec exhaustivité structurelle (bras total ou champ discriminant).
   - [ ] `[P3]` **Sérialisation directe & désérialisation validée (`validate` / `from_bytes`)** : écriture brute de tampons plats/relatifs position-indépendants et passe de vérification sûre (tags, `varint`, bornes des offsets relatifs).
 
 - [ ] `[P1/P2/P3]` **Généricité, Métaprogrammation, Contrôle Sémantique & BCE (Goose §15, §18, §19)** :
