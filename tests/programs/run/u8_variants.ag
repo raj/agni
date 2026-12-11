@@ -1,0 +1,15 @@
+// PLAN_P2AM — variantes u8[] (figé) et u8[..N] (borné) de la famille :
+// littéraux, écriture, len/cap, push/pop borné, conversions, affichage.
+karyam mukhyam() -> purnanka {
+    mana f: u8[] = [104, 105];
+    f[0] = 72;
+    mana s: shreni[u8] = f;
+    parivartya b: u8[..4] = [1, 2];
+    b.yojaya(3);
+    mana x = b.pop();
+    mana g: u8[..4] = f;
+    mudraya("%ld %ld %ld %ld\n", f.dairghyam(), f.cap(), b.dairghyam(), x);
+    print(s);
+    mudraya("%ld %ld %ld\n", g.dairghyam(), g.cap(), g[1]);
+    pratigaccha 0;
+}
