@@ -32,8 +32,13 @@ freelist. Implémentation en Agni pur dans `std/pool.ag`.
 - [x] Fixture `run/pool_module.ag` (tranches successives, reset et
   réutilisation, croissance ; slots : alloc/free/réallocation
   LIFO, double-free refusé, get absent en Option).
-- [ ] Docs : § stdlib, TODO ligne 340 cochée, bilan.
+- [x] Docs : § stdlib, TODO ligne 340 cochée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan pools (rempli en clôture, commit de base `1c21283`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/pool_module.ag`.
+> - **Livré** : `SlicePool<T>` (alloc_slice en vue, croissance doublée, reset) et `SlotPool<T>` (alloc LIFO, get/set/free bornés, clear) génériques monomorphisés.
+> - **Inattendus** : aucun — `resize` de champ `T[>..<]` et `pop` de freelist fonctionnent dans les méthodes après les correctifs P2AE/P2X ; `clear()` reconstruit la freelist en ordre croissant, la première réallocation sert donc le dernier slot (documenté par la fixture).
+> - **Reste** : génération anti-ABA optionnelle, pools typés par thread explicite (hors périmètre D3).

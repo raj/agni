@@ -337,7 +337,7 @@ Hisser *Mūla* d'un noyau minimal de 4 modules vers les **16 modules** et builti
   - [x] `[P2]` Parsing non-paniquant (`parse_int`, `parse_float` retournant valeur + succès), formatage (`format_int`, `format_float`), `div_euclid`, `rem`, `sort`. *(Livrés en Agni pur : `string_parse_int/float` (valeur, succès), `string_format_int/float`, `ganita_div_euclid/rem_euclid`, `sort`/`binary_search` dans `std/algo.ag`.)*
 - [ ] `[P2/P3]` **Structures de données & allocateurs spéciaux** :
   - [ ] `[P2]` **`dictionary<K, V>`** : table de hachage sans tas supportant les clés en tranches `u8[:]` zéro-copie (`update`, `lookup`, `remove`, itération). *(Tranche limitée livrée : `Dictionary<V>` à clés `purnanka` dans `std/dictionnaire.ag` — clés `u8[:]` et `K` générique restent.)*
-  - [ ] `[P3]` **`slot_pool<T>` & `slice_pool<T>`** : gestion de graphes, caches et entités à durée de vie non-LIFO avec freelist.
+  - [x] `[P3]` **`slot_pool<T>` & `slice_pool<T>`** : gestion de graphes, caches et entités à durée de vie non-LIFO avec freelist. *(Livrés dans `std/pool.ag` : bump+reset pour les tranches, freelist LIFO et états vivants pour les slots.)*
 - [ ] `[P2/P3]` **Modules systèmes, mathématiques & formats (parité 16 modules Goose)** :
   - [x] `[P2]` **`math`** complet : trigonométrie (`sin`, `cos`, `tan`, `atan2`…), `log`, `exp`, `floor`, `ceil`, `round`, `min`, `max`, `clamp`, constantes (`PI`, `E`, `TAU`), PRNG. *(Livré dans `std/ganita.ag` via `extern "m"` + wrappers Agni ; PRNG splitmix64 à état global par thread.)*
   - [x] `[P3]` **`vec`** : vecteurs (`vec2`/`vec3`/`vec4`), matrices (`mat3`/`mat4`), quaternions. *(Livré dans `std/vec.ag` : Vec2/Vec3/Vec4 f64, Mat2/Mat3/Mat4 row-major, Quaternion (multiply/rotate/from_axis_angle).)*
