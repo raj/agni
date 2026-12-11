@@ -29,15 +29,20 @@ vague 1 (PLAN_P2B) aux champs, à `assert` et aux propagations par copie.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] `Env.nonnull_places` + jointure, `pure_place_path`, raffinement
+- [x] Plan (ce commit).
+- [x] `Env.nonnull_places` + jointure, `pure_place_path`, raffinement
   généralisé, lectures (`check_deref_usable`, `definitely_nonnull`)
   généralisées, invalidations D4, raffinement par `assert`.
-- [ ] Fixtures : `run/` (champ rétréci par garde/branche, assert, copie),
+- [x] Fixtures : `run/` (champ rétréci par garde/branche, assert, copie),
   `fail/` (champ nu, assert inversé, invalidation perdue).
-- [ ] Tests unitaires typeur ; docs (référence § Références optionnelles,
+- [x] Tests unitaires typeur ; docs (référence § Références optionnelles,
   TODO ligne 255) ; suite complète ; bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan du typage sensible au flux (rempli en clôture, commit de base `9f4882e`).**
+>
+> - **Tests** : 303 → 304 (unitaires 278 → 279). **Fixtures ajoutées** : `run/` +2 (`flow_field_narrow`, `flow_invalidate`), `fail/` +3 (champ nu, assert inversé, preuve invalidée) ; `.err` de `opt_ref_field_deref` mis à jour (justification au commit de l'étape I).
+> - **Livré** : lieux de champs purs prouvés (`nonnull_places`, jointure en intersection), raffinement généralisé (`यदि`/`यावत्`/`guard`/`assert`), propagation par copie et par `accepts`, invalidation aux mutations de racine (assignation complète, `.=`, méthode).
+> - **Inattendus** : bug codegen préexistant corrigé au passage (`null` vers un désigné structuré `Pt?`) ; le mot `assert` latin n'existe pas en Agni (seuls `निश्चयम्`/`nishchayam`).
+> - **Reste** : indices, `परीक्ष`, propositions composées, aliasing inter-références.
