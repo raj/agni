@@ -121,15 +121,15 @@ karyam mukhyam() -> purnanka {
 
 **Étapes**
 
-1. [ ] Typeur : les quatre refus et leurs messages. Tests unitaires : un `err` par forme, un `ok` pour `idam.items.yojaya(n)` dans une méthode et pour `b.items.yojaya(n)` sur une `रूपम्` locale.
-2. [ ] Codegen : bras morts supprimés. Runtime : `agni_array_push_id` sans recopie, commentaires réécrits.
-3. [ ] Garde « référence vivante » : extraction des chemins et correspondance en fonctions pures testées, puis branchement dans le typeur. Tests : refus du reproducteur 3 ; acceptation de `idam.items` quand aucune vue n'existe ; refus quand une vue et une poussée portent sur le même chemin dans deux blocs frères.
-4. [ ] Migration du dépôt :
+1. [x] Typeur : les quatre refus et leurs messages. Tests unitaires : un `err` par forme, un `ok` pour `idam.items.yojaya(n)` dans une méthode et pour `b.items.yojaya(n)` sur une `रूपम्` locale.
+2. [x] Codegen : bras morts supprimés. Runtime : `agni_array_push_id` sans recopie, commentaires réécrits.
+3. [x] Garde « référence vivante » : extraction des chemins et correspondance en fonctions pures testées, puis branchement dans le typeur. Tests : refus du reproducteur 3 ; acceptation de `idam.items` quand aucune vue n'existe ; refus quand une vue et une poussée portent sur le même chemin dans deux blocs frères.
+4. [x] Migration du dépôt :
    - `tests/programs/run/growable_ref_push.ag` disparaît ; `tests/programs/fail/push_through_ref.ag` (l'appel `ajoute(&s) ;` du reproducteur 1, sans la variable `r`) le remplace avec son `.err`.
    - `examples/shreni.ag` et `examples/shreni_latin.ag`, section 5 : étendre `antah_shreni` **avant** de la ranger dans `bahya_shreni`, et corriger le commentaire. La ligne de sortie ne change pas.
    - Le test du typeur qui pousse sur `m[0]` devient un `err`.
-5. [ ] Fixtures `fail` : `push_param`, `push_element`, `push_slice_element`, `push_temporary`, `push_with_live_ref`. Fixture `run` : `push_fields` (champ d'une `रूपम्` locale et `idam.items`, sorties vérifiées).
-6. [ ] Documentation : `docs/reference.html`, section « Push dynamique (योजय) » (cibles permises), paragraphe des piles propres et annexe C.
+5. [x] Fixtures `fail` : `push_param`, `push_element`, `push_slice_element`, `push_temporary`, `push_with_live_ref`. Fixture `run` : `push_fields` (champ d'une `रूपम्` locale et `idam.items`, sorties vérifiées).
+6. [x] Documentation : `docs/reference.html`, section « Push dynamique (योजय) » (cibles permises), paragraphe des piles propres et annexe C.
 
 **Pièges**
 
@@ -309,10 +309,10 @@ Indépendante du compilateur. Les livrables « rédaction » sont à relire par 
 À remplir en fin d'étape.
 
 **Étape I.**
-- Ce qui change pour l'utilisateur :
-- Tests : `cargo test` vert (… unitaires, … CLI, … e2e, … API) ; fixtures et tests ajoutés, retirés ou retournés :
-- Benchmarks :
-- Limites restantes, appris :
+- Ce qui change pour l'utilisateur : `योजय` / `yojaya` / `push` n'est accepté que sur une variable locale `श्रेणी` croissante (pile propre, adresses stables) ou sur un champ `श्रेणी` d'une `रूपम्` (à condition qu'aucune référence `&…[…]` ni tranche ne vise ses éléments dans la même fonction). Pousser sur un paramètre, une référence `T&`, un élément de tableau ou de tranche, ou une valeur temporaire est refusé au typage.
+- Tests : `cargo test` vert (256 unitaires, 10 CLI, 8 e2e, 5 API) ; retiré : `run/growable_ref_push` ; ajoutés : `fail/push_through_ref`, `fail/push_param`, `fail/push_element`, `fail/push_slice_element`, `fail/push_temporary`, `fail/push_with_live_ref`, `run/push_fields`, + 2 tests unitaires du typeur (`test_yojaya_rejected_targets_and_allowed_fields`, `test_extract_field_path_and_collection`, `test_live_ref_guard_on_struct_fields`) ; réécrits/adaptés : `examples/shreni.ag`, `examples/shreni_latin.ag`, `test_a3_push_on_field_or_element_rejected` (`m[0]`), `test_escape_push_to_outer_shreni`, `test_growable_local_uses_own_stack`.
+- Benchmarks : `benches/results/f65ca75.md` vs `540e715.md` — lignes de contrôle inchangées ; `array_push` −1,8 %, `array_push_two` +0,3 %, `struct_array` +3,1 % (dans les ±5 % ; `string_concat` +7,3 % / `task_spawn` +7,6 % dans le bruit).
+- Limites restantes, appris : les champs `श्रेणी` d'une `रूपम्` restent sur la pile commune (recopie possible hors sommet) et la garde « référence vivante » est intra-procédurale (une méthode `idam.items.yojaya(...)` ne voit pas une référence tenue par son appelant). Contrôle par trace dans `agni_array_push` : aucune fixture ni aucun exemple ne passe plus par le repli par recopie.
 
 **Étape II.**
 - Ce qui change pour l'utilisateur :
