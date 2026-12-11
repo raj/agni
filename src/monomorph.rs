@@ -165,6 +165,15 @@ fn expr_has_generic(e: &Expr) -> bool {
                 || expr_has_generic(then_branch)
                 || else_branch.as_deref().is_some_and(expr_has_generic)
         }
+        ExprKind::ConstIf {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_has_generic(cond)
+                || expr_has_generic(then_branch)
+                || else_branch.as_deref().is_some_and(expr_has_generic)
+        }
         ExprKind::Match { expr, arms } => {
             expr_has_generic(expr)
                 || arms
@@ -1522,6 +1531,17 @@ impl Mono {
                     self.subst_expr(eb, subst)?;
                 }
             }
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.subst_expr(cond, subst)?;
+                self.subst_expr(then_branch, subst)?;
+                if let Some(eb) = else_branch {
+                    self.subst_expr(eb, subst)?;
+                }
+            }
             ExprKind::Match { expr: scrut, arms } => {
                 self.subst_expr(scrut, subst)?;
                 for arm in arms {
@@ -1972,6 +1992,34 @@ impl Mono {
                 then_branch,
                 else_branch,
             } => {
+                self.lower_expr(cond, Some(&Type::Satyam), env)?;
+                let then_ty = self.lower_expr(then_branch, expected, env)?;
+                let then_term = expr_terminates(then_branch);
+                let Some(eb) = else_branch else {
+                    return Ok(Type::Shunyam);
+                };
+                let else_ty = self.lower_expr(eb, expected, env)?;
+                let else_term = expr_terminates(eb);
+                Ok(match (then_term, else_term) {
+                    (true, true) => Type::Shunyam,
+                    (true, false) => else_ty,
+                    (false, true) => then_ty,
+                    (false, false) => {
+                        if then_ty != Type::Shunyam {
+                            then_ty
+                        } else {
+                            else_ty
+                        }
+                    }
+                })
+            }
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                // Abaissement tolérant : les deux branches sont abaissées
+                // (le typeur et le codegen n'en retiendront qu'une).
                 self.lower_expr(cond, Some(&Type::Satyam), env)?;
                 let then_ty = self.lower_expr(then_branch, expected, env)?;
                 let then_term = expr_terminates(then_branch);

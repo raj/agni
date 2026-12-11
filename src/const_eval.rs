@@ -50,6 +50,29 @@ pub struct ConstTypes<'a> {
 /// Évalue les constantes du programme, dans l'ordre de déclaration : nom
 /// qualifié → valeur. Une constante peut en citer une autre, de son espace ou
 /// de l'espace global, déclarée avant ou après elle ; un cycle est refusé.
+/// Évalue la vérité d'une condition constante (P2 vague 4, `const yadi`) :
+/// littéraux, opérations constantes, constantes globales fournies et
+/// `मात्रा`/`विस्थापनम्` sur des types concrets. `None` si l'expression
+/// n'est pas constante à la compilation (variable ordinaire, type
+/// générique non résolu, valeur flottante, erreur d'évaluation…).
+pub fn eval_const_truthy(
+    expr: &Expr,
+    consts: &std::collections::HashMap<String, ConstValue>,
+    types: &ConstTypes<'_>,
+) -> Option<bool> {
+    let lookup = |name: &str| {
+        consts
+            .get(name)
+            .or_else(|| consts.get(explicit_global(name)))
+            .cloned()
+    };
+    match eval(expr, &lookup, types) {
+        Ok(ConstValue::Bool(b)) => Some(b),
+        Ok(ConstValue::Int(x, _)) => Some(x != 0),
+        _ => None,
+    }
+}
+
 pub fn eval_program_consts(
     program: &Program,
     types: &ConstTypes<'_>,
@@ -394,7 +417,7 @@ fn kind_label(kind: &ExprKind) -> &'static str {
         E::Await(_) | E::ChanRecv(_) | E::Range { .. } | E::TupleLit(_) => {
             "expression non constante"
         }
-        E::Block { .. } | E::If { .. } | E::Match { .. } => {
+        E::Block { .. } | E::If { .. } | E::ConstIf { .. } | E::Match { .. } => {
             "un bloc n'est pas une expression constante"
         }
         E::Number(_)

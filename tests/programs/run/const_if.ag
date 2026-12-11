@@ -1,0 +1,16 @@
+// PLAN_P2J I — `const yadi` : seule la branche retenue est typée et
+// générée (la morte peut être invalide) ; la condition peut dépendre de
+// la spécialisation via `matra(T)` après monomorphisation.
+nityam gros: satyam = satyam;
+rupam Pt { a: purnanka, b: purnanka, c: purnanka }
+karyam taille<T>(x: T) -> purnanka {
+    const yadi (matra(T) > 8) { pratigaccha 1; }
+    pratigaccha 0;
+}
+karyam mukhyam() -> purnanka {
+    mana p = Pt { a: 1, b: 2, c: 3 };
+    mana v = const yadi (satyam) { 42 } anyatha { "mauvais type" };
+    mana w = const yadi (gros) { 7 } anyatha { inconnu_xyz };
+    mudraya("%ld %ld %ld %ld\n", v, w, taille(p), taille(1));
+    pratigaccha 0;
+}

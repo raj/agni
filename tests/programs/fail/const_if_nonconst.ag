@@ -1,0 +1,7 @@
+// PLAN_P2J I — une condition dépendant d'une variable locale n'est pas
+// constante à la compilation : refus dédié.
+karyam mukhyam() -> purnanka {
+    parivartya x = 1;
+    mana v = const yadi (x > 0) { 1 } anyatha { 0 };
+    pratigaccha v;
+}

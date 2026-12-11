@@ -650,6 +650,18 @@ impl Names {
                 stmts: self.stmts(stmts, ns, tp)?,
                 has_value,
             },
+            E::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => E::ConstIf {
+                cond: Box::new(self.expr(*cond, ns, tp)?),
+                then_branch: Box::new(self.expr(*then_branch, ns, tp)?),
+                else_branch: else_branch
+                    .map(|b| self.expr(*b, ns, tp))
+                    .transpose()?
+                    .map(Box::new),
+            },
             E::If {
                 cond,
                 then_branch,

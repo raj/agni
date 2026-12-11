@@ -238,6 +238,14 @@ pub enum ExprKind {
         op: UnOp,
         expr: Box<Expr>,
     },
+    /// `const yadi (cond) { … } anyatha { … }` (P2 vague 4) : condition
+    /// constante à la compilation ; la branche non retenue n'est ni
+    /// typée ni générée.
+    ConstIf {
+        cond: Box<Expr>,
+        then_branch: Box<Expr>,
+        else_branch: Option<Box<Expr>>,
+    },
     /// `&emplacement` (étape 9) : référence vers le stockage de l'expression
     /// (variable, champ ou élément — jamais une valeur temporaire).
     RefOf(Box<Expr>),

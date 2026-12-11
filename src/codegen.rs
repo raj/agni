@@ -167,6 +167,8 @@ pub struct CodeGen {
     ctx: FnCtx,
     /// Constantes globales `नित्यम्` / `const` évaluées : nom → (constante LLVM, type).
     const_values: HashMap<String, (String, Type)>,
+    /// Valeurs des constantes (conditions `const yadi` au codegen).
+    const_val_map: HashMap<String, crate::const_eval::ConstValue>,
     /// Espace de noms de la fonction en cours de generation, utilise pour
     /// resoudre les appels de fonctions non qualifies.
     current_namespace: Option<String>,
@@ -190,6 +192,7 @@ impl CodeGen {
             promote_helpers: HashMap::new(),
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
             const_values: HashMap::new(),
+            const_val_map: HashMap::new(),
             current_namespace: None,
         }
     }
@@ -290,6 +293,7 @@ impl CodeGen {
         for (key, value) in
             const_eval::eval_program_consts(program, &ConstTypes { custom: &custom })?
         {
+            self.const_val_map.insert(key.clone(), value.clone());
             self.const_values
                 .insert(key, (Self::const_llvm(&value), value.ty()));
         }
@@ -4611,6 +4615,29 @@ impl CodeGen {
             ExprKind::Block { stmts, has_value } => {
                 self.generate_block_expression(stmts, *has_value, &mut locals.clone(), out)
             }
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let custom = |n: &str| self.custom_def(n);
+                let types = crate::const_eval::ConstTypes { custom: &custom };
+                match crate::const_eval::eval_const_truthy(
+                    cond,
+                    &self.const_val_map,
+                    &types,
+                ) {
+                    Some(true) => self.generate_expr(then_branch, locals, out),
+                    Some(false) => match else_branch {
+                        Some(e) => self.generate_expr(e, locals, out),
+                        None => Ok(("0".to_string(), Type::Shunyam)),
+                    },
+                    None => Err(
+                        "Erreur interne : condition de 'const yadi' non constante au codegen"
+                            .to_string(),
+                    ),
+                }
+            }
             ExprKind::If {
                 cond,
                 then_branch,
@@ -6060,6 +6087,15 @@ fn expr_contains_async(e: &Expr) -> bool {
             payload.as_deref().is_some_and(expr_contains_async)
         }
         ExprKind::Block { stmts, .. } => contains_async(stmts),
+        ExprKind::ConstIf {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_contains_async(cond)
+                || expr_contains_async(then_branch)
+                || else_branch.as_deref().is_some_and(expr_contains_async)
+        }
         ExprKind::If {
             cond,
             then_branch,
@@ -6198,6 +6234,17 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
         }
         ExprKind::Await(x) | ExprKind::ChanRecv(x) => collect_names_in_expr(x, names),
         ExprKind::Block { stmts, .. } => collect_names_in_block(stmts, names),
+        ExprKind::ConstIf {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_names_in_expr(cond, names);
+            collect_names_in_expr(then_branch, names);
+            if let Some(e) = else_branch {
+                collect_names_in_expr(e, names);
+            }
+        }
         ExprKind::If {
             cond,
             then_branch,

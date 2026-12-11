@@ -27,10 +27,10 @@ et boucles déroulées à la compilation sur les champs/variantes.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] `const yadi` : AST/parseur, évaluateur partagé, typeur (branche
+- [x] Plan (ce commit).
+- [x] `const yadi` : AST/parseur, évaluateur partagé, typeur (branche
   morte ignorée), codegen (branche retenue), parcours.
-- [ ] Fixtures `run/const_if.ag` (branche morte mal typée, `sizeof`,
+- [x] Fixtures `run/const_if.ag` (branche morte mal typée, `sizeof`,
   générique spécialisé), `fail/` condition non constante ; tests typeur.
 - [ ] `const prati` : AST/parseur, expansion en monomorphisation
   (`fields`/`variants`, substitution par copie).

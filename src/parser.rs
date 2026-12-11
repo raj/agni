@@ -1478,6 +1478,21 @@ impl Parser {
                 ))
             }
             TokenKind::Mana | TokenKind::Parivartya => self.parse_var_decl(),
+            TokenKind::Ident(s)
+                if s == "const"
+                    && matches!(
+                        self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                        Some(TokenKind::Yadi)
+                    ) =>
+            {
+                // `const yadi …` en instruction : même terminaison que `yadi`.
+                let expr = self.parse_expr(0)?;
+                let had_semicolon = self.match_token(&TokenKind::Semicolon);
+                if allow_value && !had_semicolon && self.check(&TokenKind::RBrace) {
+                    self.last_stmt_was_value = true;
+                }
+                Ok(StatementKind::Expr(expr))
+            }
             TokenKind::Yadi | TokenKind::Pariksha => {
                 let expr = self.parse_expr(0)?;
                 // En position d'instruction, le `;` après le bloc est facultatif.
@@ -2103,6 +2118,31 @@ impl Parser {
 
     /// `यदि (cond) { … } अन्यथा { … }` en expression. Les bras sont des blocs ;
     /// `अन्यथा यदि …` imbrique un `यदि` dans le bras sinon.
+    /// `const yadi (cond) { … } anyatha { … }` (P2 vague 4) : comme un
+    /// `yadi`, mais la condition est constante et la branche morte est
+    /// ignorée au typage comme au codegen.
+    fn parse_const_if(&mut self) -> Result<Expr, Diag> {
+        let start = self.peek_span();
+        self.advance(); // consume 'const'
+        let if_expr = self.parse_if()?;
+        let (cond, then_branch, else_branch) = match if_expr.kind {
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => (cond, then_branch, else_branch),
+            _ => unreachable!("parse_if ne produit que des ExprKind::If"),
+        };
+        Ok(Expr::new(
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            },
+            start.to(self.prev_span()),
+        ))
+    }
+
     fn parse_if(&mut self) -> Result<Expr, Diag> {
         let start = self.peek_span();
         self.advance(); // consume 'yadi'
@@ -2623,6 +2663,22 @@ impl Parser {
         // यदि, परीक्ष et un bloc nu sont des expressions ; ils gèrent eux-mêmes
         // leur position.
         match self.peek_kind() {
+            TokenKind::Ident(s) if s == "const" => {
+                // `const yadi …` : le jeton suivant doit être le यदि.
+                let next_is_yadi = matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                    Some(TokenKind::Yadi)
+                );
+                if next_is_yadi {
+                    return Ok(self.parse_const_if()?.kind);
+                }
+                // Sinon `const` suit le chemin ordinaire (erreur d'expression).
+                let tok = self.advance().clone();
+                return Err(format!(
+                    "Expression attendue, trouvé {} à {}:{}",
+                    tok.kind, tok.line, tok.col
+                ));
+            }
             TokenKind::Yadi => return Ok(self.parse_if()?.kind),
             TokenKind::Pariksha => return Ok(self.parse_match()?.kind),
             TokenKind::LBrace => return Ok(self.parse_block_expression("attendu '{'")?.kind),

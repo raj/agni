@@ -911,6 +911,17 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
             ExprKind::Block { stmts, .. } => {
                 visit_stmts(stmts, pushes, views);
             }
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                visit_expr(cond, pushes, views);
+                visit_expr(then_branch, pushes, views);
+                if let Some(e) = else_branch {
+                    visit_expr(e, pushes, views);
+                }
+            }
             ExprKind::If {
                 cond,
                 then_branch,
@@ -1196,6 +1207,17 @@ fn collect_container_views(stmts: &[Statement]) -> Vec<(FieldPath, usize)> {
             ExprKind::Block { stmts, .. } => {
                 visit_stmts(stmts, views);
             }
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                visit_expr(cond, views);
+                visit_expr(then_branch, views);
+                if let Some(e) = else_branch {
+                    visit_expr(e, views);
+                }
+            }
             ExprKind::If {
                 cond,
                 then_branch,
@@ -1306,6 +1328,8 @@ pub struct TypeChecker {
     fn_origin: HashMap<String, Origin>,
     /// Origines des constantes par nom qualifié.
     const_origin: HashMap<String, Origin>,
+    /// Valeurs des constantes globales (conditions `const yadi`).
+    const_values: HashMap<String, crate::const_eval::ConstValue>,
     /// Fichier de la déclaration ou du corps en cours de validation
     /// (visibilité des types dans `validate_type`).
     cur_file: std::cell::Cell<u32>,
@@ -1360,6 +1384,7 @@ impl TypeChecker {
             consts: HashMap::new(),
             fn_origin: HashMap::new(),
             const_origin: HashMap::new(),
+            const_values: HashMap::new(),
             cur_file: std::cell::Cell::new(0),
             summaries: HashMap::new(),
         }
@@ -2125,7 +2150,8 @@ impl TypeChecker {
             self.const_origin.insert(key, c.origin);
         }
         for (key, value) in values {
-            self.consts.insert(key, value.ty());
+            self.consts.insert(key.clone(), value.ty());
+            self.const_values.insert(key, value);
         }
         Ok(())
     }
@@ -2865,6 +2891,27 @@ impl TypeChecker {
                 let call = Callee::Method(s_name, method.clone());
                 match summaries.get(&call) {
                     Some(s) => Self::substituted_ret_roots(s, args, Some(object), env, summaries),
+                    None => Vec::new(),
+                }
+            }
+            ExprKind::ConstIf {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let mut roots = Self::roots_of_expr(then_branch, env, summaries);
+                if roots.is_empty() {
+                    return Vec::new();
+                }
+                match else_branch {
+                    Some(e) => {
+                        let other = Self::roots_of_expr(e, env, summaries);
+                        if other.is_empty() {
+                            return Vec::new();
+                        }
+                        roots.extend(other);
+                        roots
+                    }
                     None => Vec::new(),
                 }
             }
@@ -5672,6 +5719,31 @@ ExprKind::ArrayLit(elements) => {
                 env.join_from(&inner);
                 cx.diverges = diverges;
                 Ok(result)
+            }
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                // Branche retenue seule typée (P2 vague 4, D1).
+                let custom = |n: &str| self.custom_def(n);
+                let types = crate::const_eval::ConstTypes { custom: &custom };
+                let Some(truthy) =
+                    crate::const_eval::eval_const_truthy(cond, &self.const_values, &types)
+                else {
+                    return Err(
+                        "Erreur de typage : la condition d'un 'const yadi' doit être constante à la compilation (littéraux, constantes globales, मात्रा/sizeof sur un type concret), trouvé une expression non constante"
+                            .to_string(),
+                    );
+                };
+                if truthy {
+                    self.check_expr(then_branch, env, cx)
+                } else {
+                    match else_branch {
+                        Some(e) => self.check_expr(e, env, cx),
+                        None => Ok((Type::Shunyam, Prov::NONE)),
+                    }
+                }
             }
             ExprKind::If {
                 cond,
@@ -11122,5 +11194,33 @@ mod tests {
         )
         .unwrap_err();
         assert!(bad.to_string().contains("attend un receveur"), "{bad}");
+    }
+    #[test]
+    fn test_const_if_dead_branch() {
+        // Branche morte non typée (variable inconnue), retenue typée ;
+        // condition sur locale : refus « constante ».
+        let ok = parse_and_check(
+            r#"
+            rupam Pt { a: purnanka, b: purnanka, c: purnanka }
+            karyam taille<T>(x: T) -> purnanka {
+                const yadi (matra(T) > 8) { pratigaccha 1; }
+                pratigaccha 0;
+            }
+            karyam mukhyam() -> purnanka {
+                mana p = Pt { a: 1, b: 2, c: 3 };
+                mana v = const yadi (satyam) { 42 } anyatha { inconnu_xyz };
+                pratigaccha v + taille(p) + taille(1);
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad = parse_and_check(
+            "karyam mukhyam() -> purnanka { parivartya x = 1; mana v = const yadi (x > 0) { 1 } anyatha { 0 }; pratigaccha v; }",
+        )
+        .unwrap_err();
+        assert!(
+            bad.to_string().contains("constante à la compilation"),
+            "{bad}"
+        );
     }
 }
