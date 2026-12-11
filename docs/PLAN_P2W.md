@@ -42,9 +42,14 @@ lui-même, avec encodage/décodage LEB128 explicites vers les octets.
   0/127/128/300/16384/2^64-1, tronqué → 0 consommé, arithmétique
   et cast), `fail/` (argument purnanka sans cast) ; tests
   unitaires typeur.
-- [ ] Docs : § types scalaires, TODO ligne 212 cochée (stockage
+- [x] Docs : § types scalaires, TODO ligne 212 cochée (stockage
   compact renvoyé à la ligne 245 déjà ouverte), bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan scalaire varint (rempli en clôture, commit de base `ff74af7`).**
+>
+> - **Tests unitaires** : 304 → 305 (+ le test parseur existant sur `IntKind::ALL` couvre le nom `varint`). **Fixtures ajoutées** : `run/varint_scalar.ag`, `fail/varint_encode_wrongtype.ag`.
+> - **Livré** : `IntKind::Varint` partout où les autres largeurs passent (parseur via `from_name`/`ALL`, monomorphisation via `name()`), arithmétique non signée 64 bits, `varint_encodage`/`varint_decodage` (valeur + consommés, 0 si tronqué/débordant) en runtime validé.
+> - **Inattendus** : la déconstruction attend une valeur agrégat (`insertvalue`) et non un pointeur d'alloca — corrigé avant fixture ; `parivartaya(127)` infère `f64` (swap numérique), le cast `as varint` est la voie d'entrée normale avec les littéraux.
+> - **Reste** : stockage compact des éléments/champs `varint` (ligne 245, P3), LEB128 signé non livré.

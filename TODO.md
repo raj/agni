@@ -209,7 +209,7 @@ Agni adopte un **typage statique explicite et rigoureux** combiné au modèle de
 - [ ] `[P0/P1/P2]` **Types primitifs & scalaires complets (Goose §3, §6)** :
   - [x] `पूर्णाङ्कः` / `purnanka` (`i64`) et `दशांशः` / `dashamsha` (`f64`).
   - [x] `[P0]` Entiers dimensionnés signés & non-signés : `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` (wrapping modulaire garanti $2^n$ sur les non-signés dans tous les modes) et flottant `f32`.
-  - [ ] `[P2]` Entier à longueur variable **`varint`** (encodage LEB128 sur 1 à 10 octets) utilisable en champs et longueurs de tableaux inline (`u8[varint]`). *(Tranche limitée livrée : `u8[varint]` — longueur LEB128 en en-tête, données à +10 ; le scalaire `varint` autonome et les champs inline restent.)*
+  - [x] `[P2]` Entier à longueur variable **`varint`** (encodage LEB128 sur 1 à 10 octets) utilisable en champs et longueurs de tableaux inline (`u8[varint]`). *(Scalaire `varint` non signé + `varint_encodage`/`varint_decodage` explicites ; stockage 8 octets en valeur en vague 1 — le stockage compact inline reste à la ligne 245.)*
   - [x] Booléens stricts : `सत्यम्` (`true`) / `मिथ्या` (`false`) + court-circuit `||` et `&&`.
   - [x] Chaînes UTF-8 de base : `वाक्यम्` / `vakyam` (`i8*` sur Data Stack).
   - [x] `[P1]` Chaînes unifiées sur `u8` : `vakyam` = `श्रेणी[u8]` (`u8[>..]`), littéraux en `const u8[:]` sans `\0`, interop `i8*` aux frontières C.

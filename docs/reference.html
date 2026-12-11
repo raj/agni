@@ -271,7 +271,7 @@ agnic compile exemple.ag -o exemple   # produit un binaire natif</code></pre>
 <thead><tr><th>Type</th><th>Devanāgarī</th><th>Latin (alias)</th><th>Représentation</th></tr></thead>
 <tbody>
 <tr><td>Entier 64-bit signé</td><td><code>पूर्णाङ्कः</code></td><td><code>purnanka</code> (<code>i64</code>, <code>int</code>, <code>ankah</code>)</td><td><code>i64</code></td></tr>
-<tr><td>Entiers dimensionnés</td><td>—</td><td><code>i8</code>, <code>i16</code>, <code>i32</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code></td><td>leur largeur, signée ou non</td></tr>
+<tr><td>Entiers dimensionnés</td><td>—</td><td><code>i8</code>, <code>i16</code>, <code>i32</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code>, <code>varint</code></td><td>leur largeur, signée ou non (<code>varint</code>&nbsp;: non signé + encodage LEB128)</td></tr>
 <tr><td>Flottant double précision</td><td><code>दशांशः</code></td><td><code>dashamsha</code> (<code>f64</code>, <code>float</code>, <code>double</code>)</td><td><code>double</code></td></tr>
 <tr><td>Flottant simple précision</td><td>—</td><td><code>f32</code></td><td><code>float</code></td></tr>
 <tr><td>Booléen</td><td><code>सत्यम्</code></td><td><code>satyam</code> (<code>bool</code>, <code>boolean</code>)</td><td><code>i1</code></td></tr>
@@ -375,7 +375,7 @@ ankani[0] = 100 ;                     <span class="cm">// valide : les élément
 
 <h3>Entiers dimensionnés (i8…u64) et flottant f32</h3>
 
-<p>Agni a les huit entiers de Goose — <code>i8</code>, <code>i16</code>, <code>i32</code>, <code>i64</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code> — et <code>f32</code>. <code>पूर्णाङ्कः</code> / <code>purnanka</code> est <code>i64</code>, <code>दशांशः</code> / <code>dashamsha</code> est <code>f64</code>. Les autres largeurs n'ont qu'un nom latin.</p>
+<p>Agni a les huit entiers de Goose — <code>i8</code>, <code>i16</code>, <code>i32</code>, <code>i64</code>, <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code> — et <code>f32</code>. <code>पूर्णाङ्कः</code> / <code>purnanka</code> est <code>i64</code>, <code>दशांशः</code> / <code>dashamsha</code> est <code>f64</code>. Les autres largeurs n'ont qu'un nom latin. S'y ajoute <code>varint</code>, entier non signé 64 bits en valeur dont la forme compacte est son <strong>encodage LEB128 explicite</strong>&nbsp;: <code>varint_encodage(v)</code> rend une nouvelle <code>shreni[u8]</code> de 1 à 10 octets, <code>varint_decodage(b)</code> décode le préfixe d'une famille <code>u8</code> et rend <code>(valeur, consommés)</code> — consommés à 0 si l'entrée est tronquée ou déborde. En registre ou en champ, un <code>varint</code> occupe 8 octets en vague 1&nbsp;; pour une longueur encodée en tête de tableau, voir <code>u8[varint]</code> (§&nbsp;Tableaux).</p>
 
 <p><strong>L'arithmétique se fait à la largeur des opérandes</strong>&nbsp;: <code>u8 + u8</code> est une addition sur 8 bits. Les non signés bouclent modulo 2<sup>n</sup>, dans tous les modes. Les signés débordent en <code>--debug</code> (abort) et bouclent en release. Le signe décide de la division, du décalage à droite et des comparaisons&nbsp;; le compteur d'un décalage est masqué à la largeur de gauche.</p>
 
