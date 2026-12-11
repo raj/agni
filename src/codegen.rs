@@ -148,6 +148,9 @@ pub struct CodeGen {
     enum_map: HashMap<String, EnumDef>,
     method_map: HashMap<(String, String), MethodInfo>,
     fn_sigs: HashMap<String, FnSig>,
+    /// Symboles C des déclarations externes : nom qualifié -> symbole brut
+    /// (le nom écrit, latin, sans espace de noms).
+    extern_symbols: HashMap<String, String>,
     /// Fonctions de tâches (corps असमकालिक), émises après les autres.
     aux_functions: String,
     /// Helpers de promotion récursive au retour (`type_key` -> nom `@agni_promote.N`).
@@ -173,6 +176,7 @@ impl CodeGen {
             enum_map: HashMap::new(),
             method_map: HashMap::new(),
             fn_sigs: HashMap::new(),
+            extern_symbols: HashMap::new(),
             aux_functions: String::new(),
             promote_helpers: HashMap::new(),
             ctx: FnCtx::new(FnKind::Normal, Type::Shunyam),
@@ -254,6 +258,20 @@ impl CodeGen {
             );
         }
 
+        // 3bis. Déclarations externes `extern fn` : mêmes signatures, mais
+        // l'appel émet le symbole C brut (voir `generate_extern_call`).
+        for e in &program.extern_fns {
+            let key = qname(e.namespace.as_deref(), &e.name);
+            self.fn_sigs.insert(
+                key.clone(),
+                FnSig {
+                    params: e.params.iter().map(|p| p.ty.clone()).collect(),
+                    return_type: e.return_type.clone(),
+                },
+            );
+            self.extern_symbols.insert(key, e.name.clone());
+        }
+
         let mut fn_output = String::new();
 
         // Constantes globales `नित्यम्` / `const` : évaluées à la compilation
@@ -291,6 +309,37 @@ impl CodeGen {
         // Déclarations externes libc (printf, fflush) et runtime Agni (Goose Data Stack)
         full_ll.push_str(RUNTIME_DECLS);
         full_ll.push('\n');
+
+        // Déclarations des fonctions externes C (FFI vague 1) : une fois par
+        // symbole brut. `वाक्यम्` en paramètre devient `i8*`, `T&` un
+        // pointeur vers le désigné, les scalaires passent par valeur.
+        {
+            let mut seen: HashSet<String> = HashSet::new();
+            for e in &program.extern_fns {
+                if !seen.insert(e.name.clone()) {
+                    continue;
+                }
+                let ret = if e.return_type == Type::Shunyam {
+                    "void".to_string()
+                } else {
+                    self.extern_llvm_type(&e.return_type)
+                };
+                let params: Vec<String> = e
+                    .params
+                    .iter()
+                    .map(|p| self.extern_llvm_type(&p.ty))
+                    .collect();
+                full_ll.push_str(&format!(
+                    "declare {} @{}({})\n",
+                    ret,
+                    e.name,
+                    params.join(", ")
+                ));
+            }
+            if !program.extern_fns.is_empty() {
+                full_ll.push('\n');
+            }
+        }
 
         // Intrinsic LLVM d'arithmétique vérifiée (mode debug uniquement) :
         // chaque appel retourne { résultat, bit de débordement }.
@@ -5254,10 +5303,54 @@ impl CodeGen {
                     .get(func)
                     .cloned()
                     .ok_or_else(|| format!("Fonction inconnue : '{}'", func))?;
+                if let Some(symbol) = self.extern_symbols.get(func).cloned() {
+                    return self.generate_extern_call(&symbol, &sig, args, locals, out);
+                }
                 let arg_parts = self.generate_args(args, &sig.params, locals, out)?;
                 Ok(self.emit_call(&function_symbol(func), &sig.return_type, &arg_parts, out))
             }
         }
+    }
+
+    /// Type LLVM d'un paramètre / retour à la frontière C : `वाक्यम्`
+    /// (`श्रेणी[u8]`) devient un pointeur d'octets, `T&` le pointeur vers le
+    /// désigné, les scalaires leur type LLVM usuel.
+    fn extern_llvm_type(&self, ty: &Type) -> String {
+        match ty {
+            Type::Shreni(e) if **e == Type::Int(IntKind::U8) => "i8*".to_string(),
+            _ => self.llvm_type(ty),
+        }
+    }
+
+    /// Appel direct à une fonction C déclarée `extern` : scalaires convertis
+    /// par valeur, `T&` par pointeur vers le désigné, `वाक्यम्` par pointeur
+    /// du premier octet (chaîne NUL dans son stockage Agni). Aucune
+    /// interaction avec les piles Agni (frontière crue, D6).
+    fn generate_extern_call(
+        &mut self,
+        symbol: &str,
+        sig: &FnSig,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let mut parts = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let Some(pty) = sig.params.get(i) else {
+                let (val, ty) = self.generate_expr(arg, locals, out)?;
+                parts.push(format!("{} {}", self.llvm_type(&ty), val));
+                continue;
+            };
+            if matches!(pty, Type::Shreni(e) if **e == Type::Int(IntKind::U8)) {
+                let (val, ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
+                let (data, _len) = self.u8_family_parts(&val, &ty, out);
+                parts.push(format!("i8* {}", data));
+            } else {
+                let (val, _ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
+                parts.push(format!("{} {}", self.extern_llvm_type(pty), val));
+            }
+        }
+        Ok(self.emit_call(symbol, &sig.return_type, &parts, out))
     }
 
     /// मुद्रय (printf) : les entiers sont élargis en i64 (signé ou non), les

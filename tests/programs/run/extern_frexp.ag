@@ -1,0 +1,10 @@
+// PLAN_P2A III — `T&` en paramètre d'une fonction externe : paramètre de
+// sortie de libm, écrit au travers du pointeur brut (frontière crue, D6 —
+// les règles d'échappement Agni s'appliquent toujours côté appelant).
+extern fn frexp(x: dashamsha, exp: purnanka&) -> dashamsha;
+karyam mukhyam() -> purnanka {
+    parivartya e = 0;
+    mana m = frexp(8.0, &e);
+    mudraya("%f %ld\n", m, e);
+    pratigaccha 0;
+}

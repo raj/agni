@@ -1,0 +1,4 @@
+// PLAN_P2A III — D4 : une `श्रेणी` ne traverse pas la frontière C (layout
+// et durée de vie propres à Agni).
+extern fn f(a: shreni[purnanka]) -> purnanka;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

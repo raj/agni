@@ -808,6 +808,14 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "आयात" | "आयातम्" | "aayaata" | "import" => TokenKind::Ayaata,
         "as" => TokenKind::As,
 
+        // FFI (P2 vague 1) : fonctions C externes. Les formes latines
+        // `extern` / `bahyam` restent des identifiants contextuels (un
+        // programme peut avoir une variable `extern`) ; seul le devanāgarī
+        // est un mot-clé réservé, comme les autres mots-clés du langage.
+        // Seul `बाह्यम्` (avec visarga) est réservé : `बाह्य` reste un
+        // identifiant ordinaire (nom de variable « extérieur »).
+        "बाह्यम्" => TokenKind::Bahyam,
+
         // Espaces de noms (Étape 6)
         "नामस्थानम्" | "namespace" => TokenKind::Namespace,
 

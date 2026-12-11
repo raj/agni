@@ -167,33 +167,33 @@ But : déclarer et lier des fonctions C sans toucher `runtime/runtime.c`. Une au
 
 ### III.1 — Grammaire et AST
 
-- [ ] Déclaration de haut niveau `extern fn nom(sig) -> R ;` (sans corps) et bloc `extern "lib" { fn … ; }` ; mots-clés bilingues (`extern` + forme devanāgarī, D5). Réutiliser la syntaxe de signature des `karyam` (types de paramètres avec `&` et `const T&`, retour).
-- [ ] AST : variante de déclaration portant la signature et la bibliothèque optionnelle ; le nom du symbole est le nom écrit (latin).
-- [ ] Erreurs de grammaire : corps fourni, `extern` en local, méthode `extern` — fixtures `fail/`.
+- [x] Déclaration de haut niveau `extern fn nom(sig) -> R ;` (sans corps) et bloc `extern "lib" { fn … ; }` ; mots-clés bilingues (`extern` + forme devanāgarī, D5). Réutiliser la syntaxe de signature des `karyam` (types de paramètres avec `&` et `const T&`, retour).
+- [x] AST : variante de déclaration portant la signature et la bibliothèque optionnelle ; le nom du symbole est le nom écrit (latin).
+- [x] Erreurs de grammaire : corps fourni, `extern` en local, méthode `extern` — fixtures `fail/`.
 
 ### III.2 — Typeur
 
-- [ ] Vérifier la signature selon D4 : scalaires, `shunyam`, `T&`, `vakya` en paramètre uniquement ; refuser `श्रेणी`, `रूपम्`, `जाति`, n-uplets, `प्रतिज्ञा`, `नाडी`, et `vakya` en retour, avec un message qui nomme la raison (durée de vie / layout).
-- [ ] Unicité : un symbole déclaré une fois ; collision avec un `karyam` Agni ou un builtin (`mudraya`, `vakya_*`…) refusée ; pas d'`extern` dans une `sadhayati`.
-- [ ] Collecter la liste des bibliothèques (ordre de déclaration, dédoublonné) et la transmettre au compilateur (via `CompilerOptions` ou le résultat du typeur).
-- [ ] Les appels externes passent les vérifications normales des arguments (échappement, `captured`) : un pointeur Agni passé à C reste une référence Agni côté appelant.
+- [x] Vérifier la signature selon D4 : scalaires, `shunyam`, `T&`, `vakya` en paramètre uniquement ; refuser `श्रेणी`, `रूपम्`, `जाति`, n-uplets, `प्रतिज्ञा`, `नाडी`, et `vakya` en retour, avec un message qui nomme la raison (durée de vie / layout).
+- [x] Unicité : un symbole déclaré une fois ; collision avec un `karyam` Agni ou un builtin (`mudraya`, `vakya_*`…) refusée ; pas d'`extern` dans une `sadhayati`.
+- [x] Collecter la liste des bibliothèques (ordre de déclaration, dédoublonné) et la transmettre au compilateur (via `CompilerOptions` ou le résultat du typeur).
+- [x] Les appels externes passent les vérifications normales des arguments (échappement, `captured`) : un pointeur Agni passé à C reste une référence Agni côté appelant.
 
 ### III.3 — Codegen
 
-- [ ] Émettre `declare <ret> @nom(<params>)` une fois par symbole utilisé (à côté des déclarations codées en dur ≈ 291) ; appel = appel direct (scalaires par valeur, `T&`/`vakya` par pointeur).
-- [ ] `vakya` en paramètre : pointeur du premier octet (la garantie NUL est vérifiée par la fixture `run/extern_strlen.ag` — confirmée sur les littéraux : `mudraya("%s|", s)` s'arrête exactement).
-- [ ] Pas d'interaction avec les piles : un appel externe ne touche ni la pile commune ni les piles propres ; rien à faire pour `क्षेत्रम्`.
+- [x] Émettre `declare <ret> @nom(<params>)` une fois par symbole utilisé (à côté des déclarations codées en dur ≈ 291) ; appel = appel direct (scalaires par valeur, `T&`/`vakya` par pointeur).
+- [x] `vakya` en paramètre : pointeur du premier octet (la garantie NUL est vérifiée par la fixture `run/extern_strlen.ag` — confirmée sur les littéraux : `mudraya("%s|", s)` s'arrête exactement).
+- [x] Pas d'interaction avec les piles : un appel externe ne touche ni la pile commune ni les piles propres ; rien à faire pour `क्षेत्रम्`.
 
 ### III.4 — Lien et toolchain
 
-- [ ] `src/compiler.rs` étape 6 : ajouter `-l<lib>` pour chaque bibliothèque déclarée, après `-lm -pthread` (un seul point, partagé par `run` et `compile`).
-- [ ] `agnic toolchain` : mentionner les bibliothèques déclarées par le programme si trivial ; sinon ne rien changer (la présence des libs est une erreur d'édition de liens explicite sinon).
+- [x] `src/compiler.rs` étape 6 : ajouter `-l<lib>` pour chaque bibliothèque déclarée, après `-lm -pthread` (un seul point, partagé par `run` et `compile`).
+- [x] `agnic toolchain` : mentionner les bibliothèques déclarées par le programme si trivial ; sinon ne rien changer (la présence des libs est une erreur d'édition de liens explicite sinon).
 
 ### III.5 — Fixtures et stdlib
 
-- [ ] `run/` : `extern_strlen.ag` (libc), `extern_fmod.ag` (libm — liée par défaut), un appel avec `T&` en entrée/sortie.
-- [ ] `fail/` : corps fourni, `श्रेणी` en paramètre, `vakya` en retour, symbole dupliqué, ombre sur builtin.
-- [ ] (Optionnel, accord du mainteneur) `std/os.ag` minimal sur `extern fn` (`getenv`, `system`) — la stdlib reste sinon hors de cette vague (Phase 6).
+- [x] `run/` : `extern_strlen.ag` (libc), `extern_fmod.ag` (libm — liée par défaut), un appel avec `T&` en entrée/sortie.
+- [x] `fail/` : corps fourni, `श्रेणी` en paramètre, `vakya` en retour, symbole dupliqué, ombre sur builtin.
+- [x] (Optionnel, accord du mainteneur) `std/os.ag` minimal sur `extern fn` (`getenv`, `system`) — la stdlib reste sinon hors de cette vague (Phase 6).
 
 ### III.6 — Bilan
 

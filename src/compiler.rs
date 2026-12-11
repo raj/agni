@@ -281,18 +281,28 @@ fn build(
         "llc",
     )?;
 
-    // 6. Runtime C (objet en cache) + édition de liens native avec gcc
+    // 6. Runtime C (objet en cache) + édition de liens native avec gcc.
+    // Les bibliothèques des blocs `extern "lib"` (FFI vague 1) s'ajoutent
+    // après `-lm -pthread`, dans l'ordre de déclaration, dédoublonnées.
     let runtime_obj = runtime_object(tmp, opt)?;
-    run_tool(
-        Command::new("gcc")
-            .arg(&obj_path)
-            .arg(&runtime_obj)
-            .arg("-lm")
-            .arg("-pthread")
-            .arg("-o")
-            .arg(output_bin),
-        "gcc (édition de liens)",
-    )?;
+    let mut gcc = Command::new("gcc");
+    gcc.arg(&obj_path)
+        .arg(&runtime_obj)
+        .arg("-lm")
+        .arg("-pthread");
+    let mut libs: Vec<&str> = Vec::new();
+    for e in &ast.extern_fns {
+        if let Some(lib) = e.lib.as_deref()
+            && !libs.contains(&lib)
+        {
+            libs.push(lib);
+        }
+    }
+    for lib in libs {
+        gcc.arg(format!("-l{}", lib));
+    }
+    gcc.arg("-o").arg(output_bin);
+    run_tool(&mut gcc, "gcc (édition de liens)")?;
 
     Ok(())
 }

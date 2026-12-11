@@ -1,0 +1,9 @@
+// PLAN_P2A III — FFI vague 1 : `extern fn` isolé (libc, déjà liée).
+// `वाक्यम्` en paramètre devient un pointeur C sur le premier octet,
+// terminé par NUL dans le stockage Agni (littéral, concaténation, vide).
+extern fn strlen(s: vakyam) -> purnanka;
+karyam mukhyam() -> purnanka {
+    mana s = "bonjour" + " " + "monde";
+    mudraya("%ld %ld %ld\n", strlen("abc"), strlen(s), strlen(""));
+    pratigaccha 0;
+}

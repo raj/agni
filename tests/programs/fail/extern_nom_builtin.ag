@@ -1,0 +1,3 @@
+// PLAN_P2A III — un symbole externe ne peut pas porter le nom d'un builtin.
+extern fn mudraya(fmt: vakyam) -> purnanka;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

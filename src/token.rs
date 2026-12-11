@@ -49,6 +49,9 @@ pub enum TokenKind {
     // Modules & Imports (Phase 1 & 6)
     Ayaata, // आयात / आयातम् / aayaata (import)
 
+    // FFI (P2 vague 1) : déclarations de fonctions C externes
+    Bahyam, // बाह्यम् / bahyam / extern (déclaration externe)
+
     // Espaces de noms (Étape 6)
     Namespace, // नामस्थानम् / namespace (en-tête de fichier)
 
@@ -163,6 +166,7 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Eof => write!(f, "fin de fichier"),
             TokenKind::Karyam => write!(f, "'कार्यम् / karyam'"),
             TokenKind::Mukhyam => write!(f, "'मुख्यम् / mukhyam'"),
+            TokenKind::Bahyam => write!(f, "'बाह्यम् / bahyam / extern'"),
             TokenKind::Purnanka => write!(f, "'पूर्णाङ्कः / purnanka'"),
             TokenKind::Dashamsha => write!(f, "'दशांशः / dashamsha'"),
             TokenKind::Vakya => write!(f, "'वाक्यम् / vakyam'"),

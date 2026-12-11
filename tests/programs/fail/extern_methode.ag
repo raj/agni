@@ -1,0 +1,6 @@
+// PLAN_P2A III — pas de méthode externe dans un bloc `sadhayati`.
+rupam Pt { x: purnanka }
+Pt sadhayati {
+    extern fn foo() -> purnanka;
+}
+karyam mukhyam() -> purnanka { pratigaccha 0; }

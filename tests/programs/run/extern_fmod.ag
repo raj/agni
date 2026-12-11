@@ -1,0 +1,9 @@
+// PLAN_P2A III — bloc `extern "lib" { … }` : la chaîne devient `-l<lib>`
+// à l'édition de liens (ici libm, déjà liée par défaut).
+extern "m" {
+    fn fmod(x: dashamsha, y: dashamsha) -> dashamsha;
+}
+karyam mukhyam() -> purnanka {
+    mudraya("%f %f\n", fmod(7.5, 2.0), fmod(-7.5, 2.0));
+    pratigaccha 0;
+}

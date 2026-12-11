@@ -526,6 +526,20 @@ pub struct Function {
     pub namespace: Option<String>,
 }
 
+/// Déclaration de fonction externe (FFI vague 1, `docs/PLAN_P2A.md` III) :
+/// signature sans corps, liée à l'édition de liens. Le nom est le symbole C
+/// (latin, non qualifié) ; `lib` vaut la chaîne du bloc
+/// `extern "lib" { … }` (`-l<lib>`), ou `None` pour un `extern fn` isolé
+/// (libc / libm, déjà liées).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternDef {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_type: Type,
+    pub lib: Option<String>,
+    pub namespace: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     /// Espace de noms du fichier courant (`None` = espace global).
@@ -535,6 +549,8 @@ pub struct Program {
     pub traits: Vec<TraitDef>,
     pub impls: Vec<ImplBlock>,
     pub functions: Vec<Function>,
+    /// Déclarations externes `बाह्यम्` / `extern fn` (FFI vague 1).
+    pub extern_fns: Vec<ExternDef>,
     /// Constantes globales `नित्यम्` / `const` : nom, type et valeur
     /// (expression constante, évaluée à la compilation).
     pub consts: Vec<ConstDef>,

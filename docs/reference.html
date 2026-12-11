@@ -164,6 +164,7 @@
 <li class="lvl1"><a href="#s8">8. Méthodes et traits (साधयति, धर्म)</a></li>
 <li class="lvl1"><a href="#s9">9. Enums et filtrage (जाति, परीक्ष)</a></li>
 <li class="lvl1"><a href="#s10">10. Fonctions (कार्यम्)</a></li>
+<li class="lvl1"><a href="#s10-ffi">10 ter. Fonctions externes C (बाह्यम् / extern)</a></li>
 <li class="lvl1"><a href="#s10-gen">10 bis. Généricité (&lt;T&gt;)</a></li>
 <li class="lvl1"><a href="#s11">11. Contrôle de flux</a></li>
 <li class="lvl1"><a href="#s12">12. Modèle mémoire (Data Stack)</a></li>
@@ -733,6 +734,27 @@ p.darshaya() ;</code></pre>
 
 <hr>
 
+<h2 id="s10-ffi"><span class="num">10 ter.</span>Fonctions externes C (बाह्यम् / extern)</h2>
+
+<p>Une fonction C native se déclare au niveau supérieur, <strong>sans corps</strong>, et s'appelle comme une fonction Agni ordinaire&nbsp;:</p>
+
+<pre><code><span class="kw">extern fn</span> strlen(s: vakyam) -&gt; purnanka ;          <span class="cm">// libc (déjà liée)</span>
+<span class="kw">बाह्यम् fn</span> frexp(x: dashamsha, exp: purnanka&amp;) -&gt; dashamsha ;
+<span class="kw">extern</span> "m" {                                       <span class="cm">// bloc lié : -lm</span>
+    <span class="kw">fn</span> fmod(x: dashamsha, y: dashamsha) -&gt; dashamsha ;
+}
+<span class="kw">karyam</span> mukhyam() -&gt; purnanka {
+    <span class="kw">parivartya</span> e = 0 ;
+    mudraya("%ld %f %f\n", strlen("abc"), frexp(8.0, &amp;e), fmod(7.5, 2.0)) ;
+    pratigaccha 0 ;                                     <span class="cm">// 3 0.500000 1.500000</span>
+}</code></pre>
+
+<p>Le mot-clé <code>fn</code> peut aussi s'écrire <code>karyam</code> / <code>कार्यम्</code>&nbsp;; les formes latines <code>extern</code> et <code>bahyam</code> sont contextuelles (une variable peut encore s'appeler <code>extern</code>), seul <code>बाह्यम्</code> est réservé. Un <code>extern</code> isolé suppose une bibliothèque déjà liée par le pilote&nbsp;: libc et libm. Le bloc <code>extern "nom" { … }</code> ajoute <code>-lnom</code> à l'édition de liens, dans l'ordre de déclaration. Un corps, un <code>extern</code> local ou une méthode externe dans un <code>साधयति</code> sont refusés à la compilation.</p>
+
+<p><strong>Types admis à la frontière (vague 1).</strong> Les scalaires (<code>i8</code>…<code>u64</code>, <code>f32</code>, <code>dashamsha</code>, <code>satyam</code>), <code>शून्यम्</code> en retour, les références <code>T&amp;</code> (pointeur brut vers le désigné — scalaire ou <code>रूपम्</code>), et <code>वाक्यम्</code> <em>en paramètre seulement</em>, transmis comme le pointeur du premier octet de son stockage Agni, terminé par NUL (un octet nul <em>dans</em> la chaîne arrête les lectures C, comme en C). Tout le reste est refusé avec sa raison&nbsp;: <code>श्रेणी</code> et tranches (layout et durée de vie propres à Agni), <code>रूपम्</code> / <code>जाति</code> par valeur (audit ABI du layout à venir), retours multiples, <code>नाडी</code>, <code>प्रतिज्ञा</code>, et <code>वाक्यम्</code> en retour (durée de vie d'une chaîne C insuivissable).</p>
+
+<p><strong>Frontière crue.</strong> Ce que C fait des pointeurs reçus n'est pas analysé&nbsp;: les règles Agni (échappement, captures de tâches) s'appliquent aux arguments côté appelant, puis C est cru. Le nom déclaré <em>est</em> le symbole C&nbsp;: latin ASCII uniquement, déclaré une seule fois, distinct des fonctions Agni, des builtins (<code>mudraya</code>, <code>vakya_*</code>…) et des symboles du runtime (<code>agni_*</code>, <code>printf</code> déclaré en dur…). Ni <code>std/os.ag</code> ni <code>export fn</code> ne font encore partie de cette vague.</p>
+
 <h2 id="s10-gen"><span class="num">10 bis.</span>Généricité (&lt;T&gt;)</h2>
 
 <p>Les fonctions, méthodes, <code>रूपम्</code>, <code>जाति</code> et blocs <code>साधयति</code> acceptent des paramètres de type entre chevrons <code>&lt;T&gt;</code>, <code>&lt;T, E&gt;</code>. La généricité est résolue statiquement par <strong>monomorphisation</strong> avant le vérificateur de types et LLVM (zéro coût à l'exécution, préservation complète des règles d'échappement)&nbsp;:</p>
@@ -1105,6 +1127,7 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <tr><td><code>धर्म</code></td><td><code>dharma</code></td><td><code>dharmah</code></td><td>Trait / interface</td></tr>
 <tr><td><code>साधयति</code></td><td><code>sadhayati</code></td><td>—</td><td>Implémentation</td></tr>
 <tr><td><code>इदम्</code></td><td><code>idam</code></td><td>—</td><td>Instance courante (self)</td></tr>
+<tr><td><code>बाह्यम्</code></td><td><code>extern</code></td><td><code>bahyam</code></td><td>Déclaration de fonction C externe (FFI)</td></tr>
 <tr><td><code>जाति</code></td><td><code>jati</code></td><td>—</td><td>Enum / type algébrique</td></tr>
 <tr><td><code>परीक्ष</code></td><td><code>pariksha</code></td><td>—</td><td>Filtrage par motif</td></tr>
 <tr><td><code>क्षेत्रम्</code></td><td><code>kshetram</code></td><td><code>kshetra</code></td><td>Scope mémoire</td></tr>

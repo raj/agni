@@ -1,0 +1,5 @@
+// PLAN_P2A III — `extern` au niveau supérieur seulement.
+karyam mukhyam() -> purnanka {
+    extern fn strlen(s: vakyam) -> purnanka;
+    pratigaccha 0;
+}

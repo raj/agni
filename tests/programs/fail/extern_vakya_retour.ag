@@ -1,0 +1,4 @@
+// PLAN_P2A III — D4 : `वाक्यम्` en retour refusé (durée de vie d'une
+// chaîne C insuivissable pour le typeur).
+extern fn f() -> vakyam;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

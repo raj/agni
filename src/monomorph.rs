@@ -530,6 +530,7 @@ impl Mono {
             traits: program.traits.clone(),
             impls,
             functions,
+            extern_fns: program.extern_fns.clone(),
             consts,
             type_aliases,
         })
@@ -747,6 +748,7 @@ impl Mono {
             traits: Vec::new(),
             impls: Vec::new(),
             functions: Vec::new(),
+            extern_fns: Vec::new(),
             consts: consts.to_vec(),
             type_aliases: Vec::new(),
         };

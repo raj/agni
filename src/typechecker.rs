@@ -1012,6 +1012,7 @@ impl TypeChecker {
         self.register_methods(program)?;
         self.validate_type_aliases(program)?;
         self.register_functions(program)?;
+        self.register_extern_fns(program)?;
         self.register_consts(program)?;
         self.check_bodies_fixpoint(program)?;
         self.check_return_paths(program)?;
@@ -1508,6 +1509,134 @@ impl TypeChecker {
             ));
         }
         Ok(())
+    }
+
+    /// Enregistre les déclarations externes `बाह्यम्` / `extern fn` (FFI
+    /// vague 1) : mêmes signatures que les fonctions Agni, unicité du
+    /// symbole C et du nom qualifié, aucun écrasement d'un builtin ou du
+    /// runtime, types admissibles selon D4 (`docs/PLAN_P2A.md`).
+    fn register_extern_fns(&mut self, program: &Program) -> Result<(), Diag> {
+        let mut symbols: HashSet<String> = HashSet::new();
+        for e in &program.extern_fns {
+            let key = qname(e.namespace.as_deref(), &e.name);
+            if !symbols.insert(e.name.clone()) {
+                return Err(format!(
+                    "Erreur de typage : le symbole externe '{}' est déclaré plusieurs fois ; chaque symbole C ne peut être déclaré qu'une fois",
+                    e.name
+                ));
+            }
+            if self.functions.contains_key(&key) {
+                return Err(format!(
+                    "Erreur de typage : '{}' est déclarée à la fois comme fonction Agni et comme symbole externe 'बाह्यम्' (extern) ; choisissez l'une des deux",
+                    e.name
+                ));
+            }
+            if let Some((_, canonical)) = lookup_builtin(&e.name) {
+                return Err(format!(
+                    "Erreur de typage : le symbole externe '{}' porte le nom d'une fonction intégrée ('{}') — les builtins restent réservés ; choisissez un autre symbole",
+                    e.name, canonical
+                ));
+            }
+            if e.name == "printf" || e.name == "fflush" || e.name.starts_with("agni_") {
+                return Err(format!(
+                    "Erreur de typage : le symbole '{}' est déjà déclaré par le runtime Agni (voir 'RUNTIME_DECLS' du codegen) ; une déclaration externe avec ce nom entrerait en conflit",
+                    e.name
+                ));
+            }
+            let owner = format!("la déclaration externe '{}'", e.name);
+            self.validate_params(&e.params, &owner)?;
+            for p in &e.params {
+                self.validate_extern_type(&p.ty, false, &e.name)?;
+            }
+            self.validate_extern_type(&e.return_type, true, &e.name)?;
+            self.functions.insert(
+                key,
+                FunctionSignature {
+                    param_types: e.params.iter().map(|p| p.ty.clone()).collect(),
+                    return_type: e.return_type.clone(),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Types pouvant traverser la frontière C (D4, vague 1) : scalaires,
+    /// `शून्यम्` en retour, `T&` (pointeur brut), `वाक्यम्` en paramètre
+    /// seulement. Tout le reste est refusé avec la raison (layout ou durée
+    /// de vie), car le typeur ne peut pas suivre ces valeurs côté C.
+    fn validate_extern_type(&self, ty: &Type, is_return: bool, sym: &str) -> Result<(), Diag> {
+        let is_vakya = matches!(ty, Type::Shreni(e) if **e == Type::Int(IntKind::U8));
+        let pos = if is_return {
+            "en retour"
+        } else {
+            "en paramètre"
+        };
+        match ty {
+            Type::Int(_) | Type::Float(_) | Type::Satyam => Ok(()),
+            Type::Shunyam if is_return => Ok(()),
+            Type::Ref { pointee, .. } => self.validate_extern_pointee(pointee, sym),
+            Type::Shreni(_) if is_vakya && !is_return => Ok(()),
+            Type::Shreni(_) if is_vakya => Err(format!(
+                "Erreur de typage : 'वाक्यम्' (vakya) en retour de la déclaration externe '{}' refusé : une chaîne C rendue a une durée de vie (allocation, statique, pile de l'appelé) que le typeur ne peut pas suivre — rendez un entier, un scalaire ou un 'T&', et laissez C écrire dans un tampon fourni en paramètre",
+                sym
+            )),
+            Type::Shreni(_) => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : une 'श्रेणी' a un layout (poignée) et une durée de vie propres à Agni, invisibles pour C — passez ses éléments via un 'T&' ou rendez un scalaire",
+                ty, sym, pos
+            )),
+            Type::Custom(name) => {
+                let kind = if self.enums.contains_key(explicit_global(name)) {
+                    "une 'जाति' (enum) passée par valeur expose son discriminant et son payload selon le layout Agni, non garanti en C"
+                } else {
+                    "une 'रूपम्' passée par valeur exige un audit ABI de son layout (bourrage, alignement, ordre des champs)"
+                };
+                Err(format!(
+                    "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : {} — vague 1 : seuls les scalaires, 'T&' et 'वाक्यम्' en paramètre sont admis (pour une structure, passez un 'T&')",
+                    ty, sym, pos, kind
+                ))
+            }
+            Type::Tuple(_) => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un retour multiple n'a pas d'équivalent C — rendez une seule valeur ou écrivez les résultats dans des 'T&' paramètres",
+                ty, sym, pos
+            )),
+            Type::Slice(_) => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : une tranche est une vue (adresse, longueur) propre à Agni — passez son adresse ('T&') et sa longueur séparément",
+                ty, sym, pos
+            )),
+            Type::FixedArray(_, _) => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un tableau fixe passé par valeur dépend du layout Agni — passez un 'T&' vers son premier élément",
+                ty, sym, pos
+            )),
+            Type::Nadi => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un 'नाडी' (nadi) est un objet du runtime Agni",
+                ty, sym, pos
+            )),
+            Type::Pratijna => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : une 'प्रतिज्ञा' (pratijna) est une poignée du runtime Agni",
+                ty, sym, pos
+            )),
+            other => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} n'est pas admis à la frontière C (vague 1 : scalaires, 'शून्यम्' en retour, 'T&', 'वाक्यम्' en paramètre)",
+                other, sym, pos
+            )),
+        }
+    }
+
+    /// Type désigné d'un `T&` externe : un scalaire ou une `रूपम्` (la
+    /// référence transmise est un pointeur brut ; C est cru, D6).
+    fn validate_extern_pointee(&self, pointee: &Type, sym: &str) -> Result<(), Diag> {
+        match pointee {
+            Type::Int(_) | Type::Float(_) | Type::Satyam => Ok(()),
+            Type::Custom(name) if self.structs.contains_key(explicit_global(name)) => Ok(()),
+            Type::Custom(name) if self.enums.contains_key(explicit_global(name)) => Err(format!(
+                "Erreur de typage : le type désigné '{}' de la référence externe '{}' ne peut pas traverser la frontière C : une 'जाति' derrière un 'T&' expose le layout Agni de l'enum — vague 1 : seuls les scalaires et les 'रूपम्' peuvent être désignés",
+                pointee, sym
+            )),
+            other => Err(format!(
+                "Erreur de typage : le type désigné '{}' de la référence externe '{}' ne peut pas traverser la frontière C : seuls les scalaires et les 'रूपम्' peuvent être désignés par un 'T&' externe en vague 1",
+                other, sym
+            )),
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -9309,5 +9438,80 @@ mod tests {
             "#,
         );
         assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+    #[test]
+    fn test_extern_call_and_signatures() {
+        // Appel externe valide : `वाक्यम्` en paramètre, `T&` en sortie,
+        // retour scalaire et `शून्यम्`.
+        let code = r#"
+            extern fn strlen(s: vakyam) -> purnanka;
+            extern "m" { fn frexp(x: dashamsha, exp: purnanka&) -> dashamsha; }
+            extern fn srand(seed: purnanka) -> shunyam;
+            karyam mukhyam() -> purnanka {
+                parivartya e = 0;
+                mana m = frexp(8.0, &e);
+                srand(42);
+                pratigaccha strlen("abc") + e;
+            }
+            "#;
+        let ok = parse_and_check(code);
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+
+    #[test]
+    fn test_extern_refused_types() {
+        // D4 : chaque type hors vague 1 est refusé avec sa raison.
+        let cases: &[(&str, &str)] = &[
+            (
+                "extern fn f(a: shreni[purnanka]) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "frontière C",
+            ),
+            (
+                "extern fn f() -> vakyam; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "वाक्यम्",
+            ),
+            (
+                "rupam Pt { x: purnanka } extern fn f(p: Pt) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "audit ABI",
+            ),
+            (
+                "extern fn f() -> purnanka, purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "retour multiple",
+            ),
+            (
+                "extern fn f(s: purnanka[:]) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "tranche",
+            ),
+        ];
+        for (code, needle) in cases {
+            let e = parse_and_check(code).unwrap_err();
+            assert!(e.to_string().contains(needle), "{code} : {e}");
+        }
+    }
+
+    #[test]
+    fn test_extern_uniqueness_and_collisions() {
+        // Symbole dupliqué, collision avec une fonction Agni, builtin et
+        // symbole du runtime : quatre refus distincts.
+        let dup = parse_and_check(
+            "extern fn strlen(s: vakyam) -> purnanka; extern fn strlen(s: vakyam) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(dup.to_string().contains("plusieurs fois"), "{dup}");
+        let agni = parse_and_check(
+            "extern fn foo() -> purnanka; karyam foo() -> purnanka { pratigaccha 1; } karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(agni.to_string().contains("fonction Agni"), "{agni}");
+        let builtin = parse_and_check(
+            "extern fn mudraya(fmt: vakyam) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(builtin.to_string().contains("intégrée"), "{builtin}");
+        let runtime = parse_and_check(
+            "extern fn printf(fmt: vakyam) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(runtime.to_string().contains("runtime"), "{runtime}");
     }
 }

@@ -283,6 +283,7 @@ impl Parser {
         let mut traits = Vec::new();
         let mut impls = Vec::new();
         let mut functions = Vec::new();
+        let mut extern_fns = Vec::new();
         let mut consts = Vec::new();
         let mut type_aliases = Vec::new();
 
@@ -321,6 +322,7 @@ impl Parser {
                         &mut traits,
                         &mut impls,
                         &mut functions,
+                        &mut extern_fns,
                         &mut consts,
                         &mut type_aliases,
                     )?;
@@ -330,6 +332,12 @@ impl Parser {
                 }
                 TokenKind::Karyam => {
                     functions.push(self.parse_function()?);
+                }
+                TokenKind::Bahyam => {
+                    extern_fns.extend(self.parse_extern_decl_block()?);
+                }
+                TokenKind::Ident(s) if s == "extern" || s == "bahyam" => {
+                    extern_fns.extend(self.parse_extern_decl_block()?);
                 }
                 TokenKind::Nityam => {
                     consts.push(self.parse_const()?);
@@ -373,6 +381,7 @@ impl Parser {
             traits,
             impls,
             functions,
+            extern_fns,
             consts,
             type_aliases,
         };
@@ -502,6 +511,7 @@ impl Parser {
         traits: &mut Vec<TraitDef>,
         impls: &mut Vec<ImplBlock>,
         functions: &mut Vec<Function>,
+        extern_fns: &mut Vec<ExternDef>,
         consts: &mut Vec<ConstDef>,
         type_aliases: &mut Vec<TypeAlias>,
     ) -> Result<(), Diag> {
@@ -572,6 +582,7 @@ impl Parser {
         traits.extend(imported_prog.traits);
         impls.extend(imported_prog.impls);
         functions.extend(imported_prog.functions);
+        extern_fns.extend(imported_prog.extern_fns);
         consts.extend(imported_prog.consts);
         type_aliases.extend(imported_prog.type_aliases);
 
@@ -769,6 +780,13 @@ impl Parser {
         )?;
         let mut methods = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            if self.extern_ahead() {
+                let tok = self.peek().clone();
+                return Err(format!(
+                    "Erreur à {}:{} : une méthode externe 'बाह्यम्' (extern) n'est pas admise dans un bloc 'साधयति' (impl) ; déclarez-la au niveau supérieur",
+                    tok.line, tok.col
+                ));
+            }
             methods.push(self.parse_function()?);
             self.match_token(&TokenKind::Semicolon);
         }
@@ -833,6 +851,154 @@ impl Parser {
             params,
             return_type,
             body,
+            namespace: self.current_namespace.clone(),
+        })
+    }
+
+    /// Vrai si le jeton courant ouvre une déclaration externe : mot-clé
+    /// devanāgarī `बाह्यम्`, ou identifiant latin `extern` / `bahyam` suivi
+    /// de `fn`, `कार्यम्` ou d'une chaîne (nom de bibliothèque). Les formes
+    /// latines restent utilisables comme noms de variables ailleurs.
+    fn extern_ahead(&self) -> bool {
+        match self.peek_kind() {
+            TokenKind::Bahyam => true,
+            TokenKind::Ident(s) if s == "extern" || s == "bahyam" => {
+                match self.tokens.get(self.pos + 1).map(|t| &t.kind) {
+                    Some(TokenKind::Karyam | TokenKind::StringLit(_)) => true,
+                    Some(TokenKind::Ident(n)) => n == "fn",
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Déclaration(s) externe(s) (FFI vague 1) : `extern fn nom(sig) -> R ;`
+    /// ou bloc `extern "lib" { fn … ; }`. Le mot-clé `fn` (identifiant latin)
+    /// et `karyam` / `कार्यम्` sont acceptés ; la signature réutilise celle
+    /// des fonctions Agni, sans corps.
+    fn parse_extern_decl_block(&mut self) -> Result<Vec<ExternDef>, Diag> {
+        self.advance(); // consume 'बाह्यम्' / 'extern'
+        if let TokenKind::StringLit(lib) = self.peek_kind().clone() {
+            let lib_tok = self.advance().clone();
+            if lib.is_empty()
+                || lib.starts_with('-')
+                || !lib
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'))
+            {
+                return Err(format!(
+                    "Erreur à {}:{} : nom de bibliothèque invalide {:?} pour 'extern' — attendu un nom de lien simple (ex. \"m\", \"c\", \"sqlite3\"), passé tel quel à l'éditeur de liens en '-l{}'",
+                    lib_tok.line, lib_tok.col, lib, lib
+                ));
+            }
+            let lib = Some(lib);
+            self.expect(
+                &TokenKind::LBrace,
+                "attendu '{' après le nom de bibliothèque",
+            )?;
+            let mut decls = Vec::new();
+            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                decls.push(self.parse_extern_decl(lib.clone())?);
+            }
+            self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'extern'")?;
+            self.match_token(&TokenKind::Semicolon);
+            Ok(decls)
+        } else {
+            Ok(vec![self.parse_extern_decl(None)?])
+        }
+    }
+
+    /// Une déclaration externe : `(fn | karyam) nom(params) [-> retour] ;`
+    /// sans corps — un `{` ici est l'erreur de grammaire dédiée.
+    fn parse_extern_decl(&mut self, lib: Option<String>) -> Result<ExternDef, Diag> {
+        let kw = self.peek().clone();
+        match &kw.kind {
+            TokenKind::Karyam => {
+                self.advance();
+            }
+            TokenKind::Ident(s) if s == "fn" => {
+                self.advance();
+            }
+            other => {
+                if lib.is_some() {
+                    return Err(format!(
+                        "Erreur à {}:{} : attendu 'fn' ou 'कार्यम्' (karyam) dans le bloc 'extern', trouvé {}",
+                        kw.line, kw.col, other
+                    ));
+                }
+                return Err(format!(
+                    "Erreur à {}:{} : attendu 'fn' ou 'कार्यम्' (karyam) après 'बाह्यम्' (extern), trouvé {}",
+                    kw.line, kw.col, other
+                ));
+            }
+        }
+        let name_tok = self.advance().clone();
+        let name = match name_tok.kind {
+            TokenKind::Ident(n) => n,
+            // `mudraya` / `मुद्रय` et `mukhyam` sont des jetons-mots-clés :
+            // les accepter comme noms pour que le typeur prononce ses refus
+            // dédiés (builtin réservé, symbole 'main' réservé).
+            TokenKind::Mudraya => "mudraya".to_string(),
+            TokenKind::Mukhyam => "main".to_string(),
+            other => {
+                return Err(format!(
+                    "Nom de symbole externe attendu, trouvé {} à {}:{}",
+                    other, name_tok.line, name_tok.col
+                ));
+            }
+        };
+        let is_c_symbol = {
+            let mut chars = name.chars();
+            matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        if !is_c_symbol {
+            return Err(format!(
+                "Erreur à {}:{} : le symbole externe '{}' doit être un nom C (latin ASCII : lettre ou '_' puis lettres, chiffres, '_') ; les éditeurs de liens ne garantissent pas les symboles non latins",
+                name_tok.line, name_tok.col, name
+            ));
+        }
+        if name == "main" {
+            return Err(format!(
+                "Erreur à {}:{} : le symbole externe ne peut pas s'appeler 'main' (réservé à la fonction principale Agni)",
+                name_tok.line, name_tok.col
+            ));
+        }
+        if self.check(&TokenKind::Less) {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur à {}:{} : une déclaration externe n'admet pas de paramètres de type ('<...>')",
+                tok.line, tok.col
+            ));
+        }
+        self.expect(
+            &TokenKind::LParen,
+            "attendu '(' après le nom du symbole externe",
+        )?;
+        let mut dummy_tp = Vec::new();
+        let params = self.parse_params(false, &mut dummy_tp)?;
+        self.expect(&TokenKind::RParen, "attendu ')' après les paramètres")?;
+        let mut return_type = Type::Shunyam;
+        if self.match_token(&TokenKind::Arrow) || self.match_token(&TokenKind::Colon) {
+            return_type = self.parse_return_type()?;
+        }
+        if self.check(&TokenKind::LBrace) {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur à {}:{} : une déclaration 'बाह्यम्' (extern) n'a pas de corps ; terminez la signature par ';' (le corps serait celui d'une fonction Agni 'karyam')",
+                tok.line, tok.col
+            ));
+        }
+        self.expect(
+            &TokenKind::Semicolon,
+            "attendu ';' ou '॥' après la déclaration externe",
+        )?;
+        Ok(ExternDef {
+            name,
+            params,
+            return_type,
+            lib,
             namespace: self.current_namespace.clone(),
         })
     }
@@ -1194,6 +1360,20 @@ impl Parser {
 
     fn parse_statement_kind(&mut self, allow_value: bool) -> Result<StatementKind, Diag> {
         match self.peek_kind() {
+            TokenKind::Bahyam => {
+                let tok = self.peek().clone();
+                Err(format!(
+                    "Erreur à {}:{} : 'बाह्यम्' (extern) déclare une fonction C au niveau supérieur seulement, pas dans un corps de fonction",
+                    tok.line, tok.col
+                ))
+            }
+            TokenKind::Ident(s) if (s == "extern" || s == "bahyam") && self.extern_ahead() => {
+                let tok = self.peek().clone();
+                Err(format!(
+                    "Erreur à {}:{} : 'बाह्यम्' (extern) déclare une fonction C au niveau supérieur seulement, pas dans un corps de fonction",
+                    tok.line, tok.col
+                ))
+            }
             TokenKind::Mana | TokenKind::Parivartya => self.parse_var_decl(),
             TokenKind::Yadi | TokenKind::Pariksha => {
                 let expr = self.parse_expr(0)?;
@@ -3868,5 +4048,63 @@ mod tests {
             .expect("lexer ok pour >>=");
         let p2 = Parser::new(tokens2);
         assert!(p2.check_gt());
+    }
+    #[test]
+    fn test_parse_extern_declarations() {
+        // FFI vague 1 : forme isolée et bloc `-l<lib>`, `fn` et `karyam`.
+        let prog = parse_ok(
+            "extern fn strlen(s: vakyam) -> purnanka; \
+             bahyam karyam fmod(x: dashamsha, y: dashamsha) -> dashamsha; \
+             extern \"m\" { fn sin(x: dashamsha) -> dashamsha; karyam cos(x: dashamsha) -> dashamsha; } \
+             बाह्यम् fn zero() -> shunyam; \
+             karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        );
+        let names: Vec<(&str, Option<&str>)> = prog
+            .extern_fns
+            .iter()
+            .map(|e| (e.name.as_str(), e.lib.as_deref()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("strlen", None),
+                ("fmod", None),
+                ("sin", Some("m")),
+                ("cos", Some("m")),
+                ("zero", None),
+            ]
+        );
+        assert_eq!(prog.extern_fns[0].params.len(), 1);
+        assert_eq!(prog.extern_fns[4].return_type, Type::Shunyam);
+    }
+
+    #[test]
+    fn test_parse_extern_errors() {
+        // Corps fourni : erreur dédiée.
+        let e = parse_err(
+            "extern fn foo() -> purnanka { pratigaccha 1; } karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        );
+        assert!(e.contains("n'a pas de corps"), "err={e}");
+        // En local et en méthode : refus graphemmiques dédiés.
+        let e = parse_err(
+            "karyam mukhyam() -> purnanka { extern fn foo() -> purnanka; pratigaccha 0; }",
+        );
+        assert!(e.contains("niveau supérieur"), "err={e}");
+        let e = parse_err(
+            "rupam Pt { x: purnanka } Pt sadhayati { बाह्यम् fn foo() -> purnanka; } karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        );
+        assert!(e.contains("साधयति"), "err={e}");
+        // Symbole non latin et nom de bibliothèque invalide.
+        let e = parse_err(
+            "extern fn वर्गमूलम्(x: dashamsha) -> dashamsha; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+        );
+        assert!(e.contains("nom C"), "err={e}");
+        let e = parse_err("extern \"-lm\"; karyam mukhyam() -> purnanka { pratigaccha 0; }");
+        assert!(e.contains("bibliothèque invalide"), "err={e}");
+        // `extern` reste un nom de variable ordinaire hors déclaration.
+        let prog = parse_ok(
+            "karyam mukhyam() -> purnanka { parivartya extern = 1; extern = extern + 1; pratigaccha extern; }",
+        );
+        assert!(prog.extern_fns.is_empty());
     }
 }

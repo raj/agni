@@ -1,0 +1,4 @@
+// PLAN_P2A III — un symbole C ne se déclare qu'une fois.
+extern fn strlen(s: vakyam) -> purnanka;
+extern fn strlen(s: vakyam) -> purnanka;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

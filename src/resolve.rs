@@ -100,6 +100,10 @@ pub fn resolve_program(program: &mut Program) -> Result<(), Diag> {
             names.block(&mut method.body, &impl_block.namespace, &tp)?;
         }
     }
+    for e in &mut program.extern_fns {
+        let ns = e.namespace.clone();
+        names.signature(&mut e.params, &mut e.return_type, &ns, &[])?;
+    }
     for f in &mut program.functions {
         names.signature(
             &mut f.params,
@@ -152,7 +156,17 @@ impl Names {
                 .iter()
                 .map(|e| qname(e.namespace.as_deref(), &e.name))
                 .collect(),
-            functions: program.functions.iter().map(fn_key).collect(),
+            functions: program
+                .functions
+                .iter()
+                .map(fn_key)
+                .chain(
+                    program
+                        .extern_fns
+                        .iter()
+                        .map(|e| qname(e.namespace.as_deref(), &e.name)),
+                )
+                .collect(),
             consts: program
                 .consts
                 .iter()
@@ -741,6 +755,7 @@ mod tests {
         program.traits.extend(other.traits);
         program.impls.extend(other.impls);
         program.functions.extend(other.functions);
+        program.extern_fns.extend(other.extern_fns);
         program.consts.extend(other.consts);
         program.type_aliases.extend(other.type_aliases);
     }
