@@ -1,0 +1,30 @@
+// PLAN_P2AA — parsing non-paniquant (bornes i64, tronqués), formatage,
+// division euclidienne, tri et recherche binaire.
+aayaata "std/mula.ag";
+karyam mukhyam() -> purnanka {
+    mana v1, ok1 = string_parse_int("42");
+    mana v2, ok2 = string_parse_int("-9223372036854775808");
+    mana v3, ok3 = string_parse_int("9223372036854775808");
+    mana v4, ok4 = string_parse_int("12a");
+    mana v5, ok5 = string_parse_int("+7");
+    mudraya("%ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n", v1, ok1, v2, ok2, ok3, ok4, v5, ok5, v3, v4);
+    mana f1, fok1 = string_parse_float("-1.25e2");
+    mana f2, fok2 = string_parse_float("abc");
+    mana f3, fok3 = string_parse_float(".5");
+    mudraya("%f %ld %ld %f %ld\n", f1, fok1, fok2, f3, fok3);
+    print(string_format_int(-123));
+    print(string_format_float(1.5, 2));
+    print(string_format_float(-0.25, 1));
+    print(string_format_float(3.14159, 0));
+    mana q1, r1 = ganita_div_euclid(-7, 3);
+    mana q2, r2 = ganita_div_euclid(7, -3);
+    mana q3, r3 = ganita_div_euclid(-7, -3);
+    mudraya("%ld %ld %ld %ld %ld %ld %ld\n", q1, r1, q2, r2, q3, r3, ganita_rem_euclid(7, 3));
+    mana t: shreni[purnanka] = [5, 2, 9, 1, 5];
+    sort(t);
+    mudraya("%ld %ld %ld %ld %ld %ld %ld\n", t[0], t[1], t[2], t[3], t[4], binary_search(t, 9), binary_search(t, 6));
+    mana tf: shreni[dashamsha] = [2.5, -1.0, 0.5];
+    sort(tf);
+    mudraya("%f %f %f\n", tf[0], tf[1], tf[2]);
+    pratigaccha 0;
+}

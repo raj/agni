@@ -1,0 +1,38 @@
+// 🔥 मूल अल्गो (mula::algo) - Algorithmes de base (P2 vague 19)
+
+// Tri par sélection en place (scalaires ordonnés en vague 1).
+karyam sort<T>(a: shreni[T]) -> shunyam {
+    parivartya n: purnanka = a.dairghyam();
+    parivartya i: purnanka = 0;
+    yavat (i < n) {
+        parivartya j: purnanka = i + 1;
+        yavat (j < n) {
+            yadi (a[j] < a[i]) {
+                mana tmp: T = copy(a[i]);
+                a[i] = a[j];
+                a[j] = tmp;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+}
+
+// Recherche binaire sur un tableau trié : indice ou -1.
+karyam binary_search<T>(a: shreni[T], key: T) -> purnanka {
+    parivartya lo: purnanka = 0;
+    parivartya hi: purnanka = a.dairghyam() - 1;
+    yavat (lo <= hi) {
+        parivartya mid: purnanka = (lo + hi) / 2;
+        yadi (a[mid] == key) {
+            pratigaccha mid;
+        }
+        anyatha yadi (a[mid] < key) {
+            lo = mid + 1;
+        }
+        anyatha {
+            hi = mid - 1;
+        }
+    }
+    pratigaccha -1;
+}

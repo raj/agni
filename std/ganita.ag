@@ -24,3 +24,24 @@ karyam ganita_pow(b: dashamsha, e: dashamsha) -> dashamsha {
 karyam ganita_abs(x: purnanka) -> purnanka {
     pratigaccha paramamulyam(x) ;
 }
+
+// Division euclidienne (P2 vague 19) : reste dans [0, |b|) ;
+// b == 0 reste le panic runtime habituel de la division.
+karyam ganita_div_euclid(a: purnanka, b: purnanka) -> purnanka, purnanka {
+    parivartya q: purnanka = a / b;
+    parivartya r: purnanka = a % b;
+    yadi (r < 0) {
+        yadi (b > 0) {
+            pratigaccha q - 1, r + b;
+        }
+        anyatha {
+            pratigaccha q + 1, r - b;
+        }
+    }
+    pratigaccha q, r;
+}
+
+karyam ganita_rem_euclid(a: purnanka, b: purnanka) -> purnanka {
+    mana q, r = ganita_div_euclid(a, b);
+    pratigaccha r;
+}

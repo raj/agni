@@ -207,3 +207,179 @@ karyam string_to_upper(s: vakyam) -> vakyam {
     }
     pratigaccha out;
 }
+
+// --- Parsing non-paniquant & formatage (P2 vague 19) ---
+
+karyam string_parse_int(s: vakyam) -> purnanka, satyam {
+    mana n: purnanka = s.dairghyam();
+    yadi (n == 0) {
+        pratigaccha 0, mithya;
+    }
+    parivartya neg: satyam = mithya;
+    parivartya i: purnanka = 0;
+    mana first: u8 = s[0];
+    yadi (first == 45) {
+        neg = satyam;
+        i = 1;
+    }
+    anyatha yadi (first == 43) {
+        i = 1;
+    }
+    yadi (i >= n) {
+        pratigaccha 0, mithya;
+    }
+    parivartya limit: u64 = 9223372036854775807 as u64;
+    yadi (neg) {
+        limit = 9223372036854775808 as u64;
+    }
+    parivartya mag: u64 = 0;
+    parivartya ok: satyam = satyam;
+    yavat (i < n) {
+        mana b: u8 = s[i];
+        yadi (b < 48 || b > 57) {
+            ok = mithya;
+        }
+        anyatha {
+            parivartya digit: u64 = (b - 48) as u64;
+            yadi (mag > (limit - digit) / 10) {
+                ok = mithya;
+            }
+            anyatha {
+                mag = mag * 10 + digit;
+            }
+        }
+        i = i + 1;
+    }
+    yadi (!ok) {
+        pratigaccha 0, mithya;
+    }
+    yadi (neg) {
+        yadi (mag == 9223372036854775808 as u64) {
+            pratigaccha -9223372036854775807 - 1, satyam;
+        }
+        pratigaccha -(mag as purnanka), satyam;
+    }
+    pratigaccha mag as purnanka, satyam;
+}
+
+karyam string_parse_float(s: vakyam) -> dashamsha, satyam {
+    mana n: purnanka = s.dairghyam();
+    yadi (n == 0) {
+        pratigaccha 0.0, mithya;
+    }
+    parivartya neg: satyam = mithya;
+    parivartya i: purnanka = 0;
+    mana first: u8 = s[0];
+    yadi (first == 45) {
+        neg = satyam;
+        i = 1;
+    }
+    anyatha yadi (first == 43) {
+        i = 1;
+    }
+    parivartya value: dashamsha = 0.0;
+    parivartya ndigits: purnanka = 0;
+    yavat (i < n && s[i] >= 48 && s[i] <= 57) {
+        value = value * 10.0 + (s[i] - 48) as dashamsha;
+        ndigits = ndigits + 1;
+        i = i + 1;
+    }
+    yadi (i < n && s[i] == 46) {
+        i = i + 1;
+        parivartya scale: dashamsha = 0.1;
+        yavat (i < n && s[i] >= 48 && s[i] <= 57) {
+            value = value + ((s[i] - 48) as dashamsha) * scale;
+            scale = scale * 0.1;
+            ndigits = ndigits + 1;
+            i = i + 1;
+        }
+    }
+    yadi (ndigits == 0) {
+        pratigaccha 0.0, mithya;
+    }
+    yadi (i < n && (s[i] == 101 || s[i] == 69)) {
+        i = i + 1;
+        parivartya eneg: satyam = mithya;
+        yadi (i < n && s[i] == 45) {
+            eneg = satyam;
+            i = i + 1;
+        }
+        anyatha yadi (i < n && s[i] == 43) {
+            i = i + 1;
+        }
+        parivartya exp: purnanka = 0;
+        parivartya edigits: purnanka = 0;
+        yavat (i < n && s[i] >= 48 && s[i] <= 57) {
+            yadi (exp < 400) {
+                exp = exp * 10 + (s[i] - 48) as purnanka;
+            }
+            edigits = edigits + 1;
+            i = i + 1;
+        }
+        yadi (edigits == 0) {
+            pratigaccha 0.0, mithya;
+        }
+        yadi (eneg) {
+            exp = -exp;
+        }
+        yavat (exp > 0) {
+            value = value * 10.0;
+            exp = exp - 1;
+        }
+        yavat (exp < 0) {
+            value = value / 10.0;
+            exp = exp + 1;
+        }
+    }
+    yadi (i != n) {
+        pratigaccha 0.0, mithya;
+    }
+    yadi (neg) {
+        value = -value;
+    }
+    pratigaccha value, satyam;
+}
+
+karyam string_format_int(n: purnanka) -> vakyam {
+    pratigaccha vakya_sankhya(n);
+}
+
+karyam string_format_float(x: dashamsha, decimales: purnanka) -> vakyam {
+    parivartya dec: purnanka = decimales;
+    yadi (dec < 0) {
+        dec = 0;
+    }
+    yadi (dec > 15) {
+        dec = 15;
+    }
+    parivartya neg: satyam = x < 0.0;
+    mana ax: dashamsha = yadi neg { -x } anyatha { x };
+    parivartya scale: dashamsha = 1.0;
+    parivartya divisor: purnanka = 1;
+    parivartya k: purnanka = 0;
+    yavat (k < dec) {
+        scale = scale * 10.0;
+        divisor = divisor * 10;
+        k = k + 1;
+    }
+    parivartya rounded: purnanka = (ax * scale + 0.5) as! purnanka;
+    parivartya intpart: purnanka = rounded / divisor;
+    parivartya fracpart: purnanka = rounded % divisor;
+    parivartya result: vakyam = "";
+    yadi (neg) {
+        result = result + "-";
+    }
+    result = result + vakya_sankhya(intpart);
+    mana fs: vakyam = vakya_sankhya(fracpart);
+    yadi (dec > 0) {
+        result = result + ".";
+        parivartya pad: purnanka = dec - fs.dairghyam();
+        parivartya z: purnanka = 0;
+        yavat (z < pad) {
+            result = result + "0";
+            z = z + 1;
+        }
+        result = result + fs;
+    }
+    pratigaccha result;
+}

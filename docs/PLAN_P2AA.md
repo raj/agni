@@ -42,11 +42,11 @@ Implémentation en Agni pur (aucun builtin nouveau) dans
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/vakya.ag` : `string_parse_int`, `string_parse_float`,
+- [x] `std/vakya.ag` : `string_parse_int`, `string_parse_float`,
   `string_format_int`, `string_format_float`.
-- [ ] `std/ganita.ag` : `ganita_div_euclid`, `ganita_rem_euclid` ;
+- [x] `std/ganita.ag` : `ganita_div_euclid`, `ganita_rem_euclid` ;
   `std/algo.ag` : `sort`, `binary_search` ; import dans `mula.ag`.
-- [ ] Fixture `run/algo_parse.ag` (bornes de parsing, formatage,
+- [x] Fixture `run/algo_parse.ag` (bornes de parsing, formatage,
   table euclidienne, tris i64/f64, recherche) vérifiée par e2e.
 - [ ] Docs : § stdlib, TODO ligne 337 cochée, bilan.
 
