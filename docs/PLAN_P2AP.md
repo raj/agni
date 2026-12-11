@@ -25,9 +25,14 @@ en attendant le retour longue distance du langage.
 - [x] `std/vikalpa.ag` : les cinq méthodes.
 - [x] Fixtures `run/expect_helpers.ag` (chemins heureux) et
   `panic/expect_none.ag` (`échec de l'assertion`).
-- [ ] Docs : § stdlib (lignes Option/Result), TODO ligne 347
+- [x] Docs : § stdlib (lignes Option/Result), TODO ligne 347
   annotée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan helpers exception (rempli en clôture, commit de base `fa31f6d`).**
+>
+> - **Tests unitaires** : 311 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixtures ajoutées** : `run/expect_helpers.ag`, `panic/expect_none.ag`.
+> - **Livré** : `expect` (message + assertion), `ok_or`, `unwrap_or_else`, conversions `ok`/`err` — chemins heureux et panic propre vérifiés.
+> - **Inattendus** : le bras d'erreur d'`expect` doit rendre un `T` au compilateur : le `nishchayam(mithya)` panique avant le retour récursif qui satisfait le typage (jamais atteint à l'exécution).
+> - **Reste** : `return ... from` du langage (P3, ligne 185) ; la ligne 347 reste annotée et non cochée.
