@@ -43,7 +43,8 @@ le compilateur, `--runs N` change le nombre de mesures.
 | `loop_arith` | Boucle entière, appels de fonction, division et modulo | Référence brute |
 | `scope_alloc` | Entrées et sorties de `क्षेत्र` avec un tableau de 9 éléments | Zéro `malloc`, réservations virtuelles |
 | `array_push` | Une `श्रेणी` étendue 3 millions de fois, seule au sommet de la pile | `T[>..]` |
-| `array_push_two` | Deux `श्रेणी` étendues en alternance : recopie à chaque push | Piles multiples |
+| `array_push_two` | Deux `श्रेणी` locales étendues en alternance sans recopie | Piles propres |
+| `enum_payload` | Construction et filtrage de `जाति` à payload `रूपम्` en ligne | Payloads en ligne |
 | `array_index` | Parcours par index, vérification de bornes à chaque accès | Élimination des vérifications de bornes |
 | `struct_array` | Tableau de `रूपम्` : lectures d'éléments puis de champs | Disposition plate |
 | `string_concat` | Concaténation de 4 Ko et comparaison de chaînes | Chaînes `u8`, builders |

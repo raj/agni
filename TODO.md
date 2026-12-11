@@ -25,11 +25,11 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 | Domaine | État actuel d'Agni | Niveau Goose cible |
 | :--- | :--- | :--- |
 | **Piles de données** | 1 pile commune de 64 Mo/thread (`mmap` + repli `malloc`) + une pile dédiée par variable croissante (`T[>..]`) ; `malloc` encore présent pour tâches/canaux/env/`getline` | $N$ piles par thread assignées statiquement, réservations virtuelles multi-Go à la demande, **0 `malloc` dans le runtime** |
-| **Disposition mémoire** | Créneaux uniformes de 8 octets dans `श्रेणी` ; structs dans `श्रेणी`/`जाति` copiés via pointeur sur Data Stack | Stockage **plat et contigu sans pointeurs cachés**, éléments empaquetés à leur taille réelle |
+| **Disposition mémoire** | Empaquetage **plat et contigu** en ligne (éléments de `श्रेणी`, champs de `रूपम्`, payloads de `जाति` et captures `असमकालिक` sans créneaux `i64`) | Stockage **plat et contigu sans pointeurs cachés**, éléments empaquetés à leur taille réelle |
 | **Tableaux & tranches** | `T[k]`, `T[>..]` (= `श्रेणी[T]`) et tranches zéro-copie `T[:]` ; manquent `T[]`, `T[..k]`, `T[..]`, `T[>..<]` | Famille complète (`T[k]`, `T[]`, `T[..k]`, `T[..]`, `T[>..]`, `T[>..<]`) + tranches zéro-copie `T[:]` |
 | **Références & durées de vie** | `T&`, `const T&`, `.=`, `.==`, déréférencement transparent + analyse d'échappement locale par `क्षेत्र` ; manquent `T?` et l'inférence racines / dépôts / écriture | Références transparentes `T&`, `.=`, optionnels `T?`, inférence globale de racines/stores, références relatives `T&<u32>` |
 | **Types scalaires & mutabilité** | `i8..u64`, `f32`, `f64`, `satyam`, `vakyam` ; `मान` immuable / `परिवर्त्य` mutable ; manque `varint` | `i8..i64`, `u8..u64`, `f32`, `f64`, `varint`, `bool` ; `मान` immuable vs mutable explicite (`परिवर्त्य`) |
-| **Enums & sérialisation** | `जाति` à taille fixe uniquement (slot `i64`) | Enums en mode **fixe** et **variable (`Jati..`)**, `u8[varint]` inline, sérialisation brute + `validate` |
+| **Enums & sérialisation** | `जाति` en ligne à taille fixe (tag `i64` + payload max, sans récursivité par valeur) | Enums en mode **fixe** et **variable (`Jati..`)**, `u8[varint]` inline, sérialisation brute + `validate` |
 | **Contrôle de flux & erreurs** | Langage à expressions (blocs, `यदि`, `परीक्ष`), `for` + intervalles, `assert` ; manquent `defer`, `guard`, `return ... from` | Orienté **expressions**, `for`, `defer`, `guard`, `assert` (BCE), typage sensible au flux, `return ... from` |
 | **Généricité & métaprog.** | Monomorphe uniquement (sauf `श्रेणी[T]`), traits `धर्म`/`साधयति` | Monomorphisation `<T>`, `const if` / `const for`, fonctions d'ordre supérieur inlinées, UFCS, `case fn`, `checkfree` + types d'index |
 | **Concurrence** | Tâches structurées + `नाडी` limité à `i64` | Contextes travailleurs isolés + files typées `queue<T>` pour toute valeur plate via `memcpy` |
@@ -44,7 +44,7 @@ Les phases ci-dessous sont découpées par domaine. Ce classement transverse don
 ### Constats
 
 1. **Le « niveau Goose » est presque entièrement bloqué par trois fondations** : des entiers dimensionnés avec une vraie taille et un vrai alignement par type, une disposition mémoire plate (aujourd'hui tout passe par des créneaux `i64` : `emit_to_slot` / `copy_to_data_stack` dans `src/codegen.rs`), et des tableaux à adresse stable (`agni_array_push` recopie encore en cas de repli dans `runtime/runtime.c`).
-2. **Les ruptures de syntaxe majeures sont faites** : immuabilité de `मान`, langage à expressions, espaces de noms, chaînes sur `u8`, génériques. Il reste la fin de la disposition plate (payloads de `जाति` et captures de tâche, Phase 3) et l'invariant « `योजय` sans recopie », avant d'étendre la stdlib et la sérialisation.
+2. **P1 et P1 bis sont terminés** : immuabilité de `मान`, langage à expressions, espaces de noms, chaînes sur `u8`, génériques, disposition plate complète (`श्रेणी`, `रूपम्`, `जाति` et captures `असमकालिक`) et invariant `योजय` (piles propres sur variables locales, garde sur champs de `रूपम्`) sont en place, avant d'étendre la sûreté P2, la stdlib et la sérialisation.
 3. **Les phases sont thématiques, pas ordonnées** : la Phase 8 (CI) doit précéder la Phase 3 (gros refactors), et la stdlib de la Phase 6 ne doit pas avancer avant les tranches.
 
 ### Niveaux et tags
@@ -93,8 +93,8 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 | 1 ✔ | Langage orienté expressions (`यदि`, `परीक्ष`, blocs) | Change la forme de l'AST dans le parser, le typechecker et le codegen. À faire avant les génériques, qui dupliquent ces chemins. | 1 |
 | 2 ✔ | `for` + intervalles ; retours multiples `-> T1, T2` | Usage quotidien ; les retours multiples débloquent `parse_int`, `div_euclid`… sans attendre les génériques. | 1 |
 | 3 ✔ | Espaces de noms `namespace` / `ns::` | Rupture faite : les imports n'écrasent plus tout dans un espace global. Prérequis du vrai LSP, de la visibilité et des paquets. | 1 |
-| 4 | Disposition plate : éléments et champs à leur taille réelle | Fondation des tranches, de `varint`, de la sérialisation et de `queue<T>`. | 3 |
-| 5 ◐ | `T[k]` et `T[>..]` (remplace `श्रेणी`) : une seule valeur redimensionnable au sommet, `योजय` en $O(1)$ sans recopie | Famille livrée et attribution simple faite (une pile par variable croissante) ; l'invariant « sans recopie » est suivi en Phase 3. | 1 et 3 |
+| 4 ✔ | Disposition plate : éléments, champs, payloads `जाति` et captures `असमकालिक` à leur taille réelle | Fondation des tranches, de `varint`, de la sérialisation et de `queue<T>`. | 3 |
+| 5 ✔ | `T[k]` et `T[>..]` (remplace `श्रेणी`) : une seule valeur redimensionnable au sommet, `योजय` en $O(1)$ sans recopie | Variables locales sur pile propre sans recopie ; champs `रूपम्` protégés localement par la garde « référence vivante ». | 1 et 3 |
 | 6 ✔ | Références `T&` / `const T&`, `.=`, `.==` | Cœur du modèle Goose et prérequis des tranches. | 2 |
 | 7 ✔ | Tranches `T[:]`, `arr[a..b]`, `arr[..b]`, `arr[a..]` | Ouvre les chaînes `u8`, la stdlib et `for x in slice`. | 1 |
 | 8 ✔ | Chaînes unifiées sur `u8` (`const u8[:]`, builders `u8[>..]`) | Dernière grande rupture faite ; `std/vakya.ag` peut maintenant être étendu. | 2 |
@@ -134,7 +134,7 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 1. ◐ Filet de sécurité (CI Linux poussée, fuzzing outillé, base de benchmarks) ; gains rapides ✔ faits.
 2. ✔ Immuabilité de `मान` : petite rupture, à faire tant que le code Agni est peu volumineux.
 3. ✔ Entiers dimensionnés, puis positions et diagnostics.
-4. ◐ Ruptures de syntaxe (P1, tâches 1 à 3), tableaux `T[k]` / `T[>..]`, références, tranches, chaînes `u8` et génériques : faites. Restent la fin de la disposition plate et l'invariant « `योजय` sans recopie » ([`PLAN_P1B.md`](PLAN_P1B.md)).
+4. ✔ Ruptures de syntaxe (P1, tâches 1 à 3), tableaux `T[k]` / `T[>..]`, références, tranches, chaînes `u8`, génériques, disposition plate et invariant `योजय` (C1–C4) : faits ([`PLAN_P1.md`](PLAN_P1.md) et [`PLAN_P1B.md`](PLAN_P1B.md)).
 5. P2, en commençant par la sûreté des références et `extern fn`.
 6. P3 seulement une fois le modèle mémoire stabilisé.
 
@@ -266,7 +266,9 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
 - [ ] `[P1/P2]` **Architecture complète des Piles de Données (*Data Stacks*)** :
   - [x] 1re Data Stack de 64 Mo isolée par thread + **pointer bump** + libération instantanée par scope (`क्षेत्रम्` / `Kshetram`).
   - [ ] `[P1/P2]` **Piles de données multiples par thread (assignation statique)** : analyse d'interférence et coloration de graphe attribuant $N$ Data Stacks par thread (fin des collisions entre tableaux croissant simultanément ou imbriqués dans un `क्षेत्र`). *(attribution simple faite : une pile par valeur croissante ; la coloration de graphe qui minimise $N$ reste à faire (P2))*
-  - [ ] `[P1]` **Invariant strict « 1 seule valeur redimensionnable active au sommet par pile »** : croissance `योजय` purement en $O(1)$ sans jamais recopier ni déplacer le tableau (supprimer le repli par recopie de `agni_array_push`), garantissant la stabilité absolue des adresses. *(le repli par recopie existe encore : `yojaya` au travers d'une référence `T&`, sur un paramètre, sur un élément imbriqué, et sur un champ de `रूपम्` qui n'est pas au sommet de la pile commune ; une référence prise avant la recopie lit ensuite une valeur périmée — voir [`PLAN_P1B.md`](PLAN_P1B.md))*
+  - [x] `[P1]` **Invariant strict « 1 seule valeur redimensionnable active au sommet par pile »** : croissance `योजय` purement en $O(1)$ sans jamais recopier ni déplacer le tableau (repli par recopie supprimé sur `agni_array_push_id`), garantissant la stabilité absolue des adresses. *(fait pour les variables locales, et pour la sûreté des références dans une fonction ; restent les champs de `रूपम्` quand ils ne sont pas au sommet de la pile commune)*
+  - [ ] `[P2]` **Champs `श्रेणी` d'une `रूपम्` : pile propre et sémantique de copie** : recopie encore possible sur `agni_array_push` quand le champ n'est pas au sommet de la pile commune ; leur attribuer une pile dédiée ou redéfinir la copie d'une `रूपम्` à champ croissant.
+  - [ ] `[P2]` **Garde interprocédurale références ↔ `योजय`** : une méthode qui étend `idam.items` ne voit pas aujourd'hui une référence ou tranche prise par l'appelant sur ce champ.
   - [ ] `[P2]` **Élimination totale de `malloc` / `realloc` / `free` dans [`runtime/runtime.c`](runtime/runtime.c)** : remplacer la réserve fixe de 64 Mo + repli `malloc` par des réservations d'espace d'adressage virtuel multi-Go (`mmap` / `VirtualAlloc`) allouées à la demande par l'OS, et supprimer les `malloc` résiduels (`agni_env_alloc`, `agni_task_spawn`, `agni_nadi_new`, `agni_patha_pankti`).
 - [ ] `[P1/P2]` **Sécurité mémoire inférée sans annotations** :
   - [x] Analyse d'échappement statique (*Escape Analysis*) avec fraîcheur interprocédurale par point fixe.
@@ -276,7 +278,7 @@ Agni adopte le modèle architectural de **Goose** : allocation ultra-rapide par 
   - [ ] `[P2]` **Sémantique explicite de copie** : interdire la copie implicite $O(n)$ des conteneurs redimensionnables (`T[>..]`) à l'affectation — exiger un `copy()` / `प्रतिलिपि()` explicite.
 - [ ] `[P1/P2]` **Disposition mémoire plate et contiguë (*Inline / Flat Layout*)** :
   - [x] Organisation contiguë de base des chaînes et tableaux (`श्रेणी`) + `योजय` et littéral `[]` typé.
-  - [ ] `[P1]` **Suppression des créneaux uniformes de 8 octets (`i64*`) et des pointeurs cachés** (`emit_to_slot` / `copy_to_data_stack`) : stocker éléments de tableaux, champs de structures et payloads d'enums directement empaquetés à leur taille et alignement réels en ligne. *(fait pour les éléments et les champs ; restent les payloads de `जाति` et les captures des tâches `असमकालिक` — voir [`PLAN_P1B.md`](PLAN_P1B.md))*
+  - [x] `[P1]` **Suppression des créneaux uniformes de 8 octets (`i64*`) et des pointeurs cachés** (`emit_to_slot` / `copy_to_data_stack`) : stocker éléments de tableaux, champs de structures, payloads d'enums et captures de tâches directement empaquetés à leur taille et alignement réels en ligne.
   - [ ] `[P2]` **Opérations manquantes sur tableaux & règles de rétrécissement** : `.pop()`, `.clear()`, `.resize()`, `.cap`, réaffectation de tableau complet, et blocage statique de toute opération rétrécissante lorsqu'une référence, tranche ou index actif existe.
 - [ ] `[P0/P2/P3]` **Gestion des erreurs d'exécution (Panics & `--debug` complet)** :
   - [x] Détection d'overflow arithmétique `i64` en mode Debug (`--debug` ou `-O 0`), gardes de division par zéro dans tous les modes, bounds checking et `🔥 [अग्नि-प्रमाद / Agni Panic]`.
@@ -433,7 +435,7 @@ Réécrire le compilateur (environ 23 000 lignes de Rust : `typechecker.rs` et `
 - [ ] `[P3]` **Prérequis du langage** (renvois vers les phases concernées) :
   - [x] Chaînes sur `u8` et tranches `T[:]` (lexer octet par octet sans recopie). *(P1, tâches 7 et 8)*
   - [x] Généricité `<T>` et `जाति<T>` (`Option` / `Result`) pour les listes de tokens et de nœuds et la propagation des erreurs. *(P1, tâche 9)*
-  - [ ] Disposition plate et promotion des `रूपम्` / `जाति` au retour d'un `क्षेत्र` (nœuds d'AST rendus par les fonctions du parser). *(P1, tâches 4 et 10 ; la promotion est faite, la disposition plate est en cours)*
+  - [x] Disposition plate et promotion des `रूपम्` / `जाति` au retour d'un `क्षेत्र` (nœuds d'AST rendus par les fonctions du parser). *(P1, tâches 4 et 10)*
   - [ ] `dictionary<K, V>` à clés `u8[:]` (tables de symboles, de types, d'espaces de noms). *(Phase 6, P2)*
   - [ ] `format()` / builders `u8[>..]` pour construire l'IR texte efficacement. *(Phase 6, P2)*
   - [ ] `os` : arguments, fichiers, et lancement de `llc` / `gcc` (sous-processus, ou `extern fn` vers `posix_spawn`). *(Phases 5 et 6)*

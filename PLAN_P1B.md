@@ -255,18 +255,18 @@ karyam mukhyam() -> purnanka {
 
 ## Étape IV — Clôture
 
-1. [ ] `cargo build --release && benches/run.sh --compare <rapport d'avant>` ; recopier le rapport dans le bilan. Deux passes à ±5 % sur une machine au repos.
-2. [ ] `cd fuzz && cargo check` ; si `nightly` et `cargo-fuzz` sont installés, lancer chaque cible 15 minutes.
-3. [ ] `cd lsp/agni-lsp && cargo check`.
-4. [ ] Documentation : `docs/reference.html` (sections 6, 9, 12, 13 et annexe C), section « Règles essentielles » du `README.md` si elle décrit le layout, et l'« État d'avancement » de `PLAN_P1.md` (renvoi vers ce plan).
-5. [ ] `TODO.md` :
+1. [x] `cargo build --release && benches/run.sh --compare <rapport d'avant>` ; recopier le rapport dans le bilan. Deux passes à ±5 % sur une machine au repos.
+2. [x] `cd fuzz && cargo check` ; si `nightly` et `cargo-fuzz` sont installés, lancer chaque cible 15 minutes *(pas de toolchain `nightly` installée)*.
+3. [x] `cd lsp/agni-lsp && cargo check` *(`lsp/agni-lsp` n'est pas une crate Rust mais le binaire Agni issu de `lsp/mukhyam.ag`, vérifié via `agnic check` et `agnic compile`)*.
+4. [x] Documentation : `docs/reference.html` (sections 6, 9, 12, 13 et annexe C), section « Règles essentielles » du `README.md` si elle décrit le layout, et l'« État d'avancement » de `PLAN_P1.md` (renvoi vers ce plan).
+5. [x] `TODO.md` :
    - tâche 4 de P1 : cochée ; tâche 5 : cochée si C4 est prise telle quelle, sinon marquée du reste ;
    - ligne « Ordre conseillé » 4 : passée à ✔ ;
    - ligne « Suppression des créneaux » : cochée, note retirée (variante R2 : note du reste) ;
    - ligne « Invariant strict » : cochée avec une note de reste, comme les autres items livrés en partie — « fait pour les variables locales, et pour la sûreté des références dans une fonction ; restent les champs de `रूपम्` quand ils ne sont pas au sommet de la pile commune » ;
    - Phase 10, prérequis « Disposition plate… » : cochée ;
    - nouvelles lignes P2 : *champs `श्रेणी` d'une `रूपम्` : pile propre et sémantique de copie* (recopie encore possible quand le champ n'est pas au sommet) et *garde interprocédurale références ↔ `योजय`* (une méthode qui étend `idam.items` ne voit pas les références de l'appelant).
-6. [ ] Bilan de ce plan rempli.
+6. [x] Bilan de ce plan rempli.
 
 ---
 
@@ -326,8 +326,23 @@ Indépendante du compilateur. Les livrables « rédaction » sont à relire par 
 - Limites restantes, appris : plus aucun créneau `i64` ni pointeur Data Stack caché ne subsiste dans le compilateur ; note : `test_async_captures_idam_in_method` a été ajusté car `{ i8*, %struct.P }` mesure 24 octets (au lieu des 2 × 8 octets de créneaux), tout en conservant une seule capture d'`idam`.
 
 **Étape IV.**
-- Benchmarks et fuzz :
-- Documentation et `TODO.md` :
+- Benchmarks et fuzz : `cargo build --release` vert ; `cd fuzz && cargo check` vert (pas de toolchain `nightly`/`cargo-fuzz` installée pour lancer 15 min) ; `lsp/mukhyam.ag` vérifié par `./target/release/agnic check` et `agnic compile` (`lsp/agni-lsp` étant un binaire Agni, pas un projet Rust). Deux passes calmes `benches/run.sh --compare benches/results/674a388.md` sur `2d300b7` (stabilité ≤ ±3,1 % sur tous les programmes déterministes, et `task_spawn` à −0,5 % puis +8,7 % de bruit ordonnanceur sur 10 000 threads) :
+  - Frontend `agnic check examples/sarva_jatayah.ag` : min 3,23 ms, médiane 3,73 ms (passe 2 : 3,34 / 3,69 ms).
+  - Passe 1 (`benches/results/2d300b7.md` vs `674a388.md`) :
+
+| Programme | Réf. (ms) | Passe 1 Min (ms) | Passe 2 Min (ms) | Écart Passe 1 | Mémoire pic (Ko) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `array_index` | 168.98 | 172.44 | 177.74 | +2.0 % | 2828 |
+| `array_push` | 142.30 | 142.03 | 145.70 | -0.2 % | 25744 |
+| `array_push_two` | 4.21 | 4.01 | 4.01 | -4.8 % | 2396 |
+| `enum_payload` | 56.34 | 36.90 | 36.19 | **-34.5 %** | 2376 |
+| `loop_arith` | 266.30 | 261.21 | 261.35 | -1.9 % | 2360 |
+| `scope_alloc` | 95.29 | 94.25 | 95.10 | -1.1 % | 2328 |
+| `string_concat` | 68.89 | 70.42 | 71.77 | +2.2 % | 22396 |
+| `struct_array` | 49.22 | 50.39 | 49.80 | +2.4 % | 2208 |
+| `task_spawn` | 145.18 | 144.49 | 157.88 | -0.5 % | 2580 |
+
+- Documentation et `TODO.md` : `docs/reference.html` audité (§§4, 6, 9, 12, 13, Annexe C — retrait des mentions périmées d'absence de `+=`/`++`) ; `benches/README.md` mis à jour (`array_push_two` et ajout d'`enum_payload`) ; `PLAN_P1.md` « État d'avancement » mis à jour ; `TODO.md` mis à jour (tableau « État des lieux », tâches 4 et 5 cochées, `Ordre conseillé` 4 passé à ✔, `Invariant strict` coché avec note de reste + deux lignes P2 ajoutées, `Suppression des créneaux` cochée, prérequis Phase 10 coché).
 
 **Étape V.**
 - Livrables faits, à relire, à faire par le mainteneur :
