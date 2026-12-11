@@ -43,7 +43,7 @@ Les phases ci-dessous sont découpées par domaine. Ce classement transverse don
 
 ### Constats
 
-1. **Le « niveau Goose » est presque entièrement bloqué par trois fondations** : des entiers dimensionnés avec une vraie taille et un vrai alignement par type, une disposition mémoire plate (aujourd'hui tout passe par des créneaux `i64` : `emit_to_slot` / `copy_to_data_stack` dans `src/codegen.rs`), et des tableaux à adresse stable (`agni_array_push` recopie encore en cas de repli dans `runtime/runtime.c`).
+1. **Les trois fondations du « niveau Goose » sont posées** : des entiers dimensionnés avec une vraie taille et un vrai alignement par type, une disposition mémoire plate (éléments de `श्रेणी`, champs de `रूपम्`, payloads de `जाति` et captures `असमकालिक` empaquetés en ligne — plus de créneaux `i64` ni de `emit_to_slot` dans `src/codegen.rs`), et des tableaux à adresse stable (`योजय` en O(1) sur la pile propre d'une variable locale ; la recopie ne subsiste que sur les champs `श्रेणी` d'une `रूपम्` hors sommet, encadrée par la garde « référence vivante »).
 2. **P1 et P1 bis sont terminés** : immuabilité de `मान`, langage à expressions, espaces de noms, chaînes sur `u8`, génériques, disposition plate complète (`श्रेणी`, `रूपम्`, `जाति` et captures `असमकालिक`) et invariant `योजय` (piles propres sur variables locales, garde sur champs de `रूपम्`) sont en place, avant d'étendre la sûreté P2, la stdlib et la sérialisation.
 3. **Les phases sont thématiques, pas ordonnées** : la Phase 8 (CI) doit précéder la Phase 3 (gros refactors), et la stdlib de la Phase 6 ne doit pas avancer avant les tranches.
 
