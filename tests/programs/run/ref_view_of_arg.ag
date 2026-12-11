@@ -1,0 +1,14 @@
+// PLAN_P2A I.2 — une vue sur un champ au travers d'un paramètre référence
+// vise l'objet de l'appelant : sa racine n'est pas le paramètre local, elle
+// survit donc au retour. (Reproducteur R1 : refusé à tort avant les racines.)
+rupam Boite { v: purnanka }
+karyam g(b: Boite&) -> purnanka& {
+    pratigaccha &b.v ;
+}
+karyam mukhyam() -> purnanka {
+    mana b = Boite { v: 42 } ;
+    parivartya r = g(&b) ;
+    b.v = 99 ;
+    mudraya("%ld\n", r) ;
+    pratigaccha 0 ;
+}

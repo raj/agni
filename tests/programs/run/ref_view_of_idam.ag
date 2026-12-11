@@ -1,0 +1,18 @@
+// PLAN_P2A I.2 — une méthode rend une vue sur इदम् : la racine est l'objet
+// de l'appelant, elle survit au retour et à la copie dans une श्रेणी de
+// références (l'alias multiple est légal en Agni).
+rupam Boite { v: purnanka }
+sadhayati Boite {
+    karyam vue() -> purnanka& {
+        pratigaccha &idam.v ;
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana b = Boite { v: 7 } ;
+    parivartya r = b.vue() ;
+    parivartya vues: shreni[purnanka&] = [] ;
+    vues.yojaya(r) ;
+    b.v = 99 ;
+    mudraya("%ld %ld\n", r, vues[0]) ;
+    pratigaccha 0 ;
+}

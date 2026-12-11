@@ -1,0 +1,14 @@
+// PLAN_P2A I.2 — la vue rendue par un appel est enracinée dans une locale
+// de l'appelant (le `क्षेत्रम्` a rembobiné la pile) : le résumé rend `Arg(0)`
+// et la substitution au site d'appel désigne `b`, qui meurt au retour de `f`.
+rupam Boite { v: purnanka }
+karyam g(b: Boite&) -> purnanka& {
+    pratigaccha &b.v ;
+}
+karyam f() -> purnanka& {
+    kshetram {
+        mana b = Boite { v: 42 } ;
+        pratigaccha g(&b) ;
+    }
+}
+karyam mukhyam() -> purnanka { pratigaccha 0 ; }

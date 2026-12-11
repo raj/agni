@@ -508,19 +508,23 @@ impl Root {
     /// Niveau de vie du stockage possédé par la racine (0 = appelant).
     ///
     /// Une variable référence ou une tranche ne possède pas son stockage :
-    /// la provenance mémorisée dit où vit la cible. Une `श्रेणी` possède sa
-    /// pile propre quand elle est locale ; un paramètre `श्रेणी` ne fait que
-    /// désigner les données de l'appelant (provenance EXTERNNE). Tout le
-    /// reste (scalaire, `रूपम्`, tableau fixe) est embarqué dans l'alloca de
-    /// la variable.
+    /// la provenance mémorisée dit où vit la cible. Une `श्रेणी` locale
+    /// possède sa pile propre (recopiée à la déclaration) : elle vit au
+    /// niveau de sa déclaration ; un paramètre `श्रेणी` ne fait que désigner
+    /// les données de l'appelant (provenance EXTERNE). Tout le reste
+    /// (scalaire, `रूपम्`, tableau fixe) est embarqué dans l'alloca de la
+    /// variable.
     fn level(&self, env: &Env) -> usize {
         match self {
             Root::Idam => 0,
             Root::Var(v) => match env.vars.get(v) {
-                Some(info)
-                    if matches!(info.ty, Type::Ref { .. } | Type::Slice(_) | Type::Shreni(_)) =>
-                {
-                    info.prov.top
+                Some(info) if matches!(info.ty, Type::Ref { .. } | Type::Slice(_)) => info.prov.top,
+                Some(info) if matches!(info.ty, Type::Shreni(_)) => {
+                    if info.growable {
+                        info.decl
+                    } else {
+                        info.prov.top
+                    }
                 }
                 Some(info) => info.decl,
                 None => 0,
@@ -529,20 +533,34 @@ impl Root {
     }
 
     /// Le stockage possédé par la racine meurt-il au retour de la fonction ?
+    ///
+    /// Un paramètre `श्रेणी` désigne les données de l'appelant : elles
+    /// survivent au retour, comme celles d'un paramètre référence. Une
+    /// `श्रेणी` locale, un alloca de `रूपम्`/scalaire/tableau fixe, meurent.
     fn dies_at_return(&self, env: &Env) -> bool {
         match self {
             Root::Idam => false,
             Root::Var(v) => match env.vars.get(v) {
-                Some(info)
-                    if matches!(info.ty, Type::Ref { .. } | Type::Slice(_) | Type::Shreni(_)) =>
-                {
+                Some(info) if matches!(info.ty, Type::Ref { .. } | Type::Slice(_)) => {
                     info.prov.dies
                 }
+                Some(info) if matches!(info.ty, Type::Shreni(_)) => info.growable || info.prov.dies,
                 Some(info) => info.decl >= 1,
                 None => false,
             },
         }
     }
+}
+
+/// Racine d'une référence rendue, dans le vocabulaire de l'appelant :
+/// l'argument `k`, l'objet de l'appelant (`इदम्`), ou un stockage local à
+/// l'appelé (jamais admis par le vérificateur de retour ; conservé pour que
+/// les résumés restent complets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum RetRoot {
+    Arg(usize),
+    Idam,
+    Locale,
 }
 
 /// Résumé interprocédural d'une fonction / méthode (calculé par point fixe).
@@ -557,6 +575,22 @@ struct Summary {
     /// Stocke une référence reçue (argument / इदम्) dans un objet de
     /// l'appelant.
     leak_args: bool,
+    /// Racines possibles des références/tranches rendues, triées et
+    /// dédoublonnées. Vide : inconnues (conservateur au site d'appel).
+    ret_roots: Vec<RetRoot>,
+}
+
+impl Summary {
+    /// Union monotone : le point fixe ne fait que croître, ce qui garantit la
+    /// convergence et ne dépend pas du sens de parcours des corps.
+    fn absorb(&mut self, o: &Summary) {
+        self.fresh |= o.fresh;
+        self.leak_fresh |= o.leak_fresh;
+        self.leak_args |= o.leak_args;
+        self.ret_roots.extend(o.ret_roots.iter().copied());
+        self.ret_roots.sort_unstable();
+        self.ret_roots.dedup();
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -866,6 +900,9 @@ struct FnCtx {
     /// Garde « référence vivante » (décision C4) : chemins de champs `श्रेणी`
     /// visés par `&…[…]` ou découpés en tranche dans la fonction hôte.
     field_views: HashSet<FieldPath>,
+    /// Index du paramètre dans la signature, pour exprimer une racine rendue
+    /// comme `RetRoot::Arg(k)`.
+    param_index: HashMap<String, usize>,
 }
 
 impl FnCtx {
@@ -1534,25 +1571,43 @@ impl TypeChecker {
     /// par point fixe. Les résumés ne font que croître (monotones) : au plus
     /// 3 bits par fonction/méthode, d'où la borne sur le nombre de tours.
     fn check_bodies_fixpoint(&mut self, program: &Program) -> Result<(), Diag> {
-        let n_methods: usize = program.impls.iter().map(|i| i.methods.len()).sum();
-        let n = program.functions.len() + n_methods;
-        let max_rounds = 3 * n + 2;
+        // Capacité du treillis : chaque résumé porte trois drapeaux et au plus
+        // `paramètres + 2` racines rendues (une par argument, इदम्, locale).
+        // Tant qu'il n'est pas stable, un tour ajoute au moins un élément.
+        let mut max_rounds = 2usize;
+        for impl_block in &program.impls {
+            for m in &impl_block.methods {
+                max_rounds += 3 + m.params.len() + 2;
+            }
+        }
+        for f in &program.functions {
+            max_rounds += 3 + f.params.len() + 2;
+        }
         for _ in 0..max_rounds {
-            let mut new: HashMap<Callee, Summary> = HashMap::new();
+            // Point fixe monotone : on repart des résumés accumulés et on
+            // absorbe le calcul du tour. Une erreur de typage n'est relevée
+            // qu'au passage stable : avant, un résumé encore incomplet peut
+            // produire un refus conservateur transitoire.
+            let mut new = self.summaries.clone();
+            let mut round_err: Option<Diag> = None;
             for impl_block in &program.impls {
                 self.current_namespace = impl_block.namespace.clone();
                 let s_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
                 for method in &impl_block.methods {
                     let kind = CtxKind::Method(s_key.clone(), method.name.clone());
-                    let s = self.check_callable_body(
+                    match self.check_callable_body(
                         &method.params,
                         &method.body,
                         &method.return_type,
                         kind,
                         Some(&s_key),
-                    )?;
-                    if s != Summary::default() {
-                        new.insert(Callee::Method(s_key.clone(), method.name.clone()), s);
+                    ) {
+                        Ok(s) if s != Summary::default() => new
+                            .entry(Callee::Method(s_key.clone(), method.name.clone()))
+                            .or_default()
+                            .absorb(&s),
+                        Ok(_) => {}
+                        Result::Err(d) => round_err = round_err.or(Some(d)),
                     }
                 }
             }
@@ -1564,19 +1619,25 @@ impl TypeChecker {
                 } else {
                     CtxKind::Function(f_key.clone())
                 };
-                let s = self.check_callable_body(
+                match self.check_callable_body(
                     &func.params,
                     &func.body,
                     &func.return_type,
                     kind,
                     None,
-                )?;
-                if s != Summary::default() {
-                    new.insert(Callee::Func(f_key), s);
+                ) {
+                    Ok(s) if s != Summary::default() => {
+                        new.entry(Callee::Func(f_key)).or_default().absorb(&s)
+                    }
+                    Ok(_) => {}
+                    Result::Err(d) => round_err = round_err.or(Some(d)),
                 }
             }
             if new == self.summaries {
-                return Ok(());
+                return match round_err {
+                    Some(d) => Err(d),
+                    None => Ok(()),
+                };
             }
             self.summaries = new;
         }
@@ -1648,12 +1709,18 @@ impl TypeChecker {
             );
         }
         let (_, field_views) = collect_field_pushes_and_views(body);
+        let param_index = params
+            .iter()
+            .enumerate()
+            .map(|(k, p)| (p.name.clone(), k))
+            .collect();
         let mut cx = FnCtx {
             kind,
             ret_type: ret_type.clone(),
             summary: Summary::default(),
             diverges: false,
             field_views,
+            param_index,
         };
         for stmt in body {
             self.check_statement(stmt, &mut env, &mut cx)?;
@@ -1917,7 +1984,6 @@ impl TypeChecker {
     /// racine inconnue — les règles retombent alors sur la provenance, plus
     /// conservatrice.
     fn roots_of_expr(expr: &Expr, env: &Env, summaries: &HashMap<Callee, Summary>) -> Vec<Root> {
-        let _ = summaries;
         match expr.kind() {
             ExprKind::RefOf(inner) => Self::resolve_root(inner, env).into_iter().collect(),
             ExprKind::Variable(v) => match env.vars.get(v) {
@@ -1930,6 +1996,34 @@ impl TypeChecker {
             ExprKind::Idam => vec![Root::Idam],
             ExprKind::FieldAccess { object, .. } => Self::roots_of_expr(object, env, summaries),
             ExprKind::IndexAccess { array, .. } => Self::roots_of_expr(array, env, summaries),
+            // Résultat d'appel : les racines rendues par le résumé, exprimées
+            // dans le vocabulaire de l'appelant. Résumé absent : inconnues
+            // (le point fixe les fera apparaître au tour suivant).
+            ExprKind::Call { func, args, .. } => {
+                if lookup_builtin(explicit_global(func)).is_some() {
+                    return Vec::new();
+                }
+                let call = Callee::Func(explicit_global(func).to_string());
+                match summaries.get(&call) {
+                    Some(s) => Self::substituted_ret_roots(s, args, None, env, summaries),
+                    None => Vec::new(),
+                }
+            }
+            ExprKind::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
+                let Some(s_name) = Self::receiver_struct_name(object, env) else {
+                    return Vec::new();
+                };
+                let call = Callee::Method(s_name, method.clone());
+                match summaries.get(&call) {
+                    Some(s) => Self::substituted_ret_roots(s, args, Some(object), env, summaries),
+                    None => Vec::new(),
+                }
+            }
             ExprKind::If {
                 then_branch,
                 else_branch,
@@ -1964,6 +2058,53 @@ impl TypeChecker {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Type (qualifié) de la structure receveuse d'un appel de méthode, quand
+    /// il est déterminable sans vérifier l'expression.
+    fn receiver_struct_name(expr: &Expr, env: &Env) -> Option<String> {
+        let ty = match expr.kind() {
+            ExprKind::Variable(v) => env.vars.get(v).map(|i| &i.ty)?,
+            ExprKind::Idam => env.vars.get(IDAM).map(|i| &i.ty)?,
+            _ => return None,
+        };
+        let ty = match ty {
+            Type::Ref { pointee, .. } => &**pointee,
+            t => t,
+        };
+        match ty {
+            Type::Custom(n) => Some(n.clone()),
+            _ => None,
+        }
+    }
+
+    /// Substitution d'un résumé de racines rendues dans le vocabulaire de
+    /// l'appelant : `Arg(k)` → racine de l'argument `k`, `Idam` → racine du
+    /// receveur. Un composant inconnu rend l'ensemble inconnu (vide) plutôt
+    /// que partiel : les règles retombent alors sur la provenance.
+    fn substituted_ret_roots(
+        summary: &Summary,
+        args: &[Expr],
+        receiver: Option<&Expr>,
+        env: &Env,
+        summaries: &HashMap<Callee, Summary>,
+    ) -> Vec<Root> {
+        let mut out = Vec::new();
+        for rr in &summary.ret_roots {
+            let roots = match (rr, receiver) {
+                (RetRoot::Arg(k), _) => match args.get(*k) {
+                    Some(e) => Self::roots_of_expr(e, env, summaries),
+                    None => return Vec::new(),
+                },
+                (RetRoot::Idam, Some(e)) => Self::roots_of_expr(e, env, summaries),
+                (RetRoot::Idam, None) | (RetRoot::Locale, _) => return Vec::new(),
+            };
+            if roots.is_empty() {
+                return Vec::new();
+            }
+            out.extend(roots);
+        }
+        out
     }
 
     /// Racine unique d'un ensemble de racines possibles (`None` si vide ou
@@ -3187,6 +3328,7 @@ impl TypeChecker {
                     summary: Summary::default(),
                     diverges: false,
                     field_views: cx.field_views.clone(),
+                    param_index: HashMap::new(),
                 };
                 self.check_block(body, &mut task_env, &mut task_cx)?;
                 if let Some(t) = task_var {
@@ -3374,19 +3516,32 @@ impl TypeChecker {
                 let v = self.mask(&ret_type, prov);
                 // Étapes 9-10 : une référence/tranche rendue vers un stockage
                 // LOCAL à la fonction serait pendante chez l'appelant —
-                // refusée (racine niveau >= 1). Les vues vers l'appelant
-                // (paramètres, idam, niveau 0) restent admises.
+                // refusée. Les vues vers l'appelant (paramètres, इदम्, niveau
+                // 0) restent admises. Quand la racine est connue, c'est elle
+                // qui décide (plus précise que la provenance, qui joint tous
+                // les arguments d'un appel) ; sinon, provenance conservatrice.
                 let returned_roots = expr_opt
                     .map(|e| Self::roots_of_expr(e, env, &self.summaries))
                     .unwrap_or_default();
-                let root_dies = returned_roots.iter().any(|r| r.dies_at_return(env));
-                if matches!(&ret_type, Type::Ref { .. } | Type::Slice(_))
-                    && (v.hi >= 1 || root_dies)
-                {
-                    let root_name = expr_opt.and_then(|e| match e.kind() {
-                        ExprKind::RefOf(inner) => Self::place_root(inner),
-                        _ => None,
-                    });
+                let view_dies = if returned_roots.is_empty() {
+                    v.hi >= 1
+                } else {
+                    returned_roots.iter().any(|r| r.dies_at_return(env))
+                };
+                if matches!(&ret_type, Type::Ref { .. } | Type::Slice(_)) && view_dies {
+                    let root_name = returned_roots
+                        .iter()
+                        .find(|r| r.dies_at_return(env))
+                        .and_then(|r| match r {
+                            Root::Var(n) => Some(n.clone()),
+                            Root::Idam => None,
+                        })
+                        .or_else(|| {
+                            expr_opt.and_then(|e| match e.kind() {
+                                ExprKind::RefOf(inner) => Self::place_root(inner),
+                                _ => None,
+                            })
+                        });
                     let root_shown = root_name
                         .as_deref()
                         .map(|r| format!("`{}`", r))
@@ -3402,8 +3557,14 @@ impl TypeChecker {
                 }
                 // Une valeur qui référence un stockage mort au retour ne peut
                 // sortir de la fonction que RECOPIÉE : seule une श्रेणी dont
-                // les éléments ne portent pas de vue l'est (promotion).
-                self.check_value_leaves_function(&ret_type, v, true)?;
+                // les éléments ne portent pas de vue l'est (promotion). Pour
+                // une vue dont la racine est connue et survit, la provenance
+                // (qui joint tous les arguments d'un appel) est trop grossière.
+                let precise_view = matches!(&ret_type, Type::Ref { .. } | Type::Slice(_))
+                    && !returned_roots.is_empty();
+                if !precise_view {
+                    self.check_value_leaves_function(&ret_type, v, true)?;
+                }
                 // Fraîcheur interprocédurale : un retour qui référence une
                 // allocation de la fonction (niveau >= 1).
                 if v.hi >= 1 {
@@ -3413,7 +3574,9 @@ impl TypeChecker {
                 // क्षेत्र : श्रेणी, रूपम्, जाति et tableaux fixes sans vue sont
                 // promus automatiquement par le codegen, méthodes comprises
                 // (elles sont émises comme des fonctions `FnKind::Normal`).
-                if v.hi >= 2 {
+                // Une vue dont la racine connue survit ne dépend pas de la
+                // marque mémoire du क्षेत्र.
+                if v.hi >= 2 && !precise_view {
                     let promotable = !self.ty_contains_view(&ret_type)
                         && matches!(
                             &ret_type,
@@ -3423,6 +3586,21 @@ impl TypeChecker {
                         return Err(
                             "Incohérence d'échappement : 'प्रतिगच्छ' (return) à l'intérieur d'un क्षेत्र restaure la marque mémoire du bloc avant de sortir de la fonction, et la valeur retournée deviendrait un pointeur pendant ; une valeur retournée depuis un क्षेत्र ne peut pas contenir de vue locale (T& / T[:]) — sortez du क्षेत्र ou retournez une copie indépendante".to_string(),
                         );
+                    }
+                }
+                // Résumé des racines rendues, dans le vocabulaire de
+                // l'appelant : l'argument k, इदम्, ou une locale de l'appelé
+                // (que le contrôle ci-dessus vient normalement de refuser).
+                if matches!(&ret_type, Type::Ref { .. } | Type::Slice(_)) {
+                    for root in &returned_roots {
+                        let rr = match root {
+                            Root::Idam => RetRoot::Idam,
+                            Root::Var(name) => match cx.param_index.get(name) {
+                                Some(k) => RetRoot::Arg(*k),
+                                None => RetRoot::Locale,
+                            },
+                        };
+                        cx.summary.ret_roots.push(rr);
                     }
                 }
                 Ok(())
@@ -8798,6 +8976,57 @@ mod tests {
                 mana b = Boite { v: 42 } ;
                 parivartya r = g(&b) ;
                 b.v = 99 ;
+                mudraya("%ld\n", r) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+
+    #[test]
+    fn test_ref_root_substituted_at_call_site() {
+        // Le résumé rend Arg(0) : la racine de la vue est le premier argument,
+        // même si un autre argument vit dans un क्षेत्रम् plus profond. La
+        // provenance seule (jointure de tous les arguments) refuserait à tort.
+        let ok = parse_and_check(
+            r#"
+            rupam Boite { v: purnanka }
+            karyam g(a: Boite&, b: Boite&) -> purnanka& {
+                pratigaccha &a.v ;
+            }
+            karyam f(p: Boite&) -> purnanka& {
+                kshetram {
+                    mana y = Boite { v: 2 } ;
+                    pratigaccha g(p, &y) ;
+                }
+            }
+            karyam mukhyam() -> purnanka {
+                mana x = Boite { v: 42 } ;
+                parivartya r = f(&x) ;
+                mudraya("%ld\n", r) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+
+    #[test]
+    fn test_ref_root_of_idam_through_method() {
+        // Une méthode rend &idam.v : la racine est l'objet de l'appelant, y
+        // compris au travers d'une chaîne de méthodes (Idam se substitue par
+        // la racine du receveur).
+        let ok = parse_and_check(
+            r#"
+            rupam Boite { v: purnanka }
+            sadhayati Boite {
+                karyam vue() -> purnanka& { pratigaccha &idam.v ; }
+                karyam vue2() -> purnanka& { pratigaccha idam.vue() ; }
+            }
+            karyam mukhyam() -> purnanka {
+                mana b = Boite { v: 7 } ;
+                parivartya r = b.vue2() ;
                 mudraya("%ld\n", r) ;
                 pratigaccha 0 ;
             }
