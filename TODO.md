@@ -378,7 +378,7 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 - [ ] `[P0]` **Fuzzing continu** :
   - [ ] `[P0]` Fuzz testing avec `cargo-fuzz` sur le parser et le lexer UTF-8 Devanāgarī pour garantir qu'aucune entrée invalide ne provoque de crash (*panic / segfault*). *(cibles, dictionnaire et job CI en place ; le premier passage guidé par la couverture demande la toolchain nightly : voir `docs/PLAN_P0.md`)*
 - [ ] `[P0/P2]` **Benchmarks comparatifs** :
-  - [ ] `[P0/P2]` Mettre en place une suite de benchmarks comparant Agni face à C, Rust et Goose (temps d'exécution et empreinte mémoire sur Data Stacks). *(une base de référence d'abord, avant les travaux de performance (P0) ; la comparaison avec C, Rust et Goose ensuite (P2))* *(la base de référence Agni contre Agni est en place dans `benches/` ; reste la comparaison avec C, Rust et Goose)*
+  - [ ] `[P0/P2]` Mettre en place une suite de benchmarks comparant Agni face à C, Rust et Goose (temps d'exécution et empreinte mémoire sur Data Stacks). *(Comparaison C/Rust livrée : `benches/compare.sh` + `benches/comparative/RESULTS.md` — parité loop_arith, écart array_index dû aux bornes ; Goose reste à mesurer quand disponible.)* *(base Agni-contre-Agni dans `benches/`)*
 - [ ] `[P0/P2]` **Pipeline CI/CD (GitHub Actions)** :
   - [ ] `[P0/P2]` Build & Test automatiques sous Linux (Ubuntu), macOS et Windows à chaque commit. *(Linux d'abord, avant les gros refactors (P0) ; macOS et Windows ensuite (P2))* *(workflow Linux poussé, run CI à vérifier ; macOS et Windows restent à faire)*
   - [ ] `[P2]` Publication automatique des releases avec binaires précompilés.

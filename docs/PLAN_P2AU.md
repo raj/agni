@@ -30,9 +30,14 @@ comme étape manuelle.
 - [ ] Plan (ce commit).
 - [x] `benches/comparative/` : `loop_arith.c/.rs`, `array_index.c/.rs`.
 - [x] `benches/compare.sh` + exécution complète, `RESULTS.md` généré.
-- [ ] Docs : `benches/README.md` (section comparaison), TODO
+- [x] Docs : `benches/README.md` (section comparaison), TODO
   ligne 381 annotée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan benchmarks comparatifs (rempli en clôture, commit de base `175b0a3`).**
+>
+> - **Livré** : kernels miroirs C/Rust (lignes de contrôle identiques vérifiées), `benches/compare.sh`, `RESULTS.md` mesuré deux fois sur cette machine (parité loop_arith ×0.93-1.04 ; array_index ×7-12, bornes par accès).
+> - **Tests unitaires** : 316 inchangé (benches hors cargo test) ; suite e2e/cli/API verte.
+> - **Inattendus** : le `goose` du PATH est l'outil de migrations SQL (homonyme sans rapport) — Goose le langage est absent, documenté dans les résultats plutôt que simulé.
+> - **Reste** : mesure Goose quand disponible, benchmarks mémoire comparés plus larges, BCE (ligne 256) qui devrait résorber l'écart array_index.
