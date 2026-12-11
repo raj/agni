@@ -1376,12 +1376,11 @@ impl Parser {
             if self.match_token(&TokenKind::DotDot) {
                 // `T[..k]` (P2 vague 9) : capacité bornée statique. `T[..]`
                 // (capacité runtime) n'est pas encore supporté.
-                if self.check(&TokenKind::RBracket) {
-                    let tok = self.peek().clone();
-                    return Err(format!(
-                        "Erreur de syntaxe à {}:{} : 'T[..]' (tableau à capacité runtime) n'est pas encore supporté ; utilisez 'T[..k]', 'T[>..]' ou 'T[k]'",
-                        tok.line, tok.col
-                    ));
+                if self.match_token(&TokenKind::RBracket) {
+                    // `T[..]` (P2 vague 12) : capacité runtime fixée à la
+                    // construction.
+                    ty = Type::DynBoundedArray(Box::new(ty));
+                    continue;
                 }
                 let n = match self.peek_kind().clone() {
                     TokenKind::IntLit(v) if v >= 0 => v as u64,

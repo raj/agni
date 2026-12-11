@@ -32,6 +32,10 @@ pub enum Type {
     /// puis longueur fixe ; poignée `i64*` vers `[len][éléments…]`
     /// exactement dimensionné sur la pile de données (comme `श्रेणी`).
     FrozenArray(Box<Type>),
+    /// Tableau à capacité runtime `T[..]` (P2 vague 12) : poignée `i64*`
+    /// vers `[len][cap][cap × elem]` exactement dimensionné à la
+    /// construction sur la pile de données ; adresse stable.
+    DynBoundedArray(Box<Type>),
     /// Référence `T&` / `const T&` (étape 9) : pointeur vers le stockage du
     /// type désigné (`pointee`), accès transparent, racine = variable hôte.
     Ref {
@@ -159,6 +163,7 @@ impl std::fmt::Display for Type {
             Type::FixedArray(elem, k) => write!(f, "{}[{}]", elem, k),
             Type::BoundedArray(elem, k) => write!(f, "{}[..{}]", elem, k),
             Type::FrozenArray(elem) => write!(f, "{}[]", elem),
+            Type::DynBoundedArray(elem) => write!(f, "{}[..]", elem),
             Type::Ref {
                 pointee,
                 is_const,

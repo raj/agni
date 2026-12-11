@@ -36,18 +36,18 @@ la construction** et longueur variable bornée par cette capacité.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Type `DynBoundedArray` : layout (`ty.rs`, poignée 8 octets),
+- [x] Type `DynBoundedArray` : layout (`ty.rs`, poignée 8 octets),
   parseur suffixe `[..]` (l'erreur dédiée de P2P retirée), validation,
   conversions (`compatible`, `holds_ds`, littéraux), résolution et
   monomorphisation.
-- [ ] Runtime C : `agni_array_new_dyn`, `agni_array_from_bytes_dyn`,
+- [x] Runtime C : `agni_array_new_dyn`, `agni_array_from_bytes_dyn`,
   promotion dyn ; déclarations dans le header LLVM du codegen.
-- [ ] Typeur : indexation, itération, méthodes (`len`/`cap`/`push`/
+- [x] Typeur : indexation, itération, méthodes (`len`/`cap`/`push`/
   `pop`/`clear`/`resize` comme les bornés).
-- [ ] Codegen : pointeur d'élément à décalage 16, création exacte,
+- [x] Codegen : pointeur d'élément à décalage 16, création exacte,
   conversions (cap source bornée préservée), tranches, push/
   rétrécissements par en-tête, `copy()`, promotion.
-- [ ] Fixtures : `run/dyn_bounded_array.ag` (création depuis littéral
+- [x] Fixtures : `run/dyn_bounded_array.ag` (création depuis littéral
   et répétition runtime, conversion avec cap préservée, push jusqu'à
   pleine, pop/resize/clear, champ, paramètre/retour promu),
   `fail/` (rétrécissement sur vue active), `panic/` (push au-delà de

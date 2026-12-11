@@ -1,0 +1,6 @@
+// PLAN_P2S — `resize` au-delà de la capacité runtime d'un `T[..]` : panic.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[..] = [1, 2];
+    b.resize(5);
+    pratigaccha 0;
+}

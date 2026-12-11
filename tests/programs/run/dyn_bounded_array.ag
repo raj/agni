@@ -1,0 +1,35 @@
+// PLAN_P2S — tableaux à capacité runtime `T[..]` : cap fixée à la
+// construction (préservée depuis un borné), push borné par panic,
+// rétrécissements par en-tête, champ, promotion au retour, copie.
+rupam PanierD { items: purnanka[..] }
+karyam fabriquer() -> purnanka[..] {
+    kshetram {
+        parivartya src: purnanka[..6] = [4, 5];
+        mana b: purnanka[..] = src;
+        b.resize(3);
+        b[2] = 6;
+        pratigaccha b;
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana f = fabriquer();
+    mudraya("%ld %ld %ld %ld\n", f.dairghyam(), f.cap(), f[0], f[2]);
+    parivartya b: purnanka[..] = [10, 20];
+    b.resize(1);
+    b.yojaya(99);
+    mana x = b.pop();
+    mudraya("%ld %ld %ld\n", x, b.dairghyam(), b.cap());
+    b.clear();
+    mudraya("%ld %ld\n", b.dairghyam(), b.cap());
+    mana r: purnanka[..] = [7; 3];
+    r.resize(2);
+    mana p = PanierD { items: [1, 2] };
+    p.items.clear();
+    p.items.yojaya(42);
+    mana c = copy(r);
+    c[0] = 70;
+    parivartya somme = 0;
+    prati v anu r { somme = somme + v; }
+    mudraya("%ld %ld %ld %ld %ld %ld\n", r.dairghyam(), r[0], p.items.dairghyam(), p.items[0], c[0], somme);
+    pratigaccha 0;
+}

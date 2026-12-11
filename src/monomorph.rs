@@ -65,6 +65,7 @@ fn ty_has_generic(ty: &Type) -> bool {
         | Type::FixedArray(e, _)
         | Type::BoundedArray(e, _)
         | Type::FrozenArray(e)
+        | Type::DynBoundedArray(e)
         | Type::Slice(e) => ty_has_generic(e),
         Type::Ref { pointee, .. } => ty_has_generic(pointee),
         Type::Vidhi { params, ret } => params.iter().any(ty_has_generic) || ty_has_generic(ret),
@@ -238,6 +239,7 @@ pub fn type_key(ty: &Type) -> String {
         Type::FixedArray(e, k) => format!("{}[{}]", type_key(e), k),
         Type::BoundedArray(e, k) => format!("{}[..{}]", type_key(e), k),
         Type::FrozenArray(e) => format!("{}[]", type_key(e)),
+        Type::DynBoundedArray(e) => format!("{}[..]", type_key(e)),
         Type::Slice(e) => format!("{}[:]", type_key(e)),
         Type::Vidhi { params, ret } => format!(
             "vidhi[{}]->{}",
@@ -788,6 +790,7 @@ impl Mono {
             | Type::FixedArray(e, _)
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
+            | Type::DynBoundedArray(e)
             | Type::Slice(e) => self.prevalidate_type(e, active_tp),
             Type::Ref { pointee, .. } => self.prevalidate_type(pointee, active_tp),
             Type::Tuple(ts) => ts
@@ -889,6 +892,7 @@ impl Mono {
             | Type::FixedArray(e, _)
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
+            | Type::DynBoundedArray(e)
             | Type::Slice(e)
             | Type::Ref { pointee: e, .. } => 1 + self.type_complexity(e),
             Type::Tuple(ts) => 1 + ts.iter().map(|t| self.type_complexity(t)).sum::<usize>(),
@@ -932,6 +936,9 @@ impl Mono {
                 Type::BoundedArray(Box::new(self.instantiate_type(e, subst)?), *k)
             }
             Type::FrozenArray(e) => Type::FrozenArray(Box::new(self.instantiate_type(e, subst)?)),
+            Type::DynBoundedArray(e) => {
+                Type::DynBoundedArray(Box::new(self.instantiate_type(e, subst)?))
+            }
             Type::Slice(e) => Type::Slice(Box::new(self.instantiate_type(e, subst)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -1398,6 +1405,9 @@ impl Mono {
                 Type::BoundedArray(Box::new(self.subst_type_rec(*e, subst)?), k)
             }
             Type::FrozenArray(e) => Type::FrozenArray(Box::new(self.subst_type_rec(*e, subst)?)),
+            Type::DynBoundedArray(e) => {
+                Type::DynBoundedArray(Box::new(self.subst_type_rec(*e, subst)?))
+            }
             Type::Slice(e) => Type::Slice(Box::new(self.subst_type_rec(*e, subst)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -2920,7 +2930,7 @@ impl Mono {
     ) -> Result<Type, LowerErr> {
         let obj_ty = deref_type(&self.lower_expr(object, None, env)?);
         match &obj_ty {
-            Type::Shreni(elem_ty) => {
+            Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) | Type::DynBoundedArray(elem_ty) => {
                 if !type_args.is_empty() {
                     return Err(LowerErr::Diag(Diag::error(format!(
                         "Erreur de typage : la méthode '{}' sur श्रेणी n'accepte pas de paramètres de type",
@@ -3163,6 +3173,9 @@ impl Mono {
                 Type::BoundedArray(Box::new(self.partial_subst(e, bindings)), *k)
             }
             Type::FrozenArray(e) => Type::FrozenArray(Box::new(self.partial_subst(e, bindings))),
+            Type::DynBoundedArray(e) => {
+                Type::DynBoundedArray(Box::new(self.partial_subst(e, bindings)))
+            }
             Type::Slice(e) => Type::Slice(Box::new(self.partial_subst(e, bindings))),
             Type::Ref {
                 pointee,
@@ -3208,9 +3221,10 @@ impl Mono {
         }
         match (pattern, actual) {
             (
-                Type::Shreni(p) | Type::FrozenArray(p),
+                Type::Shreni(p) | Type::FrozenArray(p) | Type::DynBoundedArray(p),
                 Type::Shreni(a)
                 | Type::FrozenArray(a)
+                | Type::DynBoundedArray(a)
                 | Type::Slice(a)
                 | Type::FixedArray(a, _)
                 | Type::BoundedArray(a, _),
@@ -3220,6 +3234,7 @@ impl Mono {
                 Type::Slice(a)
                 | Type::Shreni(a)
                 | Type::FrozenArray(a)
+                | Type::DynBoundedArray(a)
                 | Type::FixedArray(a, _)
                 | Type::BoundedArray(a, _),
             ) => self.unify_type(p, a, is_lit, bindings),
@@ -3340,6 +3355,7 @@ fn elem_type_of(ty: &Type) -> Option<Type> {
         | Type::FixedArray(e, _)
         | Type::BoundedArray(e, _)
         | Type::FrozenArray(e)
+        | Type::DynBoundedArray(e)
         | Type::Slice(e) => Some((**e).clone()),
         _ => None,
     }

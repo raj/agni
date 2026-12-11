@@ -285,6 +285,9 @@ impl Names {
             Type::FrozenArray(elem) => {
                 Type::FrozenArray(Box::new(self.expand(elem, ns, tp, path)?))
             }
+            Type::DynBoundedArray(elem) => {
+                Type::DynBoundedArray(Box::new(self.expand(elem, ns, tp, path)?))
+            }
             Type::FixedArray(elem, k) => {
                 Type::FixedArray(Box::new(self.expand(elem, ns, tp, path)?), *k)
             }

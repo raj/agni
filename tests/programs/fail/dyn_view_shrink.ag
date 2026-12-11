@@ -1,0 +1,7 @@
+// PLAN_P2S — le blocage des vues actives vaut pour les `T[..]`.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[..] = [1, 2];
+    parivartya e = &b[0];
+    b.clear();
+    pratigaccha 0;
+}

@@ -598,6 +598,35 @@ int64_t* agni_array_new(int64_t len, uint64_t elem_size) {
     return arr;
 }
 
+// Tableau dyn-borné `T[..]` (P2 vague 12) : allocation
+// [len i64][cap i64][cap éléments] exactement dimensionnée à la
+// capacité, zéro-initialisée ; l'adresse ne bouge jamais (push en place).
+int64_t* agni_array_new_dyn(int64_t len, int64_t cap, uint64_t elem_size) {
+    if (len < 0 || cap < len) {
+        agni_panic("T[..] : longueur/capacité invalide à la construction");
+    }
+    if (elem_size == 0) {
+        agni_panic("Taille d'élément nulle interdite");
+    }
+    if ((uint64_t)cap > (UINT64_MAX - 16) / elem_size) {
+        agni_panic("T[..] : taille de tableau trop grande (débordement)");
+    }
+    uint64_t bytes = 16 + (uint64_t)cap * elem_size;
+    int64_t* arr = (int64_t*)agni_stack_alloc(bytes);
+    arr[0] = len;
+    arr[1] = cap;
+    memset(arr + 2, 0, (size_t)cap * elem_size);
+    return arr;
+}
+
+int64_t* agni_array_from_bytes_dyn(const uint8_t* p, int64_t len, int64_t cap, uint64_t elem_size) {
+    int64_t* arr = agni_array_new_dyn(len, cap, elem_size);
+    if (len > 0) {
+        memcpy(arr + 2, p, (size_t)len * elem_size);
+    }
+    return arr;
+}
+
 // Arguments du programme : tableau de chaînes (chaque élément est un
 // tableau d'octets en-tête, étape 11) ; [0] est le chemin du programme.
 int64_t* agni_args(void) {
@@ -897,6 +926,37 @@ uint64_t agni_promote_begin(uint64_t entry_top, int64_t marks0) {
     }
     common->top += padding;
     return common->top;
+}
+
+// Promotion d'un `T[..]` : copie `16 + cap × taille` octets (la capacité
+// est observable, elle survit au retour).
+static void agni_check_dyn(const int64_t* arr, uint64_t elem_size, const char* what) {
+    if (!arr) {
+        agni_panic(what);
+    }
+    if (elem_size == 0 || arr[0] < 0 || arr[1] < arr[0]
+        || (uint64_t)arr[1] > (UINT64_MAX - 16) / elem_size) {
+        agni_panic("Promotion d'un T[..] de taille invalide");
+    }
+}
+
+int64_t* agni_promote_clone_dyn(int64_t* arr, uint64_t elem_size, uint64_t entry_top) {
+    agni_check_dyn(arr, elem_size, "Promotion d'un T[..] nul au retour (Null pointer)");
+    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
+    const char* v = (const char*)arr;
+    if (v >= common->base && v < common->base + entry_top) {
+        return arr;
+    }
+    uint64_t bytes = 16 + (uint64_t)arr[1] * elem_size;
+    char* res = (char*)agni_stack_alloc(bytes);
+    memcpy(res, arr, bytes);
+    return (int64_t*)res;
+}
+
+int64_t* agni_array_promote_dyn(int64_t* arr, uint64_t elem_size, uint64_t entry_top, int64_t marks0) {
+    agni_check_dyn(arr, elem_size, "Promotion d'un T[..] nul au retour (Null pointer)");
+    uint64_t bytes = 16 + (uint64_t)arr[1] * elem_size;
+    return (int64_t*)agni_promote_bytes(arr, bytes, entry_top, marks0);
 }
 
 int64_t* agni_promote_clone_array(int64_t* arr, uint64_t elem_size, uint64_t entry_top) {

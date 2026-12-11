@@ -1,0 +1,6 @@
+// PLAN_P2S — `योजय` au-delà de la capacité runtime d'un `T[..]` : panic.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[..] = [1, 2];
+    b.yojaya(3);
+    pratigaccha 0;
+}

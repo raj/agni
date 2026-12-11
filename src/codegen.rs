@@ -453,7 +453,7 @@ impl CodeGen {
             Type::Satyam => "i1".to_string(),
             Type::Shunyam => "void".to_string(),
             Type::Custom(name) => self.custom_ty(name),
-            Type::Shreni(_) | Type::FrozenArray(_) => "i64*".to_string(),
+            Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) => "i64*".to_string(),
             Type::FixedArray(elem, k) => format!("[{} x {}]", k, self.llvm_type(elem)),
             Type::BoundedArray(elem, k) => {
                 format!("{{ i64, [{} x {}] }}", k, self.llvm_type(elem))
@@ -501,6 +501,7 @@ impl CodeGen {
             Type::Float(_) => "0.0",
             Type::Shreni(_)
             | Type::FrozenArray(_)
+            | Type::DynBoundedArray(_)
             | Type::Nadi
             | Type::Pratijna
             | Type::Ref { .. }
@@ -530,7 +531,8 @@ impl CodeGen {
             | Type::Slice(e)
             | Type::FixedArray(e, _)
             | Type::BoundedArray(e, _)
-            | Type::FrozenArray(e) => self.check_layout_known(e),
+            | Type::FrozenArray(e)
+            | Type::DynBoundedArray(e) => self.check_layout_known(e),
             Type::Ref { pointee, .. } => self.check_layout_known(pointee),
             Type::Tuple(ts) => ts.iter().try_for_each(|t| self.check_layout_known(t)),
             Type::TypeParam(n) => Err(format!(
@@ -702,6 +704,66 @@ impl CodeGen {
         self.emit_array_element_ptr_unchecked(slot, idx, elem_ty, out)
     }
 
+    /// Capacité courante d'un `T[..]` : charge l'en-tête `cap` (slot 1).
+    fn dyn_header_cap(&mut self, arr: &str, out: &mut String) -> String {
+        let slot = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds i64, i64* {}, i64 1\n",
+            slot, arr
+        ));
+        let r = self.new_reg();
+        out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", r, slot));
+        r
+    }
+
+    /// Pointeur d'élément d'un `T[..]` sans contrôle (décalage 16).
+    fn dyn_elem_ptr_unchecked(
+        &mut self,
+        arr: &str,
+        idx: &str,
+        elem_ty: &Type,
+        out: &mut String,
+    ) -> String {
+        let elem_ty_str = self.llvm_type(elem_ty);
+        let bytes = self.new_reg();
+        out.push_str(&format!("  {} = bitcast i64* {} to i8*\n", bytes, arr));
+        let first = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds i8, i8* {}, i64 16\n",
+            first, bytes
+        ));
+        let typed = self.new_reg();
+        out.push_str(&format!(
+            "  {} = bitcast i8* {} to {}*\n",
+            typed, first, elem_ty_str
+        ));
+        let ptr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
+            ptr, elem_ty_str, elem_ty_str, typed, idx
+        ));
+        ptr
+    }
+
+    /// Pointeur d'élément d'un `T[..]` contrôlé contre la longueur.
+    fn dyn_elem_ptr(&mut self, arr: &str, idx: &str, elem_ty: &Type, out: &mut String) -> String {
+        let len = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64 @agni_array_len(i64* {})\n",
+            len, arr
+        ));
+        out.push_str(&format!(
+            "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+            idx, len
+        ));
+        self.dyn_elem_ptr_unchecked(arr, idx, elem_ty, out)
+    }
+
+    /// Écrit la longueur d'un `T[..]` dans son en-tête (slot 0).
+    fn dyn_store_len(&mut self, arr: &str, v: &str, out: &mut String) {
+        out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", v, arr));
+    }
+
     fn emit_array_element_ptr(
         &mut self,
         arr: &str,
@@ -789,7 +851,8 @@ impl CodeGen {
             | Type::Slice(e)
             | Type::FixedArray(e, _)
             | Type::BoundedArray(e, _)
-            | Type::FrozenArray(e) => (**e).clone(),
+            | Type::FrozenArray(e)
+            | Type::DynBoundedArray(e) => (**e).clone(),
             other => {
                 let _ = other;
                 Type::Int(IntKind::U8)
@@ -813,6 +876,15 @@ impl CodeGen {
             Type::BoundedArray(elem, _) => {
                 let len = self.bounded_header_len(val, ty, out);
                 let data = self.emit_array_element_ptr_unchecked(val, "0", elem, out);
+                (data, len)
+            }
+            Type::DynBoundedArray(elem) => {
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, val
+                ));
+                let data = self.dyn_elem_ptr_unchecked(val, "0", elem, out);
                 (data, len)
             }
             _ => (val.to_string(), "0".to_string()),
@@ -907,6 +979,15 @@ impl CodeGen {
             Type::FixedArray(elem, k) => {
                 let ptr = self.emit_fixed_gep(&arr_val, &arr_ty, "0", false, out);
                 ((**elem).clone(), ptr, k.to_string())
+            }
+            Type::DynBoundedArray(elem) => {
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, arr_val
+                ));
+                let ptr = self.dyn_elem_ptr_unchecked(&arr_val, "0", elem, out);
+                ((**elem).clone(), ptr, len)
             }
             Type::BoundedArray(elem, _) => {
                 let len = self.bounded_header_len(&arr_val, &arr_ty, out);
@@ -1043,7 +1124,8 @@ impl CodeGen {
                 Type::Slice(_)
                 | Type::FixedArray(_, _)
                 | Type::BoundedArray(_, _)
-                | Type::FrozenArray(_),
+                | Type::FrozenArray(_)
+                | Type::DynBoundedArray(_),
             ) => te,
             (
                 Type::FrozenArray(te),
@@ -1053,6 +1135,15 @@ impl CodeGen {
                 | Type::Shreni(_)
                 | Type::FrozenArray(_),
             ) => te,
+            (
+                Type::DynBoundedArray(te),
+                Type::Slice(_)
+                | Type::FixedArray(_, _)
+                | Type::BoundedArray(_, _)
+                | Type::Shreni(_)
+                | Type::FrozenArray(_)
+                | Type::DynBoundedArray(_),
+            ) => te,
             _ => return None,
         };
         let val_elem = match val_ty {
@@ -1060,7 +1151,8 @@ impl CodeGen {
             | Type::FixedArray(e, _)
             | Type::BoundedArray(e, _)
             | Type::Shreni(e)
-            | Type::FrozenArray(e) => (**e).clone(),
+            | Type::FrozenArray(e)
+            | Type::DynBoundedArray(e) => (**e).clone(),
             _ => return None,
         };
         if **te != val_elem {
@@ -1072,10 +1164,24 @@ impl CodeGen {
             std::result::Result::Err(e) => return Some(std::result::Result::Err(e)),
         };
         let r = self.new_reg();
-        out.push_str(&format!(
-            "  {} = call i64* @agni_array_from_bytes(i8* {}, i64 {}, i64 {})\n",
-            r, data, len, elem_size
-        ));
+        if matches!(target, Type::DynBoundedArray(_)) {
+            // Capacité de la copie : borne k préservée, cap dyn préservée,
+            // sinon la longueur source.
+            let cap = match val_ty {
+                Type::BoundedArray(_, k) => k.to_string(),
+                Type::DynBoundedArray(_) => self.dyn_header_cap(&val, out),
+                _ => len.clone(),
+            };
+            out.push_str(&format!(
+                "  {} = call i64* @agni_array_from_bytes_dyn(i8* {}, i64 {}, i64 {}, i64 {})\n",
+                r, data, len, cap, elem_size
+            ));
+        } else {
+            out.push_str(&format!(
+                "  {} = call i64* @agni_array_from_bytes(i8* {}, i64 {}, i64 {})\n",
+                r, data, len, elem_size
+            ));
+        }
         Some(Ok(r))
     }
 
@@ -1360,6 +1466,17 @@ impl CodeGen {
                         self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
                     return Ok((val, target));
                 }
+                Type::DynBoundedArray(elem_ty) => {
+                    let (val, ty) =
+                        self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
+                    let converted =
+                        self.try_shreni_convert(val, &ty, &target, out)
+                            .ok_or_else(|| {
+                                "Erreur interne : conversion de répétition vers T[..] impossible"
+                                    .to_string()
+                            })?;
+                    return Ok((converted?, target));
+                }
                 Type::Slice(elem_ty) => {
                     let (val, ty) =
                         self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
@@ -1411,6 +1528,17 @@ impl CodeGen {
                         self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
                     return Ok((val, target));
                 }
+                Type::DynBoundedArray(elem_ty) => {
+                    let (val, ty) =
+                        self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
+                    let converted =
+                        self.try_shreni_convert(val, &ty, &target, out)
+                            .ok_or_else(|| {
+                                "Erreur interne : conversion de littéral vers T[..] impossible"
+                                    .to_string()
+                            })?;
+                    return Ok((converted?, target));
+                }
                 Type::Slice(elem_ty) => {
                     let (val, ty) =
                         self.generate_array_literal(elements, Some(elem_ty), locals, out)?;
@@ -1433,7 +1561,8 @@ impl CodeGen {
                 | Type::Slice(e)
                 | Type::FixedArray(e, _)
                 | Type::BoundedArray(e, _)
-                | Type::FrozenArray(e) => Some((**e).clone()),
+                | Type::FrozenArray(e)
+                | Type::DynBoundedArray(e) => Some((**e).clone()),
                 _ => None,
             }
         };
@@ -1444,21 +1573,24 @@ impl CodeGen {
                     | Type::FixedArray(_, _)
                     | Type::BoundedArray(_, _)
                     | Type::FrozenArray(_)
+                    | Type::DynBoundedArray(_)
             )
             && fam_elem(&val_ty).as_ref() == Some(te)
         {
             return self.generate_slice_creation(val, val_ty, None, None, false, locals, out);
         }
-        let converted = if matches!(target, Type::Shreni(_) | Type::FrozenArray(_))
-            && matches!(
-                val_ty,
-                Type::Slice(_)
-                    | Type::FixedArray(_, _)
-                    | Type::BoundedArray(_, _)
-                    | Type::FrozenArray(_)
-                    | Type::Shreni(_)
-            )
-            && val_ty != target
+        let converted = if matches!(
+            target,
+            Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_)
+        ) && matches!(
+            val_ty,
+            Type::Slice(_)
+                | Type::FixedArray(_, _)
+                | Type::BoundedArray(_, _)
+                | Type::FrozenArray(_)
+                | Type::Shreni(_)
+                | Type::DynBoundedArray(_)
+        ) && val_ty != target
             && fam_elem(&val_ty).is_some()
         {
             self.try_shreni_convert(val.clone(), &val_ty, &target, out)
@@ -1476,6 +1608,15 @@ impl CodeGen {
             let elem_ty = (**elem_ty).clone();
             let cap = *cap;
             let (src_base, src_len) = match &val_ty {
+                Type::DynBoundedArray(e) => {
+                    let len = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = call i64 @agni_array_len(i64* {})\n",
+                        len, val
+                    ));
+                    let base = self.dyn_elem_ptr_unchecked(&val, "0", e, out);
+                    (base, len)
+                }
                 Type::Shreni(e) | Type::FrozenArray(e) => {
                     let len = self.new_reg();
                     out.push_str(&format!(
@@ -1827,6 +1968,10 @@ impl CodeGen {
                     }
                     Type::BoundedArray(elem_ty, _) => {
                         let ptr = self.bounded_elem_ptr(&arr_val, &arr_ty, elem_ty, &idx_val, out);
+                        Ok((ptr, (**elem_ty).clone()))
+                    }
+                    Type::DynBoundedArray(elem_ty) => {
+                        let ptr = self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out);
                         Ok((ptr, (**elem_ty).clone()))
                     }
                     other => Err(format!(
@@ -2548,7 +2693,7 @@ impl CodeGen {
 
     fn ty_holds_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
-            Type::Shreni(_) | Type::FrozenArray(_) => true,
+            Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) => true,
             // Une tranche en elle-même n'exige rien : sa valeur se recopie
             // telle quelle, et le typeur refuse qu'elle vise un stockage
             // local. Seul un payload de जाति en demande la promotion.
@@ -2605,6 +2750,7 @@ impl CodeGen {
             Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) => {
                 self.emit_promote_shreni_body(elem_ty, &mut body)?
             }
+            Type::DynBoundedArray(elem_ty) => self.emit_promote_dyn_body(elem_ty, &mut body)?,
             Type::FixedArray(elem_ty, k) => {
                 self.emit_promote_fixed_body(&ty_llvm, elem_ty, *k, &mut body)?
             }
@@ -2662,6 +2808,63 @@ impl CodeGen {
         body.push_str(&format!(
             "  call void {}({}* {}, i64 %arg.entry_top, i64 %arg.delta)\n",
             m_helper, m_llvm, m_ptr
+        ));
+        Ok(())
+    }
+
+    /// Promotion d'un `T[..]` : clone runtime préservant len+cap
+    /// (`agni_promote_clone_dyn`), puis promotion récursive des éléments
+    /// à décalage 16.
+    fn emit_promote_dyn_body(&mut self, elem_ty: &Type, body: &mut String) -> Result<(), Diag> {
+        let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
+        let arr = self.new_reg();
+        body.push_str(&format!("  {} = load i64*, i64** %arg.ptr, align 8\n", arr));
+        let cloned = self.new_reg();
+        body.push_str(&format!(
+            "  {} = call i64* @agni_promote_clone_dyn(i64* {}, i64 {}, i64 %arg.entry_top)\n",
+            cloned, arr, elem_size
+        ));
+        let changed = self.new_reg();
+        body.push_str(&format!(
+            "  {} = icmp ne i64* {}, {}\n",
+            changed, cloned, arr
+        ));
+        let lbl_clone = self.new_label("prom.dyn");
+        let lbl_done = self.new_label("prom.dyndone");
+        body.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n{}:\n",
+            changed, lbl_clone, lbl_done, lbl_clone
+        ));
+        if self.ty_holds_ds(elem_ty) {
+            let elem_llvm = self.llvm_type(elem_ty);
+            let elem_helper = self.ensure_promote_helper(elem_ty)?;
+            let len = self.new_reg();
+            body.push_str(&format!("  {} = load i64, i64* {}, align 8\n", len, cloned));
+            let data_i64 = self.new_reg();
+            body.push_str(&format!(
+                "  {} = getelementptr inbounds i64, i64* {}, i64 2\n",
+                data_i64, cloned
+            ));
+            let data_typed = self.new_reg();
+            body.push_str(&format!(
+                "  {} = bitcast i64* {} to {}*\n",
+                data_typed, data_i64, elem_llvm
+            ));
+            self.emit_promote_index_loop(&len, &elem_llvm, &data_typed, &elem_helper, false, body);
+        }
+        let c_int = self.new_reg();
+        body.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", c_int, cloned));
+        let f_int = self.new_reg();
+        body.push_str(&format!("  {} = sub i64 {}, %arg.delta\n", f_int, c_int));
+        let f_ptr = self.new_reg();
+        body.push_str(&format!("  {} = inttoptr i64 {} to i64*\n", f_ptr, f_int));
+        body.push_str(&format!(
+            "  store i64* {}, i64** %arg.ptr, align 8\n",
+            f_ptr
+        ));
+        body.push_str(&format!(
+            "  br label %{}\n{}:\n  ret void\n",
+            lbl_done, lbl_done
         ));
         Ok(())
     }
@@ -3316,6 +3519,7 @@ impl CodeGen {
                     Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
@@ -3346,6 +3550,9 @@ impl CodeGen {
                         }
                         Type::BoundedArray(elem_ty, _) => {
                             self.bounded_elem_ptr(&arr_val, ct, elem_ty, &idx_val, out)
+                        }
+                        Type::DynBoundedArray(elem_ty) => {
+                            self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
@@ -3422,6 +3629,7 @@ impl CodeGen {
                     Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
@@ -3456,6 +3664,9 @@ impl CodeGen {
                         }
                         Type::BoundedArray(elem_ty, _) => {
                             self.bounded_elem_ptr(&arr_val, ct, elem_ty, &idx_val, out)
+                        }
+                        Type::DynBoundedArray(elem_ty) => {
+                            self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
@@ -3561,7 +3772,10 @@ impl CodeGen {
                         }
                     },
                 };
-                if !matches!(var_ty, Type::Shreni(_) | Type::BoundedArray(_, _)) {
+                if !matches!(
+                    var_ty,
+                    Type::Shreni(_) | Type::BoundedArray(_, _) | Type::DynBoundedArray(_)
+                ) {
                     return Err(format!(
                         "La méthode 'योजय' (push) cible une variable non-tableau : '{}'",
                         name
@@ -4259,6 +4473,26 @@ impl CodeGen {
                 let (iv, it) = self.generate_expr(iter, locals, out)?;
                 let (iv, it) = self.deref_if_ref(iv, &it, out);
                 match it {
+                    Type::DynBoundedArray(elem) => {
+                        let len = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = call i64 @agni_array_len(i64* {})\n",
+                            len, iv
+                        ));
+                        let bc = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = getelementptr inbounds i64, i64* {}, i64 1\n",
+                            bc, iv
+                        ));
+                        element_source = Some((bc, (*elem).clone(), ForContainer::Header));
+                        (
+                            (*elem).clone(),
+                            Type::Int(IntKind::I64),
+                            "0".to_string(),
+                            len,
+                            false,
+                        )
+                    }
                     Type::Shreni(elem) | Type::FrozenArray(elem) => {
                         let len = self.new_reg();
                         out.push_str(&format!(
@@ -4847,7 +5081,7 @@ impl CodeGen {
                     },
                 };
                 let obj_val = self.load_value(&var_ty, &slot, out);
-                if matches!(var_ty, Type::BoundedArray(_, _)) {
+                if matches!(var_ty, Type::BoundedArray(_, _) | Type::DynBoundedArray(_)) {
                     (obj_val, var_ty, PushTarget::Inline)
                 } else {
                     let stack_id = self
@@ -4883,6 +5117,7 @@ impl CodeGen {
         let (elem_ty, bounded_cap) = match &obj_ty {
             Type::Shreni(e) => ((**e).clone(), None),
             Type::BoundedArray(e, k) => ((**e).clone(), Some(*k)),
+            Type::DynBoundedArray(e) => ((**e).clone(), None),
             other => {
                 return Err(format!(
                     "La méthode 'योजय' (yojaya / push) s'applique à une श्रेणi (tableau), trouvé '{}'",
@@ -4891,13 +5126,31 @@ impl CodeGen {
             }
         };
         let elem_ty = &elem_ty;
+        let dyn_bounded = matches!(obj_ty, Type::DynBoundedArray(_));
         let (val, val_ty) = self.generate_expr(&args[0], locals, out)?;
         let val = match self.try_shreni_convert(val.clone(), &val_ty, elem_ty, out) {
             Some(r) => r?,
             None => self.coerce(val, &args[0], &val_ty, elem_ty, out)?,
         };
         let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
-        let (old_len, new_ptr) = if let Some(cap) = bounded_cap {
+        let (old_len, new_ptr) = if dyn_bounded {
+            // Dyn-borné : en-tête en place, jamais de recopie ; panic si
+            // la longueur atteint la capacité runtime.
+            let len = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call i64 @agni_array_len(i64* {})\n",
+                len, obj_val
+            ));
+            let cap = self.dyn_header_cap(&obj_val, out);
+            let over = self.new_reg();
+            out.push_str(&format!("  {} = icmp sge i64 {}, {}\n", over, len, cap));
+            self.emit_panic_if(
+                &over,
+                "push (योजय) : capacité du tableau borné dépassée",
+                out,
+            );
+            (len, obj_val.clone())
+        } else if let Some(cap) = bounded_cap {
             // Borné : en-tête en place, jamais de recopie ; panic si pleine.
             let len = self.bounded_header_len(&obj_val, &obj_ty, out);
             let over = self.new_reg();
@@ -4932,7 +5185,11 @@ impl CodeGen {
             (old_len, new_ptr)
         };
         // `old_len` (< nouvelle longueur) est valide par construction.
-        let dst = self.emit_array_element_ptr_unchecked(&new_ptr, &old_len, elem_ty, out);
+        let dst = if dyn_bounded {
+            self.dyn_elem_ptr_unchecked(&new_ptr, &old_len, elem_ty, out)
+        } else {
+            self.emit_array_element_ptr_unchecked(&new_ptr, &old_len, elem_ty, out)
+        };
         let elem_ty_str = self.llvm_type(elem_ty);
         if matches!(elem_ty, Type::Custom(_)) {
             self.emit_copy(&elem_ty_str, &val, &dst, out);
@@ -4945,6 +5202,11 @@ impl CodeGen {
                 dst,
                 llvm_align(elem_ty)
             ));
+        }
+        if dyn_bounded {
+            let next = self.new_reg();
+            out.push_str(&format!("  {} = add i64 {}, 1\n", next, old_len));
+            self.dyn_store_len(&obj_val, &next, out);
         }
         if bounded_cap.is_some() {
             let next = self.new_reg();
@@ -4959,6 +5221,7 @@ impl CodeGen {
             out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", next, bc));
         }
         if bounded_cap.is_none()
+            && !dyn_bounded
             && let PushTarget::FieldSlot(f_ptr) = target
         {
             out.push_str(&format!(
@@ -5016,6 +5279,95 @@ impl CodeGen {
                 ));
             }
         };
+        if let Type::DynBoundedArray(elem_ty) = &obj_ty {
+            // Dyn-borné : en-têtes runtime (len slot 0, cap slot 1),
+            // décalage éléments 16, adresse stable.
+            let elem_ty = (**elem_ty).clone();
+            let len_reg = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call i64 @agni_array_len(i64* {})\n",
+                len_reg, obj_val
+            ));
+            match method {
+                "pop" => {
+                    let is_empty = self.new_reg();
+                    out.push_str(&format!("  {} = icmp eq i64 {}, 0\n", is_empty, len_reg));
+                    self.emit_panic_if(
+                        &is_empty,
+                        "pop() sur un tableau borné vide (rétrécissement impossible)",
+                        out,
+                    );
+                    let idx = self.new_reg();
+                    out.push_str(&format!("  {} = sub i64 {}, 1\n", idx, len_reg));
+                    let elem_ptr = self.dyn_elem_ptr_unchecked(&obj_val, &idx, &elem_ty, out);
+                    let val = self.load_value(&elem_ty, &elem_ptr, out);
+                    self.dyn_store_len(&obj_val, &idx, out);
+                    return Ok((val, elem_ty));
+                }
+                "clear" => {
+                    self.dyn_store_len(&obj_val, "0", out);
+                    return Ok((obj_val.clone(), obj_ty.clone()));
+                }
+                _ => {
+                    // resize : borné par la capacité runtime.
+                    let (n_raw, n_ty) = self.generate_expr(&args[0], locals, out)?;
+                    let n = self.emit_convert(&n_raw, &n_ty, &Type::Int(IntKind::I64), out)?;
+                    let cap_reg = self.dyn_header_cap(&obj_val, out);
+                    let over = self.new_reg();
+                    out.push_str(&format!("  {} = icmp sgt i64 {}, {}\n", over, n, cap_reg));
+                    self.emit_panic_if(
+                        &over,
+                        "resize : nouvelle longueur au-delà de la capacité du tableau borné",
+                        out,
+                    );
+                    let growing = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = icmp sgt i64 {}, {}\n",
+                        growing, n, len_reg
+                    ));
+                    let grow_lbl = self.new_label("dynbound.grow");
+                    let done_lbl = self.new_label("dynbound.growdone");
+                    out.push_str(&format!(
+                        "  br i1 {}, label %{}, label %{}\n",
+                        growing, grow_lbl, done_lbl
+                    ));
+                    out.push_str(&format!("{}:\n", grow_lbl));
+                    let zero_val: String = match &elem_ty {
+                        Type::Custom(_)
+                        | Type::FixedArray(_, _)
+                        | Type::BoundedArray(_, _)
+                        | Type::FrozenArray(_)
+                        | Type::DynBoundedArray(_)
+                        | Type::Slice(_) => {
+                            let tmp = self.alloca(&elem_ty);
+                            let ty_str = self.llvm_type(&elem_ty);
+                            out.push_str(&format!(
+                                "  store {} zeroinitializer, {}* {}\n",
+                                ty_str, ty_str, tmp
+                            ));
+                            tmp
+                        }
+                        _ => self.default_value(&elem_ty).to_string(),
+                    };
+                    let diff = self.new_reg();
+                    out.push_str(&format!("  {} = sub i64 {}, {}\n", diff, n, len_reg));
+                    let elem_c = elem_ty.clone();
+                    let obj_c = obj_val.clone();
+                    let len_c = len_reg.clone();
+                    self.emit_counted_loop(&diff, out, &mut |cg, idx, out| {
+                        let pos = cg.new_reg();
+                        out.push_str(&format!("  {} = add i64 {}, {}\n", pos, len_c, idx));
+                        let dst = cg.dyn_elem_ptr_unchecked(&obj_c, &pos, &elem_c, out);
+                        cg.store_value(&elem_c, &zero_val, &dst, out)?;
+                        Ok(())
+                    })?;
+                    out.push_str(&format!("  br label %{}\n", done_lbl));
+                    out.push_str(&format!("{}:\n", done_lbl));
+                    self.dyn_store_len(&obj_val, &n, out);
+                    return Ok((obj_val.clone(), obj_ty.clone()));
+                }
+            }
+        }
         if let Type::BoundedArray(elem_ty, cap) = &obj_ty {
             let elem_ty = (**elem_ty).clone();
             let cap = *cap;
@@ -5520,7 +5872,9 @@ impl CodeGen {
                         let (_, len) = self.slice_field_ptrs(&obj_val, elem, out);
                         return Ok((len, Type::Int(IntKind::I64)));
                     }
-                    if let Type::Shreni(_) | Type::FrozenArray(_) = obj_ty {
+                    if let Type::Shreni(_) | Type::FrozenArray(_) | Type::DynBoundedArray(_) =
+                        obj_ty
+                    {
                         let len_reg = self.new_reg();
                         out.push_str(&format!(
                             "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -5543,6 +5897,10 @@ impl CodeGen {
                         Type::Slice(elem) => {
                             let (_, len) = self.slice_field_ptrs(&obj_val, elem, out);
                             return Ok((len, Type::Int(IntKind::I64)));
+                        }
+                        Type::DynBoundedArray(_) => {
+                            let cap_reg = self.dyn_header_cap(&obj_val, out);
+                            return Ok((cap_reg, Type::Int(IntKind::I64)));
                         }
                         Type::FrozenArray(_) => {
                             let len_reg = self.new_reg();
@@ -5841,6 +6199,7 @@ impl CodeGen {
                     Type::Shreni(e) | Type::FrozenArray(e) => ((**e).clone(), None),
                     Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
+                    Type::DynBoundedArray(e) => ((**e).clone(), Some(arr_ty.clone())),
                     Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
                     other => {
                         return Err(format!(
@@ -5864,6 +6223,9 @@ impl CodeGen {
                         }
                         Type::BoundedArray(elem_ty, _) => {
                             self.bounded_elem_ptr(&arr_val, ct, elem_ty, &idx_val, out)
+                        }
+                        Type::DynBoundedArray(elem_ty) => {
+                            self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
@@ -6998,6 +7360,15 @@ impl CodeGen {
                 let base = self.emit_array_element_ptr_unchecked(&val, "0", elem, out);
                 Ok((base, (**elem).clone(), len))
             }
+            Type::DynBoundedArray(elem) => {
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, val
+                ));
+                let base = self.dyn_elem_ptr_unchecked(&val, "0", elem, out);
+                Ok((base, (**elem).clone(), len))
+            }
             Type::Slice(elem) => {
                 let (base, len) = self.slice_field_ptrs(&val, elem, out);
                 Ok((base, (**elem).clone(), len))
@@ -7027,6 +7398,33 @@ impl CodeGen {
             Type::Ref { .. } => {
                 let (v, t) = self.deref_if_ref(val, ty, out);
                 self.generate_deep_copy(v, &t, _locals, out)
+            }
+            Type::DynBoundedArray(elem) => {
+                let elem = (**elem).clone();
+                let (elem_size, _) = self.layout_size_and_align(&elem)?;
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, val
+                ));
+                let cap = self.dyn_header_cap(&val, out);
+                let arr = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_new_dyn(i64 {}, i64 {}, i64 {})\n",
+                    arr, len, cap, elem_size
+                ));
+                let src_base = self.dyn_elem_ptr_unchecked(&val, "0", &elem, out);
+                let dst_base = self.dyn_elem_ptr_unchecked(&arr, "0", &elem, out);
+                let elem_c = elem.clone();
+                self.emit_counted_loop(&len, out, &mut |cg, idx, out| {
+                    let sptr = cg.elem_ptr_at(&src_base, &elem_c, idx, out);
+                    let sval = cg.load_value(&elem_c, &sptr, out);
+                    let (copied, _) = cg.generate_deep_copy(sval, &elem_c, _locals, out)?;
+                    let dptr = cg.elem_ptr_at(&dst_base, &elem_c, idx, out);
+                    cg.store_value(&elem_c, &copied, &dptr, out)?;
+                    Ok(())
+                })?;
+                Ok((arr, ty.clone()))
             }
             Type::FrozenArray(elem) => {
                 let (arr, _) = self.generate_deep_copy(
@@ -7424,6 +7822,10 @@ declare i64 @agni_mark_depth()
 declare i64* @agni_array_promote(i64*, i64, i64, i64)
 declare i64 @agni_promote_begin(i64, i64)
 declare i64* @agni_promote_clone_array(i64*, i64, i64)
+declare i64* @agni_array_new_dyn(i64, i64, i64)
+declare i64* @agni_array_from_bytes_dyn(i8*, i64, i64, i64)
+declare i64* @agni_promote_clone_dyn(i64*, i64, i64)
+declare i64* @agni_array_promote_dyn(i64*, i64, i64, i64)
 declare void @agni_promote_finish(i64, i64)
 declare void @agni_bounds_check(i64, i64)
 declare i64* @agni_array_from_bytes(i8*, i64, i64)
@@ -7769,7 +8171,7 @@ fn llvm_align(ty: &Type) -> usize {
         Type::Float(FloatKind::F32) => 4,
         Type::FixedArray(elem, _) => llvm_align(elem),
         Type::BoundedArray(elem, _) => llvm_align(elem).max(8),
-        Type::FrozenArray(_) => 8,
+        Type::FrozenArray(_) | Type::DynBoundedArray(_) => 8,
         _ => 8,
     }
 }
