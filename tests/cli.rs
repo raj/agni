@@ -514,3 +514,39 @@ fn lsp_server_full_session() {
         .unwrap();
     assert!(stderr.is_empty(), "stderr du serveur LSP : {stderr}");
 }
+
+#[test]
+fn format_rewrites_and_check_mode() {
+    let w = Work::new("format");
+    let src = w.write(
+        "messy.ag",
+        "karyam mukhyam() -> purnanka {\nif satyam {\nmudraya(\"%ld\\n\", 1);\n}\npratigaccha 0;\n}\n",
+    );
+    // --check échoue avant formatage.
+    let out = w
+        .agnic()
+        .args(["format", "--check"])
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    // Formatage sur place.
+    let out = w.agnic().arg("format").arg(&src).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let formatted = fs::read_to_string(&src).unwrap();
+    assert_eq!(
+        formatted,
+        "karyam mukhyam() -> purnanka {\n  if satyam {\n    mudraya(\"%ld\\n\", 1);\n  }\n  pratigaccha 0;\n}\n"
+    );
+    // --check passe après, et le formatage est idempotent.
+    let out = w
+        .agnic()
+        .args(["format", "--check"])
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let out = w.agnic().arg("format").arg(&src).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(fs::read_to_string(&src).unwrap(), formatted);
+}

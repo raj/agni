@@ -28,9 +28,9 @@ ligne intentionnels de l'auteur.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `src/format.rs` : `format_source` + tests unitaires
+- [x] `src/format.rs` : `format_source` + tests unitaires
   (indentation, accolades en chaînes/commentaires, idempotence).
-- [ ] CLI : sous-commande `format` (+ `--check`) dans `main.rs` ;
+- [x] CLI : sous-commande `format` (+ `--check`) dans `main.rs` ;
   test CLI (réécriture puis `--check` vert, `--check` rouge avant).
 - [ ] Docs : § Compilation de la référence, TODO ligne 366
   annotée, bilan.

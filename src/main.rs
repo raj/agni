@@ -1,6 +1,7 @@
 use agni::compiler::{Compiler, CompilerOptions, OptLevel, exit_code_for, toolchain_report};
 use clap::{Parser as ClapParser, Subcommand};
 use std::ffi::OsString;
+use std::fs;
 use std::path::PathBuf;
 use std::process::exit;
 
@@ -68,6 +69,16 @@ enum Commands {
     /// Serveur de langage LSP sur stdio (diagnostics réels, hover,
     /// définition, complétion) branché sur le compilateur
     Lsp,
+
+    /// Formate un fichier .ag (indentation canonique, sur place)
+    Format {
+        /// Fichier source Agni (.ag)
+        file: PathBuf,
+
+        /// Ne rien écrire : échoue (code 1) si le fichier diffère du format canonique
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 fn main() {
@@ -122,6 +133,25 @@ fn main() {
         }
         Commands::Lsp => {
             exit(agni::lsp::serve());
+        }
+        Commands::Format { file, check } => {
+            let src = match fs::read_to_string(&file) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("❌ Impossible de lire {:?} : {}", file, e);
+                    exit(1);
+                }
+            };
+            let formatted = agni::format::format_source(&src);
+            if check {
+                if formatted != src {
+                    eprintln!("formatage différent : {:?}", file);
+                    exit(1);
+                }
+            } else if fs::write(&file, &formatted).is_err() {
+                eprintln!("❌ Impossible d'écrire {:?}", file);
+                exit(1);
+            }
         }
         Commands::Toolchain => {
             let (report, ok) = toolchain_report();
