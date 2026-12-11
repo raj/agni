@@ -1,0 +1,44 @@
+# PLAN_P2G — Visibilité `गुप्त` / `प्रकट`
+
+Item P2 du TODO (ligne 238) : privé/public sur fonctions, structures,
+champs et constantes.
+
+## Décisions
+
+- **D1. Syntaxe.** Préfixe `गुप्त`/`gupta` (privé) ou `प्रकट`/`prakata`/`pub`
+  (public explicite) devant la déclaration ; absence de marque = public
+  (compatibilité totale avec l'existant). Champs : préfixe dans le corps
+  de la `रूपम्`. Méthodes : préfixe devant `karyam` dans `साधयति`.
+- **D2. Origine.** Chaque déclaration porte `Origin { private, file }`
+  (fichier interné + 1 ; 0 = inconnu/synthétique, jamais refusé —
+  ASTs fabriqués par les tests). Le parseur estampille depuis le span du
+  premier jeton.
+- **D3. Sémantique (vague 1).** Privé = **même fichier** : fonctions et
+  `extern` appelables, constantes lisibles, structures/enums utilisables
+  (init, annotations, variantes), traits applicables — seulement depuis
+  le fichier déclarant. **Champs et méthodes privés** : même fichier
+  **ou** depuis une méthode de la même structure (encapsulation).
+- **D4. Contrôles.** Registres du typeur enrichis des origines
+  (`fn_origin`, `const_origin`, `StructTypeInfo.origin` + parallèles par
+  champ, `MethodTypeInfo.origin`) ; `FnCtx.file` = fichier du corps en
+  cours. `validate_type` reçoit le fichier courant (usages de types
+  privés refusés dès les signatures).
+- **D5. Hors périmètre.** Bloc d'implémentation entier marqué, visibilité
+  des alias de types, granularité par espace de noms (le fichier suffit :
+  un espace de noms est déclaré par fichier).
+
+## Étapes
+
+- [ ] Plan (ce commit).
+- [ ] Jetons/AST/parseur (préfixes, estampillage), propagation dans la
+  monomorphisation (copie des origines des gabarits).
+- [ ] Typeur : registres, `check_visible`/`check_field_visible`, sites
+  d'appel/init/champ/variante/constante/trait, `validate_type` par fichier.
+- [ ] Fixtures : `run/visibility.ag` (+ module `vis_lib/`) ;
+  `fail/` multi-fichiers (fonction privée, champ privé) ; tests unitaires
+  inter-fichiers par fusion de programmes parsés.
+- [ ] Docs : § modules, annexe mots-clés, TODO ligne 238 ; suite ; bilan.
+
+## Bilan
+
+> À remplir en clôture.
