@@ -2,8 +2,9 @@
 
 Des mesures d'Agni **contre Agni**, prises avant les travaux de performance du
 plan (disposition plate, piles multiples, élimination des vérifications de
-bornes), pour prouver leurs gains. La comparaison avec C, Rust et Goose est
-prévue en P2 dans [`TODO.md`](../TODO.md).
+bornes), pour prouver leurs gains. La comparaison avec C et Rust est dans
+[`comparative/RESULTS.md`](comparative/RESULTS.md) (`benches/compare.sh`) ;
+celle avec Goose reste à mesurer quand le langage sera disponible ici.
 
 ## Lancer
 

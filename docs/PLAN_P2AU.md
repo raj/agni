@@ -28,8 +28,8 @@ comme étape manuelle.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `benches/comparative/` : `loop_arith.c/.rs`, `array_index.c/.rs`.
-- [ ] `benches/compare.sh` + exécution complète, `RESULTS.md` généré.
+- [x] `benches/comparative/` : `loop_arith.c/.rs`, `array_index.c/.rs`.
+- [x] `benches/compare.sh` + exécution complète, `RESULTS.md` généré.
 - [ ] Docs : `benches/README.md` (section comparaison), TODO
   ligne 381 annotée, bilan.
 
