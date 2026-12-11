@@ -135,7 +135,7 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 2. ✔ Immuabilité de `मान` : petite rupture, à faire tant que le code Agni est peu volumineux.
 3. ✔ Entiers dimensionnés, puis positions et diagnostics.
 4. ✔ Ruptures de syntaxe (P1, tâches 1 à 3), tableaux `T[k]` / `T[>..]`, références, tranches, chaînes `u8`, génériques, disposition plate et invariant `योजय` (C1–C4) : faits ([`docs/PLAN_P1.md`](docs/PLAN_P1.md) et [`docs/PLAN_P1B.md`](docs/PLAN_P1B.md)).
-5. P2, en commençant par la sûreté des références et `extern fn`.
+5. P2, en commençant par la sûreté des références et `extern fn` (plan : [`docs/PLAN_P2A.md`](docs/PLAN_P2A.md)).
 6. P3 seulement une fois le modèle mémoire stabilisé.
 
 **En parallèle, indépendamment du langage :** le lancement public (Phase 9) n'attend aucune de ces étapes. Ses prérequis (licence, README anglais, binaires, doc en ligne) se font en quelques jours, et un langage à la v0.2 peut se montrer dès qu'on l'installe en une commande.
