@@ -61,7 +61,7 @@ Les phases ci-dessous sont découpées par domaine. Ce classement transverse don
 
 ### P0 — à faire en premier
 
-Plan d'implémentation détaillé (étapes, pièges, critères d'acceptation, état d'avancement) : [`PLAN_P0.md`](PLAN_P0.md). ✔ réalisé ; ◐ livré, validation manuelle en attente (run CI à vérifier, toolchain nightly).
+Plan d'implémentation détaillé (étapes, pièges, critères d'acceptation, état d'avancement) : [`docs/PLAN_P0.md`](docs/PLAN_P0.md). ✔ réalisé ; ◐ livré, validation manuelle en attente (run CI à vérifier, toolchain nightly).
 
 | Tâche | Pourquoi | Phase |
 | :--- | :--- | :--- |
@@ -74,7 +74,7 @@ Plan d'implémentation détaillé (étapes, pièges, critères d'acceptation, é
 
 ### P1 — socle du langage
 
-Plan d'implémentation détaillé (étapes, conception, décisions, état d'avancement) : [`PLAN_P1.md`](PLAN_P1.md). Ce qui reste ouvert (tâches 4 et 5, vitrine du dépôt) : [`PLAN_P1B.md`](PLAN_P1B.md).
+Plan d'implémentation détaillé (étapes, conception, décisions, état d'avancement) : [`docs/PLAN_P1.md`](docs/PLAN_P1.md). Ce qui reste ouvert (tâches 4 et 5, vitrine du dépôt) : [`docs/PLAN_P1B.md`](docs/PLAN_P1B.md).
 
 **Gains rapides** (`[P1 ⚡]`, indépendants, à intercaler quand on veut) :
 
@@ -134,7 +134,7 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 1. ◐ Filet de sécurité (CI Linux poussée, fuzzing outillé, base de benchmarks) ; gains rapides ✔ faits.
 2. ✔ Immuabilité de `मान` : petite rupture, à faire tant que le code Agni est peu volumineux.
 3. ✔ Entiers dimensionnés, puis positions et diagnostics.
-4. ✔ Ruptures de syntaxe (P1, tâches 1 à 3), tableaux `T[k]` / `T[>..]`, références, tranches, chaînes `u8`, génériques, disposition plate et invariant `योजय` (C1–C4) : faits ([`PLAN_P1.md`](PLAN_P1.md) et [`PLAN_P1B.md`](PLAN_P1B.md)).
+4. ✔ Ruptures de syntaxe (P1, tâches 1 à 3), tableaux `T[k]` / `T[>..]`, références, tranches, chaînes `u8`, génériques, disposition plate et invariant `योजय` (C1–C4) : faits ([`docs/PLAN_P1.md`](docs/PLAN_P1.md) et [`docs/PLAN_P1B.md`](docs/PLAN_P1B.md)).
 5. P2, en commençant par la sûreté des références et `extern fn`.
 6. P3 seulement une fois le modèle mémoire stabilisé.
 
@@ -376,7 +376,7 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
   - [x] Tests unitaires et E2E (`cargo test`, [`tests/e2e.rs`](tests/e2e.rs), [`tests/cli.rs`](tests/cli.rs)) couvrant lexer, parser, typechecker, Data Stack, enums, coroutines et stdlib.
   - [x] Validation intégrale de la suite d'exemples bilingues (`examples/*.ag`).
 - [ ] `[P0]` **Fuzzing continu** :
-  - [ ] `[P0]` Fuzz testing avec `cargo-fuzz` sur le parser et le lexer UTF-8 Devanāgarī pour garantir qu'aucune entrée invalide ne provoque de crash (*panic / segfault*). *(cibles, dictionnaire et job CI en place ; le premier passage guidé par la couverture demande la toolchain nightly : voir `PLAN_P0.md`)*
+  - [ ] `[P0]` Fuzz testing avec `cargo-fuzz` sur le parser et le lexer UTF-8 Devanāgarī pour garantir qu'aucune entrée invalide ne provoque de crash (*panic / segfault*). *(cibles, dictionnaire et job CI en place ; le premier passage guidé par la couverture demande la toolchain nightly : voir `docs/PLAN_P0.md`)*
 - [ ] `[P0/P2]` **Benchmarks comparatifs** :
   - [ ] `[P0/P2]` Mettre en place une suite de benchmarks comparant Agni face à C, Rust et Goose (temps d'exécution et empreinte mémoire sur Data Stacks). *(une base de référence d'abord, avant les travaux de performance (P0) ; la comparaison avec C, Rust et Goose ensuite (P2))* *(la base de référence Agni contre Agni est en place dans `benches/` ; reste la comparaison avec C, Rust et Goose)*
 - [ ] `[P0/P2]` **Pipeline CI/CD (GitHub Actions)** :
@@ -401,15 +401,15 @@ Faire connaître Agni. Cette phase ne dépend d'aucun chantier du langage : elle
 - [ ] `[P1 ⚡]` **Vitrine du dépôt** :
   - [ ] `[P1 ⚡]` Héberger `docs/reference.html` sur **GitHub Pages** et mettre le lien dans la description du dépôt.
   - [ ] `[P1 ⚡]` Description et *topics* GitHub : `programming-language`, `compiler`, `llvm`, `rust`, `sanskrit`, `devanagari`.
-  - [ ] `[P1 ⚡]` `CONTRIBUTING.md` (build, tests, conventions de commit, bilinguisme des exemples) et quelques issues étiquetées `good first issue` (fonctions `vakya`, exemples, `math`).
-  - [ ] `[P1 ⚡]` Ranger `PLAN_P0.md` et `PLAN_P1.md` dans `docs/` pour alléger la racine.
-  - [ ] `[P1 ⚡]` Guide de saisie : comment taper le Devanāgarī (claviers InScript / phonétique) et rappel que toute la syntaxe existe en translittération latine.
-  - [ ] `[P1 ⚡]` FAQ préparée pour la question inévitable « est-ce seulement des mots-clés traduits ? » : ce que le sanskrit apporte (danda, chiffres, choix des noms, pistes morphologiques) et ce qui relève de la conception (modèle Goose, Data Stacks, concurrence structurée).
+  - [x] `[P1 ⚡]` [`CONTRIBUTING.md`](CONTRIBUTING.md) (build, tests, conventions de commit, bilinguisme des exemples) et propositions de `good first issue` (fonctions `vakya`, exemples, `math` — création des issues GitHub à faire par le mainteneur).
+  - [x] `[P1 ⚡]` Ranger `PLAN_P0.md`, `PLAN_P1.md` et `PLAN_P1B.md` dans `docs/` pour alléger la racine.
+  - [x] `[P1 ⚡]` Guide de saisie : comment taper le Devanāgarī (claviers InScript / phonétique) et rappel que toute la syntaxe existe en translittération latine ([annexe D de `docs/reference.html`](docs/reference.html#d)).
+  - [x] `[P1 ⚡]` FAQ préparée pour la question inévitable « est-ce seulement des mots-clés traduits ? » : ce que le sanskrit apporte (danda, chiffres, choix des noms, pistes morphologiques) et ce qui relève de la conception (modèle Goose, Data Stacks, concurrence structurée) ([`FAQ.md`](FAQ.md) / [`FAQ.fr.md`](FAQ.fr.md)).
 - [ ] `[P0]` **Positionnement culturel explicite** (éviter toute lecture identitaire ou nationaliste du projet) :
-  - [ ] `[P0]` Phrase de positionnement en tête du README (anglais et français) : Agni rend hommage au sanskrit comme **patrimoine linguistique** et à **Pāṇini** comme pionnier des grammaires formelles ; il ne prétend pas que le sanskrit soit supérieur à d'autres langues.
-  - [ ] `[P0]` Entrée de FAQ qui désamorce le mythe « le sanskrit est la langue idéale pour les ordinateurs » (l'histoire de la NASA) : le choix est culturel et esthétique, pas une revendication technique.
-  - [ ] `[P1 ⚡]` Remplacer l'emoji 🕉️ (symbole religieux) devant « Bilingue Devanāgarī / Latin » dans le README par un emoji neutre (🔤 ou 📜). Le 🔥 d'Agni reste : c'est l'étymologie du nom.
-  - [ ] `[P1 ⚡]` Présenter Pāṇini sous l'angle de l'histoire des sciences : grammaire générative, notation souvent comparée à la BNF.
+  - [ ] `[P0]` Phrase de positionnement en tête du README (anglais et français) : Agni rend hommage au sanskrit comme **patrimoine linguistique** et à **Pāṇini** comme pionnier des grammaires formelles ; il ne prétend pas que le sanskrit soit supérieur à d'autres langues. *(fait en tête de [`README.md`](README.md) ; reste la version anglaise avec P0)*
+  - [x] `[P0]` Entrée de FAQ qui désamorce le mythe « le sanskrit est la langue idéale pour les ordinateurs » (l'histoire de la NASA) : le choix est culturel et esthétique, pas une revendication technique ([`FAQ.md`](FAQ.md) / [`FAQ.fr.md`](FAQ.fr.md)).
+  - [x] `[P1 ⚡]` Remplacer l'emoji 🕉️ (symbole religieux) devant « Bilingue Devanāgarī / Latin » dans le README par un emoji neutre (🔤 ou 📜). Le 🔥 d'Agni reste : c'est l'étymologie du nom.
+  - [x] `[P1 ⚡]` Présenter Pāṇini sous l'angle de l'histoire des sciences : grammaire générative, notation souvent comparée à la BNF ([`README.md`](README.md), [`FAQ.md`](FAQ.md), [`FAQ.fr.md`](FAQ.fr.md)).
 - [ ] `[P2]` **Réduire la friction d'essai** :
   - [ ] `[P2]` Image Docker `agni` contenant `agnic`, `llc`, `gcc` et `std/` (`docker run … agnic run prog.ag`).
   - [ ] `[P2]` Publier l'extension [`editors/vscode-agni`](editors/vscode-agni) sur le VS Code Marketplace et Open VSX (créer l'éditeur `agni-lang`).

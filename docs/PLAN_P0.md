@@ -1,6 +1,6 @@
 # 🧭 Plan d'implémentation — tâches P0
 
-Plan d'exécution du niveau **P0** défini dans [`TODO.md`](TODO.md) (section « 🎯 Priorités »).
+Plan d'exécution du niveau **P0** défini dans [`TODO.md`](../TODO.md) (section « 🎯 Priorités »).
 
 Règle commune à toutes les tâches : chaque étape se termine par `cargo test` vert, et les tests, exemples et documentation sont mis à jour dans le même commit que le code.
 

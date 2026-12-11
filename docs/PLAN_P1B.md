@@ -1,6 +1,6 @@
 # 🧭 Plan d'implémentation — fin de P1
 
-Plan d'exécution de ce qui reste ouvert au niveau **P1** de [`TODO.md`](TODO.md) : les tâches 4 et 5 de « P1 — socle du langage » et les cases P1 de la Phase 9. Il prend la suite de [`PLAN_P1.md`](PLAN_P1.md) (étapes 1 à 13, faites) et reprend ses règles : chaque étape se termine par `cargo test` vert, avec tests, exemples et documentation dans le même commit ; `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` sont propres.
+Plan d'exécution de ce qui reste ouvert au niveau **P1** de [`TODO.md`](../TODO.md) : les tâches 4 et 5 de « P1 — socle du langage » et les cases P1 de la Phase 9. Il prend la suite de [`PLAN_P1.md`](PLAN_P1.md) (étapes 1 à 13, faites) et reprend ses règles : chaque étape se termine par `cargo test` vert, avec tests, exemples et documentation dans le même commit ; `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings` sont propres.
 
 > **À valider avant de commencer.** Ce plan change le langage en quatre endroits (décisions C1 à C4 ci-dessous). Les étapes sont écrites pour les valeurs recommandées. Le mainteneur les confirme, ou en modifie une : la colonne « Alternative et conséquence » dit alors ce qu'il faut changer dans les étapes.
 >
@@ -344,5 +344,12 @@ Indépendante du compilateur. Les livrables « rédaction » sont à relire par 
 
 - Documentation et `TODO.md` : `docs/reference.html` audité (§§4, 6, 9, 12, 13, Annexe C — retrait des mentions périmées d'absence de `+=`/`++`) ; `benches/README.md` mis à jour (`array_push_two` et ajout d'`enum_payload`) ; `PLAN_P1.md` « État d'avancement » mis à jour ; `TODO.md` mis à jour (tableau « État des lieux », tâches 4 et 5 cochées, `Ordre conseillé` 4 passé à ✔, `Invariant strict` coché avec note de reste + deux lignes P2 ajoutées, `Suppression des créneaux` cochée, prérequis Phase 10 coché).
 
-**Étape V.**
-- Livrables faits, à relire, à faire par le mainteneur :
+**Étape V (V.1–V.5).**
+- Livrables faits :
+  - V.1 : `docs/PLAN_P0.md`, `docs/PLAN_P1.md` et `docs/PLAN_P1B.md` rangés dans `docs/`, liens mis à jour dans `TODO.md`, `README.md` et entre les plans (`../TODO.md`).
+  - V.2 : [`CONTRIBUTING.md`](../CONTRIBUTING.md) rédigé (build, tests, `cargo fmt` et `clippy`, quatre familles de fixtures, exemples bilingues `<nom>_latin.ag`, conventions de commit, benchmarks, documentation à tenir à jour, 6 propositions de `good first issue`).
+  - V.3 : nouvelle annexe D (« Saisie du devanāgarī ») ajoutée dans [`reference.html`](reference.html#d) (claviers phonétiques et InScript, chiffres `०`–`९`, dandas `।`/`॥`, rappel de l'équivalent latin intégral) et liée depuis `README.md`.
+  - V.4 : [`FAQ.md`](../FAQ.md) et [`FAQ.fr.md`](../FAQ.fr.md) créés et liés mutuellement (mots-clés traduits vs conception Goose/Data Stacks/LLVM, démystification du mythe « NASA / langue idéale », présentation de Pāṇini sous l'angle de l'histoire des sciences / BNF).
+  - V.5 : [`README.md`](../README.md) mis à jour (remplacement de `🕉️` par `🔤`, phrase de positionnement culturel et esthétique sans revendication de supériorité, section sur Pāṇini, liens FAQ et guide de saisie).
+- À relire par le mainteneur : rédaction éditoriale de `FAQ.md`, `FAQ.fr.md`, `CONTRIBUTING.md` (notamment les 6 `good first issue` à créer sur GitHub), annexe D de `docs/reference.html` et l'introduction/section Pāṇini de `README.md`.
+- Exclus du périmètre (décision du mainteneur) : V.6 (workflow GitHub Pages et URLs absolues dans `docs/reference.html`), V.7 (métadonnées GitHub), V.8 (brouillons dans `docs/lancement/`), ainsi que les prérequis P0 (`LICENSE`, `README.md` en anglais).

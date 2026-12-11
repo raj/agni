@@ -1,6 +1,6 @@
 # 🧭 Plan d'implémentation — P1, socle du langage
 
-Plan d'exécution du niveau **P1** de [`TODO.md`](TODO.md) : les onze chantiers « dans cet ordre » et les gains rapides. Il prend la suite de [`PLAN_P0.md`](PLAN_P0.md), dont il réutilise les règles : chaque étape se termine par `cargo test` vert, avec tests, exemples et documentation dans le même commit.
+Plan d'exécution du niveau **P1** de [`TODO.md`](../TODO.md) : les onze chantiers « dans cet ordre » et les gains rapides. Il prend la suite de [`PLAN_P0.md`](PLAN_P0.md), dont il réutilise les règles : chaque étape se termine par `cargo test` vert, avec tests, exemples et documentation dans le même commit.
 
 Règle commune : à chaque étape, on relit ce qui précède. Une étape ne démarre pas si la précédente n'est pas commitée et verte.
 
