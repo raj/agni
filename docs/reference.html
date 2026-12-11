@@ -539,6 +539,31 @@ r .= &amp;z ;                       <span class="cm">// réaffecte la référenc
 
 <p>Le diagnostic nomme les deux positions&nbsp;: « référence enracinée à <code>b</code>, rendue par la fonction — sa racine est plus courte que la destination (le retour de <code>f</code>) », avec la déclaration de <code>b</code>. Agni ne fait <strong>pas</strong> de vérification d'exclusivité à la Rust&nbsp;: deux <code>T&amp;</code> en écriture sur la même racine sont légales, une vue peut coexister avec l'écriture du champ vu, et une référence d'élément survit à tout nombre de <code>योजय</code>. Seule la durée de vie est contrôlée — une référence qui survivrait à sa racine est refusée.</p>
 
+<h4 id="s6-optref">Références optionnelles <code>T?</code></h4>
+
+<p>Une référence optionnelle <code>T?</code> (aussi écrite <code>T&amp;?</code>, <code>const T?</code> pour la forme constante) vaut soit le pointeur vers le désigné, soit le littéral <code>null</code> (<code>रिक्तम्</code>) — l'adresse 0, à coût nul&nbsp;: même représentation qu'une <code>T&amp;</code>. <code>null</code> n'a pas de type propre&nbsp;: il ne se range que contre un type attendu optionnel, et une <code>T&amp;</code> non optionnelle refuse <code>null</code> avec un diagnostic dédié.</p>
+
+<p>Une <code>T?</code> ne se déréférence pas librement&nbsp;: l'accès transparent (champ, indice, méthode, écriture au travers, opérandes) exige une <strong>preuve de non-nullité</strong> dans le flot — le <em>rétrécissement</em>. En vague 1, la preuve vient&nbsp;:</p>
+
+<ul>
+<li>d'une initialisation ou d'un <code>.=</code> certainement non nul (<code>&amp;place</code>, variable déjà prouvée, appel rendant un <code>T&amp;</code>)&nbsp;;</li>
+<li>des branches raffinées par un test <code>x == null</code> / <code>x != null</code> (aussi <code>.==</code>/<code>.!=</code>, des deux côtés) — branche <code>तर्हि</code> d'un <code>!= null</code>, branche <code>अन्यथा</code> d'un <code>== null</code>, corps d'un <code>यावत्</code> conditionné&nbsp;;</li>
+<li>de la sortie abrupte&nbsp;: après <code>यदि (r == null) { pratigaccha …; }</code>, <code>r</code> est prouvé non nul sur le chemin restant.</li>
+</ul>
+
+<p>Les jointures de flot font le ET des preuves&nbsp;: une preuve acquise dans une seule branche conditionnelle ne survit pas après le test. Sans preuve, une <code>T?</code> peut être comparée à <code>null</code>, rangée, passée ou rendue <em>comme</em> <code>T?</code>, et réassignée par <code>.=</code>. Limites de la vague 1&nbsp;: le rétrécissement ne vaut que sur les <strong>variables</strong> (pas les champs ni les expressions temporaires), et le typage sensible au flux général reste à venir. À la frontière C (<code>extern</code>), le drapeau optionnel est ignoré&nbsp;: le pointeur est transmis tel quel.</p>
+
+<pre><code><span class="kw">karyam</span> lit(r: purnanka?) -&gt; purnanka {
+    <span class="kw">yadi</span> (r == null) { pratigaccha -1; }   <span class="cm">// sortie abrupte : r prouvé non nul après</span>
+    pratigaccha r + 1;
+}
+<span class="kw">karyam</span> mukhyam() -&gt; purnanka {
+    <span class="kw">parivartya</span> x = 41 ;
+    <span class="kw">mana</span> direct: purnanka? = &amp;x ;
+    mudraya("%ld %ld %ld\n", lit(direct), lit(null), direct) ;  <span class="cm">// 42 -1 41</span>
+    pratigaccha 0 ;
+}</code></pre>
+
 <h3 id="s6-tranche">Tranches <code>T[:]</code></h3>
 
 <pre><code><span class="kw">mana</span> s = a[1..4] ;      <span class="cm">// éléments 1, 2, 3 de a</span>
@@ -1128,6 +1153,7 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <tr><td><code>साधयति</code></td><td><code>sadhayati</code></td><td>—</td><td>Implémentation</td></tr>
 <tr><td><code>इदम्</code></td><td><code>idam</code></td><td>—</td><td>Instance courante (self)</td></tr>
 <tr><td><code>बाह्यम्</code></td><td><code>extern</code></td><td><code>bahyam</code></td><td>Déclaration de fonction C externe (FFI)</td></tr>
+<tr><td><code>रिक्तम्</code></td><td><code>null</code></td><td>—</td><td>Littéral de référence optionnelle nulle (<code>T?</code>)</td></tr>
 <tr><td><code>जाति</code></td><td><code>jati</code></td><td>—</td><td>Enum / type algébrique</td></tr>
 <tr><td><code>परीक्ष</code></td><td><code>pariksha</code></td><td>—</td><td>Filtrage par motif</td></tr>
 <tr><td><code>क्षेत्रम्</code></td><td><code>kshetram</code></td><td><code>kshetra</code></td><td>Scope mémoire</td></tr>

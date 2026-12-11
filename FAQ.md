@@ -67,3 +67,9 @@ Note that Agni does **not** enforce Rust-style exclusivity: two writable referen
 The boundary is **raw on the C side, checked on the Agni side**. On the Agni side, everything is verified before the call: only wave-1 types cross (scalars, `T&`, `वाक्यम्` as a parameter), and escape and capture rules apply to arguments exactly as for an ordinary call. On the C side, nothing is analyzed: the function may write through a `T&` (including corrupting a `रूपम्` if its layout assumption is wrong), read or write a `वाक्यम्` buffer up to the first NUL byte, retain a pointer handed in by the caller, or crash the process. Choosing signatures whose contract you know is your responsibility.
 
 What C **cannot** do through a declared signature: receive a forged Agni handle (`श्रेणी`, slices, `नाडी` and task handles are refused at the boundary), return a string whose lifetime would be untrackable (`वाक्यम्` in return position is refused), or slip past the linker — a missing library is an explicit `-l…` error, not silence. See the "Fonctions externes C" section of the [reference](docs/reference.html#s10-ffi).
+
+---
+
+## What is `T?` for, and why can't I dereference an optional reference?
+
+`T?` is a reference that may hold `null` (address 0) — for example "the optional result of a lookup" — at zero cost, with no allocation or discriminant. The price of that freedom: the compiler refuses any dereference until the flow has proved the value non-null. The proof comes from a non-null initialization or `.=`, an `r != null` test (true branch), or an abrupt exit (`if r == null { return … }` proves the rest). It is the same principle as roots: safety is static and path-local, with no lifetime annotations. See the "Références optionnelles" section of the [reference](docs/reference.html#s6-optref).

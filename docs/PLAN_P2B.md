@@ -82,11 +82,11 @@ fixtures `run/` vérifiées à `-O0` et `-O2` octet pour octet ; fixtures
 
 ### IV — Clôture
 
-- [ ] `docs/reference.html` : section « Références optionnelles `T?` »
+- [x] `docs/reference.html` : section « Références optionnelles `T?` »
   (syntaxe, `null`, rétrécissement vague 1, limites) + annexe mots-clés.
-- [ ] TODO ligne 228 cochée (note : rétrécissement de flot général et
+- [x] TODO ligne 228 cochée (note : rétrécissement de flot général et
   champs → item typage sensible au flux) ; FAQ si utile.
-- [ ] Suite complète finale ; bilans remplis.
+- [x] Suite complète finale ; bilans remplis.
 
 ## Hors périmètre
 
@@ -97,4 +97,9 @@ fixtures `run/` vérifiées à `-O0` et `-O2` octet pour octet ; fixtures
 
 ## Bilan
 
-> À remplir en fin de vague : chiffres avant/après, fixtures, inattendus.
+> **Bilan de la vague P2B (rempli en clôture, commit de base `6bb406f`).**
+>
+> - **Tests** : 291 → 294 (unitaires 268 → 271 : +2 à l'étape I, +1 à l'étape III). **Fixtures** : 187 → 193 (`run/` 76 → 79, `fail/` 96 → 101).
+> - **Livré** : `T?`/`T&?`/`const T?`, littéral `null`/`रिक्तम्` typé par contexte, comparaisons à `null` (`.==` et `==`), rétrécissement de flot vague 1 (variables, deux sens de test, sortie abrupte, jointure en ET), matrice complète de refus.
+> - **Inattendus** : (1) un segfault de `r == null` — le codegen déréférençait le désigné pour `==` ordinaire ; corrigé (comparaison de pointeurs) et verrouillé par la fixture ; (2) `.=` sur un champ reste refusé (« variable attendue ») — limitation préexistante de l'étape 9, hors vague ; (3) la garde provisoire de l'étape I (tout déréférencement refusé) a permis de committer du code sain à chaque sous-étape.
+> - **Reste** : typage sensible au flux général (TODO ligne suivante), rétrécissement sur champs et dans `परीक्ष`, `.=` sur champs.
