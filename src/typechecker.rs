@@ -563,9 +563,14 @@ enum CtxKind {
     Task,
 }
 
-/// Segment d'un chemin syntaxique depuis la racine d'un emplacement.
+/// Segment d'un chemin syntaxique d'un emplacement : la racine (variable ou
+/// `इदम्`), puis champs et indices.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum PathSeg {
+    /// Racine de l'emplacement. Deux emplacements de racines différentes
+    /// (`b1.items`, `b2.items`) sont des tableaux distincts : leurs chemins
+    /// ne doivent pas se confondre dans la garde « référence vivante ».
+    Root(String),
     Field(String),
     Index,
 }
@@ -573,9 +578,10 @@ enum PathSeg {
 type FieldPath = Vec<PathSeg>;
 
 /// Extrait le chemin syntaxique d'un emplacement lorsqu'il passe par au moins
-/// un champ de `रूपम्` (`b.items` → `[Field("items")]`, `tab[i].liste` →
-/// `[Index, Field("liste")]`). Une variable nue ou une indexation sans champ
-/// rend `None` : une variable locale croissante est stable par construction.
+/// un champ de `रूपम्` (`b.items` → `[Root("b"), Field("items")]`,
+/// `tab[i].liste` → `[Root("tab"), Index, Field("liste")]`). Une variable nue
+/// ou une indexation sans champ rend `None` : une variable locale croissante
+/// est stable par construction.
 fn extract_field_path(expr: &Expr) -> Option<FieldPath> {
     fn walk(e: &Expr, segs: &mut FieldPath, has_field: &mut bool) {
         match e.kind() {
@@ -588,6 +594,8 @@ fn extract_field_path(expr: &Expr) -> Option<FieldPath> {
                 walk(array, segs, has_field);
                 segs.push(PathSeg::Index);
             }
+            ExprKind::Variable(name) => segs.push(PathSeg::Root(name.clone())),
+            ExprKind::Idam => segs.push(PathSeg::Root(IDAM.to_string())),
             _ => {}
         }
     }
@@ -8451,12 +8459,27 @@ mod tests {
         // Variable locale nue `a` : ignorée.
         assert!(!views.iter().any(|p| p.iter().all(|s| *s == PathSeg::Index)));
 
-        assert!(views.contains(&vec![PathSeg::Field("items".to_string())]));
-        assert!(views.contains(&vec![PathSeg::Index, PathSeg::Field("liste".to_string())]));
-        assert!(views.contains(&vec![PathSeg::Field("sub".to_string())]));
+        assert!(views.contains(&vec![
+            PathSeg::Root("b".to_string()),
+            PathSeg::Field("items".to_string())
+        ]));
+        assert!(views.contains(&vec![
+            PathSeg::Root("tab".to_string()),
+            PathSeg::Index,
+            PathSeg::Field("liste".to_string())
+        ]));
+        assert!(views.contains(&vec![
+            PathSeg::Root("t".to_string()),
+            PathSeg::Field("sub".to_string())
+        ]));
 
-        assert!(pushes.contains(&vec![PathSeg::Index, PathSeg::Field("liste".to_string())]));
         assert!(pushes.contains(&vec![
+            PathSeg::Root("tab".to_string()),
+            PathSeg::Index,
+            PathSeg::Field("liste".to_string())
+        ]));
+        assert!(pushes.contains(&vec![
+            PathSeg::Root("x".to_string()),
             PathSeg::Field("a".to_string()),
             PathSeg::Field("liste".to_string())
         ]));
@@ -8547,5 +8570,22 @@ mod tests {
             "#,
         );
         assert!(ok_idam.is_ok(), "{}", ok_idam.unwrap_err());
+
+        // Deux instances différentes : la vue sur `b1.items` ne bloque pas
+        // `b2.items` — les racines font partie du chemin.
+        let ok_two = parse_and_check(
+            r#"
+            rupam Boite { items: shreni[purnanka] }
+            karyam mukhyam() -> purnanka {
+                mana b1 = Boite { items: [1] } ;
+                mana b2 = Boite { items: [2] } ;
+                parivartya r = &b1.items[0] ;
+                b2.items.yojaya(4) ;
+                mudraya("%ld %ld\n", b1.items.dairghyam(), b2.items.dairghyam()) ;
+                pratigaccha 0 ;
+            }
+            "#,
+        );
+        assert!(ok_two.is_ok(), "{}", ok_two.unwrap_err());
     }
 }
