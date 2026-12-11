@@ -864,6 +864,23 @@ p.darshaya() ;</code></pre>
     i = i + 1 ;
 }</code></pre>
 
+<p><strong>Garde.</strong> <code>रक्षा</code> / <code>guard</code> inverse un <code>यदि</code> quand la condition normale est la branche qui continue&nbsp;— le bloc <code>else</code> (aussi <code>अन्यथा</code>) doit se terminer par une sortie abrupte, sinon le compilateur refuse&nbsp;:</p>
+
+<pre><code><span class="kw">karyam</span> znam(r: purnanka?) -&gt; purnanka {
+    <span class="kw">guard</span> (r != null) anyatha { pratigaccha -1; }
+    pratigaccha r + 1;          <span class="cm">// r déballé : prouvé non nul après la garde</span>
+}
+<span class="kw">parivartya</span> i = 0 ;
+<span class="kw">parivartya</span> s = 0 ;
+<span class="kw">yavat</span> (i &lt; 5) {
+    i = i + 1;
+    <span class="kw">guard</span> (i != 3) else { continue; }
+    s = s + i;
+}                                  <span class="cm">// s = 1+2+4+5 = 12</span>
+</code></pre>
+
+<p>La garde raffine aussi les <a href="#s6-optref">références optionnelles</a> : après <code>guard (r != null) else { … }</code>, <code>r</code> est prouvé non nul sur la suite du bloc (et nul dans le bloc <code>else</code>). Une garde est une instruction, jamais une expression.</p>
+
 <p><strong>Filtrage.</strong> <code>परीक्ष</code> (voir <a href="#s9">section 9</a>). Le corps d'un <code>यावत्</code> est un bloc <code>{ … }</code> sans terminateur&nbsp;; <code>यदि</code> et <code>परीक्ष</code> sont des expressions, utilisables comme instruction ou comme valeur.</p>
 
 <hr>
@@ -1154,6 +1171,7 @@ mudraya("%ld\n", xx) ;   <span class="cm">// Variable non déclarée : 'xx'. Vou
 <tr><td><code>इदम्</code></td><td><code>idam</code></td><td>—</td><td>Instance courante (self)</td></tr>
 <tr><td><code>बाह्यम्</code></td><td><code>extern</code></td><td><code>bahyam</code></td><td>Déclaration de fonction C externe (FFI)</td></tr>
 <tr><td><code>रिक्तम्</code></td><td><code>null</code></td><td>—</td><td>Littéral de référence optionnelle nulle (<code>T?</code>)</td></tr>
+<tr><td><code>रक्षा</code></td><td><code>guard</code></td><td><code>raksha</code></td><td>Garde à sortie abrupte obligatoire (<code>guard cond else { … }</code>)</td></tr>
 <tr><td><code>जाति</code></td><td><code>jati</code></td><td>—</td><td>Enum / type algébrique</td></tr>
 <tr><td><code>परीक्ष</code></td><td><code>pariksha</code></td><td>—</td><td>Filtrage par motif</td></tr>
 <tr><td><code>क्षेत्रम्</code></td><td><code>kshetram</code></td><td><code>kshetra</code></td><td>Scope mémoire</td></tr>

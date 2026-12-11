@@ -178,7 +178,7 @@ L'expérience développeur commence par une syntaxe expressive et des messages d
 - [ ] `[P1/P2/P3]` **Contrôle de flux expressif & opérateurs manquants (Goose §16, §20)** :
   - [x] `[P1]` **Langage orienté expressions** : évaluer `यदि ... अन्यथा`, `परीक्ष` et les blocs `{ ... }` comme des expressions retournant une valeur typée.
   - [x] `[P1]` **Boucle `for` & intervalles** : `for x in slice`, `for i in a..b`, `0..=n` (avec `त्यज`/`पुनः`).
-  - [ ] `[P2]` **`guard cond else { ... }`** : garde exigeant une sortie abrupte dans `else` (`return` / `break` / `continue`) et déballant le type sur la suite du bloc.
+  - [x] `[P2]` **`guard cond else { ... }`** : garde exigeant une sortie abrupte dans `else` (`return` / `break` / `continue`) et déballant le type sur la suite du bloc. *(Syntaxe `रक्षा (guard) (cond) anyatha { … }`, `else` latin accepté ; divergence vérifiée par `block_terminates`, déballage `T?` par `refine_null`.)*
   - [ ] `[P2]` **`defer { ... }`** : nettoyage déterministe exécuté à toute sortie de portée (fin normale, `त्यज`, `पुनः`, `प्रतिगच्छ`, et retour longue distance).
   - [x] `[P1 ⚡]` **`assert(cond)`** natif (instruction).
   - [ ] `[P3]` Exploitation des prédicats d'`assert` par l'élimination des vérifications de bornes (BCE).

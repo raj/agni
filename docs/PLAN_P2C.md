@@ -30,7 +30,7 @@ Item P2 du TODO (ligne 181, Goose §16/§20) : la garde à sortie abrupte.
   avec break/continue, déballage `T?`), `run/guard_nested.ag` si utile ;
   `fail/` : else sans sortie abrupte, garde dans une expression.
 - [x] Tests unitaires parseur/typeur.
-- [ ] Docs : section de référence (contrôle de flux), annexe mots-clés,
+- [x] Docs : section de référence (contrôle de flux), annexe mots-clés,
   TODO ligne 181 cochée ; suite complète finale ; bilan ci-dessous.
 
 ## Hors périmètre
@@ -41,4 +41,8 @@ Item P2 du TODO (ligne 181, Goose §16/§20) : la garde à sortie abrupte.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan de la vague guard (rempli en clôture, commit de base `5937a21`).**
+>
+> - **Tests** : 294 → 297 (unitaires 271 → 273). **Fixtures** : 193 → 197 (`run/` 79 → 80, `fail/` 101 → 104).
+> - **Livré** : `रक्षा (guard) (cond) anyatha { … }` (+ `else` latin, parenthèses optionnelles), divergence du bloc else vérifiée (`block_terminates`), déballage `T?` par `refine_null` des deux côtés, codegen par branchement unique (zéro coût sur le chemin nominal).
+> - **Inattendus** : aucun. La divergence syntaxique couvre déjà les `यदि` à deux branches sortantes via `stmt_terminates` ; le mot `guard` devient réservé (aucun fixture ne l'utilisait comme identifiant).
