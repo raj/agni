@@ -1,0 +1,37 @@
+// enum_payload.ag - Construction et filtrage de जाति à payload रूपम्.
+// Mesure le coût de l'indirection sur la Data Stack avant l'étape II
+// (payloads en ligne).
+rupam Pt { x: purnanka, y: purnanka }
+jati Forme {
+    Vide,
+    Point(Pt)
+}
+
+karyam eval_forme(f: Forme) -> purnanka {
+    pariksha f {
+        Forme::Point(p) => { pratigaccha p.x + p.y ; }
+        Forme::Vide => { pratigaccha 0 ; }
+    }
+}
+
+karyam mukhyam() -> purnanka {
+    parivartya acc: purnanka = 0 ;
+    parivartya round: purnanka = 0 ;
+    yavat (round < 20) {
+        kshetram {
+            parivartya i: purnanka = 0 ;
+            yavat (i < 500000) {
+                mana f = yadi (i % 7 == 0) {
+                    Forme::Vide
+                } anyatha {
+                    Forme::Point(Pt { x: i % 97, y: i % 53 })
+                } ;
+                acc = acc + eval_forme(f) ;
+                i = i + 1 ;
+            }
+        }
+        round = round + 1 ;
+    }
+    mudraya("enum_payload %ld\n", acc % 1000000007) ;
+    pratigaccha 0 ;
+}
