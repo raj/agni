@@ -100,10 +100,11 @@ impl LspState {
         match method {
             "initialize" => respond(json!({
                 "capabilities": {
-                    "textDocumentSync": 1,
+                    "textDocumentSync": 2,
                     "completionProvider": {"triggerCharacters": [".", ":"]},
                     "hoverProvider": true,
-                    "definitionProvider": true
+                    "definitionProvider": true,
+                    "referencesProvider": true
                 }
             })),
             "shutdown" => {
@@ -123,19 +124,31 @@ impl LspState {
                     .and_then(|t| t.get("uri"))
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                let text = params
+                let Some(uri) = uri else {
+                    return Vec::new();
+                };
+                // Changements appliqués séquentiellement (les positions
+                // de chaque changement visent le texte produit par le
+                // précédent) ; sans `range`, remplacement complet.
+                let mut text = self.docs.get(&uri).cloned().unwrap_or_default();
+                let mut known = self.docs.contains_key(&uri);
+                if let Some(changes) = params
                     .and_then(|p| p.get("contentChanges"))
                     .and_then(Value::as_array)
-                    .and_then(|changes| changes.last())
-                    .and_then(|c| c.get("text"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                match (uri, text) {
-                    (Some(uri), Some(text)) => {
-                        self.docs.insert(uri.clone(), text.clone());
-                        vec![diagnostics_notification(&uri, &text)]
+                {
+                    for change in changes {
+                        if !known && change.get("range").is_some() {
+                            continue;
+                        }
+                        text = apply_change(&text, change);
+                        known = true;
                     }
-                    _ => Vec::new(),
+                }
+                if known {
+                    self.docs.insert(uri.clone(), text.clone());
+                    vec![diagnostics_notification(&uri, &text)]
+                } else {
+                    Vec::new()
                 }
             }
             "textDocument/didClose" => {
@@ -162,6 +175,10 @@ impl LspState {
             }
             "textDocument/definition" => {
                 let result = self.definition(params);
+                respond(result)
+            }
+            "textDocument/references" => {
+                let result = self.references(params);
                 respond(result)
             }
             "textDocument/completion" => {
@@ -200,11 +217,12 @@ impl LspState {
         };
         let md = if let Some(doc) = keyword_doc(word) {
             format!("### **{word}**\n\n{doc}")
-        } else if let Some(program) = parse_only(&text) {
-            match declaration_signature(&program, word) {
-                Some(sig) => format!("```agni\n{sig}\n```"),
-                None => return Value::Null,
-            }
+        } else if let Some(program) = parse_only(&text)
+            && let Some(sig) = declaration_signature(&program, word)
+        {
+            format!("```agni\n{sig}\n```")
+        } else if let Some(var_md) = variable_hover(&text, word) {
+            var_md
         } else {
             return Value::Null;
         };
@@ -232,6 +250,37 @@ impl LspState {
         })
     }
 
+    fn references(&self, params: Option<&Value>) -> Value {
+        let Some((uri, text, offset)) = self.doc_at(params) else {
+            return Value::Null;
+        };
+        let Some(word) = word_at(&text, offset) else {
+            return Value::Null;
+        };
+        let include_decl = params
+            .and_then(|p| p.get("context"))
+            .and_then(|c| c.get("includeDeclaration"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let decl = find_declaration(&text, word);
+        let mut locations = Vec::new();
+        for (start, end) in word_occurrences(&text, word) {
+            if !include_decl && decl == Some((start, end)) {
+                continue;
+            }
+            let (sl, sc) = byte_to_pos(&text, start);
+            let (el, ec) = byte_to_pos(&text, end);
+            locations.push(json!({
+                "uri": uri,
+                "range": {
+                    "start": {"line": sl, "character": sc},
+                    "end": {"line": el, "character": ec}
+                }
+            }));
+        }
+        Value::Array(locations)
+    }
+
     fn completion(&self, params: Option<&Value>) -> Value {
         let Some((_uri, text, offset)) = self.doc_at(params) else {
             return json!([]);
@@ -239,6 +288,17 @@ impl LspState {
         let before = &text[..offset.min(text.len())];
         let mut items: Vec<Value> = Vec::new();
         if before.trim_end().ends_with('.') {
+            // Receveur typé par une structure du document : champs et
+            // méthodes de la structure priment sur le repli tableau.
+            let receiver = prev_token(
+                before.trim_end().trim_end_matches('.'),
+                before.trim_end().trim_end_matches('.').len(),
+            );
+            if let Some(program) = parse_only(&text)
+                && let Some(fields) = struct_member_completions(&text, &receiver, &program)
+            {
+                return Value::Array(fields);
+            }
             for (label, detail) in ARRAY_METHODS {
                 items.push(json!({"label": label, "kind": 2, "detail": detail}));
             }
@@ -267,6 +327,164 @@ impl LspState {
         }
         Value::Array(items)
     }
+}
+
+/// Applique un changement `didChange` (range UTF-16 clampé, ou
+/// remplacement complet sans range) au texte courant.
+fn apply_change(text: &str, change: &Value) -> String {
+    let Some(new_text) = change.get("text").and_then(Value::as_str) else {
+        return text.to_string();
+    };
+    let Some(range) = change.get("range") else {
+        return new_text.to_string();
+    };
+    let pos = |v: Option<&Value>| -> (usize, usize) {
+        match v {
+            Some(p) => (
+                p.get("line").and_then(Value::as_u64).unwrap_or(0) as usize,
+                p.get("character").and_then(Value::as_u64).unwrap_or(0) as usize,
+            ),
+            None => (0, 0),
+        }
+    };
+    let (sl, sc) = pos(range.get("start"));
+    let (el, ec) = pos(range.get("end"));
+    let start = offset_at(text, sl, sc);
+    let end = offset_at(text, el, ec);
+    let (start, end) = if end < start {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    let mut out = String::with_capacity(text.len() + new_text.len());
+    out.push_str(&text[..start]);
+    out.push_str(new_text);
+    out.push_str(&text[end..]);
+    out
+}
+
+/// Toutes les occurrences complètes (plages octet) d'un mot dans le texte.
+fn word_occurrences(text: &str, word: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for (start, _) in text.char_indices() {
+        if !is_word_char(text[start..].chars().next().unwrap()) {
+            continue;
+        }
+        let mut end = text.len();
+        for (idx, ch) in text[start..].char_indices() {
+            if !is_word_char(ch) {
+                end = start + idx;
+                break;
+            }
+        }
+        if &text[start..end] == word {
+            out.push((start, end));
+        }
+    }
+    out
+}
+
+/// Mot précédant immédiatement `start` dans le texte (avant les blancs).
+fn prev_token(text: &str, start: usize) -> String {
+    let pre = text[..start.min(text.len())].trim_end();
+    let tok: String = pre.chars().rev().take_while(|c| is_word_char(*c)).collect();
+    tok.chars().rev().collect()
+}
+
+/// Hover d'une variable déclarée dans le document (`mana`/`parivartya`),
+/// avec son annotation de type si elle est écrite.
+fn variable_hover(text: &str, word: &str) -> Option<String> {
+    for (start, end) in word_occurrences(text, word) {
+        let prev = prev_token(text, start);
+        if !matches!(
+            prev.as_str(),
+            "mana" | "मान" | "parivartya" | "परिवर्त्य" | "global"
+        ) {
+            continue;
+        }
+        let rest = &text[end..];
+        let segment: String = rest
+            .chars()
+            .take_while(|c| *c != '\n' && *c != ';' && *c != '=')
+            .collect();
+        let segment = segment.trim();
+        if let Some((_, ty)) = segment.split_once(':') {
+            let ty = ty.trim();
+            if !ty.is_empty() {
+                return Some(format!("variable `{word}` : {ty}"));
+            }
+        }
+        return Some(format!("variable `{word}`"));
+    }
+    None
+}
+
+/// Nom du type d'une variable déclarée dans le document (`mana r: Nom`
+/// ou `mana r = Nom { … }`), si `receiver` en est une.
+fn receiver_struct_name(text: &str, receiver: &str) -> Option<String> {
+    let capture_name = |rest: &str| -> String {
+        let mut name: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| is_word_char(*c) || *c == ':')
+            .collect();
+        if let Some(idx) = name.rfind("::") {
+            name = name[idx + 2..].to_string();
+        }
+        name.trim_start_matches(':').to_string()
+    };
+    for (start, end) in word_occurrences(text, receiver) {
+        let prev = prev_token(text, start);
+        if !matches!(prev.as_str(), "mana" | "मान" | "parivartya" | "परिवर्त्य")
+        {
+            continue;
+        }
+        let rest = text[end..].trim_start();
+        if let Some(after_colon) = rest.strip_prefix(':') {
+            let name = capture_name(after_colon);
+            if !name.is_empty() {
+                return Some(name);
+            }
+        } else if let Some(after_eq) = rest.strip_prefix('=') {
+            let after_eq = after_eq.trim_start();
+            let name = capture_name(after_eq);
+            let tail = after_eq[name.len()..].trim_start();
+            if !name.is_empty() && tail.starts_with('{') {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+/// Complétions (champs + méthodes) de la structure du receveur, si le
+/// receveur est une variable typée par une structure du document.
+fn struct_member_completions(text: &str, receiver: &str, program: &Program) -> Option<Vec<Value>> {
+    if receiver.is_empty() {
+        return None;
+    }
+    let type_name = receiver_struct_name(text, receiver)?;
+    let strukt = program
+        .structs
+        .iter()
+        .find(|s| s.name == type_name || s.name.ends_with(&format!("::{type_name}")))?;
+    let mut items = Vec::new();
+    for field in &strukt.fields {
+        items.push(json!({
+            "label": field.name,
+            "kind": 5,
+            "detail": format!("{}: {}", field.name, field.ty)
+        }));
+    }
+    for imp in &program.impls {
+        if imp.struct_name == strukt.name || imp.struct_name.ends_with(&format!("::{type_name}")) {
+            for m in &imp.methods {
+                let detail = declaration_signature(program, &m.name).unwrap_or_default();
+                items.push(json!({"label": m.name, "kind": 2, "detail": detail}));
+            }
+        }
+    }
+    Some(items)
 }
 
 /// `(uri, texte)` d'un `didOpen`.
@@ -761,7 +979,7 @@ mod tests {
         let out = st.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}));
         assert_eq!(out[0]["id"], 1);
         assert_eq!(
-            out[0]["result"]["capabilities"]["textDocumentSync"], 1,
+            out[0]["result"]["capabilities"]["textDocumentSync"], 2,
             "{out:?}"
         );
         let out = st.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "workspace/symbol"}));
@@ -782,5 +1000,101 @@ mod tests {
             10,
             "la colonne UTF-16 mappe l'offset octet"
         );
+    }
+    #[test]
+    fn incremental_changes_apply_sequentially() {
+        let uri = "file:///tmp/opencode/lsp_incr.ag";
+        let text0 = "karyam mukhyam() -> purnanka { pratigaccha 0; }\n";
+        let mut st = state_with(uri, text0);
+        // Remplacement de `0` par `42`, puis insertion d'une ligne après.
+        let p0 = pos_of(text0, "0", 0);
+        let start0 = p0["line"].as_u64().unwrap();
+        let char0 = p0["character"].as_u64().unwrap();
+        let p1 = json!({"line": start0, "character": char0 + 1});
+        let out = st.handle(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": uri},
+                "contentChanges": [
+                    {"range": {"start": {"line": start0, "character": char0},
+                               "end": {"line": p1["line"].as_u64().unwrap(),
+                                       "character": p1["character"].as_u64().unwrap()}},
+                     "text": "42"},
+                    {"range": {"start": {"line": 0, "character": 0},
+                               "end": {"line": 0, "character": 0}},
+                     "text": "// entete\n"}
+                ]}
+        }));
+        assert_eq!(
+            out[0]["params"]["diagnostics"].as_array().unwrap().len(),
+            0,
+            "{out:?}"
+        );
+        assert_eq!(
+            st.docs[uri],
+            "// entete\nkaryam mukhyam() -> purnanka { pratigaccha 42; }\n"
+        );
+        // Texte complet sans range : toujours accepté.
+        let out = st.handle(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": uri},
+                "contentChanges": [{"text": "karyam mukhyam() -> purnanka { pratigaccha 1; }\n"}]}
+        }));
+        assert_eq!(out[0]["params"]["diagnostics"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn references_include_and_exclude_declaration() {
+        let text = "karyam double(x: purnanka) -> purnanka { pratigaccha x; }\n\
+                    karyam mukhyam() -> purnanka { pratigaccha double(1) + double(2); }\n";
+        let uri = "file:///tmp/opencode/lsp_refs.ag";
+        let st = state_with(uri, text);
+        let pos = pos_of(text, "double", 2);
+        let with_decl = st.references(Some(&json!({
+            "textDocument": {"uri": uri}, "position": pos,
+            "context": {"includeDeclaration": true}
+        })));
+        assert_eq!(with_decl.as_array().unwrap().len(), 3, "{with_decl}");
+        let without_decl = st.references(Some(&json!({
+            "textDocument": {"uri": uri}, "position": pos,
+            "context": {"includeDeclaration": false}
+        })));
+        assert_eq!(without_decl.as_array().unwrap().len(), 2, "{without_decl}");
+        assert_eq!(without_decl[0]["range"]["start"]["line"], 1);
+    }
+
+    #[test]
+    fn hover_declared_variable_with_type() {
+        let text =
+            "karyam mukhyam() -> purnanka { mana total: purnanka = 1; pratigaccha total; }\n";
+        let uri = "file:///tmp/opencode/lsp_varhover.ag";
+        let st = state_with(uri, text);
+        let hover = st.hover(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "total", 1)
+        })));
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(value.contains("variable `total` : purnanka"), "{value}");
+    }
+
+    #[test]
+    fn completion_struct_fields_for_typed_receiver() {
+        let text = "rupam Pt { x: purnanka, y: purnanka }\n\
+                    karyam mukhyam() -> purnanka { mana p: Pt = Pt { x: 1, y: 2 }; pratigaccha p.x; }\n";
+        let uri = "file:///tmp/opencode/lsp_fields.ag";
+        let st = state_with(uri, text);
+        let dot = text.rfind("p.").unwrap() + 2;
+        let (line, character) = byte_to_pos(text, dot);
+        let items = st.completion(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": character}
+        })));
+        let labels: Vec<&str> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["label"].as_str())
+            .collect();
+        assert!(labels.contains(&"x"), "{labels:?}");
+        assert!(labels.contains(&"y"), "{labels:?}");
     }
 }

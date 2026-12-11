@@ -36,10 +36,10 @@ complétion contextuelle des champs après `.`.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `src/lsp.rs` : application des changements incrémentaux,
+- [x] `src/lsp.rs` : application des changements incrémentaux,
   handler references, hover variable, complétion de champs ;
   capacités mises à jour (sync 2, referencesProvider).
-- [ ] Tests unitaires : édition incrémentale multi-lignes +
+- [x] Tests unitaires : édition incrémentale multi-lignes +
   changements séquentiels, références avec/sans déclaration,
   hover de variable annotée, complétion de champs après `.` sur
   receveur typé ; session CLI inchangée verte.
