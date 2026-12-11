@@ -242,6 +242,11 @@ pub enum ExprKind {
         args: Vec<Expr>,
     },
     ArrayLit(Vec<Expr>),
+    /// `[val; count]` (P2 vague 2) : `val` évalué une fois, copié `count` fois.
+    RepeatLit {
+        value: Box<Expr>,
+        count: Box<Expr>,
+    },
     IndexAccess {
         array: Box<Expr>,
         index: Box<Expr>,

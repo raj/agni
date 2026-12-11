@@ -1,0 +1,5 @@
+// PLAN_P2E I — contre un tableau fixe, le compte doit être le littéral exact.
+karyam mukhyam() -> purnanka {
+    mana f: purnanka[3] = [9; 2];
+    pratigaccha 0;
+}

@@ -490,6 +490,10 @@ impl Names {
             | E::Variable(_)
             | E::Null
             | E::Idam => kind,
+            E::RepeatLit { value, count } => E::RepeatLit {
+                value: Box::new(self.expr(*value, ns, tp)?),
+                count: Box::new(self.expr(*count, ns, tp)?),
+            },
             E::Cast { expr, ty, checked } => E::Cast {
                 expr: Box::new(self.expr(*expr, ns, tp)?),
                 ty: self.type_of(&ty, ns, tp)?,

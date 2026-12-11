@@ -153,6 +153,7 @@ fn expr_has_generic(e: &Expr) -> bool {
         | ExprKind::Await(expr)
         | ExprKind::ChanRecv(expr) => expr_has_generic(expr),
         ExprKind::ArrayLit(xs) | ExprKind::TupleLit(xs) => xs.iter().any(expr_has_generic),
+        ExprKind::RepeatLit { value, count } => expr_has_generic(value) || expr_has_generic(count),
         ExprKind::IndexAccess { array, index } => {
             expr_has_generic(array) || expr_has_generic(index)
         }
@@ -1490,6 +1491,10 @@ impl Mono {
                     self.subst_expr(x, subst)?;
                 }
             }
+            ExprKind::RepeatLit { value, count } => {
+                self.subst_expr(value, subst)?;
+                self.subst_expr(count, subst)?;
+            }
             ExprKind::IndexAccess { array, index } => {
                 self.subst_expr(array, subst)?;
                 self.subst_expr(index, subst)?;
@@ -1845,6 +1850,17 @@ impl Mono {
                 Ok(self
                     .struct_field_ty(&obj_ty, field)
                     .unwrap_or(Type::Shunyam))
+            }
+            ExprKind::RepeatLit { value, count } => {
+                let elem_expected = expected.and_then(elem_type_of);
+                let first_ty = self.lower_expr(value, elem_expected.as_ref(), env)?;
+                self.lower_expr(count, Some(&Type::Int(IntKind::I64)), env)?;
+                if let Some(e) = expected
+                    && matches!(e, Type::Shreni(_) | Type::FixedArray(_, _) | Type::Slice(_))
+                {
+                    return Ok(e.clone());
+                }
+                Ok(Type::Shreni(Box::new(first_ty)))
             }
             ExprKind::ArrayLit(elements) => {
                 let elem_expected = expected.and_then(elem_type_of);

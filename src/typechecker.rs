@@ -840,6 +840,10 @@ fn collect_field_pushes_and_views(stmts: &[Statement]) -> (HashSet<FieldPath>, H
                     visit_expr(e, pushes, views);
                 }
             }
+            ExprKind::RepeatLit { value, count } => {
+                visit_expr(value, pushes, views);
+                visit_expr(count, pushes, views);
+            }
             ExprKind::Binary { left, right, .. } => {
                 visit_expr(left, pushes, views);
                 visit_expr(right, pushes, views);
@@ -2206,6 +2210,51 @@ impl TypeChecker {
                     expected
                 )),
             };
+        }
+        // `[val; count]` contre une cible tableau (P2 vague 2).
+        if let ExprKind::RepeatLit { value, count } = expr.kind() {
+            let elem_ty = match expected {
+                Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => (**e).clone(),
+                _ => return self.check_expr(expr, env, cx),
+            };
+            let (count_ty, _) = self.check_expr(count, env, cx)?;
+            if !count_ty.is_integer() {
+                return Err(format!(
+                    "Incohérence de type : le compte d'une répétition '[val; count]' doit être un entier, trouvé '{}'",
+                    count_ty
+                ));
+            }
+            if let Type::FixedArray(_, k) = expected {
+                match crate::ty::int_const(count) {
+                    Some(c) if c == *k as i128 => {}
+                    Some(c) => {
+                        return Err(format!(
+                            "Incohérence de type : répétition de {} éléments pour un tableau fixe de {} éléments — le compte doit valoir exactement {}",
+                            c, k, k
+                        ));
+                    }
+                    None => {
+                        return Err(format!(
+                            "Incohérence de type : pour une cible tableau fixe de {} éléments, le compte de '[val; count]' doit être un littéral entier constant",
+                            k
+                        ));
+                    }
+                }
+            }
+            let (actual, p) = self.check_expr_as(value, &elem_ty, env, cx)?;
+            if !self.accepts(&elem_ty, value, &actual, env) {
+                return Err(Self::mismatch(
+                    &elem_ty,
+                    value,
+                    format!(
+                        "Incohérence de type dans la répétition '[val; count]' : l'élément doit être '{}', trouvé '{}'",
+                        elem_ty, actual
+                    ),
+                ));
+            }
+            let mut prov = Prov::fresh(env.level).join(self.mask(&elem_ty, p).inner());
+            prov.top = env.level;
+            return Ok((expected.clone(), prov));
         }
         let elem_ty = match expected {
             Type::Shreni(e) | Type::FixedArray(e, _) | Type::Slice(e) => &**e,
@@ -4842,7 +4891,38 @@ impl TypeChecker {
                 args,
                 ..
             } => self.check_method_call(object, method, args, expr.span, env, cx),
-            ExprKind::ArrayLit(elements) => {
+                        ExprKind::RepeatLit { value, count } => {
+                let (first_ty, first_prov) = self.check_expr(value, env, cx)?;
+                let (count_ty, _) = self.check_expr(count, env, cx)?;
+                if !count_ty.is_integer() {
+                    return Err(format!(
+                        "Incohérence de type : le compte d'une répétition '[val; count]' doit être un entier, trouvé '{}'",
+                        count_ty
+                    ));
+                }
+                if matches!(first_ty, Type::Tuple(_)) {
+                    return Err(
+                        "Erreur de typage : une श्रेणी ne peut pas contenir un agrégat de retours multiples ; déstructurez l'appel d'abord"
+                            .to_string(),
+                    );
+                }
+                if first_ty == Type::Shunyam || first_ty == Type::Pratijna {
+                    return Err(format!(
+                        "Erreur de typage : une श्रेणी ne peut pas contenir de valeurs de type '{}'",
+                        first_ty
+                    ));
+                }
+                let mut prov =
+                    Prov::fresh(level).join(self.mask(&first_ty, first_prov).inner());
+                prov.top = level;
+                let elem_ty = if first_ty == Type::Slice(Box::new(Type::Int(IntKind::U8))) {
+                    Type::Shreni(Box::new(Type::Int(IntKind::U8)))
+                } else {
+                    first_ty
+                };
+                Ok((Type::Shreni(Box::new(elem_ty)), prov))
+            }
+ExprKind::ArrayLit(elements) => {
                 if elements.is_empty() {
                     return Ok((
                         Type::Shreni(Box::new(Type::Int(IntKind::I64))),
@@ -10006,5 +10086,34 @@ mod tests {
             "#,
         );
         assert!(ok.is_ok(), "{}", ok.unwrap_err());
+    }
+    #[test]
+    fn test_repeat_lit_typing() {
+        // Compte runtime contre cible श्रेणी : accepté ; compte non
+        // entier et compte non littéral contre cible fixe : refusés.
+        let ok = parse_and_check(
+            r#"
+            karyam mukhyam() -> purnanka {
+                parivartya n = 2;
+                mana a: shreni[purnanka] = [7; n + 1];
+                mana f: purnanka[3] = [9; 3];
+                pratigaccha a.dairghyam() + f[0];
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let bad_count = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana a = [7; satyam]; pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(bad_count.to_string().contains("entier"), "{bad_count}");
+        let dyn_count = parse_and_check(
+            "karyam mukhyam() -> purnanka { parivartya n = 3; mana f: purnanka[3] = [9; n]; pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(
+            dyn_count.to_string().contains("littéral entier constant"),
+            "{dyn_count}"
+        );
     }
 }

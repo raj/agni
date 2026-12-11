@@ -381,6 +381,7 @@ fn kind_label(kind: &ExprKind) -> &'static str {
     match kind {
         E::StringLit(_) => "une chaîne n'est pas une valeur de constante",
         E::ArrayLit(_) => "un tableau n'est pas une valeur de constante",
+        E::RepeatLit { .. } => "une répétition '[val; count]' n'est pas une valeur de constante",
         E::StructInit { .. } => "une रूपम् n'est pas une valeur de constante",
         E::EnumVariant { .. } => "une variante de जाति n'est pas une valeur de constante",
         E::Call { .. } => "un appel de fonction n'est pas une expression constante",

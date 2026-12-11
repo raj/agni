@@ -1,0 +1,15 @@
+// PLAN_P2E I — `[val; count]` : val évalué une fois et copié count fois,
+// compte runtime pour une श्रेणी, littéral constant pour un tableau fixe.
+karyam val() -> purnanka {
+    mudraya("eval\n");
+    pratigaccha 7;
+}
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [val(); 3];
+    mana f: purnanka[2] = [9; 2];
+    parivartya n = 2;
+    mana b = [1; n + 1];
+    mana mots = ["ab"; 2];
+    mudraya("%ld %ld %ld %ld %ld %ld\n", a.dairghyam(), a[0] + a[2], f[1], b.dairghyam(), b[2], mots[0].dairghyam());
+    pratigaccha 0;
+}

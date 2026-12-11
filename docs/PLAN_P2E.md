@@ -37,8 +37,8 @@ le conteneur.
 
 ## Étapes
 
-- [ ] Plan (ce commit).
-- [ ] `[val; count]` : parseur (`ExprKind::RepeatLit`), typeur (cible
+- [x] Plan (ce commit).
+- [x] `[val; count]` : parseur (`ExprKind::RepeatLit`), typeur (cible
   fixe vérifiée, count entier, provence du conteneur frais), codegen
   (remplissage par boucle, une seule évaluation de `val`).
 - [ ] `.pop/.clear/.resize/.cap` : typeur (éligibilité comme `push`,

@@ -2562,14 +2562,29 @@ impl Parser {
             TokenKind::Idam => Ok(ExprKind::Idam),
             TokenKind::Kshetram => Ok(ExprKind::Variable("क्षेत्र".to_string())),
             TokenKind::LBracket => {
-                let mut elements = Vec::new();
-                if !self.check(&TokenKind::RBracket) {
-                    loop {
-                        elements.push(self.parse_expr(0)?);
-                        if !self.match_token(&TokenKind::Comma) {
-                            break;
-                        }
+                if self.check(&TokenKind::RBracket) {
+                    self.advance();
+                    return Ok(ExprKind::ArrayLit(Vec::new()));
+                }
+                let first = self.parse_expr(0)?;
+                // `[val; count]` (P2 vague 2) : initialisation par répétition.
+                if self.match_token(&TokenKind::Semicolon) {
+                    let count = self.parse_expr(0)?;
+                    self.expect(
+                        &TokenKind::RBracket,
+                        "attendu ']' après le compte de la répétition '[val; count]'",
+                    )?;
+                    return Ok(ExprKind::RepeatLit {
+                        value: Box::new(first),
+                        count: Box::new(count),
+                    });
+                }
+                let mut elements = vec![first];
+                while self.match_token(&TokenKind::Comma) {
+                    if self.check(&TokenKind::RBracket) {
+                        break;
                     }
+                    elements.push(self.parse_expr(0)?);
                 }
                 self.expect(&TokenKind::RBracket, "attendu ']' pour fermer le tableau")?;
                 Ok(ExprKind::ArrayLit(elements))
@@ -4275,5 +4290,25 @@ mod tests {
             )
             .is_ok()
         );
+    }
+    #[test]
+    fn test_parse_repeat_lit() {
+        // `[val; count]` vs littéral ordinaire `[a, b]` et tableau vide.
+        let prog = parse_ok(
+            "karyam mukhyam() -> purnanka { mana a = [7; 3]; mana b = [1, 2]; mana c: shreni[purnanka] = []; pratigaccha 0; }",
+        );
+        let body = &prog.functions[0].body;
+        assert!(matches!(
+            body[0].kind(),
+            StatementKind::VarDecl { init, .. } if matches!(init.kind(), ExprKind::RepeatLit { .. })
+        ));
+        assert!(matches!(
+            body[1].kind(),
+            StatementKind::VarDecl { init, .. } if matches!(init.kind(), ExprKind::ArrayLit(_))
+        ));
+        assert!(matches!(
+            body[2].kind(),
+            StatementKind::VarDecl { init, .. } if matches!(init.kind(), ExprKind::ArrayLit(_))
+        ));
     }
 }

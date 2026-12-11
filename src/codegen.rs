@@ -1075,6 +1075,72 @@ impl CodeGen {
     /// Génère une expression pour une cible de type connu : un littéral
     /// tableau destiné à un `T[k]` est matérialisé en ligne ; sinon,
     /// génération habituelle + coercition vers la cible.
+    /// `[val; count]` (P2 vague 2) en `श्रेणी` : `val` évalué une fois,
+    /// alloué en une fois (`agni_array_new` panique si count < 0), rempli
+    /// par une boucle interne.
+    fn generate_repeat(
+        &mut self,
+        value: &Expr,
+        count: &Expr,
+        expected_elem: Option<&Type>,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let (raw_val, raw_ty) = self.generate_expr(value, locals, out)?;
+        let elem_ty = match expected_elem {
+            Some(t) => t.clone(),
+            None => {
+                if raw_ty == Type::Slice(Box::new(Type::Int(IntKind::U8))) {
+                    Type::Shreni(Box::new(Type::Int(IntKind::U8)))
+                } else {
+                    raw_ty.clone()
+                }
+            }
+        };
+        let val = match self.try_shreni_convert(raw_val.clone(), &raw_ty, &elem_ty, out) {
+            Some(r) => r?,
+            None => self.coerce(raw_val, value, &raw_ty, &elem_ty, out)?,
+        };
+        let (cnt_raw, cnt_ty) = self.generate_expr(count, locals, out)?;
+        let cnt = self.emit_convert(&cnt_raw, &cnt_ty, &Type::Int(IntKind::I64), out)?;
+        let (elem_size, _) = self.layout_size_and_align(&elem_ty)?;
+        let arr = self.new_reg();
+        out.push_str(&format!(
+            "  {} = call i64* @agni_array_new(i64 {}, i64 {})\n",
+            arr, cnt, elem_size
+        ));
+        let idx_slot = self.alloca(&Type::Int(IntKind::I64));
+        out.push_str(&format!("  store i64 0, i64* {}, align 8\n", idx_slot));
+        let cond_lbl = self.new_label("repeat.cond");
+        let body_lbl = self.new_label("repeat.body");
+        let end_lbl = self.new_label("repeat.end");
+        out.push_str(&format!("  br label %{}\n", cond_lbl));
+        out.push_str(&format!("{}:\n", cond_lbl));
+        let ld = self.new_reg();
+        out.push_str(&format!(
+            "  {} = load i64, i64* {}, align 8\n",
+            ld, idx_slot
+        ));
+        let cmp = self.new_reg();
+        out.push_str(&format!("  {} = icmp slt i64 {}, {}\n", cmp, ld, cnt));
+        out.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n",
+            cmp, body_lbl, end_lbl
+        ));
+        out.push_str(&format!("{}:\n", body_lbl));
+        let dst = self.emit_array_element_ptr_unchecked(&arr, &ld, &elem_ty, out);
+        self.store_value(&elem_ty, &val, &dst, out)?;
+        let next = self.new_reg();
+        out.push_str(&format!("  {} = add i64 {}, 1\n", next, ld));
+        out.push_str(&format!(
+            "  store i64 {}, i64* {}, align 8\n",
+            next, idx_slot
+        ));
+        out.push_str(&format!("  br label %{}\n", cond_lbl));
+        out.push_str(&format!("{}:\n", end_lbl));
+        Ok((arr, Type::Shreni(Box::new(elem_ty))))
+    }
+
     fn generate_expr_for_target(
         &mut self,
         expr: &Expr,
@@ -1083,6 +1149,63 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
         let target = target.clone();
+        if let ExprKind::RepeatLit { value, count } = expr.kind() {
+            match &target {
+                Type::FixedArray(elem_ty, _) => {
+                    let (raw_val, raw_ty) = self.generate_expr(value, locals, out)?;
+                    let val = match self.try_shreni_convert(raw_val.clone(), &raw_ty, elem_ty, out)
+                    {
+                        Some(r) => r?,
+                        None => self.coerce(raw_val, value, &raw_ty, elem_ty, out)?,
+                    };
+                    let (cnt_raw, cnt_ty) = self.generate_expr(count, locals, out)?;
+                    let cnt =
+                        self.emit_convert(&cnt_raw, &cnt_ty, &Type::Int(IntKind::I64), out)?;
+                    let slot = self.alloca(&target);
+                    let idx_slot = self.alloca(&Type::Int(IntKind::I64));
+                    out.push_str(&format!("  store i64 0, i64* {}, align 8\n", idx_slot));
+                    let cond_lbl = self.new_label("repeatfix.cond");
+                    let body_lbl = self.new_label("repeatfix.body");
+                    let end_lbl = self.new_label("repeatfix.end");
+                    out.push_str(&format!("  br label %{}\n", cond_lbl));
+                    out.push_str(&format!("{}:\n", cond_lbl));
+                    let ld = self.new_reg();
+                    out.push_str(&format!(
+                        "  {} = load i64, i64* {}, align 8\n",
+                        ld, idx_slot
+                    ));
+                    let cmp = self.new_reg();
+                    out.push_str(&format!("  {} = icmp slt i64 {}, {}\n", cmp, ld, cnt));
+                    out.push_str(&format!(
+                        "  br i1 {}, label %{}, label %{}\n",
+                        cmp, body_lbl, end_lbl
+                    ));
+                    out.push_str(&format!("{}:\n", body_lbl));
+                    let dst = self.emit_fixed_gep(&slot, &target, &ld, false, out);
+                    self.store_value(elem_ty, &val, &dst, out)?;
+                    let next = self.new_reg();
+                    out.push_str(&format!("  {} = add i64 {}, 1\n", next, ld));
+                    out.push_str(&format!(
+                        "  store i64 {}, i64* {}, align 8\n",
+                        next, idx_slot
+                    ));
+                    out.push_str(&format!("  br label %{}\n", cond_lbl));
+                    out.push_str(&format!("{}:\n", end_lbl));
+                    return Ok((slot, target));
+                }
+                Type::Shreni(elem_ty) => {
+                    let (val, _) =
+                        self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
+                    return Ok((val, target));
+                }
+                Type::Slice(elem_ty) => {
+                    let (val, ty) =
+                        self.generate_repeat(value, count, Some(elem_ty), locals, out)?;
+                    return self.generate_slice_creation(val, ty, None, None, false, locals, out);
+                }
+                _ => {}
+            }
+        }
         if let ExprKind::ArrayLit(elements) = expr.kind() {
             match &target {
                 Type::FixedArray(elem_ty, k) => {
@@ -4428,6 +4551,9 @@ impl CodeGen {
             ExprKind::ArrayLit(elements) => {
                 self.generate_array_literal(elements, None, locals, out)
             }
+            ExprKind::RepeatLit { value, count } => {
+                self.generate_repeat(value, count, None, locals, out)
+            }
             ExprKind::IndexAccess { array, index } => {
                 let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
                 let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
@@ -5736,6 +5862,9 @@ fn expr_contains_async(e: &Expr) -> bool {
         ExprKind::ArrayLit(items) | ExprKind::TupleLit(items) => {
             items.iter().any(expr_contains_async)
         }
+        ExprKind::RepeatLit { value, count } => {
+            expr_contains_async(value) || expr_contains_async(count)
+        }
         ExprKind::IndexAccess { array, index } => {
             expr_contains_async(array) || expr_contains_async(index)
         }
@@ -5863,6 +5992,10 @@ fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
             args.iter().for_each(|a| collect_names_in_expr(a, names));
         }
         ExprKind::ArrayLit(items) => items.iter().for_each(|a| collect_names_in_expr(a, names)),
+        ExprKind::RepeatLit { value, count } => {
+            collect_names_in_expr(value, names);
+            collect_names_in_expr(count, names);
+        }
         ExprKind::IndexAccess { array, index } => {
             collect_names_in_expr(array, names);
             collect_names_in_expr(index, names);
