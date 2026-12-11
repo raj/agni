@@ -6126,10 +6126,18 @@ impl CodeGen {
                         }
                     }
                 }
-                if is_shrink_method(method) {
+                // Rétrécissement/push des tableaux — sauf si le receveur
+                // est statiquement une structure : une méthode de
+                // structure nommée `clear`/`pop`/... (ex. Dictionary)
+                // prime sur le dispatch tableau (P2 vague 17).
+                let receiver_is_struct = matches!(
+                    self.static_object_ty(object, locals),
+                    Some(Type::Custom(_))
+                );
+                if is_shrink_method(method) && !receiver_is_struct {
                     return self.generate_shreni_shrink(object, method, args, locals, out);
                 }
-                if is_push_method(method) {
+                if is_push_method(method) && !receiver_is_struct {
                     // Push dynamique : étend la श्रेणी et retourne le tableau étendu
                     return self.generate_shreni_push(object, args, locals, out);
                 }
@@ -6549,6 +6557,49 @@ impl CodeGen {
 
     /// Appel de méthode sur un objet déjà évalué (`obj` : pointeur vers la
     /// valeur, passé tel quel comme इदम्).
+    /// Type statique d'un receveur-lieu sans l'évaluer (variable locale,
+    /// champ, élément, déréférencement) : sert à décider si `push`/
+    /// rétrécissement visent un tableau ou une méthode de structure.
+    fn static_object_ty(&self, expr: &Expr, locals: &Locals) -> Option<Type> {
+        match expr.kind() {
+            ExprKind::Variable(name) => locals.get(name).map(|(_, t)| t.clone()),
+            ExprKind::FieldAccess { object, field } => {
+                let obj_ty = self.static_object_ty(object, locals)?;
+                let base = match &obj_ty {
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
+                    t => t.clone(),
+                };
+                let Type::Custom(name) = &base else {
+                    return None;
+                };
+                let info = self.struct_map.get(crate::resolve::explicit_global(name))?;
+                info.fields
+                    .iter()
+                    .find(|(fname, _)| fname == field)
+                    .map(|(_, t)| t.clone())
+            }
+            ExprKind::IndexAccess { array, .. } => {
+                let arr_ty = self.static_object_ty(array, locals)?;
+                let base = match &arr_ty {
+                    Type::Ref { pointee, .. } => (**pointee).clone(),
+                    t => t.clone(),
+                };
+                match base {
+                    Type::Shreni(e)
+                    | Type::GrowShrinkArray(e)
+                    | Type::FrozenArray(e)
+                    | Type::DynBoundedArray(e)
+                    | Type::VarintArray(e)
+                    | Type::FixedArray(e, _)
+                    | Type::Slice(e)
+                    | Type::BoundedArray(e, _) => Some((*e).clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn generate_method_call(
         &mut self,
         obj: String,

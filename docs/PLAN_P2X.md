@@ -31,9 +31,9 @@ Item P2 du TODO (ligne 339) : `dictionary<K, V>` sans tas,
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/dictionnaire.ag` : type, constructeur, hachage, méthodes ;
+- [x] `std/dictionnaire.ag` : type, constructeur, hachage, méthodes ;
   import dans `std/mula.ag`.
-- [ ] Fixture `run/dictionary.ag` (insertions, écrasement, lookup
+- [x] Fixture `run/dictionary.ag` (insertions, écrasement, lookup
   manquant, remove + réinsertion sur tombeau, croissance au-delà
   du chargement initial, clear, clés itérées en somme) vérifiée
   `-O0`/`-O2` par le harnais e2e.

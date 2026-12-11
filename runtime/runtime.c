@@ -696,10 +696,10 @@ uint8_t* agni_varint_elem(int64_t* arr, int64_t idx) {
 }
 
 int64_t* agni_promote_clone_varint(int64_t* arr, uint64_t entry_top) {
-    int64_t len = agni_varint_len(arr);
     if (!arr) {
-        agni_panic("Promotion d'un u8[varint] nul au retour (Null pointer)");
+        return NULL;
     }
+    int64_t len = agni_varint_len(arr);
     AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
     const char* v = (const char*)arr;
     if (v >= common->base && v < common->base + entry_top) {
@@ -1056,6 +1056,9 @@ static void agni_check_dyn(const int64_t* arr, uint64_t elem_size, const char* w
 }
 
 int64_t* agni_promote_clone_dyn(int64_t* arr, uint64_t elem_size, uint64_t entry_top) {
+    if (!arr) {
+        return NULL;
+    }
     agni_check_dyn(arr, elem_size, "Promotion d'un T[..] nul au retour (Null pointer)");
     AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
     const char* v = (const char*)arr;
@@ -1075,8 +1078,10 @@ int64_t* agni_array_promote_dyn(int64_t* arr, uint64_t elem_size, uint64_t entry
 }
 
 int64_t* agni_promote_clone_array(int64_t* arr, uint64_t elem_size, uint64_t entry_top) {
+    // Slot creux (élément nul d'un tableau clairsemé) : NULL se clone
+    // en NULL, le chemin inchangé du helper saute l'ajustement delta.
     if (!arr) {
-        agni_panic("Promotion d'une श्रेणी nulle au retour (Null pointer)");
+        return NULL;
     }
     if (elem_size == 0 || arr[0] < 0
         || (uint64_t)arr[0] > (UINT64_MAX - 8) / elem_size) {

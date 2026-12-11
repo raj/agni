@@ -1,0 +1,223 @@
+// 🔥 मूल शब्दकोश (mula::dictionnaire) - Table de hachage Dictionary[V]
+//
+// Clés `purnanka` (vague 1 limitée, PLAN_P2X), valeurs génériques V.
+// Adressage ouvert linéaire : capacité puissance de deux (min 8),
+// croissance x2 au chargement > 70 %, suppression par tombeaux.
+// Aucun malloc : les trois tableaux parallèles vivent sur les piles
+// de données ordinaires (T[>..<]) ; la capacité est la longueur
+// des tableaux (toujours dimensionnés à la capacité).
+
+आयात "std/vikalpa.ag";
+
+// Hachage 64 bits d'une clé (arithmétique non signée : aucun
+// débordement signé, même en mode debug).
+karyam dictionary_hash(key: purnanka) -> u64 {
+    parivartya h: u64 = key as u64;
+    h = h * (11400714819323198485 as u64);
+    h = h ^ (h >> 29);
+    h = h * (14029467366897019727 as u64);
+    pratigaccha h ^ (h >> 31);
+}
+
+रूपम् Dictionary<V> {
+    cles: purnanka[>..<],
+    vals: V[>..<],
+    etats: purnanka[>..<],
+    n: purnanka,
+}
+
+karyam dictionary_new<V>() -> Dictionary<V> {
+    mana vals: V[>..<] = [];
+    vals.resize(8);
+    pratigaccha Dictionary<V> {
+        cles: [0; 8],
+        vals: vals,
+        etats: [0; 8],
+        n: 0
+    };
+}
+
+साधयति Dictionary<V> {
+    karyam capacity() -> purnanka {
+        pratigaccha idam.cles.dairghyam();
+    }
+
+    karyam len() -> purnanka {
+        pratigaccha idam.n;
+    }
+
+    karyam dairghyam() -> purnanka {
+        pratigaccha idam.len();
+    }
+
+    // Insertion/écrasement. La croissance est:inline dans ce cadre :
+    // un appel de méthode niché sur `idam` ne propagerait pas les
+    // écritures des champs scalaires (n) à l'appelant.
+    karyam update(key: purnanka, value: V) -> shunyam {
+        parivartya again: satyam = satyam;
+        parivartya force: satyam = mithya;
+        yavat (again) {
+            again = mithya;
+            yadi (force || (idam.n + 1) * 10 > idam.capacity() * 7) {
+                force = mithya;
+                // --- croissance x2 en place, sans tableau local ---
+                // (une locale T[>..<] déclarée dans cette branche non
+                // exécutée perturberait la restauration de pile à la
+                // sortie de boucle). Les anciens slots sont vidés un
+                // par un et réinsérés dans la table étendue.
+                parivartya old_cap: purnanka = idam.capacity();
+                parivartya new_cap: purnanka = old_cap * 2;
+                idam.cles.resize(new_cap);
+                idam.vals.resize(new_cap);
+                idam.etats.resize(new_cap);
+                parivartya mask0: purnanka = new_cap - 1;
+                parivartya i0: purnanka = 0;
+                yavat (i0 < old_cap) {
+                    yadi (idam.etats[i0] == 1) {
+                        mana k0: purnanka = idam.cles[i0];
+                        idam.etats[i0] = 0;
+                        idam.n = idam.n - 1;
+                        parivartya start0: purnanka =
+                            (dictionary_hash(k0) & (mask0 as u64)) as purnanka;
+                        parivartya placed0: satyam = mithya;
+                        parivartya t0: purnanka = 0;
+                        yavat (!placed0 && t0 < new_cap) {
+                            parivartya j: purnanka = (start0 + t0) & mask0;
+                            yadi (idam.etats[j] == 0) {
+                                idam.vals[j] = idam.vals[i0];
+                                idam.cles[j] = k0;
+                                idam.etats[j] = 1;
+                                idam.n = idam.n + 1;
+                                placed0 = satyam;
+                            }
+                            t0 = t0 + 1;
+                        }
+                    }
+                    i0 = i0 + 1;
+                }
+                again = satyam;
+            }
+            anyatha {
+                // --- sondage dans la table courante ---
+                parivartya cap: purnanka = idam.capacity();
+                parivartya mask: purnanka = cap - 1;
+                parivartya start: purnanka =
+                    (dictionary_hash(key) & (mask as u64)) as purnanka;
+                parivartya tomb: purnanka = -1;
+                parivartya done: satyam = mithya;
+                parivartya i: purnanka = 0;
+                yavat (!done && i < cap) {
+                    parivartya j: purnanka = (start + i) & mask;
+                    mana etat: purnanka = idam.etats[j];
+                    yadi (etat == 1 && idam.cles[j] == key) {
+                        idam.vals[j] = value;
+                        done = satyam;
+                    }
+                    anyatha yadi (etat == 0) {
+                        parivartya at: purnanka = j;
+                        yadi (tomb >= 0) {
+                            at = tomb;
+                        }
+                        idam.cles[at] = key;
+                        idam.vals[at] = value;
+                        idam.etats[at] = 1;
+                        idam.n = idam.n + 1;
+                        done = satyam;
+                    }
+                    anyatha yadi (etat == 2 && tomb < 0) {
+                        tomb = j;
+                    }
+                    i = i + 1;
+                }
+                yadi (!done) {
+                    yadi (tomb >= 0) {
+                        idam.cles[tomb] = key;
+                        idam.vals[tomb] = value;
+                        idam.etats[tomb] = 1;
+                        idam.n = idam.n + 1;
+                    }
+                    anyatha {
+                        force = satyam;
+                        again = satyam;
+                    }
+                }
+            }
+        }
+    }
+
+    karyam lookup(key: purnanka) -> Option<V> {
+        parivartya cap: purnanka = idam.capacity();
+        parivartya mask: purnanka = cap - 1;
+        parivartya start: purnanka =
+            (dictionary_hash(key) & (mask as u64)) as purnanka;
+        parivartya result: Option<V> = option_none();
+        parivartya done: satyam = mithya;
+        parivartya i: purnanka = 0;
+        yavat (!done && i < cap) {
+            parivartya j: purnanka = (start + i) & mask;
+            mana etat: purnanka = idam.etats[j];
+            yadi (etat == 0) {
+                done = satyam;
+            }
+            anyatha yadi (etat == 1 && idam.cles[j] == key) {
+                result = option_some(idam.vals[j]);
+                done = satyam;
+            }
+            i = i + 1;
+        }
+        pratigaccha result;
+    }
+
+    karyam contains_key(key: purnanka) -> satyam {
+        pratigaccha idam.lookup(key).is_some();
+    }
+
+    karyam remove(key: purnanka) -> satyam {
+        parivartya cap: purnanka = idam.capacity();
+        parivartya mask: purnanka = cap - 1;
+        parivartya start: purnanka =
+            (dictionary_hash(key) & (mask as u64)) as purnanka;
+        parivartya found: satyam = mithya;
+        parivartya done: satyam = mithya;
+        parivartya i: purnanka = 0;
+        yavat (!done && i < cap) {
+            parivartya j: purnanka = (start + i) & mask;
+            mana etat: purnanka = idam.etats[j];
+            yadi (etat == 0) {
+                done = satyam;
+            }
+            anyatha yadi (etat == 1 && idam.cles[j] == key) {
+                idam.etats[j] = 2;
+                idam.n = idam.n - 1;
+                found = satyam;
+                done = satyam;
+            }
+            i = i + 1;
+        }
+        pratigaccha found;
+    }
+
+    karyam clear() -> shunyam {
+        parivartya cap: purnanka = idam.capacity();
+        parivartya i: purnanka = 0;
+        yavat (i < cap) {
+            idam.etats[i] = 0;
+            idam.cles[i] = 0;
+            i = i + 1;
+        }
+        idam.n = 0;
+    }
+
+    karyam keys() -> shreni[purnanka] {
+        mana out: shreni[purnanka] = [];
+        parivartya cap: purnanka = idam.capacity();
+        parivartya i: purnanka = 0;
+        yavat (i < cap) {
+            yadi (idam.etats[i] == 1) {
+                out.yojaya(idam.cles[i]);
+            }
+            i = i + 1;
+        }
+        pratigaccha out;
+    }
+}

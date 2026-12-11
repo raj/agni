@@ -1,0 +1,37 @@
+// PLAN_P2X — Dictionary<V> stdlib (clés purnanka) : insertions,
+// croissance x2 au-delà du chargement initial, lookup, suppression
+// par tombeau puis réinsertion, itération des clés, clear.
+aayaata "std/dictionnaire.ag";
+karyam mukhyam() -> purnanka {
+    mana d = dictionary_new<purnanka>();
+    parivartya i: purnanka = 0;
+    parivartya k: purnanka = 0;
+    yavat (k < 100) {
+        d.update(k * 7 - 200, k * 3);
+        k = k + 1;
+    }
+    parivartya somme: purnanka = 0;
+    parivartya j: purnanka = 0;
+    yavat (j < 100) {
+        somme = somme + d.lookup(j * 7 - 200).unwrap_or(-1);
+        j = j + 1;
+    }
+    parivartya attendu: purnanka = 0;
+    parivartya m: purnanka = 0;
+    yavat (m < 100) { attendu = attendu + m * 3; m = m + 1; }
+    mana ks = d.keys();
+    parivartya somme_cles: purnanka = 0;
+    prati key anu ks { somme_cles = somme_cles + key; }
+    mudraya("%ld %ld %ld %ld %ld\n", d.len(), d.capacity(), somme, attendu, somme_cles);
+    mana retire = d.remove(7 * 50 - 200);
+    d.update(7 * 50 - 200, 999);
+    mudraya("%ld %ld %ld %ld\n", retire, d.lookup(150).unwrap_or(-1), d.remove(123456), d.len());
+    d.clear();
+    mudraya("%ld %ld %ld\n", d.len(), d.capacity(), d.lookup(0).unwrap_or(-7));
+    mana d2 = dictionary_new<vakyam>();
+    d2.update(5, "cinq");
+    d2.update(2, "deux");
+    print(d2.lookup(5).unwrap_or("absent"));
+    mudraya("%ld %ld\n", d2.len(), d2.capacity());
+    pratigaccha 0;
+}
