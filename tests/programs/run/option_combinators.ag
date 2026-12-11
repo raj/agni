@@ -1,0 +1,16 @@
+// PLAN_P2AK — combinateurs Option/Result via vidhi : map (fonction
+// nommée et lambdas typées), filter, and_then, or_else, map_err.
+aayaata "std/vikalpa.ag";
+karyam double(x: purnanka) -> purnanka { pratigaccha x * 2; }
+karyam mukhyam() -> purnanka {
+    mana a: Option<purnanka> = option_some(21);
+    mana b: Option<purnanka> = option_none();
+    mudraya("%ld %ld %ld %ld\n", a.map<purnanka>(double).unwrap_or(-1), b.map<purnanka>((x: purnanka) => x * 2).unwrap_or(-1), a.filter((x: purnanka) => x > 10).unwrap_or(-1), a.filter((x: purnanka) => x > 100).unwrap_or(-1));
+    mudraya("%ld %ld %ld\n", a.and_then<purnanka>((x: purnanka) => option_some(x + 1)).unwrap_or(-1), b.or_else(option_some<purnanka>(7)).unwrap_or(-1), a.or_else(option_some<purnanka>(9)).unwrap_or(-1));
+    mana r: Result<purnanka, vakyam> = result_ok(5);
+    mana msg: vakyam = "boom";
+    mana e: Result<purnanka, vakyam> = result_err(msg);
+    mudraya("%ld %s %ld\n", r.map<purnanka>((x: purnanka) => x * 10).unwrap_or(-1), e.map_err<vakyam>((m: vakyam) => m + "!").unwrap_err_or("?"), e.or_else<vakyam>((m: vakyam) => result_ok(42)).unwrap_or(-1));
+    mudraya("%ld %ld\n", r.and_then<purnanka>((x: purnanka) => result_ok(x + 1)).unwrap_or(-1), e.and_then<purnanka>((x: purnanka) => result_ok(x)).unwrap_or(-2));
+    pratigaccha 0;
+}

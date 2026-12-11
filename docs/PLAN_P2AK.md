@@ -22,9 +22,9 @@ via les fonctions d'ordre supérieur `vidhi` (P2 vague M).
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/vikalpa.ag` : les huit méthodes dans les blocs
+- [x] `std/vikalpa.ag` : les huit méthodes dans les blocs
   `sadhayati` existants.
-- [ ] Fixture `run/option_combinators.ag` (map/filter/and_then/
+- [x] Fixture `run/option_combinators.ag` (map/filter/and_then/
   or_else sur présents et absents, lambdas et fonctions nommées,
   chaînes Result Ok/Err).
 - [ ] Docs : § stdlib (lignes Option/Result du tableau), TODO

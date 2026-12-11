@@ -36,6 +36,35 @@
     कार्यम् unwrap_or(default_val: T) -> T {
         प्रतिगच्छ इदम्.अन्यथा_मूल्यम्(default_val);
     }
+
+    karyam map<U>(f: vidhi[T] -> U) -> Option<U> {
+        pratigaccha परीक्ष इदम् {
+            Option::अस्ति(v) => Option<U>::अस्ति(f(v)),
+            Option::शून्यम् => Option<U>::शून्यम्,
+        };
+    }
+
+    karyam filter(pred: vidhi[T] -> satyam) -> Option<T> {
+        pratigaccha परीक्ष इदम् {
+            Option::अस्ति(v) => yadi pred(v) { option_some(v) } anyatha { option_none() },
+            Option::शून्यम् => option_none(),
+        };
+    }
+
+    karyam and_then<U>(f: vidhi[T] -> Option<U>) -> Option<U> {
+        pratigaccha परीक्ष इदम् {
+            Option::अस्ति(v) => f(v),
+            Option::शून्यम् => option_none(),
+        };
+    }
+
+    // Fallback évalué d'avance (pas de lambda sans paramètre en vague 1).
+    karyam or_else(fallback: Option<T>) -> Option<T> {
+        pratigaccha परीक्ष इदम् {
+            Option::अस्ति(v) => option_some(v),
+            Option::शून्यम् => fallback,
+        };
+    }
 }
 
 जाति Result<T, E> {
@@ -83,6 +112,34 @@
 
     कार्यम् unwrap_err_or(default_err: E) -> E {
         प्रतिगच्छ इदम्.दोषः_अन्यथा(default_err);
+    }
+
+    karyam map<U>(f: vidhi[T] -> U) -> Result<U, E> {
+        pratigaccha परीक्ष इदम् {
+            Result::सफलम्(v) => Result<U, E>::सफलम्(f(v)),
+            Result::दोषः(e) => Result<U, E>::दोषः(e),
+        };
+    }
+
+    karyam map_err<F>(f: vidhi[E] -> F) -> Result<T, F> {
+        pratigaccha परीक्ष इदम् {
+            Result::सफलम्(v) => Result<T, F>::सफलम्(v),
+            Result::दोषः(e) => Result<T, F>::दोषः(f(e)),
+        };
+    }
+
+    karyam and_then<U>(f: vidhi[T] -> Result<U, E>) -> Result<U, E> {
+        pratigaccha परीक्ष इदम् {
+            Result::सफलम्(v) => f(v),
+            Result::दोषः(e) => result_err(e),
+        };
+    }
+
+    karyam or_else<F>(f: vidhi[E] -> Result<T, F>) -> Result<T, F> {
+        pratigaccha परीक्ष इदम् {
+            Result::सफलम्(v) => result_ok(v),
+            Result::दोषः(e) => f(e),
+        };
     }
 }
 
