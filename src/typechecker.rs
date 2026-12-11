@@ -104,6 +104,10 @@ pub struct StructTypeInfo {
     /// Champs dans l'ordre de la déclaration (nom, type) : c'est aussi celui
     /// du layout en mémoire (`मात्रा`, `विस्थापनम्`).
     pub fields: Vec<(String, Type)>,
+    /// Origine de la structure (visibilité + fichier déclarant).
+    pub origin: Origin,
+    /// Visibilité privée de chaque champ, parallèle à `fields`.
+    pub field_private: Vec<bool>,
 }
 
 impl StructTypeInfo {
@@ -119,12 +123,23 @@ impl StructTypeInfo {
     pub fn as_slice(&self) -> &[(String, Type)] {
         &self.fields
     }
+
+    /// Le champ `name` est-il déclaré privé (`गुप्त`) ?
+    pub fn field_is_private(&self, name: &str) -> bool {
+        self.fields
+            .iter()
+            .zip(&self.field_private)
+            .find(|((n, _), _)| n == name)
+            .map(|(_, p)| *p)
+            .unwrap_or(false)
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct MethodTypeInfo {
     pub return_type: Type,
     pub param_types: Vec<Type>,
+    pub origin: Origin,
 }
 
 /// Clé de la variable d'instance des méthodes (इदम् / idam).
@@ -1163,6 +1178,8 @@ struct FnCtx {
     param_index: HashMap<String, usize>,
     /// Dans un corps `स्थगितम्` (defer) : `प्रतिगच्छ` y est interdit.
     in_defer: bool,
+    /// Fichier du corps en cours de vérification (visibilité).
+    file: u32,
 }
 
 impl FnCtx {
@@ -1202,6 +1219,13 @@ pub struct TypeChecker {
     methods: HashMap<(String, String), MethodTypeInfo>,
     /// Constantes globales `नित्यम्` / `const` : nom → type (déduit ou annoté).
     consts: HashMap<String, Type>,
+    /// Origines des fonctions (`extern` comprises) par nom qualifié.
+    fn_origin: HashMap<String, Origin>,
+    /// Origines des constantes par nom qualifié.
+    const_origin: HashMap<String, Origin>,
+    /// Fichier de la déclaration ou du corps en cours de validation
+    /// (visibilité des types dans `validate_type`).
+    cur_file: std::cell::Cell<u32>,
     /// Résumés interprocéduraux (fraîcheur / fuite), indexés par fonction
     /// ou par (structure, méthode).
     summaries: HashMap<Callee, Summary>,
@@ -1251,6 +1275,9 @@ impl TypeChecker {
             traits: HashMap::new(),
             methods: HashMap::new(),
             consts: HashMap::new(),
+            fn_origin: HashMap::new(),
+            const_origin: HashMap::new(),
+            cur_file: std::cell::Cell::new(0),
             summaries: HashMap::new(),
         }
     }
@@ -1302,7 +1329,15 @@ impl TypeChecker {
                 }
                 fields.push((f.name.clone(), f.ty.clone()));
             }
-            self.structs.insert(key, StructTypeInfo { fields });
+            let field_private: Vec<bool> = s.fields.iter().map(|f| f.origin.private).collect();
+            self.structs.insert(
+                key,
+                StructTypeInfo {
+                    fields,
+                    origin: s.origin,
+                    field_private,
+                },
+            );
         }
 
         for e in &program.enums {
@@ -1323,6 +1358,43 @@ impl TypeChecker {
                 }
             }
             self.enums.insert(key, e.clone());
+        }
+        Ok(())
+    }
+
+    /// Contrôle de visibilité (P2 vague 5) : une déclaration privée
+    /// (`गुप्त`) n'est accessible que depuis son fichier déclarant.
+    /// `file == 0` (inconnu) ne refuse jamais.
+    fn check_visible(&self, origin: &Origin, file: u32, what: &str) -> Result<(), Diag> {
+        if origin.private && origin.file != 0 && origin.file != file {
+            return Err(format!(
+                "Erreur de typage : {} est privé·e ('गुप्त') dans son fichier de déclaration ; il n'est accessible que depuis le même fichier",
+                what
+            ));
+        }
+        Ok(())
+    }
+
+    /// Visibilité d'un champ : structure privée (même fichier) et champ
+    /// privé (même fichier ou méthode de la même structure).
+    fn check_field_visible(&self, s_name: &str, field: &str, cx: &FnCtx) -> Result<(), Diag> {
+        let Some(info) = self.structs.get(explicit_global(s_name)) else {
+            return Ok(());
+        };
+        let in_same_struct_method = matches!(&cx.kind, CtxKind::Method(s, _) if explicit_global(s) == explicit_global(s_name));
+        if in_same_struct_method {
+            return Ok(());
+        }
+        self.check_visible(&info.origin, cx.file, &format!("la structure '{}'", s_name))?;
+        if info.field_is_private(field) {
+            self.check_visible(
+                &Origin {
+                    private: true,
+                    file: info.origin.file,
+                },
+                cx.file,
+                &format!("le champ '{}' de '{}'", field, s_name),
+            )?;
         }
         Ok(())
     }
@@ -1362,6 +1434,18 @@ impl TypeChecker {
                 // (`image::Pixel`) ; `::nom` désigne l'espace global.
                 let name = explicit_global(name);
                 if self.structs.contains_key(name) || self.enums.contains_key(name) {
+                    let origin = self
+                        .structs
+                        .get(name)
+                        .map(|s| s.origin)
+                        .or_else(|| self.enums.get(name).map(|e| e.origin));
+                    if let Some(o) = origin {
+                        self.check_visible(
+                            &o,
+                            self.cur_file.get(),
+                            &format!("le type '{}'", name),
+                        )?;
+                    }
                     Ok(())
                 } else {
                     Err(format!(
@@ -1440,6 +1524,7 @@ impl TypeChecker {
     fn validate_type_defs(&self, program: &Program) -> Result<(), Diag> {
         let custom = |name: &str| self.custom_def(name);
         for s in &program.structs {
+            self.cur_file.set(s.origin.file);
             for f in &s.fields {
                 self.validate_type(
                     &f.ty,
@@ -1458,6 +1543,7 @@ impl TypeChecker {
             }
         }
         for e in &program.enums {
+            self.cur_file.set(e.origin.file);
             for v in &e.variants {
                 if let Some(ty) = &v.payload_ty {
                     self.validate_type(
@@ -1611,6 +1697,7 @@ impl TypeChecker {
                     ));
                 }
                 let owner = format!("la méthode '{}' du धर्म '{}'", m.name, t.name);
+                self.cur_file.set(t.origin.file);
                 self.validate_params(&m.params, &owner)?;
                 self.validate_type(
                     &m.return_type,
@@ -1644,6 +1731,7 @@ impl TypeChecker {
                     "la méthode '{}' de '{}'",
                     method.name, impl_block.struct_name
                 );
+                self.cur_file.set(method.origin.file);
                 self.validate_params(&method.params, &owner)?;
                 self.validate_type(
                     &method.return_type,
@@ -1655,6 +1743,7 @@ impl TypeChecker {
                     MethodTypeInfo {
                         return_type: method.return_type.clone(),
                         param_types: method.params.iter().map(|p| p.ty.clone()).collect(),
+                        origin: method.origin,
                     },
                 );
             }
@@ -1674,6 +1763,17 @@ impl TypeChecker {
                             impl_block.struct_name, t_name, t_name
                         )
                     })?;
+                let trait_origin = trait_def.origin;
+                let impl_file = impl_block
+                    .methods
+                    .first()
+                    .map(|m| m.origin.file)
+                    .unwrap_or(0);
+                self.check_visible(
+                    &trait_origin,
+                    impl_file,
+                    &format!("le धर्म (trait) '{}'", t_name),
+                )?;
                 for method in &impl_block.methods {
                     let sig = trait_def.methods.iter().find(|m| m.name == method.name).ok_or_else(|| {
                         format!(
@@ -1733,12 +1833,14 @@ impl TypeChecker {
                 ));
             }
             let owner = format!("la fonction '{}'", func.name);
+            self.cur_file.set(func.origin.file);
             self.validate_params(&func.params, &owner)?;
             self.validate_type(
                 &func.return_type,
                 TypePos::Return,
                 &format!("le type de retour de {}", owner),
             )?;
+            self.fn_origin.insert(key.clone(), func.origin);
             self.functions.insert(
                 key,
                 FunctionSignature {
@@ -1804,11 +1906,13 @@ impl TypeChecker {
                 ));
             }
             let owner = format!("la déclaration externe '{}'", e.name);
+            self.cur_file.set(e.origin.file);
             self.validate_params(&e.params, &owner)?;
             for p in &e.params {
                 self.validate_extern_type(&p.ty, false, &e.name)?;
             }
             self.validate_extern_type(&e.return_type, true, &e.name)?;
+            self.fn_origin.insert(key.clone(), e.origin);
             self.functions.insert(
                 key,
                 FunctionSignature {
@@ -1932,6 +2036,10 @@ impl TypeChecker {
         }
         let custom = |name: &str| self.custom_def(name);
         let values = const_eval::eval_program_consts(program, &ConstTypes { custom: &custom })?;
+        for c in &program.consts {
+            let key = qname(c.namespace.as_deref(), &c.name);
+            self.const_origin.insert(key, c.origin);
+        }
         for (key, value) in values {
             self.consts.insert(key, value.ty());
         }
@@ -2018,6 +2126,7 @@ impl TypeChecker {
                         &method.return_type,
                         kind,
                         Some(&s_key),
+                        method.origin.file,
                     ) {
                         Ok(s) if s != Summary::default() => new
                             .entry(Callee::Method(s_key.clone(), method.name.clone()))
@@ -2042,6 +2151,7 @@ impl TypeChecker {
                     &func.return_type,
                     kind,
                     None,
+                    func.origin.file,
                 ) {
                     Ok(s) if s != Summary::default() => {
                         new.entry(Callee::Func(f_key)).or_default().absorb(&s)
@@ -2075,7 +2185,9 @@ impl TypeChecker {
         ret_type: &Type,
         kind: CtxKind,
         receiver: Option<&String>,
+        file: u32,
     ) -> Result<Summary, Diag> {
+        self.cur_file.set(file);
         let mut env = Env {
             vars: HashMap::new(),
             level: 1,
@@ -2150,6 +2262,7 @@ impl TypeChecker {
             container_views,
             param_index,
             in_defer: false,
+            file,
         };
         for stmt in body {
             self.check_statement(stmt, &mut env, &mut cx)?;
@@ -3521,6 +3634,7 @@ impl TypeChecker {
                 let f_ty = self.structs[&s_name].get(field).cloned().ok_or_else(|| {
                     format!("Champ inconnu '{}' sur la structure '{}'", field, s_name)
                 })?;
+                self.check_field_visible(&s_name, field, cx)?;
                 let root = Self::place_root(object);
                 self.check_not_captured(&root, env, "modification de champ")?;
                 // `b.r = v` avec `r : T&` écrit AU TRAVERS de la référence
@@ -3837,6 +3951,7 @@ impl TypeChecker {
                 }
                 let f_ty = match &obj_ty {
                     Type::Custom(n) if self.structs.contains_key(n) => {
+                        self.check_field_visible(n, field, cx)?;
                         self.structs[n].get(field).cloned().ok_or_else(|| {
                             format!("Champ inconnu '{}' sur la structure '{}'", field, n)
                         })?
@@ -4259,6 +4374,7 @@ impl TypeChecker {
                     container_views: cx.container_views.clone(),
                     param_index: HashMap::new(),
                     in_defer: false,
+                    file: cx.file,
                 };
                 self.check_block(body, &mut task_env, &mut task_cx)?;
                 if let Some(t) = task_var {
@@ -5083,14 +5199,22 @@ impl TypeChecker {
                 // l'espace global ; un nom déjà qualifié `ns::nom` y est pris
                 // tel quel ; une constante masque une variable locale.)
                 let global = explicit_global(name);
-                let cty = if name.starts_with("::") || global.contains("::") {
-                    self.consts.get(global)
+                let ckey: Option<String> = if name.starts_with("::") || global.contains("::") {
+                    self.consts.contains_key(global).then(|| global.to_string())
                 } else {
                     let qualified = qname(self.current_namespace.as_deref(), global);
-                    self.consts
-                        .get(&qualified)
-                        .or_else(|| self.consts.get(global))
+                    if self.consts.contains_key(&qualified) {
+                        Some(qualified)
+                    } else if self.consts.contains_key(global) {
+                        Some(global.to_string())
+                    } else {
+                        None
+                    }
                 };
+                let cty = ckey.as_ref().and_then(|k| self.consts.get(k));
+                if let (Some(k), Some(o)) = (ckey.as_ref(), ckey.as_ref().and_then(|k| self.const_origin.get(k)).copied()) {
+                    self.check_visible(&o, cx.file, &format!("la constante '{}'", k))?;
+                }
                 if let Some(cty) = cty {
                     return Ok((cty.clone(), Prov::NONE));
                 }
@@ -5121,12 +5245,19 @@ impl TypeChecker {
                         format!("Structure non déclarée : '{}'", name)
                     }
                 })?;
+                let s_origin = s_info.origin;
+                self.check_visible(
+                    &s_origin,
+                    cx.file,
+                    &format!("la structure '{}'", name),
+                )?;
                 let mut prov = Prov::NONE;
                 let mut seen = HashSet::new();
                 for (f_name, f_expr) in fields {
                     let expected_ty = s_info.get(f_name).ok_or_else(|| {
                         format!("Champ inconnu '{}' pour la structure '{}'", f_name, name)
                     })?;
+                    self.check_field_visible(name, f_name, cx)?;
                     if !seen.insert(f_name.as_str()) {
                         return Err(format!(
                             "Erreur de typage : champ '{}' initialisé plusieurs fois dans l'instanciation de '{}'",
@@ -5188,6 +5319,7 @@ impl TypeChecker {
                                         field, s_name
                                     )
                                 })?;
+                        self.check_field_visible(s_name, field, cx)?;
                         let p = self.mask(&f_ty, obj_prov.inner());
                         Ok((f_ty, p))
                     }
@@ -5703,6 +5835,10 @@ ExprKind::ArrayLit(elements) => {
                     .functions
                     .get(explicit_global(func))
                     .ok_or_else(|| format!("Fonction non déclarée : '{}'", func))?;
+                if let Some(o) = self.fn_origin.get(explicit_global(func)) {
+                    let o = *o;
+                    self.check_visible(&o, cx.file, &format!("la fonction '{}'", func))?;
+                }
                 if args.len() != sig.param_types.len() {
                     return Err(format!(
                         "Nombre d'arguments incorrect pour l'appel à la fonction '{}' : attendu {}, trouvé {}",
@@ -5746,6 +5882,12 @@ ExprKind::ArrayLit(elements) => {
                     .enums
                     .get(enum_name)
                     .ok_or_else(|| format!("जाति (enum) inconnue '{}'", enum_name))?;
+                let e_origin = enum_def.origin;
+                self.check_visible(
+                    &e_origin,
+                    cx.file,
+                    &format!("l'जाति (enum) '{}'", enum_name),
+                )?;
                 let v = enum_def
                     .variants
                     .iter()
@@ -6300,6 +6442,17 @@ ExprKind::ArrayLit(elements) => {
                             method, s_name
                         )
                     })?;
+                {
+                    let m_origin = m_info.origin;
+                    let in_same_struct_method = matches!(&cx.kind, CtxKind::Method(s, _) if explicit_global(s) == explicit_global(s_name));
+                    if !in_same_struct_method {
+                        self.check_visible(
+                            &m_origin,
+                            cx.file,
+                            &format!("la méthode '{}' de '{}'", method, s_name),
+                        )?;
+                    }
+                }
                 if args.len() != m_info.param_types.len() {
                     return Err(format!(
                         "Nombre d'arguments incorrect pour la méthode '{}' de '{}' : attendu {}, trouvé {}",
@@ -10647,5 +10800,35 @@ mod tests {
         )
         .unwrap_err();
         assert!(inv.to_string().contains("peut valoir null"), "{inv}");
+    }
+    #[test]
+    fn test_visibility_cross_file() {
+        // Deux fichiers parsés séparément puis fusionnés (comme un import) :
+        // la fonction privée du second est refusée au premier ; la publique
+        // passe. Les identifiants de fichiers distincts viennent de
+        // l'internement des sources parsées successivement.
+        fn parse_one(code: &str) -> Program {
+            let tokens = Lexer::new(code).tokenize().expect("lexique");
+            Parser::new(tokens).parse_program().expect("analyse")
+        }
+        let module = parse_one(
+            "गुप्त karyam secret() -> purnanka { pratigaccha 7; } \
+             karyam publique() -> purnanka { pratigaccha secret(); }",
+        );
+        let client = parse_one("karyam mukhyam() -> purnanka { pratigaccha secret(); }");
+        let mut prog = client;
+        prog.functions.extend(module.functions);
+        let err = TypeChecker::new().check(&prog).unwrap_err();
+        assert!(err.to_string().contains("privé·e"), "{err}");
+
+        let client_ok = parse_one("karyam mukhyam() -> purnanka { pratigaccha publique(); }");
+        let mut prog = client_ok;
+        let module2 = parse_one(
+            "गुप्त karyam secret() -> purnanka { pratigaccha 7; } \
+             karyam publique() -> purnanka { pratigaccha secret(); }",
+        );
+        prog.functions.extend(module2.functions);
+        let ok = TypeChecker::new().check(&prog);
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
     }
 }

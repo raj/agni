@@ -333,6 +333,30 @@ impl Parser {
                 TokenKind::Karyam => {
                     functions.push(self.parse_function()?);
                 }
+                TokenKind::Gupta | TokenKind::Prakata => {
+                    // La visibilité précède la déclaration ; le jeton suivant
+                    // décide de l'analyseur (chacun relit le préfixe).
+                    let next_kind = self.tokens.get(self.pos + 1).map(|t| t.kind.clone());
+                    let next_is_extern = matches!(&next_kind, Some(TokenKind::Bahyam))
+                        || matches!(&next_kind, Some(TokenKind::Ident(s)) if s == "extern" || s == "bahyam");
+                    match next_kind {
+                        Some(TokenKind::Rupam) => structs.push(self.parse_struct()?),
+                        Some(TokenKind::Jati) => enums.push(self.parse_enum()?),
+                        Some(TokenKind::Dharma) => traits.push(self.parse_trait()?),
+                        Some(TokenKind::Karyam) => functions.push(self.parse_function()?),
+                        Some(TokenKind::Nityam) => consts.push(self.parse_const()?),
+                        Some(TokenKind::Bahyam) | Some(TokenKind::Ident(_)) if next_is_extern => {
+                            extern_fns.extend(self.parse_extern_decl_block()?);
+                        }
+                        other => {
+                            let tok = self.peek().clone();
+                            return Err(format!(
+                                "Erreur à {}:{} : un préfixe de visibilité ('गुप्त' / 'प्रकट') doit précéder une déclaration (fonction, structure, जाति, धर्म, constante, externe), trouvé {:?} après le préfixe",
+                                tok.line, tok.col, other
+                            ));
+                        }
+                    }
+                }
                 TokenKind::Bahyam => {
                     extern_fns.extend(self.parse_extern_decl_block()?);
                 }
@@ -388,6 +412,26 @@ impl Parser {
         Ok(program)
     }
 
+    /// Estampille d'origine d'une déclaration (P2 vague 5) : fichier du
+    /// jeton courant (identifiant interné + 1 ; 0 resterait « inconnu »).
+    fn origin_here(&self, private: bool) -> Origin {
+        Origin {
+            private,
+            file: self.peek_span().file as u32 + 1,
+        }
+    }
+
+    /// Préfixe de visibilité éventuel : `गुप्त` (privé) ou `प्रकट` (public
+    /// explicite) ; rend `private`. Sans préfixe : public (défaut).
+    fn parse_visibility_prefix(&mut self) -> bool {
+        if self.match_token(&TokenKind::Gupta) {
+            true
+        } else {
+            self.match_token(&TokenKind::Prakata);
+            false
+        }
+    }
+
     /// `प्रकार Nom = T;` / `type Nom = T;` : alias de type.
     fn parse_type_alias(&mut self) -> Result<TypeAlias, Diag> {
         self.advance(); // consume 'प्रकार' / 'prakara' / 'type'
@@ -420,6 +464,8 @@ impl Parser {
     /// `नित्यम्` / `const name = expr;` (optionnellement `name: type = expr;`).
     /// Le type est déduit par le typeur quand il n'est pas annoté.
     fn parse_const(&mut self) -> Result<ConstDef, Diag> {
+        let private = self.parse_visibility_prefix();
+        let origin = self.origin_here(private);
         self.advance(); // consume 'नित्यम्' / 'const'
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
@@ -446,6 +492,7 @@ impl Parser {
         )?;
         Ok(ConstDef {
             name,
+            origin,
             ty,
             value,
             namespace: self.current_namespace.clone(),
@@ -453,6 +500,8 @@ impl Parser {
     }
 
     fn parse_enum(&mut self) -> Result<EnumDef, Diag> {
+        let private = self.parse_visibility_prefix();
+        let origin = self.origin_here(private);
         self.advance(); // consume 'jati'
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
@@ -498,6 +547,7 @@ impl Parser {
             type_params,
             variants,
             namespace: self.current_namespace.clone(),
+            origin,
         })
     }
 
@@ -590,6 +640,8 @@ impl Parser {
     }
 
     fn parse_struct(&mut self) -> Result<StructDef, Diag> {
+        let private = self.parse_visibility_prefix();
+        let origin = self.origin_here(private);
         self.expect(&TokenKind::Rupam, "attendu mot-clé 'रूपम्' ou 'rupam'")?;
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
@@ -607,6 +659,10 @@ impl Parser {
         self.expect(&TokenKind::LBrace, "attendu '{' après le nom de structure")?;
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            let field_origin = Origin {
+                private: self.parse_visibility_prefix(),
+                file: origin.file,
+            };
             let f_tok = self.advance().clone();
             let f_name = match f_tok.kind {
                 TokenKind::Ident(n) => n,
@@ -620,7 +676,11 @@ impl Parser {
 
             self.expect(&TokenKind::Colon, "attendu ':' après le nom de champ")?;
             let ty = self.parse_type()?;
-            fields.push(StructField { name: f_name, ty });
+            fields.push(StructField {
+                name: f_name,
+                ty,
+                origin: field_origin,
+            });
 
             if !self.match_token(&TokenKind::Comma) {
                 self.match_token(&TokenKind::Semicolon);
@@ -634,10 +694,13 @@ impl Parser {
             type_params,
             fields,
             namespace: self.current_namespace.clone(),
+            origin,
         })
     }
 
     fn parse_trait(&mut self) -> Result<TraitDef, Diag> {
+        let private = self.parse_visibility_prefix();
+        let origin = self.origin_here(private);
         self.expect(&TokenKind::Dharma, "attendu mot-clé 'धर्म' ou 'dharma'")?;
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
@@ -697,6 +760,7 @@ impl Parser {
             name,
             methods,
             namespace: self.current_namespace.clone(),
+            origin,
         })
     }
 
@@ -806,6 +870,8 @@ impl Parser {
     }
 
     fn parse_function(&mut self) -> Result<Function, Diag> {
+        let private = self.parse_visibility_prefix();
+        let origin = self.origin_here(private);
         self.expect(&TokenKind::Karyam, "attendu mot-clé 'कार्यम्' ou 'karyam'")?;
 
         // Nom de la fonction (soit un identifiant, soit 'mukhyam' / 'मुख्यम्' qui correspond à main)
@@ -852,6 +918,7 @@ impl Parser {
             return_type,
             body,
             namespace: self.current_namespace.clone(),
+            origin,
         })
     }
 
@@ -878,6 +945,8 @@ impl Parser {
     /// et `karyam` / `कार्यम्` sont acceptés ; la signature réutilise celle
     /// des fonctions Agni, sans corps.
     fn parse_extern_decl_block(&mut self) -> Result<Vec<ExternDef>, Diag> {
+        let private = self.parse_visibility_prefix();
+        let block_origin = self.origin_here(private);
         self.advance(); // consume 'बाह्यम्' / 'extern'
         if let TokenKind::StringLit(lib) = self.peek_kind().clone() {
             let lib_tok = self.advance().clone();
@@ -899,19 +968,23 @@ impl Parser {
             )?;
             let mut decls = Vec::new();
             while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-                decls.push(self.parse_extern_decl(lib.clone())?);
+                decls.push(self.parse_extern_decl(lib.clone(), block_origin)?);
             }
             self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'extern'")?;
             self.match_token(&TokenKind::Semicolon);
             Ok(decls)
         } else {
-            Ok(vec![self.parse_extern_decl(None)?])
+            Ok(vec![self.parse_extern_decl(None, block_origin)?])
         }
     }
 
     /// Une déclaration externe : `(fn | karyam) nom(params) [-> retour] ;`
     /// sans corps — un `{` ici est l'erreur de grammaire dédiée.
-    fn parse_extern_decl(&mut self, lib: Option<String>) -> Result<ExternDef, Diag> {
+    fn parse_extern_decl(
+        &mut self,
+        lib: Option<String>,
+        block_origin: Origin,
+    ) -> Result<ExternDef, Diag> {
         let kw = self.peek().clone();
         match &kw.kind {
             TokenKind::Karyam => {
@@ -1000,6 +1073,10 @@ impl Parser {
             return_type,
             lib,
             namespace: self.current_namespace.clone(),
+            origin: Origin {
+                private: block_origin.private,
+                file: block_origin.file,
+            },
         })
     }
 

@@ -45,10 +45,20 @@ pub enum Type {
     Tuple(Vec<Type>),
 }
 
+/// Origine d'une déclaration (P2 vague 5, visibilité) : privée au fichier
+/// (`गुप्त`) ou publique (défaut), et fichier déclarant (identifiant
+/// interné + 1 ; 0 = inconnu — ASTs synthétiques, jamais refusés).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Origin {
+    pub private: bool,
+    pub file: u32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructField {
     pub name: String,
     pub ty: Type,
+    pub origin: Origin,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +68,7 @@ pub struct StructDef {
     pub fields: Vec<StructField>,
     /// Espace de noms de la déclaration (`None` = espace global).
     pub namespace: Option<String>,
+    pub origin: Origin,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +83,7 @@ pub struct EnumDef {
     pub type_params: Vec<String>,
     pub variants: Vec<EnumVariant>,
     pub namespace: Option<String>,
+    pub origin: Origin,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +98,7 @@ pub struct TraitDef {
     pub name: String,
     pub methods: Vec<MethodSignature>,
     pub namespace: Option<String>,
+    pub origin: Origin,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -557,6 +570,7 @@ pub struct Function {
     pub return_type: Type,
     pub body: Vec<Statement>,
     pub namespace: Option<String>,
+    pub origin: Origin,
 }
 
 /// Déclaration de fonction externe (FFI vague 1, `docs/PLAN_P2A.md` III) :
@@ -571,6 +585,7 @@ pub struct ExternDef {
     pub return_type: Type,
     pub lib: Option<String>,
     pub namespace: Option<String>,
+    pub origin: Origin,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -595,6 +610,7 @@ pub struct Program {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConstDef {
     pub name: String,
+    pub origin: Origin,
     /// Type, déduit par le typeur quand non annoté à la déclaration.
     pub ty: Option<Type>,
     pub value: Expr,

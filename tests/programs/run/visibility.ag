@@ -1,0 +1,8 @@
+// PLAN_P2G — visibilité : l'API publique du module fonctionne depuis
+// l'importateur ; le privé (cache, Pt, cle, secret_valeur) n'y est jamais
+// nommé directement — il est exercé par le module lui-même.
+aayaata "vis_lib/secret.ag";
+karyam mukhyam() -> purnanka {
+    mudraya("%ld %ld\n", secret::pubfn(), secret::make());
+    pratigaccha 0;
+}

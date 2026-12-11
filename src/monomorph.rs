@@ -970,6 +970,7 @@ impl Mono {
                 fields.push(StructField {
                     name: f.name.clone(),
                     ty: self.instantiate_type(&f.ty, &subst)?,
+                    origin: f.origin,
                 });
             }
             self.concrete_structs.insert(
@@ -979,6 +980,7 @@ impl Mono {
                     type_params: Vec::new(),
                     fields,
                     namespace: ns.clone(),
+                    origin: template.origin,
                 },
             );
             self.order_structs.push(spec_qname.clone());
@@ -1003,6 +1005,7 @@ impl Mono {
                     type_params: Vec::new(),
                     variants,
                     namespace: ns.clone(),
+                    origin: template.origin,
                 },
             );
             self.order_enums.push(spec_qname.clone());
@@ -1134,6 +1137,7 @@ impl Mono {
                 return_type: return_type.clone(),
                 body,
                 namespace: template.namespace,
+                origin: template.origin,
             },
         );
         self.order_fns.push(spec_key.clone());
@@ -1276,6 +1280,7 @@ impl Mono {
             return_type: return_type.clone(),
             body,
             namespace: impl_block.namespace.clone(),
+            origin: method.origin,
         };
         self.concrete_methods.insert(m_key, spec_fn.clone());
         if let Some(bucket) = self

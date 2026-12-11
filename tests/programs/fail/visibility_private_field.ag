@@ -1,0 +1,6 @@
+// PLAN_P2G — un champ privé ne s'initialise pas depuis un autre fichier.
+aayaata "vis_lib/pub2.ag";
+karyam mukhyam() -> purnanka {
+    mana b = Boite { v: 1, cle: 2 };
+    pratigaccha b.cle;
+}

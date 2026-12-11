@@ -58,6 +58,10 @@ pub enum TokenKind {
     // Nettoyage différé (P2 vague 4) : defer { ... }
     Defer, // स्थगितम् / sthagitam / defer
 
+    // Visibilité (P2 vague 5)
+    Gupta,   // गुप्त / gupta (privé)
+    Prakata, // प्रकट / prakata / pub (public)
+
     // Références optionnelles (P2 vague 2)
     Question, // ? (suffixe de type optionnel T?)
     Null,     // null / रिक्तम् (littéral de référence optionnelle nulle)
@@ -273,6 +277,8 @@ impl std::fmt::Display for TokenKind {
             TokenKind::Question => write!(f, "'?'"),
             TokenKind::Guard => write!(f, "'रक्षा / raksha / guard'"),
             TokenKind::Defer => write!(f, "'स्थगितम् / sthagitam / defer'"),
+            TokenKind::Gupta => write!(f, "'गुप्त / gupta'"),
+            TokenKind::Prakata => write!(f, "'प्रकट / prakata / pub'"),
             TokenKind::Null => write!(f, "'null / रिक्तम्'"),
         }
     }
