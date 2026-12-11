@@ -1,0 +1,19 @@
+// PLAN_P2AD — binary LE/BE (u32/u64/i64) et base64 standard :
+// vecteurs connus, rejets propres, lectures bornées en Option.
+aayaata "std/binary.ag";
+karyam mukhyam() -> purnanka {
+    print(base64_encode("f"));
+    print(base64_encode("fo"));
+    print(base64_encode("foo"));
+    print(base64_encode("foob"));
+    print(base64_encode("fooba"));
+    print(base64_encode("foobar"));
+    print(base64_decode("Zm9vYmFy").unwrap_or("INVALIDE"));
+    mudraya("%ld %ld %ld %ld\n", base64_decode("Zg=").is_some(), base64_decode("Z===").is_some(), base64_decode("Zm9v!").is_some(), base64_decode("Zg==Zg==").is_some());
+    mana le = binary_u64_bytes(0x0102030405060708 as u64, satyam);
+    mana be = binary_u64_bytes(0x0102030405060708 as u64, mithya);
+    mudraya("%ld %ld %ld %ld\n", le[0], le[7], be[0], be[7]);
+    mudraya("%ld %ld\n", binary_read_u64(le, 0, satyam).unwrap_or(0) as purnanka, binary_read_u64(be, 0, mithya).unwrap_or(0) as purnanka);
+    mudraya("%ld %ld %ld\n", binary_read_u32(le, 4, satyam).unwrap_or(0), binary_read_i64(le, 0, satyam).unwrap_or(0) as purnanka, binary_read_u64(le, 1, satyam).is_some());
+    pratigaccha 0;
+}

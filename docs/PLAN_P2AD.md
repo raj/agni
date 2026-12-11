@@ -28,9 +28,9 @@ dans `std/binary.ag` (API latine `binary_*`/`base64_*`).
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] `std/binary.ag` : conversions u8/u32/u64/i32/i64 (deux
+- [x] `std/binary.ag` : conversions u8/u32/u64/i32/i64 (deux
   bouts), lectures Option, base64 encode/decode ; import `mula.ag`.
-- [ ] Fixture `run/binary_base64.ag` (aller-retours LE/BE,
+- [x] Fixture `run/binary_base64.ag` (aller-retours LE/BE,
   bornes Option, vecteurs base64 connus dont remplissages 1 et 2,
   rejets invalides).
 - [ ] Docs : § stdlib, TODO ligne 345 cochée, bilan.

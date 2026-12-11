@@ -1,0 +1,201 @@
+// 🔥 मूल द्वि (mula::binary) - Conversions binaires et base64 (P2 vague 21)
+//
+// Entiers <-> octets dans les deux bouts (petit/gros endian),
+// base64 standard à rejets propres (Option, jamais de panic).
+// Les flottants n'ont pas de conversion bits<->f64 en vague 1.
+
+आयात "std/vikalpa.ag";
+
+karyam binary_u64_bytes(v: u64, little_endian: satyam) -> shreni[u8] {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < 8) {
+        parivartya shift: u64 = yadi little_endian { (i * 8) as u64 } anyatha { ((7 - i) * 8) as u64 };
+        out.yojaya(((v >> shift) & 255) as u8);
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+karyam binary_u32_bytes(v: u32, little_endian: satyam) -> shreni[u8] {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < 4) {
+        parivartya shift: u64 = yadi little_endian { (i * 8) as u64 } anyatha { ((3 - i) * 8) as u64 };
+        out.yojaya(((v as u64 >> shift) & 255) as u8);
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+karyam binary_i64_bytes(v: purnanka, little_endian: satyam) -> shreni[u8] {
+    pratigaccha binary_u64_bytes(v as u64, little_endian);
+}
+
+karyam binary_i32_bytes(v: i32, little_endian: satyam) -> shreni[u8] {
+    pratigaccha binary_u32_bytes(v as u32, little_endian);
+}
+
+karyam binary_read_u64(b: vakyam, offset: purnanka, little_endian: satyam) -> Option<u64> {
+    parivartya result: Option<u64> = option_none();
+    yadi (offset >= 0 && offset + 8 <= b.dairghyam()) {
+        parivartya v: u64 = 0;
+        parivartya i: purnanka = 0;
+        yavat (i < 8) {
+            parivartya shift: u64 = yadi little_endian { (i * 8) as u64 } anyatha { ((7 - i) * 8) as u64 };
+            v = v | ((b[offset + i] as u64) << shift);
+            i = i + 1;
+        }
+        result = option_some(v);
+    }
+    pratigaccha result;
+}
+
+karyam binary_read_u32(b: vakyam, offset: purnanka, little_endian: satyam) -> Option<u32> {
+    parivartya result: Option<u32> = option_none();
+    yadi (offset >= 0 && offset + 4 <= b.dairghyam()) {
+        parivartya v: u64 = 0;
+        parivartya i: purnanka = 0;
+        yavat (i < 4) {
+            parivartya shift: u64 = yadi little_endian { (i * 8) as u64 } anyatha { ((3 - i) * 8) as u64 };
+            v = v | ((b[offset + i] as u64) << shift);
+            i = i + 1;
+        }
+        result = option_some(v as u32);
+    }
+    pratigaccha result;
+}
+
+karyam binary_read_u8(b: vakyam, offset: purnanka) -> Option<u8> {
+    parivartya result: Option<u8> = option_none();
+    yadi (offset >= 0 && offset < b.dairghyam()) {
+        result = option_some(b[offset]);
+    }
+    pratigaccha result;
+}
+
+karyam binary_read_i64(b: vakyam, offset: purnanka, little_endian: satyam) -> Option<purnanka> {
+    mana raw: Option<u64> = binary_read_u64(b, offset, little_endian);
+    parivartya result: Option<purnanka> = option_none();
+    yadi (raw.is_some()) {
+        result = option_some(raw.unwrap_or(0) as purnanka);
+    }
+    pratigaccha result;
+}
+
+karyam binary_read_i32(b: vakyam, offset: purnanka, little_endian: satyam) -> Option<i32> {
+    mana raw: Option<u32> = binary_read_u32(b, offset, little_endian);
+    parivartya result: Option<i32> = option_none();
+    yadi (raw.is_some()) {
+        result = option_some(raw.unwrap_or(0) as i32);
+    }
+    pratigaccha result;
+}
+
+// --- base64 standard {{{}
+
+karyam base64_val(b: u8) -> purnanka {
+    yadi (b >= 65 && b <= 90) {
+        pratigaccha (b - 65) as purnanka;
+    }
+    anyatha yadi (b >= 97 && b <= 122) {
+        pratigaccha (b - 71) as purnanka;
+    }
+    anyatha yadi (b >= 48 && b <= 57) {
+        pratigaccha (b + 4) as purnanka;
+    }
+    anyatha yadi (b == 43) {
+        pratigaccha 62;
+    }
+    anyatha yadi (b == 47) {
+        pratigaccha 63;
+    }
+    pratigaccha -1;
+}
+
+karyam base64_encode(data: vakyam) -> vakyam {
+    mana alphabet: vakyam = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    mana out: shreni[u8] = [];
+    parivartya n: purnanka = data.dairghyam();
+    parivartya i: purnanka = 0;
+    yavat (i < n) {
+        parivartya rem: purnanka = n - i;
+        parivartya b0: u64 = data[i] as u64;
+        parivartya b1: u64 = 0;
+        parivartya b2: u64 = 0;
+        yadi (rem > 1) {
+            b1 = data[i + 1] as u64;
+        }
+        yadi (rem > 2) {
+            b2 = data[i + 2] as u64;
+        }
+        parivartya triple: u64 = (b0 << 16) | (b1 << 8) | b2;
+        out.yojaya(alphabet[((triple >> 18) & 63) as purnanka]);
+        out.yojaya(alphabet[((triple >> 12) & 63) as purnanka]);
+        yadi (rem > 1) {
+            out.yojaya(alphabet[((triple >> 6) & 63) as purnanka]);
+        }
+        anyatha {
+            out.yojaya(61);
+        }
+        yadi (rem > 2) {
+            out.yojaya(alphabet[(triple & 63) as purnanka]);
+        }
+        anyatha {
+            out.yojaya(61);
+        }
+        i = i + 3;
+    }
+    pratigaccha out;
+}
+
+karyam base64_decode(s: vakyam) -> Option<vakyam> {
+    parivartya result: Option<vakyam> = option_none();
+    parivartya n: purnanka = s.dairghyam();
+    mana out: shreni[u8] = [];
+    yadi (n % 4 == 0) {
+        parivartya ok: satyam = satyam;
+        parivartya i: purnanka = 0;
+        yavat (i < n && ok) {
+            parivartya last: satyam = i + 4 == n;
+            parivartya v0: purnanka = base64_val(s[i]);
+            parivartya v1: purnanka = base64_val(s[i + 1]);
+            parivartya v2: purnanka = 0;
+            parivartya v3: purnanka = 0;
+            yadi (s[i + 2] == 61) {
+                yadi (!last || s[i + 3] != 61) {
+                    ok = mithya;
+                }
+            }
+            anyatha {
+                v2 = base64_val(s[i + 2]);
+            }
+            yadi (s[i + 3] == 61) {
+                yadi (!last) {
+                    ok = mithya;
+                }
+            }
+            anyatha {
+                v3 = base64_val(s[i + 3]);
+            }
+            yadi (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) {
+                ok = mithya;
+            }
+            yadi (ok) {
+                parivartya triple: u64 = ((v0 as u64) << 18) | ((v1 as u64) << 12) | ((v2 as u64) << 6) | (v3 as u64);
+                out.yojaya(((triple >> 16) & 255) as u8);
+                yadi (s[i + 2] != 61) {
+                    out.yojaya(((triple >> 8) & 255) as u8);
+                }
+                yadi (s[i + 3] != 61) {
+                    out.yojaya((triple & 255) as u8);
+                }
+            }
+            i = i + 4;
+        }
+        yadi (ok) {
+            result = option_some(out);
+        }
+    }
+    pratigaccha result;
+}
