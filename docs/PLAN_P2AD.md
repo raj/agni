@@ -33,8 +33,13 @@ dans `std/binary.ag` (API latine `binary_*`/`base64_*`).
 - [x] Fixture `run/binary_base64.ag` (aller-retours LE/BE,
   bornes Option, vecteurs base64 connus dont remplissages 1 et 2,
   rejets invalides).
-- [ ] Docs : § stdlib, TODO ligne 345 cochée, bilan.
+- [x] Docs : § stdlib, TODO ligne 345 cochée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan binary/base64 (rempli en clôture, commit de base `29e0eec`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/binary_base64.ag`.
+> - **Livré** : conversions LE/BE u32/u64 (+ i32/i64, lectures Option bornées), base64 encode/decode standard à rejets propres.
+> - **Inattendus** : même piège de locale `shreni` en branche non exécutée que Dictionary/format_float — la sortie de `base64_decode` est déclarée avant le bloc conditionnel ; le motif commence à mériter un correctif compilateur dédié plutôt que des contournements répétés.
+> - **Reste** : bits f64 (D2), json/csv (ligne suivante), vec.
