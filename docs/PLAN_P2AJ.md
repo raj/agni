@@ -31,8 +31,13 @@ matrices `mat2`/`mat3` et quaternions, même style `std/vec.ag`.
   import `std/ganita.ag` pour sin/cos.
 - [x] Fixture `run/vec_mat_quat.ag` (déterminants connus,
   translation Mat3, rotation quaternion 90° autour de z).
-- [ ] Docs : § stdlib, TODO ligne 343 cochée, bilan.
+- [x] Docs : § stdlib, TODO ligne 343 cochée, bilan.
 
 ## Bilan
 
-> À remplir en clôture.
+> **Bilan Mat2/Mat3/quaternions (rempli en clôture, commit de base `ec6c8d7`).**
+>
+> - **Tests unitaires** : 309 inchangé (Agni pur) ; suite e2e/cli/API verte. **Fixture ajoutée** : `run/vec_mat_quat.ag`.
+> - **Livré** : Mat2/Mat3 complets (produit, transformations, transposée, trace, déterminant), Quaternion (Hamilton, rotation, axe-angle via libm), `Vec2.cross` scalaire. La ligne TODO `vec` est complète.
+> - **Inattendus** : aucun — `std/vec.ag` importe désormais `std/ganita.ag` pour sin/cos (aucun cycle : ganita n'importe pas vec).
+> - **Reste** : inverses matriciels et décomposition d'Euler (hors périmètre D5).
