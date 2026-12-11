@@ -32,11 +32,11 @@ ici, en vague limitée aux duplications identifiables.
 ## Étapes
 
 - [ ] Plan (ce commit).
-- [ ] Typeur : refus D1 en déclaration et en réaffectation
+- [x] Typeur : refus D1 en déclaration et en réaffectation
   (`is_place_expr` + type cible `श्रेणी`/`T[>..<]`), message dédié.
-- [ ] Migration des usages touchés (`copy()` explicite) dans
+- [x] Migration des usages touchés (`copy()` explicite) dans
   fixtures, `std/`, exemples et tests unitaires existants.
-- [ ] Fixtures : `run/` inchangées fonctionnellement (après
+- [x] Fixtures : `run/` inchangées fonctionnellement (après
   migration), `fail/implicit_copy.ag`, `fail/implicit_copy_assign.ag` ;
   test unitaire typeur (refus déclaration/réaffectation, `copy()`
   accepté, appel accepté).

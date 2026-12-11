@@ -3022,6 +3022,34 @@ impl TypeChecker {
         if self.holds_ds(ty) { prov } else { Prov::NONE }
     }
 
+    /// Copie implicite (P2 vague 15) : déclarer/réaffecter une
+    /// `श्रेणी`/`T[>..<]` depuis un lieu du même type recopierait le
+    /// contenu $O(n)$ sur la pile propre de la cible — refusé au
+    /// typage ; `copy()` explicite requis. Les valeurs fraîches
+    /// (littéraux, appels, `copy()`, conversions de famille) passent.
+    fn check_no_implicit_copy(
+        &self,
+        target_ty: &Type,
+        expr_ty: &Type,
+        expr: &Expr,
+        context: &str,
+    ) -> Result<(), Diag> {
+        let is_place = matches!(
+            expr.kind(),
+            ExprKind::Variable(_) | ExprKind::FieldAccess { .. } | ExprKind::IndexAccess { .. }
+        );
+        if is_place
+            && expr_ty == target_ty
+            && matches!(target_ty, Type::Shreni(_) | Type::GrowShrinkArray(_))
+        {
+            return Err(format!(
+                "Erreur de typage : copie implicite interdite {context} — dupliquer un conteneur redimensionnable coûte $O(n)$ et doit être explicite : utilisez `copy(...)` / `प्रतिलिपि(...)` (copie profonde), ou une tranche pour une vue sans copie",
+                context = context
+            ));
+        }
+        Ok(())
+    }
+
     /// Vérifie `expr` là où `expected` est attendu. Un littéral de tableau
     /// prend le type d'élément du contexte — `mana a: shreni[u8] = [1, 2]`
     /// n'est pas un `shreni[purnanka]` converti après coup — et ses éléments
@@ -3791,6 +3819,7 @@ impl TypeChecker {
                         name
                     ));
                 }
+                let init_ty_for_copy = init_ty.clone();
                 let var_ty = if let Some(declared_ty) = ty {
                     let resolved = declared_ty.clone();
                     self.validate_type(
@@ -3812,6 +3841,12 @@ impl TypeChecker {
                 } else {
                     init_ty
                 };
+                self.check_no_implicit_copy(
+                    &var_ty,
+                    &init_ty_for_copy,
+                    init,
+                    &format!("à la déclaration de '{name}'"),
+                )?;
                 let prov = self.mask(&var_ty, init_prov);
                 let growable = matches!(
                     var_ty,
@@ -3985,6 +4020,12 @@ impl TypeChecker {
                         ),
                     ));
                 }
+                self.check_no_implicit_copy(
+                    &info.ty,
+                    &expr_ty,
+                    expr,
+                    &format!("à la réaffectation de '{name}'"),
+                )?;
                 // Étape 8 : affecter une variable croissante copie la valeur
                 // sur sa pile propre — seul le contenu (références internes)
                 // doit survivre au niveau de la variable ; le conteneur est
@@ -8592,11 +8633,11 @@ mod tests {
 
     #[test]
     fn test_a1_alias_of_local_copied_step8() {
-        // Étape 8 : `outer = t` dans un क्षेत्र copie les éléments sur la
-        // pile propre de `outer` — plus d'échappement (valeur, pas alias).
+        // `outer = copy(t)` explicite (P2 vague 15) : copie sur la pile
+        // propre de `outer` — plus d'échappement (valeur, pas alias).
         ok(r#"karyam mukhyam() -> purnanka {
               parivartya outer = [0, 0, 0];
-              kshetram { mana t = [7, 8, 9]; outer = t; }
+              kshetram { mana t = [7, 8, 9]; outer = copy(t); }
               pratigaccha outer[0];
             }"#);
     }
@@ -8605,23 +8646,22 @@ mod tests {
     fn test_a1_alias_inside_kshetram_valid() {
         ok(r#"karyam mukhyam() -> purnanka {
               mana outer = [0];
-              kshetram { parivartya t = [7, 8, 9]; parivartya u = t; u = outer; t = u; mana x = t[0]; }
+              kshetram { parivartya t = [7, 8, 9]; parivartya u = copy(t); u = copy(outer); t = copy(u); mana x = t[0]; }
               pratigaccha 0;
             }"#);
     }
 
     #[test]
     fn test_a1_alias_through_nested_kshetram_copied_step8() {
-        // Étape 8 : chaque affectation entre variables croissantes copie les
-        // éléments sur la pile de la cible — les chaînes d'alias scalaires
-        // restent sûres à travers les क्षेत्र imbriqués.
+        // Chaque `copy()` explicite copie les éléments sur la pile de la
+        // cible — les chaînes restent sûres à travers les क्षेत्र imbriqués.
         ok(r#"karyam mukhyam() -> purnanka {
               parivartya o = [0];
               kshetram {
                 mana t = [7];
-                parivartya y = o;
-                kshetram { y = t; }
-                o = y;
+                parivartya y = copy(o);
+                kshetram { y = copy(t); }
+                o = copy(y);
               }
               pratigaccha 0;
             }"#);
@@ -8629,15 +8669,15 @@ mod tests {
 
     #[test]
     fn test_a1_alias_through_branch_and_loop_copied_step8() {
-        // Étape 8 : copies sur piles propres — branche et boucle incluses.
+        // Copies explicites sur piles propres — branche et boucle incluses.
         ok(r#"karyam mukhyam() -> purnanka {
               parivartya o = [0];
               mana c = 1;
               kshetram {
                 mana t = [7];
-                parivartya y = o;
-                yadi (c > 0) { y = t; }
-                o = y;
+                parivartya y = copy(o);
+                yadi (c > 0) { y = copy(t); }
+                o = copy(y);
               }
               pratigaccha 0;
             }"#);
@@ -8646,8 +8686,8 @@ mod tests {
               parivartya i = 0;
               kshetram {
                 mana t = [7];
-                parivartya y = o;
-                yavat (i < 2) { o = y; y = t; i = i + 1; }
+                parivartya y = copy(o);
+                yavat (i < 2) { o = copy(y); y = copy(t); i = i + 1; }
               }
               pratigaccha 0;
             }"#);
@@ -8718,7 +8758,7 @@ mod tests {
               kshetram { mana a = outer; a[0] = "a" + "b"; }
               pratigaccha 0;
             }"#,
-            &[ESC],
+            &["copie implicite"],
         );
     }
 
@@ -9308,14 +9348,14 @@ mod tests {
             karyam mukhyam() -> purnanka { pratigaccha 0; }"#,
             &["capturée", "इदम्"],
         );
-        // Stockage d'une allocation de la tâche dans un objet capturé (via alias).
+        // Alias d'unecapturée par copie implicite : refusé avant l'échappement (P2 vague 15).
         err(
             r#"karyam mukhyam() -> purnanka {
               mana a = ["x"];
               asamakalika { mana b = a; b[0] = "y" + "z"; }
               pratigaccha 0;
             }"#,
-            &[ESC, "tâche"],
+            &["copie implicite"],
         );
         // Variables déclarées dans le corps : libres.
         ok(r#"karyam mukhyam() -> purnanka {
@@ -12878,5 +12918,35 @@ mod tests {
                 "{method}: {err}"
             );
         }
+    }
+    #[test]
+    fn test_no_implicit_copy_typing() {
+        // Déclaration et réaffectation depuis un lieu du même type
+        // refusées ; copy() explicite, appel frais et conversion
+        // depuis un figé acceptés.
+        let decl = parse_and_check(
+            "karyam mukhyam() -> purnanka { mana a: shreni[purnanka] = [1]; mana b = a; pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(decl.to_string().contains("copie implicite"), "{decl}");
+        let assign = parse_and_check(
+            "karyam mukhyam() -> purnanka { parivartya b: purnanka[>..<] = [1]; mana a: purnanka[>..<] = [2]; b = a; pratigaccha 0; }",
+        )
+        .unwrap_err();
+        assert!(assign.to_string().contains("copie implicite"), "{assign}");
+        let ok = parse_and_check(
+            r#"
+            karyam frais() -> shreni[purnanka] { pratigaccha [1, 2]; }
+            karyam mukhyam() -> purnanka {
+                mana a: shreni[purnanka] = [1];
+                mana b = copy(a);
+                mana c = frais();
+                mana f: purnanka[] = [9];
+                mana d: shreni[purnanka] = f;
+                pratigaccha b.dairghyam() + c.dairghyam() + d.dairghyam();
+            }
+            "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
     }
 }

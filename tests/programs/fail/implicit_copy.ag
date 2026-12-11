@@ -1,0 +1,6 @@
+// PLAN_P2V — déclaration depuis un lieu श्रेणी : copie implicite refusée.
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [1, 2];
+    mana b = a;
+    pratigaccha 0;
+}

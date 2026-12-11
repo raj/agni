@@ -5,7 +5,7 @@ karyam mukhyam() -> purnanka {
   parivartya outer = [0, 0, 0];
   kshetram {
     mana t = [7, 8, 9];
-    outer = t;
+    outer = copy(t); // copie explicite (P2 vague 15)
   }
   mana junk = [111, 222, 333, 444];
   mudraya("outer[0]=%ld (attendu 7)\n", outer[0]);

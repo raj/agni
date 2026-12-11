@@ -1,0 +1,7 @@
+// PLAN_P2V — réaffectation depuis un lieu T[>..<] : copie implicite refusée.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[>..<] = [1];
+    mana a: purnanka[>..<] = [2, 3];
+    b = a;
+    pratigaccha 0;
+}
