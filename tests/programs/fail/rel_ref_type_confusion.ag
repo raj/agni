@@ -1,0 +1,10 @@
+// Revue 1.2.1 (12/12) — une référence relative ne peut pas viser un lieu
+// d'un autre type : le pointé doit correspondre exactement (sinon la
+// lecture relit un pointeur brut comme un entier).
+rupam S { name: vakyam, r: purnanka&<u32> }
+karyam mukhyam() -> purnanka {
+    parivartya s = S { name: "hello" };
+    s.r = &s.name;
+    mudraya("%ld\n", s.r);
+    pratigaccha 0;
+}

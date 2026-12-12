@@ -1,0 +1,17 @@
+// Revue 1.4.3 (12/12) — copy() d'une structure portant un champ tableau
+// fixe : la copie profonde recopie l'agrégat inline (plus de confusion
+// pointeur / `[k x T]`), les valeurs du dictionnaire restent fidèles.
+aayaata "std/dictionnaire.ag";
+rupam Box { arr: purnanka[2] }
+karyam mukhyam() -> purnanka {
+    parivartya d: Dictionary<Box> = dictionary_new<Box>();
+    parivartya i: purnanka = 0;
+    yavat (i < 3) {
+        mana b: Box = Box { arr: [i, i + 10] };
+        d.update(i, b);
+        i = i + 1;
+    }
+    mana one = d.lookup(1).unwrap_or(Box { arr: [-1, -1] });
+    mudraya("H1 %ld %ld\n", one.arr[0], one.arr[1]);
+    pratigaccha 0;
+}

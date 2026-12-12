@@ -338,13 +338,61 @@ impl Compiler {
             } else {
                 format!("lib{lib}.so")
             };
-            cmd.arg(format!("--dlopen={soname}"));
+            if cfg!(target_os = "linux") {
+                // Sous glibc, `libm.so` est un script de l'éditeur de liens
+                // (pas un ELF) : `lli --dlopen` échoue dessus. Ne charger que
+                // l'objet ELF effectif ; sans candidat, omettre `--dlopen` —
+                // `lli` résout les symboles depuis le processus.
+                if let Some(real) = resolve_shared_object(&soname) {
+                    cmd.arg(format!("--dlopen={}", real.display()));
+                }
+            } else {
+                cmd.arg(format!("--dlopen={soname}"));
+            }
         }
         cmd.arg(&merged)
             .args(args)
             .status()
             .map_err(|e| Diag::error(format!("Erreur lors de l'exécution JIT (lli) : {}", e)))
     }
+}
+
+/// Chemin réel d'un objet partagé pour `lli --dlopen` : candidat direct,
+/// sinon résolution via `ldconfig -p` (le fichier doit commencer par la
+/// magie ELF — un script d'éditeur de liens glibc est exclu). `None` si
+/// rien de chargeable n'est trouvé.
+fn resolve_shared_object(soname: &str) -> Option<PathBuf> {
+    fn is_elf(p: &Path) -> bool {
+        std::fs::read(p)
+            .map(|b| b.starts_with(&[0x7f, b'E', b'L', b'F']))
+            .unwrap_or(false)
+    }
+    let direct = PathBuf::from(soname);
+    if is_elf(&direct) {
+        return Some(direct);
+    }
+    let out = Command::new("ldconfig")
+        .arg("-p")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if let Some(idx) = line.find(" => ") {
+            let path = line[idx + 4..].trim();
+            let name = Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            if name.starts_with(soname) {
+                let p = PathBuf::from(path);
+                if is_elf(&p) {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn find_jit_tool(env_name: &str, names: &[&str]) -> Result<PathBuf, Diag> {

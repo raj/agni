@@ -2509,10 +2509,16 @@ impl CodeGen {
     }
 
     /// Pile propre d'un champ croissant d'une instance précise de structure
-    /// racine (P3) : un nouvel identifiant par site d'initialisation
-    /// littérale, enregistré sous l'alloca de l'instance (le temporaire du
-    /// littéral, transféré ensuite vers le slot destination). Restaurée
-    /// comme les piles des variables croissantes (entrée `growables`).
+    /// racine (P3) : un identifiant par site d'initialisation littérale,
+    /// enregistré sous l'alloca de l'instance (le temporaire du littéral,
+    /// transféré ensuite vers le slot destination).
+    ///
+    /// Ces piles ne sont JAMAIS restaurées ni libérées au fil du corps : une
+    /// restauration à la sortie d'une itération tronquerait le tableau d'un
+    /// littéral transféré à une variable extérieure (régression 1.4.1 de la
+    /// revue du 12/12). Chaque exécution repart du sommet d'entrée
+    /// (`agni_array_reset_to_stack`) : pas de croissance, et l'identifiant
+    /// reste attribué à son site d'émission (jamais remis dans le vivier).
     fn root_instance_stack(
         &mut self,
         instance: &str,
@@ -2520,7 +2526,6 @@ impl CodeGen {
         out: &mut String,
     ) -> (i64, String) {
         let (id, saved) = self.declare_growable_slot(out);
-        self.ctx.growables.push((id, saved.clone()));
         self.ctx
             .root_instance_stacks
             .entry(instance.to_string())
@@ -2545,6 +2550,24 @@ impl CodeGen {
     /// doit retomber sur le chemin générique par champ.
     fn forget_root_instance_field(&mut self, instance: &str, field: &str) {
         if let Some(fields) = self.ctx.root_instance_stacks.get_mut(instance) {
+            fields.remove(field);
+        }
+    }
+
+    /// Oublie toutes les piles racines d'un slot réaffecté depuis une
+    /// valeur non littérale : la copie superficielle fait pointer les
+    /// en-têtes du slot vers le stockage de la source, ses piles propres
+    /// ne décrivent plus rien ; les push retombent sur le chemin générique.
+    fn forget_root_instance_slot(&mut self, instance: &str) {
+        self.ctx.root_instance_stacks.remove(instance);
+    }
+
+    /// Oublie les piles racines d'un nom de champ dans toutes les instances :
+    /// un push écrit par un chemin non enregistré (référence, imbrication)
+    /// peut déplacer le stockage du champ. Conservatif : les push suivants
+    /// passent par le chemin générique, toujours cohérent.
+    fn forget_root_instance_field_anywhere(&mut self, field: &str) {
+        for fields in self.ctx.root_instance_stacks.values_mut() {
             fields.remove(field);
         }
     }
@@ -4374,10 +4397,17 @@ impl CodeGen {
                 }
                 let (val, _) = self.generate_expr_for_target(expr, &var_ty, locals, out)?;
                 self.store_value(&var_ty, &val, &slot, out)?;
-                // Réaffectation par un littéral racine : les piles propres
-                // sont celles du nouveau littéral, pas de l'ancienne valeur.
                 if matches!(expr.kind(), ExprKind::StructInit { .. }) {
+                    // Réaffectation par un littéral racine : les piles
+                    // propres sont celles du nouveau littéral, pas de
+                    // l'ancienne valeur.
                     self.transfer_root_instance(&val, &slot);
+                } else {
+                    // Copie superficielle depuis une autre valeur : les
+                    // en-têtes du slot pointent désormais vers le stockage
+                    // de la source ; ses piles propres ne décrivent plus
+                    // rien (régression 1.4.2 de la revue du 12/12).
+                    self.forget_root_instance_slot(&slot);
                 }
                 Ok(false)
             }
@@ -4395,7 +4425,11 @@ impl CodeGen {
                         }
                         let (val, _) = self.generate_expr_for_target(expr, &f_ty, locals, out)?;
                         self.store_value(&f_ty, &val, &f_ptr, out)?;
-                        self.forget_root_instance_field(&obj_ptr, field);
+                        if self.ctx.root_instance_stacks.contains_key(&obj_ptr) {
+                            self.forget_root_instance_field(&obj_ptr, field);
+                        } else {
+                            self.forget_root_instance_field_anywhere(field);
+                        }
                         return Ok(false);
                     }
                     ExprKind::IndexAccess { array, index } => {
@@ -4528,7 +4562,11 @@ impl CodeGen {
                 // Le champ vient d'être réaffecté depuis un autre stockage :
                 // sa pile racine éventuelle n'est plus la sienne.
                 if dst == f_ptr {
-                    self.forget_root_instance_field(&obj_ptr, field);
+                    if self.ctx.root_instance_stacks.contains_key(&obj_ptr) {
+                        self.forget_root_instance_field(&obj_ptr, field);
+                    } else {
+                        self.forget_root_instance_field_anywhere(field);
+                    }
                 }
                 Ok(false)
             }
@@ -6451,16 +6489,26 @@ impl CodeGen {
                     .get(&struct_name)
                     .is_some_and(|info| info.root)
                     && matches!(f_ty, Type::Shreni(_) | Type::GrowShrinkArray(_));
-                if is_root_field
-                    && let Some((stack_id, _)) = self
-                        .ctx
+                let entry = if is_root_field {
+                    self.ctx
                         .root_instance_stacks
                         .get(&obj_ptr)
                         .and_then(|fields| fields.get(field))
                         .cloned()
-                {
+                } else {
+                    None
+                };
+                if let Some((stack_id, _)) = entry {
                     (obj_val, f_ty, PushTarget::RootField(stack_id, f_ptr))
                 } else {
+                    if is_root_field {
+                        // Push par un chemin non enregistré (référence,
+                        // imbrication) : le chemin générique peut déplacer le
+                        // stockage du champ ; les piles propres enregistrées
+                        // pour ce nom de champ ne décrivent plus rien de sûr
+                        // (régression 1.4.2 de la revue du 12/12).
+                        self.forget_root_instance_field_anywhere(field);
+                    }
                     (obj_val, f_ty, PushTarget::FieldSlot(f_ptr))
                 }
             }
@@ -9604,17 +9652,17 @@ impl CodeGen {
                 Ok((arr, Type::Shreni(Box::new(elem))))
             }
             Type::FixedArray(elem, k) => {
+                // Une FixedArray est un agrégat inline : allouer via
+                // `agni_array_new` (pointeur `i64*`) et le ranger comme
+                // `[k x T]` confondait deux représentations (SIGSEGV à la
+                // copie d'une structure portant un champ tableau fixe).
+                // Copie élément par élément dans un nouvel agrégat.
                 let elem = (**elem).clone();
-                let (elem_size, _) = self.layout_size_and_align(&elem)?;
-                let cnt = k.to_string();
-                let arr = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = call i64* @agni_array_new(i64 {}, i64 {})\n",
-                    arr, cnt, elem_size
-                ));
+                let dst = self.alloca(ty);
                 let src_base = self.emit_fixed_gep(&val, ty, "0", false, out);
-                let dst_base = self.emit_array_element_ptr_unchecked(&arr, "0", &elem, out);
+                let dst_base = self.emit_fixed_gep(&dst, ty, "0", false, out);
                 let elem_c = elem.clone();
+                let cnt = k.to_string();
                 self.emit_counted_loop(&cnt, out, &mut |cg, idx, out| {
                     let sptr = cg.elem_ptr_at(&src_base, &elem_c, idx, out);
                     let sval = cg.load_value(&elem_c, &sptr, out);
@@ -9623,7 +9671,25 @@ impl CodeGen {
                     cg.store_value(&elem_c, &copied, &dptr, out)?;
                     Ok(())
                 })?;
-                Ok((arr, Type::Shreni(Box::new(elem))))
+                Ok((dst, ty.clone()))
+            }
+            Type::BoundedArray(elem, _) => {
+                // Agrégat inline (en-tête + éléments) : copie complète puis
+                // copie profonde des éléments vivants seulement — au-delà de
+                // la longueur, l'inline contient des déchets.
+                let elem = (**elem).clone();
+                let dst = self.alloca(ty);
+                self.store_value(ty, &val, &dst, out)?;
+                let len = self.bounded_header_len(&dst, ty, out);
+                let elem_c = elem.clone();
+                self.emit_counted_loop(&len, out, &mut |cg, idx, out| {
+                    let ptr = cg.emit_array_element_ptr_unchecked(&dst, idx, &elem_c, out);
+                    let sval = cg.load_value(&elem_c, &ptr, out);
+                    let (copied, _) = cg.generate_deep_copy(sval, &elem_c, _locals, out)?;
+                    cg.store_value(&elem_c, &copied, &ptr, out)?;
+                    Ok(())
+                })?;
+                Ok((dst, ty.clone()))
             }
             Type::Custom(name) => {
                 let key = explicit_global(name);

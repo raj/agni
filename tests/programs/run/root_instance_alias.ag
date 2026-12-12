@@ -1,0 +1,31 @@
+// Revue 1.4.1/1.4.2 (12/12) — les piles propres d'une `root rupam`
+// survivent à l'aliasing : réaffectation en boucle puis push, push via
+// une référence puis via la variable, réaffectation depuis une autre
+// instance, et littéral racine non échappé par itération (sans croissance).
+root rupam R { a: shreni[purnanka] }
+karyam mukhyam() -> purnanka {
+    parivartya r: R = R { a: [] };
+    parivartya i: purnanka = 0;
+    yavat (i < 3) { r = R { a: [i] }; i = i + 1; }
+    r.a.yojaya(99);
+    mudraya("F1 %ld %ld\n", r.a.dairghyam(), r.a[1]);
+    parivartya r2: R = R { a: [1] };
+    mana p = &r2;
+    p.a.yojaya(20);
+    r2.a.yojaya(30);
+    mudraya("G1 %ld %ld\n", r2.a.dairghyam(), r2.a[2]);
+    parivartya b1: R = R { a: [] };
+    parivartya b2: R = R { a: [1] };
+    b1 = b2;
+    b1.a.yojaya(20);
+    mudraya("G2 %ld\n", b1.a.dairghyam());
+    parivartya k: purnanka = 0;
+    parivartya garde: purnanka = 0;
+    yavat (k < 5000) {
+        mana t: R = R { a: [k] };
+        garde = garde + t.a[0];
+        k = k + 1;
+    }
+    mudraya("T %ld\n", garde);
+    pratigaccha 0;
+}

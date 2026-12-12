@@ -3500,27 +3500,50 @@ impl TypeChecker {
             signed: es,
             pool,
             is_const: ec,
+            pointee: ep,
             ..
         } = expected
-            && let ExprKind::Variable(name) = expr.kind()
-            && let Some(info) = env.vars.get(name)
-            && let Type::RelRef {
-                bits: ab,
-                signed: as_,
-                pool: apool,
-                is_const: ac,
-                ..
-            } = &info.ty
         {
-            return eb == ab && es == as_ && pool == apool && (*ec || !*ac);
-        }
-        // Auto-relative : la cible `&lieu` doit vivre dans l'hôte (champs ou
-        // tableau en ligne), sinon l'offset ne suivrait pas une copie.
-        if let Type::RelRef { pool, .. } = expected
-            && pool.is_empty()
-            && let ExprKind::RefOf(inner) = expr.kind()
-        {
-            return self.selfrel_place_ok(inner, env);
+            // Copie d'une variable RelRef : mêmes largeur, signe, pool,
+            // pointé et constance — sans le pointé, un `purnanka&<u32>`
+            // acceptait un `&champ` de type `vakyam` et relisait un pointeur
+            // brut comme un entier (confusion de type, revue 1.2.1).
+            if let ExprKind::Variable(name) = expr.kind()
+                && let Some(info) = env.vars.get(name)
+                && let Type::RelRef {
+                    bits: ab,
+                    signed: as_,
+                    pool: apool,
+                    is_const: ac,
+                    pointee: ap,
+                    ..
+                } = &info.ty
+            {
+                return eb == ab && es == as_ && pool == apool && ep == ap && (*ec || !*ac);
+            }
+            // Auto-relative : la cible `&lieu` doit vivre dans l'hôte (champs
+            // ou tableau en ligne), et son pointé doit correspondre
+            // exactement — les bits et l'offset sont relatifs à ce type.
+            if pool.is_empty()
+                && let ExprKind::RefOf(inner) = expr.kind()
+            {
+                let place_matches = match actual {
+                    Type::Ref {
+                        pointee: ap,
+                        is_const: ac,
+                        optional: false,
+                    } => ep == ap && (*ec || !*ac),
+                    Type::RelRef {
+                        pointee: ap,
+                        bits: ab,
+                        signed: as_,
+                        is_const: ac,
+                        ..
+                    } => ep == ap && eb == ab && es == as_ && (*ec || !*ac),
+                    _ => false,
+                };
+                return place_matches && self.selfrel_place_ok(inner, env);
+            }
         }
         // Types d'index (P3) : conversion depuis un entier seulement si la
         // borne est prouvée pour le conteneur nommé ; déballage vers l'entier.
@@ -3910,11 +3933,13 @@ impl TypeChecker {
                             },
                             _ => false,
                         };
-                        return from_field && Self::compatible(ep, expr, ap) && (*ec || !*ac);
+                        return from_field && ep == ap && (*ec || !*ac);
                     }
-                    // Création depuis `&pool[i]` : le pool nommé doit être le tableau indexé.
+                    // Création depuis `&pool[i]` : le pool nommé doit être le
+                    // tableau indexé, et le pointé correspondre exactement
+                    // (l'offset est relatif au type de l'élément du pool).
                     matches!(expr.kind(), ExprKind::RefOf(inner) if matches!(inner.kind(), ExprKind::IndexAccess { array, .. } if matches!(array.kind(), ExprKind::Variable(n) if n == pool)))
-                        && Self::compatible(ep, expr, ap)
+                        && ep == ap
                         && (*ec || !*ac)
                 }
                 _ => false,

@@ -60,9 +60,9 @@ ou scripts) sauf mention contraire. `cargo test` est vert.
   quaternion identité sur axe nul, `csv_parse` en `Option`, `os_run`
   rend −1 si le programme n'a pas démarré, démos retirées de
   `exception.ag`. **Reste** : fuite de pile de données par appel à
-  `regex_find` (~400 octets/appel pour un motif trivial, mesurée) — le
+  `regex_find` (2,36 Mo pour 5 000 appels à motifs triviaux, mesuré ; 1,32 Mo avant la réécriture) — le
   mécanisme est général (toute allocation de Data Stack faite dans un
-  callelee est comptabilisée au cadre racine et n'est rendue qu'à son
+  callee est comptabilisée au cadre racine et n'est rendue qu'à son
   retour ; reproduction minimale hors regex dans l'historique de travail),
   et ni le bloc `kshetra` (incompatible avec les résumés d'échappement dès
   qu'une méthode reçoit le motif) ni un programme global réutilisé
@@ -97,6 +97,69 @@ ou scripts) sauf mention contraire. `cargo test` est vert.
   phrase sur les alias devanāgarī, lignes des modules gfx/audio/
   physics/ui/sdl, `csv_parse` en `Option`), commentaire `std/os.ag`
   désormais exact après le correctif `os_run`.
+
+### 0.b Seconde passe (12/12, `docs/REVUE_2026-12-12.md`)
+
+Revue indépendante du commit `e3f4550`, triée et corrigée dans les deux
+commits suivants (`2d8c10a`, puis celui-ci).
+
+**Régressions de `e3f4550` qu'elle a révélées, corrigées ici :**
+- CI : `test-windows:` était indenté sous `test-macos` (plus de job
+  macOS) ; `rust-cache` épinglé sur un objet de tag (irrésoluble) ;
+  `dtolnay/rust-toolchain` épinglé hors de `master` (recyclé) et le job
+  fuzz perdait `nightly` ; l'étape Windows échouait toujours (`exit
+  $LASTEXITCODE` du runner pwsh). Épingles revérifiées contre l'API
+  GitHub, `toolchain` passé en entrée, étape Windows explicite.
+- **Paniques des `root rupam`** (1.4.1/1.4.2) : les piles propres
+  étaient restaurées à chaque sortie d'itération (tronquant le tableau
+  d'un littéral transféré à une variable extérieure) et tout accès via
+  une référence ou une réaffectation non littérale désynchronisait
+  l'entrée. Désormais : jamais restaurées ni libérées (reset par
+  exécution), oubli conservateur du slot ou du nom de champ sur chemin
+  non enregistré. Épinglé par `run/root_instance_alias.ag`.
+- **`copy()` corrompait les structures à champ tableau fixe** (1.4.3) :
+  la copie profonde d'une `FixedArray` renvoyait un pointeur
+  `agni_array_new` rangé comme agrégat inline. Copie élément par
+  élément dans un nouvel agrégat ; `BoundedArray` copié en profondeur
+  sur ses éléments vivants. Épinglé par `run/dict_fixed_array_copy.ag`.
+  **Reste** : payload des `जाति` copié superficiellement (aliasing si la
+  source meurt).
+- **Confusion de type sur référence relative** (1.2.1) : `s.r = &s.name`
+  (`purnanka&<u32>` vers un champ `vakyam`) compilait et relisait un
+  pointeur brut. Le pointé doit désormais correspondre exactement (copie
+  de variable, création auto-relative et depuis pool). Épinglé par
+  `fail/rel_ref_type_confusion.ag`.
+- **`agnic run --jit` avec libm** (2.3) : `lli --dlopen=libm.so` butait
+  sur le script d'éditeur de liens glibc. Résolution de l'objet ELF
+  effectif (`ldconfig -p`, magie vérifiée) ; sans candidat, `--dlopen`
+  est omis. Vérifié : `JIT 1.414214` sur `std/ganita.ag`.
+
+**Mécanique corrigée dans `2d8c10a`** : `agnic toolchain` signale `opt`
+; clé de cache run avec `AGNI_OPT` ; `--emit-llvm` publie l'IR post-
+`opt` en texte (`-S`) ; garde Windows à l'entrée de `compile` ;
+remplacement d'installation `fetch` avec restauration ; lexer
+auto-hébergé (`क्षेत्रम्`, `\0`) ; tree-sitter régénéré avec le CLI
+déclaré (^0.24.0, LANGUAGE_VERSION 14) ; docs (varint 16 o, pile 1 Gio,
+Windows hors CHANGELOG/TODO/releases) ; README playground cohérent.
+
+**Reste (point 3 du plan, défauts antérieurs, non traités ici)** :
+offsets des références auto-relatives sur champs imbriqués ou au
+travers d'un `Type::Ref` (1.2.2), champ `RelRef` omis dans un littéral
+(1.2.3, SIGSEGV), invalidations de flot/BCE manquantes (1.3.1–1.3.3,
+`a[b[i]]` reproduit), restauration des growables en boucle hors racines
+(1.4.1, tranche échappée reproduite), `copy()` des enums (1.4.3),
+shared-nothing contournable par conteneur de références (1.4.4,
+reproduit), `longret` + `defer { f(); }` (1.5.1, reproduit),
+`align(N)` imbriqué non honoré par LLVM (1.5.2, `matra`=128 contre 72
+octets), tranche inclusive négative (1.5.3, reproduit), `mana from`
+(2.1, reproduit), croissance Data Stack générale par appel renvoyant
+une valeur DS (479 Ko pour 20 000 `vakya_sankhya` en boucle, mesuré
+identique au parent) et croissance par appel `regex_find` (2,36 Mo pour
+5 000 appels, contre 1,32 Mo avant la réécriture), Dictionnaire :
+capacité doublée à chaque saturation de tombeaux (262 144 pour un
+dictionnaire vide après 400 000 cycles distincts, mesuré), le
+`dictionnaire` gardant une capacité qui ne décroît jamais, LSP §2.6 et
+fetch §2.6 (lecture de code, non reproduits).
 
 ## 1. Corrections apportées (commit `81a62ea`)
 
