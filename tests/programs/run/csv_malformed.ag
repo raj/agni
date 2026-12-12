@@ -1,13 +1,16 @@
-// P2 — CSV malformé rejeté (résultat vide) : guillemet non fermé,
-// guillemet au milieu d'un champ nu, texte après un champ quoté.
+// P2 + revue §7 — CSV malformé rejeté (option_none, distinguable d'une
+// entrée vide valide) : guillemet non fermé, guillemet au milieu d'un
+// champ nu, texte après un champ quoté.
 aayaata "std/csv.ag";
 karyam mukhyam() -> purnanka {
-    mana ok = csv_parse("\"a\",b");
-    mudraya("%ld %ld %ld %ld %ld\n",
-        csv_parse("\"abc").dairghyam(),
-        csv_parse("a\"b,c").dairghyam(),
-        csv_parse("\"a\"x,b").dairghyam(),
+    mana ok = csv_parse("\"a\",b").unwrap_or([]);
+    mudraya("%ld %ld %ld %ld %ld %ld %s\n",
+        csv_parse("\"abc").is_some(),
+        csv_parse("a\"b,c").is_some(),
+        csv_parse("\"a\"x,b").is_some(),
+        csv_parse("").is_some(),
         ok.dairghyam(),
-        ok[0].dairghyam());
+        ok[0].dairghyam(),
+        ok[0][1]);
     pratigaccha 0;
 }

@@ -1941,8 +1941,23 @@ impl Mono {
                 });
                 self.lower_expr(expr, expected.as_ref(), env)?;
             }
-            StatementKind::RefAssign { name, expr } => {
-                let expected = env.get(name).map(|v| v.ty.clone());
+            StatementKind::RefAssign { place, expr } => {
+                // La place peut contenir des appels génériques (index,
+                // objet) : la descendre aussi.
+                match &mut place.kind {
+                    ExprKind::FieldAccess { object, .. } => {
+                        self.lower_expr(object, None, env)?;
+                    }
+                    ExprKind::IndexAccess { array, index } => {
+                        self.lower_expr(array, None, env)?;
+                        self.lower_expr(index, None, env)?;
+                    }
+                    _ => {}
+                }
+                let expected = match place.kind() {
+                    ExprKind::Variable(name) => env.get(name).map(|v| v.ty.clone()),
+                    _ => None,
+                };
                 self.lower_expr(expr, expected.as_ref(), env)?;
             }
             StatementKind::FieldAssign {

@@ -1,0 +1,14 @@
+// Revue 2.6 — modifier l'indice au travers d'une référence invalide la preuve
+// de non-nullité portée par `a[i]`.
+rupam Pt { v: purnanka }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 41 };
+    mana a: shreni[Pt?] = [&x, null];
+    parivartya i = 0;
+    yadi (a[i] != null) {
+        parivartya ri = &i;
+        ri = 1;
+        mudraya("%ld\n", a[i].v);
+    }
+    pratigaccha 0;
+}

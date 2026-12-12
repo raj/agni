@@ -19,20 +19,45 @@
       }
     },
     "comment": {
-      "type": "TOKEN",
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "STRING",
-            "value": "//"
-          },
-          {
-            "type": "PATTERN",
-            "value": ".*"
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "TOKEN",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "//"
+              },
+              {
+                "type": "PATTERN",
+                "value": ".*"
+              }
+            ]
           }
-        ]
-      }
+        },
+        {
+          "type": "TOKEN",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "/*"
+              },
+              {
+                "type": "PATTERN",
+                "value": "[^*]*\\*+([^/*][^*]*\\*+)*"
+              },
+              {
+                "type": "STRING",
+                "value": "/"
+              }
+            ]
+          }
+        }
+      ]
     },
     "string_literal": {
       "type": "TOKEN",
@@ -657,7 +682,7 @@
           },
           {
             "type": "PATTERN",
-            "value": "[\\u0900-\\u097F][\\u0900-\\u097F]*"
+            "value": "[\\u0900-\\u0963\\u0966-\\u097F][\\u0900-\\u0963\\u0966-\\u097F\\u0300-\\u036F]*"
           }
         ]
       }
@@ -823,6 +848,10 @@
           },
           {
             "type": "STRING",
+            "value": "->"
+          },
+          {
+            "type": "STRING",
             "value": "::"
           },
           {
@@ -832,6 +861,10 @@
           {
             "type": "STRING",
             "value": ".."
+          },
+          {
+            "type": "STRING",
+            "value": ".="
           },
           {
             "type": "STRING",
@@ -963,5 +996,6 @@
   "precedences": [],
   "externals": [],
   "inline": [],
-  "supertypes": []
+  "supertypes": [],
+  "reserved": {}
 }

@@ -15,5 +15,8 @@ karyam mukhyam() -> purnanka {
     mana q = quaternion_from_axis_angle(Vec3 { x: 0.0, y: 0.0, z: 1.0 }, PI / 2.0);
     mana rot = q.rotate(Vec3 { x: 1.0, y: 0.0, z: 0.0 });
     mudraya("%f %f %f %f\n", rot.x, rot.y, rot.z, q.norm());
+    // Revue §7 : axe nul -> quaternion identité (norme 1), pas (0,0,0,cos).
+    mana q0 = quaternion_from_axis_angle(Vec3 { x: 0.0, y: 0.0, z: 0.0 }, 1.0);
+    mudraya("%f %f %f %f %f\n", q0.x, q0.y, q0.z, q0.w, q0.norm());
     pratigaccha 0;
 }

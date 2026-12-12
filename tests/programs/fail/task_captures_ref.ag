@@ -1,0 +1,9 @@
+// Hors fenêtre (revue) : une référence réellement capturée par le
+// corps de la tâche reste refusée (shared-nothing).
+karyam mukhyam() -> purnanka {
+    parivartya x = 1;
+    mana r = &x;
+    mana t: pratijna<purnanka> = asamakalika { pratigaccha r; };
+    mudraya("%ld\n", pratikshasva(t));
+    pratigaccha 0;
+}

@@ -5,11 +5,29 @@ Extension officielle fournissant le support du langage **Agni (अग्नि)*
 ## ✨ Fonctionnalités
 - **Coloration syntaxique complète** pour les mots-clés sanskrits (Devanāgarī) et latins.
 - **Support des chiffres sanskrits** (`०..९`) et des dandas (`॥`, `।`).
-- **Serveur de langage natif (LSP - `agni-lsp`)** :
-  - Développé 100% nativement en Agni (`lsp/mukhyam.ag`).
-  - Autocomplétion bilingue contextuelle.
-  - Documentation au survol (*Hover*) avec extraits de code et explications grammaticales.
-  - Validation et diagnostics en temps réel.
+
+## Serveur de langage (LSP)
+
+Cette extension ne fournit que la coloration syntaxique et la configuration
+de la langue : elle n'embarque aucun client LSP. Le serveur de langage est
+`agnic lsp` (stdio, JSON-RPC) — diagnostics, survol, définition, complétion,
+renommage. Branchez-le depuis un éditeur doté d'un client LSP générique,
+par exemple :
+
+- **Helix** (`~/.config/helix/languages.toml`) :
+
+  ```toml
+  [[language]]
+  name = "agni"
+  scope = "source.agni"
+  file-types = ["ag"]
+  language-server = { command = "agnic", args = ["lsp"] }
+  ```
+
+- **Emacs (eglot)** : `(add-to-list 'eglot-server-programs '("\.ag\'" . ("agnic" "lsp")))`
+
+Pour VS Code, un client dédié (`vscode-languageclient`) reste à écrire —
+voir le TODO, phase éditeurs.
 
 ## Publication (mainteneur)
 

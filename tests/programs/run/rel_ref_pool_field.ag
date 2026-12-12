@@ -1,0 +1,10 @@
+// Revue 2.7 — écrire au travers d'un champ `T&<u32 in pool>` vise le pool,
+// pas le champ voisin de la structure hôte.
+rupam Holder { x: purnanka, r: purnanka&<u32 in pool> }
+karyam mukhyam() -> purnanka {
+    mana pool: shreni[purnanka] = [10, 20, 30];
+    parivartya h = Holder { x: 111, r: &pool[0] };
+    h.r = 777;
+    mudraya("x=%ld pool0=%ld pool1=%ld\n", h.x, pool[0], pool[1]);
+    pratigaccha 0;
+}

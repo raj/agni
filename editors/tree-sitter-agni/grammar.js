@@ -24,7 +24,10 @@ module.exports = grammar({
       $._token,
     )),
 
-    comment: _ => token(seq("//", /.*/)),
+    comment: _ => choice(
+      token(seq("//", /.*/)),
+      token(seq("/*", /[^*]*\*+([^/*][^*]*\*+)*/, "/")),
+    ),
 
     string_literal: _ => token(seq(
       '"',
@@ -77,9 +80,12 @@ module.exports = grammar({
       "as", "as!",
     ),
 
+    // Dandas (U+0964/U+0965) exclus : ce sont des terminateurs
+    // d'instruction (comme `;`), jamais des caractères d'identifiant —
+    // le lexer Rust les exclut aussi de is_ident_continue.
     identifier: _ => token(choice(
       /[A-Za-z_][A-Za-z0-9_]*/,
-      /[\u0900-\u097F][\u0900-\u097F]*/,
+      /[\u0900-\u0963\u0966-\u097F][\u0900-\u0963\u0966-\u097F\u0300-\u036F]*/,
     )),
 
     block: $ => seq(
@@ -102,7 +108,7 @@ module.exports = grammar({
 
     operator: _ => token(choice(
       "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
-      "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "=>", "::", "..=", "..",
+      "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "=>", "->", "::", "..=", "..", ".=",
       "+", "-", "*", "/", "%", "<", ">", "=", "&", "|", "^", "~", "!", "?", ".",
     )),
 

@@ -1,0 +1,4 @@
+// Revue 2.10 — paramètre `satyam` d'une fonction exportée : l'attribut
+// `zeroext` va après le type (`i1 zeroext %arg.0`), sinon llc refuse l'IR.
+export karyam echo_bool(b: satyam) -> satyam { pratigaccha b; }
+karyam mukhyam() -> purnanka { pratigaccha 0; }

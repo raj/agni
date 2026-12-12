@@ -5,8 +5,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Défaut minimal ; seul le job `release` reçoit contents:write.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,13 +26,12 @@ jobs:
           - platform: macos-arm64
             runner: macos-latest
             archive: tar.gz
-          - platform: windows-x86_64
-            runner: windows-latest
-            archive: zip
+          # Pas de Windows : runtime/runtime.c est POSIX pur (mmap/fork) et
+          # `agnic compile` y rend une erreur explicite. Voir CORRECTIONS §8.
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Build (release)
         run: cargo build --release --locked
@@ -41,49 +41,34 @@ jobs:
         run: |
           STAGE="agni-${GITHUB_REF_NAME:-dev}-${{ matrix.platform }}"
           mkdir -p "$STAGE/bin"
-          if [ "${{ matrix.platform }}" = "windows-x86_64" ]; then
-            cp target/release/agnic.exe "$STAGE/bin/"
-          else
-            cp target/release/agnic "$STAGE/bin/"
-          fi
+          cp target/release/agnic "$STAGE/bin/"
           cp -r std "$STAGE/std"
           cp README.md LICENSE CHANGELOG.md "$STAGE/"
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            (cd "$STAGE" && 7z a -tzip "../$STAGE.zip" .)
-          else
-            tar -czf "$STAGE.tar.gz" "$STAGE"
-          fi
+          tar -czf "$STAGE.tar.gz" "$STAGE"
 
       - name: Publier l'artefact de build
-        if: matrix.archive != 'zip'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agni-${{ matrix.platform }}
           path: agni-*.tar.gz
           if-no-files-found: error
 
-      - name: Publier l'artefact de build (Windows)
-        if: matrix.archive == 'zip'
-        uses: actions/upload-artifact@v4
-        with:
-          name: agni-${{ matrix.platform }}-zip
-          path: agni-*.zip
-          if-no-files-found: error
 
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/')
     needs: build
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
 
       - name: Créer la release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           generate_release_notes: true
           files: |
             dist/**/*.tar.gz
-            dist/**/*.zip

@@ -1,0 +1,13 @@
+// Revue 2.9 — les éléments composites d'un `T[varint]` sont promus
+// récursivement au retour : ils survivent à la libération de leur pile.
+karyam make_nested() -> shreni[purnanka][varint] {
+    mana inner: shreni[purnanka] = [10, 20, 30];
+    mana outer: shreni[purnanka][varint] = [inner];
+    pratigaccha outer;
+}
+karyam mukhyam() -> purnanka {
+    mana v = make_nested();
+    mana clobber: shreni[purnanka] = [999, 888, 777];
+    mudraya("v=%ld %ld %ld c=%ld\n", v[0][0], v[0][1], v[0][2], clobber[0]);
+    pratigaccha 0;
+}

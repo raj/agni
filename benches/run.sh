@@ -73,7 +73,7 @@ ROWS=()
 for src in benches/programs/*.ag; do
   name="$(basename "$src" .ag)"
   bin="$WORK/$name"
-  if ! "$AGNIC" compile "$src" -o "$bin" >"$WORK/$name.compile.log" 2>&1; then
+  if ! "$AGNIC" compile -O2 "$src" -o "$bin" >"$WORK/$name.compile.log" 2>&1; then
     echo "benchmarks/run.sh : échec de compilation de $name" >&2
     cat "$WORK/$name.compile.log" >&2
     exit 1

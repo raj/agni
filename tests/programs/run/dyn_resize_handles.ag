@@ -1,0 +1,14 @@
+// Revue 2.9 — `resize` sur des éléments poignées (`T[..]`) remplit de
+// valeurs nulles, pas d'adresses d'alloca.
+karyam make() -> purnanka[..][..] {
+    mana inner: purnanka[..] = [1, 2];
+    mana b: purnanka[..][..4] = [inner];
+    parivartya d: purnanka[..][..] = b;
+    d.resize(3);
+    pratigaccha d;
+}
+karyam mukhyam() -> purnanka {
+    mana d = make();
+    mudraya("len=%ld premier=%ld\n", d.dairghyam(), d[0][0]);
+    pratigaccha 0;
+}

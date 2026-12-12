@@ -1,0 +1,9 @@
+// Revue 2.7 — une auto-référence ne peut pas viser un élément de `श्रेणी`
+// (conteneur indirect, hors de l'hôte) : l'offset ne suivrait pas une copie.
+rupam S { pad: purnanka, arr: shreni[purnanka], ref: purnanka&<u32> }
+karyam mukhyam() -> purnanka {
+    parivartya s = S { pad: 42, arr: [100, 200, 300] };
+    s.ref = &s.arr[0];
+    mudraya("%ld\n", s.ref);
+    pratigaccha 0;
+}

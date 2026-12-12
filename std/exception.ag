@@ -2,13 +2,13 @@
 // et patron de propagation longue distance (`return … from`).
 //
 // Les méthodes `expect`/`ok_or`/`unwrap_or_else` vivent sur Option/Result
-// (std/vikalpa.ag) ; ce module ajoute les formes libres et le patron
-// complet de propagation : une fonction profonde rend un Result, l'étage
-// intermédiaire transforme l'erreur en `return … from` vers la fonction
-// publique, qui n'a jamais à tester les résultats intermédiaires.
+// (std/vikalpa.ag) ; ce module ajoute les formes libres génériques.
+// Le patron de propagation longue distance (`return … from`) est un
+// idiome du langage, pas une API : voir la démo dans
+// tests/programs/run/exception_helpers.ag (aucune fonction de
+// démonstration codée en dur dans la bibliothèque).
 
 आयात "std/vikalpa.ag";
-आयात "std/vakya.ag";
 
 karyam exception_expect_option<T>(o: Option<T>, msg: vakyam) -> T {
     pratigaccha o.expect(msg);
@@ -24,30 +24,4 @@ karyam exception_ok_or<T, E>(o: Option<T>, err: E) -> Result<T, E> {
 
 karyam exception_unwrap_or_else<T, E>(r: Result<T, E>, f: vidhi[E] -> T) -> T {
     pratigaccha r.unwrap_or_else(f);
-}
-
-// Analyse un montant entier non négatif ; échec en Result, jamais en panic.
-// Codes d'erreur plats (1 = invalide, 2 = négatif) : le retour longue
-// distance ne transporte que des valeurs plates, jamais de Data Stack.
-karyam exception_parse_amount(s: vakyam) -> Result<purnanka, purnanka> {
-    mana v, ok = string_parse_int(s);
-    yadi (!ok) { pratigaccha result_err(1); }
-    yadi (v < 0) { pratigaccha result_err(2); }
-    pratigaccha result_ok(v);
-}
-
-// Étage intermédiaire : sur erreur, propage directement à l'appelant
-// public (`exception_top`) sans la rapatrier à la main dans chaque cadre.
-karyam exception_double_amount(s: vakyam) -> Result<purnanka, purnanka> {
-    mana r = exception_parse_amount(s);
-    yadi (r.is_err()) { pratigaccha r from exception_top; }
-    pratigaccha result_ok(r.unwrap_or(0) * 2);
-}
-
-// Fonction publique : les deux appels ne peuvent rendre que des succès
-// (un échec serait revenu directement ici par le retour longue distance).
-karyam exception_top(s1: vakyam, s2: vakyam) -> Result<purnanka, purnanka> {
-    mana a = exception_double_amount(s1);
-    mana b = exception_double_amount(s2);
-    pratigaccha result_ok(a.unwrap_or(0) + b.unwrap_or(0));
 }

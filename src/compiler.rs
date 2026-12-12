@@ -59,9 +59,10 @@ impl OptLevel {
     /// erreur (auparavant elle devenait `-O2` en silence).
     pub fn parse(s: &str) -> Result<OptLevel, String> {
         let t = s.trim();
-        let t = t.strip_prefix('-').unwrap_or(t);
         let t = t
-            .strip_prefix('O')
+            .strip_prefix("-O")
+            .or_else(|| t.strip_prefix("-o"))
+            .or_else(|| t.strip_prefix('O'))
             .or_else(|| t.strip_prefix('o'))
             .unwrap_or(t);
         match t.to_ascii_lowercase().as_str() {
@@ -88,6 +89,19 @@ impl OptLevel {
             OptLevel::O1 => "-O1",
             OptLevel::O2 | OptLevel::Os | OptLevel::Oz => "-O2",
             OptLevel::O3 => "-O3",
+        }
+    }
+
+    /// Drapeau passé à `opt` (passe d'optimisation IR avant `llc`) :
+    /// `opt` connaît nativement `-Os`/`-Oz`.
+    pub fn opt_flag(self) -> &'static str {
+        match self {
+            OptLevel::O0 => "-O0",
+            OptLevel::O1 => "-O1",
+            OptLevel::O2 => "-O2",
+            OptLevel::O3 => "-O3",
+            OptLevel::Os => "-Os",
+            OptLevel::Oz => "-Oz",
         }
     }
 
@@ -144,10 +158,23 @@ impl Compiler {
             Some(o) => resolve_output_path(&options.input_file, Some(o))?,
             None if options.shared => {
                 let stem = options.input_file.file_stem().unwrap_or_default();
-                let ext = if cfg!(windows) { "dll" } else { "so" };
-                options
-                    .input_file
-                    .with_file_name(format!("{}.{}", stem.to_string_lossy(), ext))
+                let ext = if cfg!(windows) {
+                    "dll"
+                } else if cfg!(target_os = "macos") {
+                    "dylib"
+                } else {
+                    "so"
+                };
+                // Dans le répertoire courant, via les mêmes garde-fous que
+                // les autres sorties (pas d'écrasement de la source).
+                resolve_output_path(
+                    &options.input_file,
+                    Some(&PathBuf::from(format!(
+                        "{}.{}",
+                        stem.to_string_lossy(),
+                        ext
+                    ))),
+                )?
             }
             None => resolve_output_path(&options.input_file, None)?,
         };
@@ -191,7 +218,10 @@ impl Compiler {
         // Cache de binaires (P3) : un second `agnic run` du même source
         // (mêmes sources importées et stdlib) réutilise le binaire compilé.
         let cached = cached_run_bin(input_file, debug_checks);
-        if let Some(bin) = cached.as_ref().filter(|p| p.is_file()) {
+        if let Some(bin) = cached
+            .as_ref()
+            .filter(|p| p.is_file() && fs::metadata(p).is_ok_and(|m| m.len() > 0))
+        {
             return Command::new(bin).args(args).status().map_err(|e| {
                 Diag::error(format!("Erreur lors de l'exécution du binaire : {}", e))
             });
@@ -211,7 +241,7 @@ impl Compiler {
         if let Some(cache_path) = &cached
             && let Some(parent) = cache_path.parent()
         {
-            let _ = fs::create_dir_all(parent);
+            let _ = ensure_cache_dir(parent);
             // Publication atomique (copie vers fichier temporaire + rename) :
             // évite ETXTBSY ou binaire tronqué en cas d'exécutions parallèles.
             static RUN_STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -220,7 +250,11 @@ impl Compiler {
                 std::process::id(),
                 RUN_STAGE_SEQ.fetch_add(1, Ordering::Relaxed)
             ));
-            if fs::copy(&bin, &staged).is_ok() && fs::rename(&staged, cache_path).is_err() {
+            if fs::copy(&bin, &staged).is_ok() {
+                if fs::rename(&staged, cache_path).is_err() {
+                    let _ = fs::remove_file(&staged);
+                }
+            } else {
                 let _ = fs::remove_file(&staged);
             }
         }
@@ -235,12 +269,16 @@ impl Compiler {
     /// Exécution JIT en mémoire (P3) : IR Agni + runtime C compilé en bitcode
     /// LLVM (`clang -emit-llvm`), liés (`llvm-link`) puis exécutés par `lli`
     /// (JITLink) — aucun `llc` ni lien d'exécutable natif.
-    pub fn run_jit(input_file: &Path, args: &[OsString]) -> Result<ExitStatus, Diag> {
+    pub fn run_jit(
+        input_file: &Path,
+        debug_checks: bool,
+        args: &[OsString],
+    ) -> Result<ExitStatus, Diag> {
         let tmp = TempDir::new("agni-jit")
             .map_err(|e| format!("Impossible de créer le répertoire temporaire : {}", e))?;
         let (ast, bounds) = frontend_info(input_file, false)?;
         diag::set_current(Span::NONE);
-        let mut cg = CodeGen::new(true);
+        let mut cg = CodeGen::new(debug_checks);
         cg.set_proven_bounds(bounds);
         let ir = cg.generate(&ast)?;
         let ll_path = tmp.path().join("module.ll");
@@ -266,8 +304,40 @@ impl Compiler {
             "llvm-link",
         )?;
         let lli = find_jit_tool("AGNI_LLI", &["lli", "lli-21"])?;
-        Command::new(&lli)
-            .arg(&merged)
+        let mut cmd = Command::new(&lli);
+        // Bibliothèques des blocs `extern "lib"` : chargées avant le module,
+        // comme `-l<lib>` au lien natif (validation identique à `build`).
+        let mut libs: Vec<&str> = Vec::new();
+        for e in &ast.extern_fns {
+            if let Some(lib) = e.lib.as_deref()
+                && !libs.contains(&lib)
+            {
+                libs.push(lib);
+            }
+        }
+        for lib in libs {
+            let valid_lib = !lib.is_empty()
+                && !lib.starts_with('-')
+                && !lib.starts_with('.')
+                && lib
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+            if !valid_lib {
+                return Err(Diag::from(format!(
+                    "Nom de bibliothèque externe invalide : '{}'",
+                    lib
+                )));
+            }
+            let soname = if cfg!(windows) {
+                format!("{lib}.dll")
+            } else if cfg!(target_os = "macos") {
+                format!("lib{lib}.dylib")
+            } else {
+                format!("lib{lib}.so")
+            };
+            cmd.arg(format!("--dlopen={soname}"));
+        }
+        cmd.arg(&merged)
             .args(args)
             .status()
             .map_err(|e| Diag::error(format!("Erreur lors de l'exécution JIT (lli) : {}", e)))
@@ -319,6 +389,7 @@ fn find_jit_tool(env_name: &str, names: &[&str]) -> Result<PathBuf, Diag> {
 }
 
 fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
+    ensure_runtime_portable()?;
     let clang = find_jit_tool("AGNI_CLANG", &["clang", "clang-21"])?;
     let cache_path = if cache_disabled() {
         None
@@ -330,6 +401,7 @@ fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
     };
     if let Some(p) = &cache_path
         && p.is_file()
+        && fs::metadata(p).is_ok_and(|m| m.len() > 0)
     {
         return Ok(p.clone());
     }
@@ -345,14 +417,18 @@ fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
     if let Some(cache_path) = &cache_path
         && let Some(parent) = cache_path.parent()
     {
-        let _ = fs::create_dir_all(parent);
+        let _ = ensure_cache_dir(parent);
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let staged = parent.join(format!(
             ".runtime-tmp-{}-{}",
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         ));
-        if fs::copy(&out_ll, &staged).is_ok() && fs::rename(&staged, cache_path).is_err() {
+        if fs::copy(&out_ll, &staged).is_ok() {
+            if fs::rename(&staged, cache_path).is_err() {
+                let _ = fs::remove_file(&staged);
+            }
+        } else {
             let _ = fs::remove_file(&staged);
         }
         if cache_path.is_file() {
@@ -362,45 +438,157 @@ fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
     Ok(out_ll)
 }
 
-/// Clé du cache `agnic run` (P3) : FNV-1a sur la version, le mode debug, le
-/// source d'entrée, tous les `.ag` de son répertoire (imports relatifs) et
-/// ceux de la stdlib. `None` si le cache est désactivé ou illisible.
+/// Fichiers réellement importés par `start` (graphe des `aayaata`, imports
+/// relatifs, absolus, `std/…` et versionnés résolus dans `.agni-packages`),
+/// sans parcours aveugle du répertoire parent : un import `../lib.ag` ou un
+/// paquet téléchargé doit invalider le cache, et scanner tout un arbre
+/// (ou un fichier absent sous `/`) tout simplement ne doit pas arriver.
+fn collect_run_imports(start: &Path) -> Vec<PathBuf> {
+    use crate::token::TokenKind;
+
+    fn versioned_candidates(dir: &Path, nom: &str, repo: &str, version: &str) -> Vec<PathBuf> {
+        let base = dir.join(".agni-packages").join(format!(
+            "{}@{}",
+            crate::fetch::sanitized_package_name(repo),
+            version
+        ));
+        let mut v = vec![base.join(format!("{}.ag", nom)), base.join("main.ag")];
+        if base.is_dir()
+            && let Ok(rd) = fs::read_dir(&base)
+        {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().is_some_and(|e| e == "ag") {
+                    v.push(p);
+                }
+            }
+        }
+        v
+    }
+
+    fn plain_candidates(dir: &Path, s: &str) -> Vec<PathBuf> {
+        if let Some(rest) = s.strip_prefix("std/") {
+            return vec![std_dir().join(rest)];
+        }
+        let path = Path::new(s);
+        if path.is_absolute() {
+            return vec![path.to_path_buf()];
+        }
+        // Forme fichier versionnée : `aayaata "util@v2.ag";`
+        if let Some((name, version)) = s.rsplit_once('@')
+            && version
+                .trim_start_matches('v')
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.')
+            && !version.is_empty()
+        {
+            let single = name.trim_end_matches(".ag");
+            let mut v = versioned_candidates(dir, single, single, version);
+            v.push(
+                dir.join(".agni-packages")
+                    .join(format!("{}@{}.ag", single, version)),
+            );
+            return v;
+        }
+        vec![dir.join(s)]
+    }
+
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![start.to_path_buf()];
+    while let Some(f) = stack.pop() {
+        let key = fs::canonicalize(&f).unwrap_or_else(|_| f.clone());
+        if !visited.insert(key) {
+            continue;
+        }
+        out.push(f.clone());
+        let Ok(src) = fs::read_to_string(&f) else {
+            continue;
+        };
+        let Ok(tokens) = Lexer::named(&f.to_string_lossy(), &src).tokenize() else {
+            continue;
+        };
+        let dir = f
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        if let Ok(vers) = crate::fetch::collect_versioned_imports(&tokens) {
+            for v in vers {
+                for cand in versioned_candidates(&dir, &v.nom, &v.repo, &v.version) {
+                    if cand.is_file() {
+                        stack.push(cand);
+                    }
+                }
+            }
+        }
+        for w in tokens.windows(2) {
+            if matches!(w[0].kind, TokenKind::Ayaata)
+                && let TokenKind::StringLit(s) = &w[1].kind
+            {
+                for cand in plain_candidates(&dir, s) {
+                    if cand.is_file() {
+                        stack.push(cand);
+                    }
+                }
+            }
+        }
+        if out.len() > 512 {
+            break;
+        }
+    }
+    out
+}
+
+/// Crée le répertoire de cache en mode `0700` (Unix) : un binaire en cache
+/// est exécuté sans vérification cryptographique, son emplacement ne doit
+/// pas être accessible en écriture à d'autres utilisateurs.
+fn ensure_cache_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
+    }
+}
+
+/// Clé du cache `agnic run` : FNV-1a sur la version, le mode debug, le runtime
+/// embarqué et le contenu des fichiers réellement importés par le programme
+/// (graphe des imports, stdlib comprise). `None` si le cache est désactivé,
+/// si le fichier d'entrée est absent ou illisible.
 fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
-    if cache_disabled() {
+    if cache_disabled() || !input_file.is_file() {
         return None;
     }
     let dir = cache_dir()?;
-    fn collect_ag(dir: &Path, out: &mut Vec<PathBuf>) {
+    fn collect_ag(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+        if depth > 4 {
+            return;
+        }
         let Ok(rd) = fs::read_dir(dir) else { return };
         let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
         entries.sort();
         for entry in entries {
-            if entry.is_dir() {
-                let name = entry.file_name().unwrap_or_default();
-                if !matches!(
-                    name.to_string_lossy().as_ref(),
-                    ".git" | "target" | ".agni-packages"
-                ) {
-                    collect_ag(&entry, out);
-                }
-            } else if entry.extension().is_some_and(|e| e == "ag") {
+            // `file_type` ne suit pas les liens symboliques : pas de cycle.
+            let Ok(ft) = fs::symlink_metadata(&entry).map(|m| m.file_type()) else {
+                continue;
+            };
+            if ft.is_dir() {
+                collect_ag(&entry, out, depth + 1);
+            } else if ft.is_file() && entry.extension().is_some_and(|e| e == "ag") {
                 out.push(entry);
             }
         }
     }
     let mut files: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
-    files.insert(input_file.to_path_buf());
-    if let Some(parent) = input_file.parent().filter(|p| !p.as_os_str().is_empty()) {
-        let mut v = Vec::new();
-        collect_ag(parent, &mut v);
-        files.extend(v);
-    } else {
-        let mut v = Vec::new();
-        collect_ag(Path::new("."), &mut v);
-        files.extend(v);
-    }
+    files.extend(collect_run_imports(input_file));
     let mut std_files = Vec::new();
-    collect_ag(&std_dir(), &mut std_files);
+    collect_ag(&std_dir(), &mut std_files, 0);
     files.extend(std_files);
 
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -410,13 +598,23 @@ fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
-    feed(b"agni-run-v3");
+    feed(b"agni-run-v4");
     feed(AGNIC_VERSION.as_bytes());
     // Le binaire lié embarque le runtime : tout changement de `runtime.c`
     // doit invalider le cache (la version seule ne suffit pas en dev).
     feed(runtime_source().as_bytes());
     feed(&[debug_checks as u8]);
     feed(input_file.to_string_lossy().as_bytes());
+    // Mêmes intrants que la compilation : mots-clés alternatifs et llc choisi.
+    if let Some(kw) = std::env::var_os("AGNI_KEYWORDS_FILE").filter(|v| !v.is_empty()) {
+        feed(kw.to_string_lossy().as_bytes());
+        if let Ok(bytes) = fs::read(&kw) {
+            feed(&bytes);
+        }
+    }
+    if let Some(llc) = std::env::var_os("AGNI_LLC").filter(|v| !v.is_empty()) {
+        feed(llc.to_string_lossy().as_bytes());
+    }
     for f in &files {
         feed(f.to_string_lossy().as_bytes());
         feed(&fs::read(f).ok()?);
@@ -450,6 +648,13 @@ pub fn frontend_str_with_symbols(
         .map(|(program, syms, _)| (program, syms))
 }
 
+/// Programme vérifié, symboles LSP et spans BCE prouvés (P3).
+pub(crate) type FrontendInfo = (
+    Program,
+    Vec<crate::typechecker::SymbolInfo>,
+    HashSet<(String, Span)>,
+);
+
 /// Frontend complet : programme, symboles LSP et spans BCE prouvés (P3).
 pub(crate) fn frontend_with_info(
     source: &str,
@@ -457,7 +662,7 @@ pub(crate) fn frontend_with_info(
     base_dir: Option<PathBuf>,
     allow_no_main: bool,
     overlays: HashMap<PathBuf, String>,
-) -> Result<(Program, Vec<crate::typechecker::SymbolInfo>, HashSet<Span>), Diag> {
+) -> Result<FrontendInfo, Diag> {
     // Nouvelle compilation : oublier les sources de la précédente.
     diag::reset();
     // 1. Analyse lexicale
@@ -525,7 +730,10 @@ fn frontend(input_file: &Path) -> Result<Program, Diag> {
 }
 
 /// Comme [`frontend`], avec les spans BCE (P3) pour le codegen.
-fn frontend_info(input_file: &Path, allow_no_main: bool) -> Result<(Program, HashSet<Span>), Diag> {
+fn frontend_info(
+    input_file: &Path,
+    allow_no_main: bool,
+) -> Result<(Program, HashSet<(String, Span)>), Diag> {
     let source = fs::read_to_string(input_file)
         .map_err(|e| format!("Impossible de lire le fichier {:?}: {}", input_file, e))?;
 
@@ -542,6 +750,9 @@ fn frontend_info(input_file: &Path, allow_no_main: bool) -> Result<(Program, Has
         allow_no_main,
         HashMap::new(),
     )?;
+    for w in diag::take_warnings() {
+        eprintln!("{w}");
+    }
     Ok((program, bounds))
 }
 
@@ -581,7 +792,26 @@ fn build(
             .map_err(|e| format!("Impossible d'écrire le fichier LLVM IR {:?}: {}", dest, e))?;
     }
 
-    // 5. LLVM IR -> fichier objet (.o)
+    // 5. Passe d'optimisation IR (`opt`) pour -O1 et plus : inlining,
+    // SROA, dead-code… sur tout le module généré. `-O0` saute l'étape
+    // (IR brute, débogage fidèle).
+    let mut ll_for_llc = ll_path.clone();
+    if opt != OptLevel::O0 {
+        let llc_bin_probe = find_llc()?;
+        let opt_bin = find_opt_tool(&llc_bin_probe)?;
+        let opt_path = tmp.path().join("module.opt.ll");
+        run_tool(
+            Command::new(&opt_bin)
+                .arg(opt.opt_flag())
+                .arg(&ll_path)
+                .arg("-o")
+                .arg(&opt_path),
+            "opt",
+        )?;
+        ll_for_llc = opt_path;
+    }
+
+    // 6. LLVM IR -> fichier objet (.o)
     let llc_bin = find_llc()?;
     let obj_path = tmp.path().join("module.o");
     run_tool(
@@ -589,7 +819,7 @@ fn build(
             .arg(opt.llc_flag())
             .arg("-relocation-model=pic")
             .arg("-filetype=obj")
-            .arg(&ll_path)
+            .arg(&ll_for_llc)
             .arg("-o")
             .arg(&obj_path),
         "llc",
@@ -600,7 +830,7 @@ fn build(
     // après `-lm -pthread`, dans l'ordre de déclaration, dédoublonnées.
     let runtime_obj = runtime_object(tmp, opt)?;
     let mut gcc = Command::new("gcc");
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux") && !shared {
         gcc.arg("-rdynamic"); // noms de symboles pour les stack traces (P3)
     }
     if shared {
@@ -899,7 +1129,25 @@ const RUNTIME_CFLAGS: &[&str] = &["-c", "-x", "c", "-fPIC", "-pthread"];
 /// mieux, publié dans le cache par écriture atomique (fichier temporaire +
 /// `rename`). Si le cache est inutilisable, on se replie sur la compilation
 /// directe. `AGNI_NO_CACHE=1` désactive le cache.
+/// Le runtime C (`runtime/runtime.c`) est POSIX (`mmap`/`fork`/`execvp`) :
+/// sous Windows, la compilation native et le JIT ne peuvent pas le
+/// lier. Erreur explicite plutôt qu'un échec gcc/clang cryptique.
+/// `agnic check` (frontend seul) reste disponible.
+fn ensure_runtime_portable() -> Result<(), Diag> {
+    #[cfg(windows)]
+    {
+        Err(Diag::error(
+            "le runtime natif d'Agni n'est pas encore porté sous Windows                  (runtime/runtime.c est POSIX : mmap/fork/execvp) :                  `agnic compile`/`run` indisponibles, seul `agnic check` fonctionne",
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
 fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, Diag> {
+    ensure_runtime_portable()?;
     let gcc_flag = opt.gcc_flag();
     let cache = if cache_disabled() { None } else { cache_dir() };
     let Some(dir) = cache else {
@@ -939,7 +1187,7 @@ fn compile_runtime(tmp: &TempDir, gcc_flag: &str) -> Result<PathBuf, Diag> {
 }
 
 fn store_in_cache(obj: &Path, dir: &Path, dest: &Path) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+    ensure_cache_dir(dir)?;
     let partial = dir.join(format!(
         ".runtime-{}-{}.tmp",
         std::process::id(),
@@ -1045,6 +1293,45 @@ fn find_llc() -> Result<PathBuf, Diag> {
     ))
 }
 
+/// Cherche le binaire `opt` (passe d'optimisation IR) : `AGNI_OPT`, à côté
+/// du `llc` retenu, puis dans le PATH (`opt`, `opt-<version>`).
+fn find_opt_tool(llc_path: &Path) -> Result<PathBuf, Diag> {
+    if let Some(v) = std::env::var_os("AGNI_OPT").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(&v);
+        let found = if p.is_absolute() || p.components().count() > 1 {
+            is_executable(&p).then_some(p)
+        } else {
+            search_path(&v)
+        };
+        return found.ok_or_else(|| {
+            Diag::error(format!(
+                "AGNI_OPT={:?} ne désigne pas un exécutable opt (chemin inexistant ou non exécutable)",
+                v
+            ))
+        });
+    }
+    if let Some(dir) = llc_path.parent() {
+        let sibling = dir.join(exe_name("opt"));
+        if is_executable(&sibling) {
+            return Ok(sibling);
+        }
+    }
+    if let Some(p) = search_path(OsStr::new("opt")) {
+        return Ok(p);
+    }
+    for v in (10..=40).rev() {
+        if let Some(p) = search_path(OsStr::new(&format!("opt-{}", v))) {
+            return Ok(p);
+        }
+    }
+    Err(Diag::error(
+        "Impossible de trouver le binaire 'opt' (LLVM, requis pour -O1 et plus). \
+         Cherché : AGNI_OPT, à côté de llc, puis opt / opt-<version> dans le PATH. \
+         Solutions : `rustup component add llvm-tools`, installer LLVM (`apt install llvm`), \
+         ou indiquer le chemin avec AGNI_OPT=/chemin/vers/opt",
+    ))
+}
+
 /// `<sysroot>/lib/rustlib/<hôte>/bin/llc` d'après `rustc --print sysroot` et
 /// la ligne `host:` de `rustc -vV`.
 fn llc_from_rustc_sysroot() -> Option<PathBuf> {
@@ -1076,7 +1363,7 @@ fn llc_from_rustc_sysroot() -> Option<PathBuf> {
             .join("rustlib")
             .join(host)
             .join("bin")
-            .join("llc"),
+            .join(exe_name("llc")),
     )
 }
 
@@ -1099,7 +1386,7 @@ pub fn toolchain_report() -> (String, bool) {
                 "llc     {} — {}{}",
                 path.display(),
                 origin,
-                first_output_line(&path, "--version")
+                version_output_line(&path)
             ));
         }
         Result::Err(e) => {
@@ -1119,20 +1406,45 @@ pub fn toolchain_report() -> (String, bool) {
         }
     }
     let from_env = std::env::var_os("AGNI_STD_DIR").is_some_and(|v| !v.is_empty());
+    let std_path = std_dir();
+    let std_ok = std_path.is_dir();
+    if !std_ok {
+        ok = false;
+    }
     lines.push(format!(
-        "stdlib  {}{}",
-        std_dir().display(),
+        "stdlib  {}{}{}",
+        std_path.display(),
         if from_env {
             " — variable AGNI_STD_DIR"
         } else {
             ""
-        }
+        },
+        if std_ok { "" } else { " — INTROUVABLE" }
     ));
     (lines.join("\n"), ok)
 }
 
 /// Première ligne de la sortie d'une commande, précédée d'un tiret cadratin ;
 /// vide si la commande ne rend rien.
+/// Ligne de version d'un outil (`--version`) : celle qui contient
+/// « version » (llc met la sienne en deuxième ligne), sinon la première.
+fn version_output_line(cmd: &Path) -> String {
+    Command::new(cmd)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|o| {
+            let text = String::from_utf8_lossy(&o.stdout);
+            text.lines()
+                .find(|l| l.to_ascii_lowercase().contains("version"))
+                .or_else(|| text.lines().next())
+                .map(String::from)
+        })
+        .map(|l| format!(" — {l}"))
+        .unwrap_or_default()
+}
+
 fn first_output_line(cmd: &Path, arg: &str) -> String {
     Command::new(cmd)
         .arg(arg)
@@ -1158,12 +1470,40 @@ fn parse_rustc_host(vv: &str) -> Option<&str> {
 }
 
 /// Recherche d'un exécutable dans le PATH, en Rust pur (sans `which`).
+fn exe_name(name: &str) -> String {
+    #[cfg(windows)]
+    {
+        if name.to_ascii_lowercase().ends_with(".exe") {
+            name.to_string()
+        } else {
+            format!("{name}.exe")
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        name.to_string()
+    }
+}
+
 fn search_path(name: &OsStr) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path)
         .filter(|d| !d.as_os_str().is_empty())
-        .map(|d| d.join(name))
-        .find(|c| is_executable(c))
+        .collect();
+    // Sous Windows, les outils du PATH portent l'extension `.exe`
+    // (PATHEXT géré par CreateProcess pour Command, pas pour nous).
+    for cand in [
+        name.to_os_string(),
+        OsStr::new(&exe_name(&name.to_string_lossy())).to_os_string(),
+    ] {
+        for d in &dirs {
+            let p = d.join(&cand);
+            if is_executable(&p) {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 fn is_executable(p: &Path) -> bool {

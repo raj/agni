@@ -1,0 +1,14 @@
+// Revue 2.9 — renvoyer un paramètre `T[varint]` inchangé après allocation sur
+// la pile commune : la promotion ne doit pas décaler son adresse.
+karyam identite(a: u8[varint]) -> u8[varint] {
+    mana s: vakyam = "abc";
+    mana t = s + "def";
+    mana n = t.dairghyam();
+    pratigaccha a;
+}
+karyam mukhyam() -> purnanka {
+    mana a: u8[varint] = [104, 105];
+    mana b = identite(a);
+    mudraya("%ld %ld %ld\n", b.dairghyam(), b[0] as purnanka, b[1] as purnanka);
+    pratigaccha 0;
+}

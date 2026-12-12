@@ -1,0 +1,11 @@
+// Revue 2.7 — une auto-référence ne peut viser que l'intérieur de sa
+// structure hôte, pas une autre variable.
+rupam Big { a: purnanka, b: purnanka, c: purnanka }
+rupam Small { x: u8, r: purnanka&<u16> }
+karyam mukhyam() -> purnanka {
+    mana big = Big { a: 1, b: 2, c: 3 };
+    parivartya s = Small { x: 7 };
+    s.r = &big.c;
+    mudraya("%ld\n", s.r);
+    pratigaccha 0;
+}

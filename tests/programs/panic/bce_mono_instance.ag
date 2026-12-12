@@ -1,0 +1,11 @@
+// Revue 2.5 — une preuve de borne établie pour une instance monomorphisée
+// (tableau fixe de 5) ne doit pas supprimer le contrôle dans une autre
+// instance (श्रेणी de 1 élément) partageant le même span.
+karyam get2<T>(a: T) -> purnanka { pratigaccha a[2]; }
+karyam mukhyam() -> purnanka {
+    mana ok: purnanka[5] = [10, 20, 30, 40, 50];
+    mana bad: shreni[purnanka] = [1];
+    mudraya("ok=%ld\n", get2(ok));
+    mudraya("bad=%ld\n", get2(bad));
+    pratigaccha 0;
+}

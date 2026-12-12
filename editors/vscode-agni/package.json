@@ -1,7 +1,7 @@
 {
   "name": "vscode-agni",
   "displayName": "Agni (अग्नि) Language Support",
-  "description": "Support bilingue officiel (Devanāgarī & Latin) pour le langage Agni avec serveur LSP natif",
+  "description": "Support bilingue officiel (Devanāgarī & Latin) pour le langage Agni : coloration syntaxique (le serveur LSP `agnic lsp` se branche par les clients LSP génériques, voir le README)",
   "version": "0.1.0",
   "publisher": "agni-lang",
   "license": "MIT",

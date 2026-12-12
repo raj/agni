@@ -12,5 +12,17 @@ karyam mukhyam() -> purnanka {
     mudraya("%ld %ld %ld %ld %ld %ld\n", dec.dairghyam(), dec[4] as purnanka, dec[5] as purnanka, rec.dairghyam(), string_compare(rec, comp), string_compare(dec, comp) != 0);
     mana dev = string_nfd("क़");
     mudraya("%ld %ld %ld %ld %ld %ld %ld\n", dev.dairghyam(), dev[0] as purnanka, dev[1] as purnanka, dev[2] as purnanka, dev[3] as purnanka, dev[4] as purnanka, dev[5] as purnanka);
+    // Revue §7 : parité des paires après U+0178, tonos grec, cyrillique
+    // étendu, Ŷ/ŷ, ß -> SS ; aucun mapping vers une mauvaise lettre.
+    print(string_to_upper("ŹŻŽźżžŸÿĳĵķßŷ"));
+    print(string_to_lower("ŸŹŻŽĲĴĶΆΈΉΊΌΎΏЌЍЎЏҐӀ"));
+    // Singletons canoniques décomposés aussi en NFD (Å, Ω, K sur octets bruts).
+    mana ang: shreni[u8] = [0xE2, 0x84, 0xAB];
+    mana ohm: shreni[u8] = [0xE2, 0x84, 0xA6];
+    mana kel: shreni[u8] = [0xE2, 0x84, 0xAA];
+    mana na = string_nfd(ang);
+    mana no = string_nfd(ohm);
+    mana nk = string_nfd(kel);
+    mudraya("%ld %ld %ld %ld %ld %ld\n", na.dairghyam(), na[0] as purnanka, na[1] as purnanka, na[2] as purnanka, no.dairghyam(), nk.dairghyam());
     pratigaccha 0;
 }

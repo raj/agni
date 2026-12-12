@@ -310,6 +310,11 @@ sadhayati Vec2 {
 }
 
 karyam quaternion_from_axis_angle(axis: Vec3, angle: dashamsha) -> Quaternion {
+    // Axe nul : rotation identité (un quaternion unitaire), plutôt que
+    // (0,0,0,cos(angle/2)) de norme quelconque.
+    yadi (axis.length() == 0.0) {
+        pratigaccha Quaternion { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    }
     mana n: Vec3 = axis.normalized();
     parivartya half: dashamsha = angle / 2.0;
     parivartya s: dashamsha = ganita_sin(half);

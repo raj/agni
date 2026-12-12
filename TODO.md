@@ -447,7 +447,7 @@ Réécrire le compilateur (environ 42 000 lignes de Rust : `typechecker.rs` et `
   - [ ] Diagnostics : reprendre le format de `codespan-reporting` (extrait, `^^^`, annotation secondaire) pour que les messages restent identiques d'un compilateur à l'autre.
   - [ ] Organisation : nouveau dossier `agnic/` (ou `selfhost/`) avec un module par passe : `lexer`, `parser`, `typechecker`, `codegen`, `driver`.
 - [ ] `[P3]` **Portage incrémental, passe par passe** (chaque passe validée contre la version Rust avant de passer à la suivante) :
-  - [x] **Lexer** : test d'équivalence qui compare le flux de tokens (type, texte, position) des deux lexers sur tous les fichiers de `examples/`, `std/`, `lsp/` et `tests/programs/`. *(peut démarrer dès maintenant comme preuve de concept et révélateur de manques)*
+  - [x] **Lexer** : test d'équivalence (`selfhost/check-lexer.sh`) qui compare le flux de tokens des deux lexers sur tout le corpus `examples/`, `std/`, `lsp/`, `tests/programs/`, `tests/selfhost/` (441 fichiers ; le seul fichier rejeté par le lexer Rust, `stray_underscore.ag`, est compté à part). Rendu canonique partagé par `agnic lex` et `selfhost/lexer.ag`.
   - [ ] **Parser** : sortie d'un AST sérialisé (texte) comparé à celui du parser Rust, plus les erreurs de `tests/programs/fail/`.
   - [ ] **Typechecker** : mêmes verdicts et mêmes messages sur `tests/programs/run/` et `fail/`.
   - [ ] **Codegen** : programmes de `tests/programs/` compilés par les deux compilateurs avec des sorties identiques en `-O0` et `-O2`.

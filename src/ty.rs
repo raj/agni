@@ -204,9 +204,6 @@ pub fn is_implicit(from: &Type, to: &Type) -> bool {
 pub fn common_type(op: BinOp, left: &(Type, &Expr), right: &(Type, &Expr)) -> Result<Type, String> {
     let (l_ty, l_expr) = left;
     let (r_ty, r_expr) = right;
-    if l_ty == r_ty {
-        return Ok(l_ty.clone());
-    }
     if let Type::Index { base, .. } = l_ty {
         return common_type(op, &((**base).clone(), l_expr), right);
     }
@@ -214,6 +211,17 @@ pub fn common_type(op: BinOp, left: &(Type, &Expr), right: &(Type, &Expr)) -> Re
         return common_type(op, left, &((**base).clone(), r_expr));
     }
     if matches!(op, BinOp::Shl | BinOp::Shr) {
+        // Les deux opérandes doivent être entiers : sans ce contrôle,
+        // `1 << 2.0` traversait jusqu'au `unreachable!` de const_eval.
+        if !l_ty.is_integer() || !r_ty.is_integer() {
+            return Err(format!(
+                "Incohérence de type pour l'opérateur {:?} : un décalage exige deux entiers, trouvé '{}' et '{}'",
+                op, l_ty, r_ty
+            ));
+        }
+        return Ok(l_ty.clone());
+    }
+    if l_ty == r_ty {
         return Ok(l_ty.clone());
     }
     if let (Some(c), Type::Int(k)) = (int_const(l_expr), r_ty) {
@@ -595,11 +603,16 @@ pub fn layout_field_offset(
     let mut offset = 0u64;
     for (fname, fty) in fields {
         let (fsize, ftalign) = layout_size_and_align_rec(fty, custom, &mut visiting)?;
+        let aligned = offset
+            .div_ceil(ftalign)
+            .checked_mul(ftalign)
+            .ok_or_else(|| "taille de structure débordante".to_string())?;
         if fname == field {
-            return Ok(offset.div_ceil(ftalign) * ftalign);
+            return Ok(aligned);
         }
-        offset = offset.div_ceil(ftalign) * ftalign;
-        offset += fsize;
+        offset = aligned
+            .checked_add(fsize)
+            .ok_or_else(|| "taille de structure débordante".to_string())?;
     }
     Err(format!("champ inconnu '{field}'"))
 }

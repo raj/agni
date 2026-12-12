@@ -56,6 +56,12 @@
     "fields": {}
   },
   {
+    "type": "comment",
+    "named": true,
+    "extra": true,
+    "fields": {}
+  },
+  {
     "type": "keyword",
     "named": true,
     "fields": {}
@@ -151,10 +157,6 @@
   },
   {
     "type": "char_literal",
-    "named": true
-  },
-  {
-    "type": "comment",
     "named": true
   },
   {

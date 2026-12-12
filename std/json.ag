@@ -179,6 +179,23 @@ karyam json_parse_string_raw(st: JsonParser&) -> Option<vakyam> {
             ok = mithya;
             st.i = st.i + 1;
         }
+        anyatha yadi (b >= 128) {
+            // Séquence UTF-8 multi-octets : validée (le rejet inclut
+            // surrogates, formes sur-longues et > U+10FFFF), puis copiée.
+            mana cp, w = vakya_decode_at(st.s, st.i);
+            yadi (cp < 0) {
+                ok = mithya;
+                st.i = st.i + 1;
+            }
+            anyatha {
+                parivartya k: purnanka = 0;
+                yavat (k < w) {
+                    out.yojaya(st.s[st.i + k]);
+                    k = k + 1;
+                }
+                st.i = st.i + w;
+            }
+        }
         anyatha {
             out.yojaya(b);
             st.i = st.i + 1;
@@ -348,7 +365,7 @@ karyam json_parse_number(st: JsonParser&) -> Option<Json> {
 
 karyam json_parse_value(st: JsonParser&) -> Option<Json> {
     json_skip_ws(st);
-    yadi (st.depth > 128 || st.i >= st.s.dairghyam()) {
+    yadi (st.depth >= 128 || st.i >= st.s.dairghyam()) {
         pratigaccha option_none();
     }
     mana b: u8 = st.s[st.i];
@@ -403,142 +420,178 @@ karyam json_parse(s: vakyam) -> Option<Json> {
 
 // --- Sérialisation ---
 
-karyam json_quote(t: vakyam) -> vakyam {
-    mana out: shreni[u8] = [];
-    out.yojaya(34);
-    parivartya i: purnanka = 0;
-    yavat (i < t.dairghyam()) {
-        mana b: u8 = t[i];
-        yadi (b == 34 || b == 92) {
-            out.yojaya(92);
-            out.yojaya(b);
+// Tampon unique accumulé en place : l'ancienne version concaténait une
+// nouvelle chaîne par élément (O(n^2), débordement de pile dès ~15 000
+// éléments).
+rupam JsonBuilder {
+    buf: shreni[u8],
+}
+
+साधयति JsonBuilder {
+    karyam ch(c: u8) -> shunyam {
+        idam.buf.yojaya(c);
+    }
+
+    karyam put(t: vakyam) -> shunyam {
+        parivartya i: purnanka = 0;
+        yavat (i < t.dairghyam()) {
+            idam.buf.yojaya(t[i]);
+            i = i + 1;
         }
-        anyatha yadi (b == 10) {
-            out.yojaya(92);
-            out.yojaya(110);
+    }
+
+    karyam indent(depth: purnanka) -> shunyam {
+        parivartya i: purnanka = 0;
+        yavat (i < depth) {
+            idam.ch(32);
+            idam.ch(32);
+            i = i + 1;
         }
-        anyatha yadi (b == 13) {
-            out.yojaya(92);
-            out.yojaya(114);
+    }
+
+    karyam quote(t: vakyam) -> shunyam {
+        idam.ch(34);
+        parivartya i: purnanka = 0;
+        yavat (i < t.dairghyam()) {
+            mana c: u8 = t[i];
+            yadi (c == 34 || c == 92) {
+                idam.ch(92);
+                idam.ch(c);
+            }
+            anyatha yadi (c == 10) {
+                idam.ch(92);
+                idam.ch(110);
+            }
+            anyatha yadi (c == 13) {
+                idam.ch(92);
+                idam.ch(114);
+            }
+            anyatha yadi (c == 9) {
+                idam.ch(92);
+                idam.ch(116);
+            }
+            anyatha yadi (c < 32) {
+                mana hexdigits: vakyam = "0123456789abcdef";
+                idam.ch(92);
+                idam.ch(117);
+                idam.ch(48);
+                idam.ch(48);
+                idam.ch(hexdigits[(c / 16) as purnanka]);
+                idam.ch(hexdigits[(c % 16) as purnanka]);
+            }
+            anyatha {
+                idam.ch(c);
+            }
+            i = i + 1;
         }
-        anyatha yadi (b == 9) {
-            out.yojaya(92);
-            out.yojaya(116);
-        }
-        anyatha yadi (b < 32) {
-            mana hexdigits: vakyam = "0123456789abcdef";
-            out.yojaya(92);
-            out.yojaya(117);
-            out.yojaya(48);
-            out.yojaya(48);
-            out.yojaya(hexdigits[(b / 16) as purnanka]);
-            out.yojaya(hexdigits[(b % 16) as purnanka]);
+        idam.ch(34);
+    }
+
+    karyam write_float(x: dashamsha) -> shunyam {
+        // inf/nan n'ont pas de représentation JSON : rendus `null` plutôt
+        // qu'un jeton invalide. Les valeurs finies utilisent la plus
+        // courte forme relisant à l'identique (pas six décimales fixes).
+        yadi (!float_is_finite(x)) {
+            idam.put("null");
         }
         anyatha {
-            out.yojaya(b);
+            idam.put(format_float_short(x));
         }
-        i = i + 1;
     }
-    out.yojaya(34);
-    pratigaccha out;
+
+    karyam write_array(items: shreni[Json], pretty: satyam, depth: purnanka) -> shunyam {
+        yadi (pretty && items.dairghyam() > 0) {
+            idam.put("[\n");
+            parivartya i: purnanka = 0;
+            yavat (i < items.dairghyam()) {
+                yadi (i > 0) {
+                    idam.put(",\n");
+                }
+                idam.indent(depth + 1);
+                idam.write_value(items[i], pretty, depth + 1);
+                i = i + 1;
+            }
+            idam.ch(10);
+            idam.indent(depth);
+            idam.ch(93);
+        }
+        anyatha {
+            idam.ch(91);
+            parivartya i: purnanka = 0;
+            yavat (i < items.dairghyam()) {
+                yadi (i > 0) {
+                    idam.ch(44);
+                }
+                idam.write_value(items[i], pretty, depth + 1);
+                i = i + 1;
+            }
+            idam.ch(93);
+        }
+    }
+
+    karyam write_object(pairs: shreni[JsonPair], pretty: satyam, depth: purnanka) -> shunyam {
+        yadi (pretty && pairs.dairghyam() > 0) {
+            idam.put("{\n");
+            parivartya i: purnanka = 0;
+            yavat (i < pairs.dairghyam()) {
+                yadi (i > 0) {
+                    idam.put(",\n");
+                }
+                idam.indent(depth + 1);
+                idam.quote(pairs[i].key);
+                idam.put(": ");
+                idam.write_value(pairs[i].value, pretty, depth + 1);
+                i = i + 1;
+            }
+            idam.ch(10);
+            idam.indent(depth);
+            idam.ch(125);
+        }
+        anyatha {
+            idam.ch(123);
+            parivartya i: purnanka = 0;
+            yavat (i < pairs.dairghyam()) {
+                yadi (i > 0) {
+                    idam.ch(44);
+                }
+                idam.quote(pairs[i].key);
+                idam.ch(58);
+                idam.write_value(pairs[i].value, pretty, depth + 1);
+                i = i + 1;
+            }
+            idam.ch(125);
+        }
+    }
+
+    karyam write_value(v: Json, pretty: satyam, depth: purnanka) -> shunyam {
+        pariksha v {
+            Json::nul => { idam.put("null"); },
+            Json::bool(flag) => { idam.put(yadi flag { "true" } anyatha { "false" }); },
+            Json::int(n) => { idam.put(vakya_sankhya(n)); },
+            Json::float(x) => { idam.write_float(x); },
+            Json::str(t) => { idam.quote(t); },
+            Json::arr(items) => { idam.write_array(items, pretty, depth); },
+            Json::obj(pairs) => { idam.write_object(pairs, pretty, depth); },
+        }
+    }
 }
 
-karyam json_stringify_arr(items: shreni[Json]) -> vakyam {
-    parivartya out: vakyam = "[";
-    parivartya i: purnanka = 0;
-    yavat (i < items.dairghyam()) {
-        yadi (i > 0) {
-            out = out + ",";
-        }
-        out = out + json_stringify(items[i]);
-        i = i + 1;
-    }
-    pratigaccha out + "]";
-}
-
-karyam json_stringify_obj(pairs: shreni[JsonPair]) -> vakyam {
-    parivartya out: vakyam = "{";
-    parivartya i: purnanka = 0;
-    yavat (i < pairs.dairghyam()) {
-        yadi (i > 0) {
-            out = out + ",";
-        }
-        out = out + json_quote(pairs[i].key) + ":" + json_stringify(pairs[i].value);
-        i = i + 1;
-    }
-    pratigaccha out + "}";
-}
-
-karyam json_lit(t: vakyam) -> vakyam {
-    pratigaccha t;
+karyam json_quote(t: vakyam) -> vakyam {
+    mana b: JsonBuilder = JsonBuilder { buf: [] };
+    b.quote(t);
+    pratigaccha b.buf;
 }
 
 karyam json_stringify(v: Json) -> vakyam {
-    pratigaccha pariksha v {
-        Json::nul => json_lit("null"),
-        Json::bool(b) => json_lit(yadi b { "true" } anyatha { "false" }),
-        Json::int(n) => vakya_sankhya(n),
-        Json::float(x) => string_format_float(x, 6),
-        Json::str(t) => json_quote(t),
-        Json::arr(items) => json_stringify_arr(items),
-        Json::obj(pairs) => json_stringify_obj(pairs),
-    };
-}
-
-// --- Pretty-print (indentation de 2 espaces par niveau) ---
-
-karyam json_indent_text(depth: purnanka) -> vakyam {
-    parivartya out: vakyam = "";
-    parivartya i: purnanka = 0;
-    yavat (i < depth) {
-        out = out + "  ";
-        i = i + 1;
-    }
-    pratigaccha out;
-}
-
-karyam json_stringify_pretty_arr(items: shreni[Json], depth: purnanka) -> vakyam {
-    yadi (items.dairghyam() == 0) { pratigaccha "[]"; }
-    parivartya out: vakyam = "[\n";
-    parivartya i: purnanka = 0;
-    yavat (i < items.dairghyam()) {
-        yadi (i > 0) {
-            out = out + ",\n";
-        }
-        out = out + json_indent_text(depth + 1) + json_stringify_pretty_at(items[i], depth + 1);
-        i = i + 1;
-    }
-    pratigaccha out + "\n" + json_indent_text(depth) + "]";
-}
-
-karyam json_stringify_pretty_obj(pairs: shreni[JsonPair], depth: purnanka) -> vakyam {
-    yadi (pairs.dairghyam() == 0) { pratigaccha "{}"; }
-    parivartya out: vakyam = "{\n";
-    parivartya i: purnanka = 0;
-    yavat (i < pairs.dairghyam()) {
-        yadi (i > 0) {
-            out = out + ",\n";
-        }
-        out = out + json_indent_text(depth + 1) + json_quote(pairs[i].key) + ": " + json_stringify_pretty_at(pairs[i].value, depth + 1);
-        i = i + 1;
-    }
-    pratigaccha out + "\n" + json_indent_text(depth) + "}";
-}
-
-karyam json_stringify_pretty_at(v: Json, depth: purnanka) -> vakyam {
-    pratigaccha pariksha v {
-        Json::nul => json_lit("null"),
-        Json::bool(b) => json_lit(yadi b { "true" } anyatha { "false" }),
-        Json::int(n) => vakya_sankhya(n),
-        Json::float(x) => string_format_float(x, 6),
-        Json::str(t) => json_quote(t),
-        Json::arr(items) => json_stringify_pretty_arr(items, depth),
-        Json::obj(pairs) => json_stringify_pretty_obj(pairs, depth),
-    };
+    mana b: JsonBuilder = JsonBuilder { buf: [] };
+    b.write_value(v, mithya, 0);
+    pratigaccha b.buf;
 }
 
 karyam json_stringify_pretty(v: Json) -> vakyam {
-    pratigaccha json_stringify_pretty_at(v, 0);
+    mana b: JsonBuilder = JsonBuilder { buf: [] };
+    b.write_value(v, satyam, 0);
+    pratigaccha b.buf;
 }
 
 // --- Accès ---

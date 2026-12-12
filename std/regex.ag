@@ -1,14 +1,41 @@
 // 🔥 मूल regex (mula::regex) - Recherche par motifs (P2 vague 24)
 //
-// Moteur à retour-arrière complet en Agni pur : littéraux, `.` (sauf `\n`),
-// classes `[...]`/`[^...]`, échappements \d \w \s \D \W \S et
-// littéraux, groupes `(...)`, alternation `|` (toutes les branches sont
-// réessayées quand la suite échoue), quantificateurs
-// gloutons `*` `+` `?` (suffixe paresseux accepté, traité en
-// glouton), ancres `^`/`$`. Un motif invalide ne matche jamais ; un
-// budget d'étapes total borne le retour-arrière (anti-ReDoS).
+// Moteur compilé en instructions puis exécuté par une VM à
+// retour-arrière explicite, entièrement en Agni pur et dans des
+// structures locales (aucun retour de liste entre fonctions, donc
+// aucune croissance de pile de données par appel) : littéraux, `.`
+// (sauf `\n`), classes `[...]`/`[^...]` (plages, échappements de
+// classes inclus), échappements \d \w \s \D \W \S, \n \t \r, groupes
+// `(...)`, alternation `|`, quantificateurs gloutons ou paresseux
+// `*` `+` `?` `{m}` `{m,}` `{m,n}`, ancres `^`/`$`. L'ordre des
+// alternatives suit les priorités du motif (glouton : plus de
+// répétitions d'abord, paresseux : moins d'abord).
+//
+// Un motif invalide (parenthèse ou classe non fermée, échappement
+// final, plage inversée ou à extrémité échappée de classe comme
+// `[a-\d]`, quantificateur sans atome, `{m,n}` avec m>n, programme
+// compilé > 20 000 instructions) ne matche jamais. Deux budgets
+// d'étapes bornent le retour-arrière (anti-ReDoS) : par tentative de
+// départ et au total de la recherche ; un budget épuisé vaut un échec
+// de cette tentative (donc un motif pathologique peut ne pas matcher).
 
 आयात "std/vikalpa.ag";
+
+// Codes d'instruction du programme compilé.
+nityam RX_CHAR: purnanka = 0;
+nityam RX_ANY: purnanka = 1;
+nityam RX_CLASS: purnanka = 2;
+nityam RX_SPLIT: purnanka = 3;
+nityam RX_JMP: purnanka = 4;
+nityam RX_MATCH: purnanka = 5;
+nityam RX_BOL: purnanka = 6;
+nityam RX_EOL: purnanka = 7;
+nityam RX_SETMARK: purnanka = 8;
+nityam RX_CHECKMARK: purnanka = 9;
+
+nityam RX_MAX_PROGRAM: purnanka = 20000;
+nityam RX_ATTEMPT_BUDGET: purnanka = 200000;
+nityam RX_TOTAL_BUDGET: purnanka = 5000000;
 
 karyam regex_is_digit(b: u8) -> satyam {
     pratigaccha b >= 48 && b <= 57;
@@ -48,415 +75,803 @@ karyam regex_is_escape_kind(kind: u8) -> satyam {
     pratigaccha kind == 100 || kind == 119 || kind == 115 || kind == 68 || kind == 87 || kind == 83;
 }
 
-// Index juste après le `]` fermant d'une classe commençant en pi, ou -1.
-karyam regex_class_end(pat: vakyam, pi: purnanka) -> purnanka {
-    parivartya j: purnanka = pi + 1;
-    yadi (j < pat.dairghyam() && pat[j] == 94) {
-        j = j + 1;
-    }
-    yadi (j < pat.dairghyam() && pat[j] == 93) {
-        j = j + 1;
-    }
-    parivartya done: satyam = mithya;
-    yavat (!done && j < pat.dairghyam()) {
-        yadi (pat[j] == 92) {
-            j = j + 2;
-        }
-        anyatha yadi (pat[j] == 93) {
-            done = satyam;
-        }
-        anyatha {
-            j = j + 1;
-        }
-    }
-    yadi (done) {
-        pratigaccha j + 1;
-    }
-    pratigaccha -1;
+// (prédicat de base, négation) d'un échappement de classe.
+karyam regex_escape_base(kind: u8) -> purnanka, satyam {
+    yadi (kind == 100) { pratigaccha 100, mithya; }
+    yadi (kind == 68) { pratigaccha 100, satyam; }
+    yadi (kind == 119) { pratigaccha 119, mithya; }
+    yadi (kind == 87) { pratigaccha 119, satyam; }
+    yadi (kind == 115) { pratigaccha 115, mithya; }
+    pratigaccha 115, satyam;
 }
 
-// Index juste après l'atome commençant en pi, ou -1 si incomplet.
-karyam regex_atom_end(pat: vakyam, pi: purnanka) -> purnanka {
-    mana b: u8 = pat[pi];
-    yadi (b == 40) {
-        parivartya depth: purnanka = 0;
-        parivartya j: purnanka = pi;
+karyam regex_escape_literal(e: u8) -> purnanka {
+    yadi (e == 110) { pratigaccha 10; }
+    yadi (e == 116) { pratigaccha 9; }
+    yadi (e == 114) { pratigaccha 13; }
+    yadi (e == 48) { pratigaccha 0; }
+    pratigaccha e as purnanka;
+}
+
+// Programme compilé + tables de classes (mutations par méthodes :
+// les pushes dans les champs se propagent à l'appelant local).
+रूपम् RxProg {
+    ops: shreni[purnanka],
+    a1: shreni[purnanka],
+    a2: shreni[purnanka],
+    cls_lo: shreni[purnanka],
+    cls_hi: shreni[purnanka],
+    cls_off: shreni[purnanka],
+    cls_cnt: shreni[purnanka],
+    tmp_lo: shreni[purnanka],
+    tmp_hi: shreni[purnanka],
+    nmarks: purnanka,
+    ok: satyam,
+}
+
+साधयति RxProg {
+    karyam emit(op: purnanka, a1: purnanka, a2: purnanka) -> purnanka {
+        yadi (!idam.ok) {
+            pratigaccha 0;
+        }
+        yadi (idam.ops.dairghyam() >= RX_MAX_PROGRAM) {
+            idam.ok = mithya;
+            pratigaccha 0;
+        }
+        mana pc: purnanka = idam.ops.dairghyam();
+        idam.ops.yojaya(op);
+        idam.a1.yojaya(a1);
+        idam.a2.yojaya(a2);
+        pratigaccha pc;
+    }
+
+    karyam patch(pc: purnanka, a1: purnanka, a2: purnanka) -> shunyam {
+        yadi (idam.ok && pc >= 0 && pc < idam.ops.dairghyam()) {
+            idam.a1[pc] = a1;
+            idam.a2[pc] = a2;
+        }
+    }
+
+    // Quantificateur éventuel en pi : (présent, min, max (-1 = infini),
+    // paresseux, index après, syntaxe valide). Un `{` qui ne forme pas un
+    // quantificateur syntaxiquement complet est un littéral (absent).
+    karyam scan_quantifier(pat: vakyam, pi: purnanka, end_pi: purnanka) -> satyam, purnanka, purnanka, satyam, purnanka, satyam {
+        yadi (pi >= end_pi) {
+            pratigaccha mithya, 0, 0, mithya, pi, satyam;
+        }
+        mana b: u8 = pat[pi];
+        parivartya qmin: purnanka = 0;
+        parivartya qmax: purnanka = 0;
+        parivartya after: purnanka = pi;
+        yadi (b == 42) {
+            qmin = 0; qmax = -1; after = pi + 1;
+        }
+        anyatha yadi (b == 43) {
+            qmin = 1; qmax = -1; after = pi + 1;
+        }
+        anyatha yadi (b == 63) {
+            qmin = 0; qmax = 1; after = pi + 1;
+        }
+        anyatha yadi (b == 123) {
+            parivartya j: purnanka = pi + 1;
+            parivartya m: purnanka = 0;
+            parivartya nd: purnanka = 0;
+            yavat (j < end_pi && pat[j] >= 48 && pat[j] <= 57) {
+                yadi (m < 1000000) {
+                    m = m * 10 + (pat[j] - 48) as purnanka;
+                }
+                nd = nd + 1;
+                j = j + 1;
+            }
+            yadi (nd == 0) {
+                pratigaccha mithya, 0, 0, mithya, pi, satyam;
+            }
+            qmin = m;
+            yadi (j < end_pi && pat[j] == 44) {
+                j = j + 1;
+                parivartya n: purnanka = 0;
+                parivartya nd2: purnanka = 0;
+                yavat (j < end_pi && pat[j] >= 48 && pat[j] <= 57) {
+                    yadi (n < 1000000) {
+                        n = n * 10 + (pat[j] - 48) as purnanka;
+                    }
+                    nd2 = nd2 + 1;
+                    j = j + 1;
+                }
+                yadi (j >= end_pi || pat[j] != 125) {
+                    pratigaccha mithya, 0, 0, mithya, pi, satyam;
+                }
+                yadi (nd2 == 0) {
+                    qmax = -1;
+                }
+                anyatha {
+                    qmax = n;
+                }
+                after = j + 1;
+            }
+            anyatha yadi (j < end_pi && pat[j] == 125) {
+                qmax = m;
+                after = j + 1;
+            }
+            anyatha {
+                pratigaccha mithya, 0, 0, mithya, pi, satyam;
+            }
+        }
+        anyatha {
+            pratigaccha mithya, 0, 0, mithya, pi, satyam;
+        }
+        parivartya paresseux: satyam = mithya;
+        yadi (after < end_pi && pat[after] == 63) {
+            paresseux = satyam;
+            after = after + 1;
+        }
+        parivartya valid: satyam = satyam;
+        yadi (qmax >= 0 && qmin > qmax) {
+            valid = mithya;
+        }
+        pratigaccha satyam, qmin, qmax, paresseux, after, valid;
+    }
+
+    // Index juste après le `]` fermant d'une classe commençant en pi, ou -1.
+    karyam scan_class_end(pat: vakyam, pi: purnanka) -> purnanka {
+        parivartya j: purnanka = pi + 1;
+        yadi (j < pat.dairghyam() && pat[j] == 94) {
+            j = j + 1;
+        }
+        yadi (j < pat.dairghyam() && pat[j] == 93) {
+            j = j + 1;
+        }
         parivartya done: satyam = mithya;
         yavat (!done && j < pat.dairghyam()) {
+            yadi (pat[j] == 92) {
+                j = j + 2;
+            }
+            anyatha yadi (pat[j] == 93) {
+                done = satyam;
+            }
+            anyatha {
+                j = j + 1;
+            }
+        }
+        yadi (done && j < pat.dairghyam()) {
+            pratigaccha j + 1;
+        }
+        pratigaccha -1;
+    }
+
+    // Index juste après l'atome commençant en pi (borné par end_pi), -1 si
+    // incomplet ou quantificateur sans atome.
+    karyam scan_atom(pat: vakyam, pi: purnanka, end_pi: purnanka) -> purnanka {
+        mana b: u8 = pat[pi];
+        yadi (b == 40) {
+            parivartya depth: purnanka = 0;
+            parivartya j: purnanka = pi;
+            parivartya done: satyam = mithya;
+            yavat (!done && j < end_pi) {
+                mana c: u8 = pat[j];
+                yadi (c == 92) {
+                    j = j + 2;
+                }
+                anyatha yadi (c == 91) {
+                    mana ce: purnanka = idam.scan_class_end(pat, j);
+                    yadi (ce < 0) {
+                        pratigaccha -1;
+                    }
+                    j = ce;
+                }
+                anyatha yadi (c == 40) {
+                    depth = depth + 1;
+                    j = j + 1;
+                }
+                anyatha yadi (c == 41) {
+                    depth = depth - 1;
+                    j = j + 1;
+                    yadi (depth == 0) {
+                        done = satyam;
+                    }
+                }
+                anyatha {
+                    j = j + 1;
+                }
+            }
+            yadi (done) {
+                pratigaccha j;
+            }
+            pratigaccha -1;
+        }
+        anyatha yadi (b == 91) {
+            mana ce2: purnanka = idam.scan_class_end(pat, pi);
+            yadi (ce2 < 0 || ce2 > end_pi) {
+                pratigaccha -1;
+            }
+            pratigaccha ce2;
+        }
+        anyatha yadi (b == 92) {
+            yadi (pi + 1 < end_pi) {
+                pratigaccha pi + 2;
+            }
+            pratigaccha -1;
+        }
+        anyatha yadi (b == 42 || b == 43 || b == 63) {
+            pratigaccha -1;
+        }
+        anyatha yadi (b == 123) {
+            mana hq, qm, qx, lz, aq, vd = idam.scan_quantifier(pat, pi, end_pi);
+            yadi (hq || !vd) {
+                pratigaccha -1;
+            }
+            pratigaccha pi + 1;
+        }
+        pratigaccha pi + 1;
+    }
+
+    // Plages du prédicat d'échappement `kind` (néguées si `negate`),
+    // ajoutées au tampon de classe en cours.
+    karyam add_pred_ranges(kind: purnanka, negate: satyam) -> shunyam {
+        parivartya b: purnanka = 0;
+        parivartya runstart: purnanka = -1;
+        yavat (b < 256) {
+            parivartya inside: satyam = regex_escape_pred(kind as u8, b as u8);
+            yadi (negate) {
+                inside = !inside;
+            }
+            yadi (inside && runstart < 0) {
+                runstart = b;
+            }
+            anyatha yadi (!inside && runstart >= 0) {
+                idam.tmp_lo.yojaya(runstart);
+                idam.tmp_hi.yojaya(b - 1);
+                runstart = -1;
+            }
+            b = b + 1;
+        }
+        yadi (runstart >= 0) {
+            idam.tmp_lo.yojaya(runstart);
+            idam.tmp_hi.yojaya(255);
+        }
+    }
+
+    karyam ranges_contains(b: purnanka) -> satyam {
+        parivartya i: purnanka = 0;
+        yavat (i < idam.tmp_lo.dairghyam()) {
+            yadi (idam.tmp_lo[i] <= b && b <= idam.tmp_hi[i]) {
+                pratigaccha satyam;
+            }
+            i = i + 1;
+        }
+        pratigaccha mithya;
+    }
+
+    // Fige le tampon courant en classe `id` (complémentaire si `neg`).
+    karyam commit_class(neg: satyam) -> purnanka {
+        mana off: purnanka = idam.cls_lo.dairghyam();
+        parivartya cnt: purnanka = 0;
+        yadi (!neg) {
+            parivartya k: purnanka = 0;
+            yavat (k < idam.tmp_lo.dairghyam()) {
+                idam.cls_lo.yojaya(idam.tmp_lo[k]);
+                idam.cls_hi.yojaya(idam.tmp_hi[k]);
+                cnt = cnt + 1;
+                k = k + 1;
+            }
+        }
+        anyatha {
+            parivartya b: purnanka = 0;
+            parivartya runstart: purnanka = -1;
+            yavat (b < 256) {
+                mana inside: satyam = idam.ranges_contains(b);
+                yadi (!inside && runstart < 0) {
+                    runstart = b;
+                }
+                anyatha yadi (inside && runstart >= 0) {
+                    idam.cls_lo.yojaya(runstart);
+                    idam.cls_hi.yojaya(b - 1);
+                    cnt = cnt + 1;
+                    runstart = -1;
+                }
+                b = b + 1;
+            }
+            yadi (runstart >= 0) {
+                idam.cls_lo.yojaya(runstart);
+                idam.cls_hi.yojaya(255);
+                cnt = cnt + 1;
+            }
+        }
+        idam.cls_off.yojaya(off);
+        idam.cls_cnt.yojaya(cnt);
+        idam.tmp_lo = [];
+        idam.tmp_hi = [];
+        pratigaccha idam.cls_off.dairghyam() - 1;
+    }
+
+    // Compile la classe commençant en pi : (id de classe, index après `]`).
+    karyam compile_class(pat: vakyam, pi: purnanka) -> purnanka, purnanka {
+        parivartya j: purnanka = pi + 1;
+        parivartya neg: satyam = mithya;
+        yadi (j < pat.dairghyam() && pat[j] == 94) {
+            neg = satyam;
+            j = j + 1;
+        }
+        idam.tmp_lo = [];
+        idam.tmp_hi = [];
+        parivartya first: satyam = satyam;
+        parivartya done: satyam = mithya;
+        yavat (!done && idam.ok) {
+            yadi (j >= pat.dairghyam()) {
+                idam.ok = mithya;
+            }
+            anyatha yadi (pat[j] == 93 && !first) {
+                done = satyam;
+            }
+            anyatha yadi (pat[j] == 92 && j + 1 < pat.dairghyam() && regex_is_escape_kind(pat[j + 1])) {
+                // Échappement de classe : union de plages ; une plage après
+                // lui (`[\d-a]`) est invalide.
+                yadi (j + 2 < pat.dairghyam() && pat[j + 2] == 45 && j + 3 < pat.dairghyam() && pat[j + 3] != 93) {
+                    idam.ok = mithya;
+                }
+                mana bk, ng = regex_escape_base(pat[j + 1]);
+                idam.add_pred_ranges(bk, ng);
+                j = j + 2;
+            }
+            anyatha {
+                parivartya c1: purnanka = 0;
+                yadi (pat[j] == 92) {
+                    yadi (j + 1 >= pat.dairghyam()) {
+                        idam.ok = mithya;
+                    }
+                    anyatha {
+                        c1 = regex_escape_literal(pat[j + 1]);
+                        j = j + 2;
+                    }
+                }
+                anyatha {
+                    c1 = pat[j] as purnanka;
+                    j = j + 1;
+                }
+                yadi (idam.ok && j < pat.dairghyam() && pat[j] == 45 && j + 1 < pat.dairghyam() && pat[j + 1] != 93) {
+                    j = j + 1;
+                    parivartya c2: purnanka = 0;
+                    yadi (pat[j] == 92) {
+                        yadi (j + 1 >= pat.dairghyam()) {
+                            idam.ok = mithya;
+                        }
+                        anyatha yadi (regex_is_escape_kind(pat[j + 1])) {
+                            // Extrémité de plage échappée de classe (`[a-\d]`)
+                            idam.ok = mithya;
+                        }
+                        anyatha {
+                            c2 = regex_escape_literal(pat[j + 1]);
+                            j = j + 2;
+                        }
+                    }
+                    anyatha {
+                        c2 = pat[j] as purnanka;
+                        j = j + 1;
+                    }
+                    yadi (idam.ok) {
+                        yadi (c1 > c2) {
+                            idam.ok = mithya;
+                        }
+                        anyatha {
+                            idam.tmp_lo.yojaya(c1);
+                            idam.tmp_hi.yojaya(c2);
+                        }
+                    }
+                }
+                anyatha yadi (idam.ok) {
+                    idam.tmp_lo.yojaya(c1);
+                    idam.tmp_hi.yojaya(c1);
+                }
+            }
+            first = mithya;
+        }
+        yadi (!done) {
+            idam.ok = mithya;
+        }
+        mana cid: purnanka = idam.commit_class(neg);
+        pratigaccha cid, j + 1;
+    }
+
+    // Émet le code de l'atome pat[pi..atom_end].
+    karyam emit_atom(pat: vakyam, pi: purnanka, atom_end: purnanka) -> shunyam {
+        mana b: u8 = pat[pi];
+        yadi (b == 40) {
+            mana after: purnanka = idam.parse_alt(pat, pi + 1, atom_end - 1);
+            yadi (after != atom_end - 1) {
+                idam.ok = mithya;
+            }
+        }
+        anyatha yadi (b == 91) {
+            mana cid, aft = idam.compile_class(pat, pi);
+            idam.emit(RX_CLASS, cid, 0);
+        }
+        anyatha yadi (b == 92) {
+            mana e: u8 = pat[pi + 1];
+            yadi (regex_is_escape_kind(e)) {
+                idam.tmp_lo = [];
+                idam.tmp_hi = [];
+                mana bk, ng = regex_escape_base(e);
+                idam.add_pred_ranges(bk, ng);
+                mana cid2: purnanka = idam.commit_class(mithya);
+                idam.emit(RX_CLASS, cid2, 0);
+            }
+            anyatha {
+                idam.emit(RX_CHAR, regex_escape_literal(e), 0);
+            }
+        }
+        anyatha yadi (b == 46) {
+            idam.emit(RX_ANY, 0, 0);
+        }
+        anyatha yadi (b == 94) {
+            idam.emit(RX_BOL, 0, 0);
+        }
+        anyatha yadi (b == 36) {
+            idam.emit(RX_EOL, 0, 0);
+        }
+        anyatha {
+            idam.emit(RX_CHAR, b as purnanka, 0);
+        }
+    }
+
+    // Étoile (éventuellement paresseuse) d'une copie de l'atome, avec
+    // garde de progrès (une itération vide sort vers la suite).
+    karyam emit_star(pat: vakyam, pi: purnanka, atom_end: purnanka, paresseux: satyam) -> shunyam {
+        mana slot: purnanka = idam.nmarks;
+        idam.nmarks = idam.nmarks + 1;
+        mana splitpc: purnanka = idam.emit(RX_SPLIT, 0, 0);
+        mana bodypc: purnanka = idam.ops.dairghyam();
+        idam.emit(RX_SETMARK, slot, 0);
+        idam.emit_atom(pat, pi, atom_end);
+        idam.emit(RX_CHECKMARK, slot, 0);
+        idam.emit(RX_JMP, splitpc, 0);
+        mana nextpc: purnanka = idam.ops.dairghyam();
+        yadi (paresseux) {
+            idam.patch(splitpc, nextpc, bodypc);
+        }
+        anyatha {
+            idam.patch(splitpc, bodypc, nextpc);
+        }
+    }
+
+    // Répétition qmin..qmax (qmax -1 = infini) de l'atome.
+    karyam emit_repeat(pat: vakyam, pi: purnanka, atom_end: purnanka, qmin: purnanka, qmax: purnanka, paresseux: satyam) -> shunyam {
+        parivartya c: purnanka = 0;
+        yavat (c < qmin && idam.ok) {
+            idam.emit_atom(pat, pi, atom_end);
+            c = c + 1;
+        }
+        yadi (qmax < 0) {
+            idam.emit_star(pat, pi, atom_end, paresseux);
+        }
+        anyatha {
+            mana opt: purnanka = qmax - qmin;
+            mana splits: shreni[purnanka] = [];
+            mana bodys: shreni[purnanka] = [];
+            parivartya c2: purnanka = 0;
+            yavat (c2 < opt && idam.ok) {
+                mana sp: purnanka = idam.emit(RX_SPLIT, 0, 0);
+                splits.yojaya(sp);
+                bodys.yojaya(idam.ops.dairghyam());
+                idam.emit_atom(pat, pi, atom_end);
+                c2 = c2 + 1;
+            }
+            mana endpc: purnanka = idam.ops.dairghyam();
+            parivartya k: purnanka = 0;
+            yavat (k < splits.dairghyam()) {
+                parivartya nxt: purnanka = endpc;
+                yadi (k + 1 < splits.dairghyam()) {
+                    nxt = splits[k + 1];
+                }
+                yadi (paresseux) {
+                    idam.patch(splits[k], nxt, bodys[k]);
+                }
+                anyatha {
+                    idam.patch(splits[k], bodys[k], nxt);
+                }
+                k = k + 1;
+            }
+        }
+    }
+
+    // Compile un atome et son quantificateur éventuel en pi ;
+    // rend l'index après l'ensemble.
+    karyam parse_repeat(pat: vakyam, pi: purnanka, end_pi: purnanka) -> purnanka {
+        mana atom_end: purnanka = idam.scan_atom(pat, pi, end_pi);
+        yadi (atom_end < 0) {
+            idam.ok = mithya;
+            pratigaccha pi;
+        }
+        mana hasq, qmin, qmax, paresseux, afterq, qvalid = idam.scan_quantifier(pat, atom_end, end_pi);
+        yadi (!qvalid) {
+            idam.ok = mithya;
+            pratigaccha pi;
+        }
+        yadi (hasq && (pat[pi] == 94 || pat[pi] == 36)) {
+            idam.ok = mithya;
+            pratigaccha pi;
+        }
+        yadi (!hasq) {
+            idam.emit_atom(pat, pi, atom_end);
+            pratigaccha atom_end;
+        }
+        idam.emit_repeat(pat, pi, atom_end, qmin, qmax, paresseux);
+        pratigaccha afterq;
+    }
+
+    // Compile une séquence (sans `|` ni `)` à ce niveau) ; rend l'index
+    // du séparateur ou end_pi.
+    karyam parse_seq(pat: vakyam, pi: purnanka, end_pi: purnanka) -> purnanka {
+        parivartya cur: purnanka = pi;
+        yavat (cur < end_pi && idam.ok && pat[cur] != 124 && pat[cur] != 41) {
+            cur = idam.parse_repeat(pat, cur, end_pi);
+        }
+        pratigaccha cur;
+    }
+
+    // Fin de la branche commençant en pi : index du `|` de ce niveau ou
+    // end_pi.
+    karyam scan_branch_end(pat: vakyam, pi: purnanka, end_pi: purnanka) -> purnanka {
+        parivartya depth: purnanka = 0;
+        parivartya j: purnanka = pi;
+        yavat (j < end_pi) {
             mana c: u8 = pat[j];
             yadi (c == 92) {
                 j = j + 2;
             }
             anyatha yadi (c == 91) {
-                mana ce: purnanka = regex_class_end(pat, j);
+                mana ce: purnanka = idam.scan_class_end(pat, j);
                 yadi (ce < 0) {
-                    pratigaccha -1;
+                    j = end_pi;
                 }
-                j = ce;
+                anyatha {
+                    j = ce;
+                }
             }
             anyatha yadi (c == 40) {
                 depth = depth + 1;
                 j = j + 1;
             }
             anyatha yadi (c == 41) {
+                yadi (depth == 0) {
+                    pratigaccha j;
+                }
                 depth = depth - 1;
                 j = j + 1;
-                yadi (depth == 0) {
+            }
+            anyatha yadi (c == 124 && depth == 0) {
+                pratigaccha j;
+            }
+            anyatha {
+                j = j + 1;
+            }
+        }
+        pratigaccha end_pi;
+    }
+
+    // Compile une alternation sur pat[pi..end_pi] ; rend end_pi si la
+    // plage est entièrement consommée.
+    karyam parse_alt(pat: vakyam, pi: purnanka, end_pi: purnanka) -> purnanka {
+        mana end_jumps: shreni[purnanka] = [];
+        parivartya cur: purnanka = pi;
+        parivartya done: satyam = mithya;
+        yavat (!done && idam.ok) {
+            mana bend: purnanka = idam.scan_branch_end(pat, cur, end_pi);
+            yadi (bend < end_pi && pat[bend] == 124) {
+                mana splitpc: purnanka = idam.emit(RX_SPLIT, 0, 0);
+                mana bstart: purnanka = idam.ops.dairghyam();
+                cur = idam.parse_seq(pat, cur, bend);
+                mana jmpc: purnanka = idam.emit(RX_JMP, 0, 0);
+                end_jumps.yojaya(jmpc);
+                idam.patch(splitpc, bstart, idam.ops.dairghyam());
+                cur = bend + 1;
+            }
+            anyatha {
+                cur = idam.parse_seq(pat, cur, end_pi);
+                done = satyam;
+            }
+        }
+        mana after: purnanka = idam.ops.dairghyam();
+        parivartya k: purnanka = 0;
+        yavat (k < end_jumps.dairghyam()) {
+            idam.patch(end_jumps[k], after, 0);
+            k = k + 1;
+        }
+        pratigaccha cur;
+    }
+
+    // Une tentative ancrée en `start` : fin de match ou rien. Budgets :
+    // `limit` pour cette tentative, `total` partagé (modifié sur place).
+    karyam try_match(text: vakyam, start: purnanka, limit: purnanka, total: purnanka&) -> Option<purnanka> {
+        parivartya pc: purnanka = 0;
+        parivartya pos: purnanka = start;
+        parivartya steps: purnanka = limit;
+        parivartya marks: shreni[purnanka] = [];
+        parivartya mi: purnanka = 0;
+        yavat (mi < idam.nmarks) {
+            marks.yojaya(-1);
+            mi = mi + 1;
+        }
+        mana st_pc: shreni[purnanka] = [];
+        mana st_pos: shreni[purnanka] = [];
+        mana st_marks: shreni[shreni[purnanka]] = [];
+        parivartya sp: purnanka = 0;
+        parivartya done: satyam = mithya;
+        parivartya result: Option<purnanka> = option_none();
+        yavat (!done) {
+            steps = steps - 1;
+            total = total - 1;
+            yadi (steps < 0 || total < 0) {
+                done = satyam;
+            }
+            anyatha {
+                mana op: purnanka = idam.ops[pc];
+                parivartya advance: satyam = satyam;
+                yadi (op == RX_MATCH) {
+                    result = option_some(pos);
                     done = satyam;
                 }
-            }
-            anyatha {
-                j = j + 1;
-            }
-        }
-        yadi (done) {
-            pratigaccha j;
-        }
-        pratigaccha -1;
-    }
-    anyatha yadi (b == 91) {
-        pratigaccha regex_class_end(pat, pi);
-    }
-    anyatha yadi (b == 92) {
-        yadi (pi + 1 < pat.dairghyam()) {
-            pratigaccha pi + 2;
-        }
-        pratigaccha -1;
-    }
-    pratigaccha pi + 1;
-}
-
-karyam regex_class_match(pat: vakyam, pi: purnanka, ch: u8) -> satyam {
-    parivartya j: purnanka = pi + 1;
-    parivartya neg: satyam = mithya;
-    yadi (j < pat.dairghyam() && pat[j] == 94) {
-        neg = satyam;
-        j = j + 1;
-    }
-    parivartya matched: satyam = mithya;
-    parivartya first: satyam = satyam;
-    parivartya done: satyam = mithya;
-    yavat (!done && j < pat.dairghyam()) {
-        yadi (pat[j] == 93 && !first) {
-            done = satyam;
-        }
-        anyatha {
-            // Lire un élément (plage éventuelle lue après coup).
-            parivartya c1: u8 = 0;
-            parivartya is_range: satyam = mithya;
-            yadi (pat[j] == 92 && j + 1 < pat.dairghyam() && regex_is_escape_kind(pat[j + 1])) {
-                yadi (regex_escape_pred(pat[j + 1], ch)) {
-                    matched = satyam;
-                }
-                j = j + 2;
-            }
-            anyatha {
-                yadi (pat[j] == 92 && j + 1 < pat.dairghyam()) {
-                    c1 = pat[j + 1];
-                    j = j + 2;
-                }
-                anyatha {
-                    c1 = pat[j];
-                    j = j + 1;
-                }
-                yadi (j < pat.dairghyam() && pat[j] == 45 && j + 1 < pat.dairghyam() && pat[j + 1] != 93) {
-                    is_range = satyam;
-                    j = j + 1;
-                    parivartya c2: u8 = pat[j];
-                    yadi (pat[j] == 92 && j + 1 < pat.dairghyam()) {
-                        c2 = pat[j + 1];
-                        j = j + 2;
+                anyatha yadi (op == RX_CHAR) {
+                    yadi (pos < text.dairghyam() && (text[pos] as purnanka) == idam.a1[pc]) {
+                        pos = pos + 1;
+                        pc = pc + 1;
                     }
                     anyatha {
-                        j = j + 1;
-                    }
-                    yadi (c1 <= ch && ch <= c2) {
-                        matched = satyam;
+                        advance = mithya;
                     }
                 }
-                anyatha yadi (ch == c1) {
-                    matched = satyam;
+                anyatha yadi (op == RX_ANY) {
+                    yadi (pos < text.dairghyam() && text[pos] != 10) {
+                        pos = pos + 1;
+                        pc = pc + 1;
+                    }
+                    anyatha {
+                        advance = mithya;
+                    }
+                }
+                anyatha yadi (op == RX_CLASS) {
+                    mana cid: purnanka = idam.a1[pc];
+                    mana off: purnanka = idam.cls_off[cid];
+                    mana cnt: purnanka = idam.cls_cnt[cid];
+                    parivartya matched: satyam = mithya;
+                    yadi (pos < text.dairghyam()) {
+                        mana ch: purnanka = text[pos] as purnanka;
+                        parivartya k: purnanka = 0;
+                        yavat (k < cnt && !matched) {
+                            yadi (idam.cls_lo[off + k] <= ch && ch <= idam.cls_hi[off + k]) {
+                                matched = satyam;
+                            }
+                            k = k + 1;
+                        }
+                    }
+                    yadi (matched) {
+                        pos = pos + 1;
+                        pc = pc + 1;
+                    }
+                    anyatha {
+                        advance = mithya;
+                    }
+                }
+                anyatha yadi (op == RX_BOL) {
+                    yadi (pos == 0) {
+                        pc = pc + 1;
+                    }
+                    anyatha {
+                        advance = mithya;
+                    }
+                }
+                anyatha yadi (op == RX_EOL) {
+                    yadi (pos == text.dairghyam()) {
+                        pc = pc + 1;
+                    }
+                    anyatha {
+                        advance = mithya;
+                    }
+                }
+                anyatha yadi (op == RX_SPLIT) {
+                    yadi (sp < st_pc.dairghyam()) {
+                        st_pc[sp] = idam.a2[pc];
+                        st_pos[sp] = pos;
+                        st_marks[sp] = copy(marks);
+                    }
+                    anyatha {
+                        st_pc.yojaya(idam.a2[pc]);
+                        st_pos.yojaya(pos);
+                        st_marks.yojaya(copy(marks));
+                    }
+                    sp = sp + 1;
+                    pc = idam.a1[pc];
+                }
+                anyatha yadi (op == RX_JMP) {
+                    pc = idam.a1[pc];
+                }
+                anyatha yadi (op == RX_SETMARK) {
+                    marks[idam.a1[pc]] = pos;
+                    pc = pc + 1;
+                }
+                anyatha yadi (op == RX_CHECKMARK) {
+                    yadi (marks[idam.a1[pc]] == pos) {
+                        advance = mithya;
+                    }
+                    anyatha {
+                        pc = pc + 1;
+                    }
+                }
+                anyatha {
+                    advance = mithya;
+                }
+                yadi (!advance && !done) {
+                    yadi (sp == 0) {
+                        done = satyam;
+                    }
+                    anyatha {
+                        sp = sp - 1;
+                        pc = st_pc[sp];
+                        pos = st_pos[sp];
+                        marks = copy(st_marks[sp]);
+                    }
                 }
             }
-            first = mithya;
         }
+        pratigaccha result;
     }
-    yadi (neg) {
-        pratigaccha !matched;
-    }
-    pratigaccha matched;
 }
 
-karyam regex_contains_pos(list: shreni[purnanka], pos: purnanka) -> satyam {
-    parivartya i: purnanka = 0;
-    yavat (i < list.dairghyam()) {
-        yadi (list[i] == pos) {
-            pratigaccha satyam;
-        }
+// Compile `pat[pi..end_pi]` puis tente un match ancré en `ti` ; rend la
+// fin du match, ou -1 (motif invalide ou aucun match).
+karyam regex_anchored(pat: vakyam, pi: purnanka, end_pi: purnanka, text: vakyam, ti: purnanka) -> purnanka {
+    mana sub: shreni[u8] = [];
+    parivartya i: purnanka = pi;
+    yavat (i < end_pi) {
+        sub.yojaya(pat[i]);
         i = i + 1;
     }
-    pratigaccha mithya;
-}
-
-karyam regex_atom_ends(pat: vakyam, pi: purnanka, atom_end: purnanka, text: vakyam, ti: purnanka, steps: purnanka&) -> shreni[purnanka] {
-    mana out: shreni[purnanka] = [];
-    steps = steps - 1;
-    yadi (steps < 0) {
-        pratigaccha out;
+    parivartya prog: RxProg = RxProg {
+        ops: [],
+        a1: [],
+        a2: [],
+        cls_lo: [],
+        cls_hi: [],
+        cls_off: [],
+        cls_cnt: [],
+        tmp_lo: [],
+        tmp_hi: [],
+        nmarks: 0,
+        ok: satyam
+    };
+    mana after: purnanka = prog.parse_alt(sub, 0, sub.dairghyam());
+    yadi (!prog.ok || after != sub.dairghyam()) {
+        pratigaccha -1;
     }
-    mana b: u8 = pat[pi];
-    yadi (b == 40) {
-        pratigaccha regex_alt_all(pat, pi + 1, atom_end - 1, text, ti, steps);
-    }
-    yadi (ti >= text.dairghyam()) {
-        pratigaccha out;
-    }
-    mana ch: u8 = text[ti];
-    parivartya matched: satyam = mithya;
-    yadi (b == 46) {
-        yadi (ch != 10) {
-            matched = satyam;
-        }
-    }
-    anyatha yadi (b == 91) {
-        yadi (regex_class_match(pat, pi, ch)) {
-            matched = satyam;
-        }
-    }
-    anyatha yadi (b == 92) {
-        mana ec: u8 = pat[pi + 1];
-        yadi (regex_is_escape_kind(ec)) {
-            yadi (regex_escape_pred(ec, ch)) {
-                matched = satyam;
-            }
-        }
-        anyatha yadi (ch == ec) {
-            matched = satyam;
-        }
-    }
-    anyatha yadi (ch == b) {
-        matched = satyam;
-    }
-    yadi (matched) {
-        out.yojaya(ti + 1);
-    }
-    pratigaccha out;
-}
-
-karyam regex_seq_all(pat: vakyam, pi: purnanka, end_pi: purnanka, text: vakyam, ti: purnanka, steps: purnanka&) -> shreni[purnanka] {
-    mana out: shreni[purnanka] = [];
-    steps = steps - 1;
-    yadi (steps < 0) {
-        pratigaccha out;
-    }
-    yadi (pi >= end_pi) {
-        out.yojaya(ti);
-        pratigaccha out;
-    }
-    mana b: u8 = pat[pi];
-    yadi (b == 94) {
-        yadi (ti == 0) {
-            pratigaccha regex_seq_all(pat, pi + 1, end_pi, text, ti, steps);
-        }
-        pratigaccha out;
-    }
-    anyatha yadi (b == 36) {
-        yadi (ti == text.dairghyam()) {
-            pratigaccha regex_seq_all(pat, pi + 1, end_pi, text, ti, steps);
-        }
-        pratigaccha out;
-    }
-    anyatha yadi (b == 124 || b == 41) {
-        pratigaccha out;
-    }
-    mana atom_end: purnanka = regex_atom_end(pat, pi);
-    yadi (atom_end < 0 || atom_end > end_pi) {
-        pratigaccha out;
-    }
-    parivartya quant: purnanka = 0;
-    parivartya after: purnanka = atom_end;
-    yadi (after < end_pi && pat[after] == 42) {
-        quant = 42;
-        after = after + 1;
-    }
-    anyatha yadi (after < end_pi && pat[after] == 43) {
-        quant = 43;
-        after = after + 1;
-    }
-    anyatha yadi (after < end_pi && pat[after] == 63) {
-        quant = 63;
-        after = after + 1;
-    }
-    yadi (quant != 0 && after < end_pi && pat[after] == 63) {
-        after = after + 1;
-    }
-    yadi (quant == 0 || quant == 63) {
-        mana ends: shreni[purnanka] = regex_atom_ends(pat, pi, atom_end, text, ti, steps);
-        parivartya k: purnanka = 0;
-        yavat (k < ends.dairghyam()) {
-            mana sub: shreni[purnanka] = regex_seq_all(pat, after, end_pi, text, ends[k], steps);
-            parivartya j: purnanka = 0;
-            yavat (j < sub.dairghyam()) {
-                yadi (!regex_contains_pos(out, sub[j])) {
-                    out.yojaya(sub[j]);
-                }
-                j = j + 1;
-            }
-            k = k + 1;
-        }
-        yadi (quant == 63) {
-            mana sub0: shreni[purnanka] = regex_seq_all(pat, after, end_pi, text, ti, steps);
-            parivartya j0: purnanka = 0;
-            yavat (j0 < sub0.dairghyam()) {
-                yadi (!regex_contains_pos(out, sub0[j0])) {
-                    out.yojaya(sub0[j0]);
-                }
-                j0 = j0 + 1;
-            }
-        }
-        pratigaccha out;
-    }
-    // Quantificateurs * et + : positions atteignables par répétitions
-    // successives (BFS, chaque position une fois), puis continuation.
-    mana reached: shreni[purnanka] = [];
-    reached.yojaya(ti);
-    parivartya frontier: shreni[purnanka] = [];
-    frontier.yojaya(ti);
-    mana satisfied: shreni[purnanka] = [];
-    yadi (quant == 42) {
-        satisfied.yojaya(ti);
-    }
-    yavat (frontier.dairghyam() > 0 && steps >= 0) {
-        mana next: shreni[purnanka] = [];
-        parivartya k: purnanka = 0;
-        yavat (k < frontier.dairghyam()) {
-            mana ends: shreni[purnanka] = regex_atom_ends(pat, pi, atom_end, text, frontier[k], steps);
-            parivartya j: purnanka = 0;
-            yavat (j < ends.dairghyam()) {
-                yadi (!regex_contains_pos(next, ends[j])) {
-                    next.yojaya(ends[j]);
-                }
-                yadi (!regex_contains_pos(satisfied, ends[j])) {
-                    satisfied.yojaya(ends[j]);
-                }
-                j = j + 1;
-            }
-            k = k + 1;
-        }
-        mana fresh: shreni[purnanka] = [];
-        parivartya m: purnanka = 0;
-        yavat (m < next.dairghyam()) {
-            yadi (!regex_contains_pos(reached, next[m])) {
-                reached.yojaya(next[m]);
-                fresh.yojaya(next[m]);
-            }
-            m = m + 1;
-        }
-        frontier = copy(fresh);
-    }
-    // Ordre glouton : on essaie d'abord les répétitions les plus longues.
-    parivartya k2: purnanka = satisfied.dairghyam() - 1;
-    yavat (k2 >= 0 && steps >= 0) {
-        mana sub2: shreni[purnanka] = regex_seq_all(pat, after, end_pi, text, satisfied[k2], steps);
-        parivartya j2: purnanka = 0;
-        yavat (j2 < sub2.dairghyam()) {
-            yadi (!regex_contains_pos(out, sub2[j2])) {
-                out.yojaya(sub2[j2]);
-            }
-            j2 = j2 + 1;
-        }
-        k2 = k2 - 1;
-    }
-    pratigaccha out;
-}
-
-karyam regex_alt_all(pat: vakyam, start_pi: purnanka, end_pi: purnanka, text: vakyam, ti: purnanka, steps: purnanka&) -> shreni[purnanka] {
-    mana out: shreni[purnanka] = [];
-    parivartya branch_start: purnanka = start_pi;
-    parivartya depth: purnanka = 0;
-    parivartya j: purnanka = start_pi;
-    parivartya done: satyam = mithya;
-    yavat (!done && j < end_pi && steps >= 0) {
-        mana c: u8 = pat[j];
-        yadi (c == 92) {
-            j = j + 2;
-        }
-        anyatha yadi (c == 91) {
-            mana ce: purnanka = regex_class_end(pat, j);
-            yadi (ce < 0) {
-                pratigaccha out;
-            }
-            j = ce;
-        }
-        anyatha yadi (c == 40) {
-            depth = depth + 1;
-            j = j + 1;
-        }
-        anyatha yadi (c == 41) {
-            depth = depth - 1;
-            j = j + 1;
-        }
-        anyatha yadi (c == 124 && depth == 0) {
-            mana sub: shreni[purnanka] = regex_seq_all(pat, branch_start, j, text, ti, steps);
-            parivartya k: purnanka = 0;
-            yavat (k < sub.dairghyam()) {
-                yadi (!regex_contains_pos(out, sub[k])) {
-                    out.yojaya(sub[k]);
-                }
-                k = k + 1;
-            }
-            branch_start = j + 1;
-            j = j + 1;
-        }
-        anyatha {
-            j = j + 1;
-        }
-    }
-    mana last: shreni[purnanka] = regex_seq_all(pat, branch_start, end_pi, text, ti, steps);
-    parivartya k2: purnanka = 0;
-    yavat (k2 < last.dairghyam()) {
-        yadi (!regex_contains_pos(out, last[k2])) {
-            out.yojaya(last[k2]);
-        }
-        k2 = k2 + 1;
-    }
-    pratigaccha out;
-}
-
-karyam regex_atom_match(pat: vakyam, pi: purnanka, atom_end: purnanka, text: vakyam, ti: purnanka) -> Option<purnanka> {
-    parivartya steps: purnanka = 100000;
-    mana all: shreni[purnanka] = regex_atom_ends(pat, pi, atom_end, text, ti, &steps);
-    yadi (all.dairghyam() > 0) {
-        pratigaccha option_some(all[0]);
-    }
-    pratigaccha option_none();
-}
-
-karyam regex_seq(pat: vakyam, pi: purnanka, end_pi: purnanka, text: vakyam, ti: purnanka) -> Option<purnanka> {
-    parivartya steps: purnanka = 100000;
-    mana all: shreni[purnanka] = regex_seq_all(pat, pi, end_pi, text, ti, &steps);
-    yadi (all.dairghyam() > 0) {
-        pratigaccha option_some(all[0]);
-    }
-    pratigaccha option_none();
-}
-
-karyam regex_alt(pat: vakyam, start_pi: purnanka, end_pi: purnanka, text: vakyam, ti: purnanka) -> Option<purnanka> {
-    parivartya steps: purnanka = 100000;
-    mana all: shreni[purnanka] = regex_alt_all(pat, start_pi, end_pi, text, ti, &steps);
-    yadi (all.dairghyam() > 0) {
-        pratigaccha option_some(all[0]);
-    }
-    pratigaccha option_none();
+    prog.emit(RX_MATCH, 0, 0);
+    parivartya total: purnanka = RX_TOTAL_BUDGET;
+    mana r: Option<purnanka> = prog.try_match(text, ti, RX_ATTEMPT_BUDGET, &total);
+    pratigaccha r.unwrap_or(-1);
 }
 
 karyam regex_find(pattern: vakyam, text: vakyam) -> purnanka {
-    // Budget total d'étapes de recherche (anti-ReDoS) : épuisé = pas de match.
-    parivartya steps: purnanka = 200000;
+    parivartya prog: RxProg = RxProg {
+        ops: [],
+        a1: [],
+        a2: [],
+        cls_lo: [],
+        cls_hi: [],
+        cls_off: [],
+        cls_cnt: [],
+        tmp_lo: [],
+        tmp_hi: [],
+        nmarks: 0,
+        ok: satyam
+    };
+    mana after: purnanka = prog.parse_alt(pattern, 0, pattern.dairghyam());
+    yadi (!prog.ok || after != pattern.dairghyam()) {
+        pratigaccha -1;
+    }
+    prog.emit(RX_MATCH, 0, 0);
+    parivartya total: purnanka = RX_TOTAL_BUDGET;
     parivartya start: purnanka = 0;
-    yavat (start <= text.dairghyam() && steps >= 0) {
-        mana all: shreni[purnanka] = regex_alt_all(pattern, 0, pattern.dairghyam(), text, start, &steps);
-        yadi (all.dairghyam() > 0) {
+    yavat (start <= text.dairghyam() && total >= 0) {
+        mana r: Option<purnanka> = prog.try_match(text, start, RX_ATTEMPT_BUDGET, &total);
+        yadi (r.is_some()) {
             pratigaccha start;
         }
         start = start + 1;
@@ -466,4 +881,20 @@ karyam regex_find(pattern: vakyam, text: vakyam) -> purnanka {
 
 karyam regex_is_match(pattern: vakyam, text: vakyam) -> satyam {
     pratigaccha regex_find(pattern, text) >= 0;
+}
+
+karyam regex_seq(pat: vakyam, pi: purnanka, end_pi: purnanka, text: vakyam, ti: purnanka) -> Option<purnanka> {
+    mana e: purnanka = regex_anchored(pat, pi, end_pi, text, ti);
+    yadi (e < 0) {
+        pratigaccha option_none();
+    }
+    pratigaccha option_some(e);
+}
+
+karyam regex_alt(pat: vakyam, start_pi: purnanka, end_pi: purnanka, text: vakyam, ti: purnanka) -> Option<purnanka> {
+    pratigaccha regex_seq(pat, start_pi, end_pi, text, ti);
+}
+
+karyam regex_atom_match(pat: vakyam, pi: purnanka, atom_end: purnanka, text: vakyam, ti: purnanka) -> Option<purnanka> {
+    pratigaccha regex_seq(pat, pi, atom_end, text, ti);
 }

@@ -1,0 +1,11 @@
+// Hors fenêtre (revue) : une référence visible au point de lancement
+// mais non capturée par le corps n'interdit plus la tâche
+// (shared-nothing resserré sur les captures réelles).
+karyam mukhyam() -> purnanka {
+    parivartya x = 1;
+    mana r = &x;
+    mana tab: shreni[purnanka] = [1, 2, 3];
+    mana t: pratijna<purnanka> = asamakalika { pratigaccha 41; };
+    mudraya("%ld %ld %ld\n", pratikshasva(t), x, tab[0]);
+    pratigaccha 0;
+}

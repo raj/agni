@@ -1,0 +1,24 @@
+// Revue §7 : JSON durci — rejet de 1e999 (débordement), profondeur
+// limitée à exactement 128, inf/nan sérialisés en null, flottants au
+// format le plus court fidèle, chaînes UTF-8 invalides rejetées, et
+// sérialisation d'un grand tableau sans débordement (builder unique).
+aayaata "std/json.ag";
+karyam mukhyam() -> purnanka {
+    mudraya("1e999=%ld\n", json_parse("1e999").is_some());
+    parivartya deep: vakyam = "";
+    parivartya i: purnanka = 0;
+    yavat (i < 128) { deep = deep + "["; i = i + 1; }
+    yavat (i > 0) { deep = deep + "]"; i = i - 1; }
+    mudraya("128=%ld\n", json_parse(deep).is_some());
+    mudraya("129=%ld\n", json_parse("[" + deep + "]").is_some());
+    mana bad: shreni[u8] = [34, 0xED, 0xA0, 0x80, 34];
+    mudraya("surrogate=%ld\n", json_parse(bad).is_some());
+    print(json_stringify(Json::float(0.1)));
+    print(json_stringify(Json::float(1.0 / 3.0)));
+    print(json_stringify(Json::arr([Json::float(parse_float("inf")), Json::float(parse_float("nan"))])));
+    mana items: shreni[Json] = [];
+    i = 0;
+    yavat (i < 15000) { items.yojaya(Json::str("0123456789abcdefghij")); i = i + 1; }
+    mudraya("%ld\n", json_stringify(Json::arr(items)).dairghyam());
+    pratigaccha 0;
+}

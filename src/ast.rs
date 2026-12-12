@@ -597,10 +597,12 @@ pub enum StatementKind {
         name: String,
         expr: Expr,
     },
-    /// `r .= &x` (étape 9) : réaffectation de la référence `r` elle-même
+    /// `r .= &x` (étape 9) : réaffectation de la référence elle-même
     /// (par opposition à `r = v` qui écrit au travers : déréférencement).
+    /// La cible est une place : variable (`r`), champ (`b.r`) ou élément
+    /// (`tab[i]`) de type référence.
     RefAssign {
-        name: String,
+        place: Expr,
         expr: Expr,
     },
     /// `x op= e` (par exemple `x += 1`) : lecture-modification-écriture sur une
@@ -782,6 +784,8 @@ pub struct GlobalDef {
 pub struct ConstDef {
     pub name: String,
     pub origin: Origin,
+    /// Span du nom déclaré (navigation LSP inter-fichiers).
+    pub span: crate::diag::Span,
     /// Type, déduit par le typeur quand non annoté à la déclaration.
     pub ty: Option<Type>,
     pub value: Expr,

@@ -96,6 +96,25 @@ pub fn source_at(file: FileId) -> Option<(String, String)> {
     SOURCES.with(|srcs| srcs.borrow().get(file).cloned())
 }
 
+/// Copie du registre des sources au complet : le serveur LSP le fige par
+/// document ouvert, car la compilation du document suivant écrase le
+/// registre thread-local (`reset`) et invaliderait les spans en cache.
+pub fn sources_snapshot() -> Vec<(String, String)> {
+    SOURCES.with(|srcs| srcs.borrow().clone())
+}
+
+/// Warnings accumulés avec leurs spans (pour les diagnostics LSP).
+pub fn take_warning_spans() -> Vec<(Span, String)> {
+    WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()))
+}
+
+/// Applique `f` au (nom, texte) d'un fichier interné sans les cloner :
+/// pour les passes qui scrutent le source à chaque instruction (marqueurs
+/// de position du codegen).
+pub fn with_source_at<R>(file: FileId, f: impl FnOnce(&str, &str) -> R) -> Option<R> {
+    SOURCES.with(|srcs| srcs.borrow().get(file).map(|(name, text)| f(name, text)))
+}
+
 /// Oublie les fichiers enregistrés et la portion en cours. À appeler au début
 /// de chaque compilation dans un processus qui en enchaîne plusieurs (fuzzing,
 /// serveur LSP) : le registre grossit sinon à chaque source lexé.

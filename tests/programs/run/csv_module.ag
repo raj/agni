@@ -1,14 +1,16 @@
 // PLAN_P2AG — csv : champs cités, guillemets doublés, CRLF,
 // champs vides, champ multi-lignes, aller-retour d'écriture.
+// Revue §7 : csv_parse rend une Option (malformé = none, distinguable
+// d'une entrée vide valide rendant zéro ligne).
 aayaata "std/csv.ag";
 karyam mukhyam() -> purnanka {
-    mana rows = csv_parse("a,b,\"c,d\"\r\n\"e\"\"f\",,g\nlast,\"multi\nline\"");
+    mana rows = csv_parse("a,b,\"c,d\"\r\n\"e\"\"f\",,g\nlast,\"multi\nline\"").unwrap_or([]);
     mudraya("%ld %s %s %s\n", rows.dairghyam(), rows[0][2], rows[1][0], rows[1][1]);
     mudraya("%ld %s\n", rows[2].dairghyam(), rows[2][1]);
     print(csv_write(rows));
     mana vide = csv_parse("");
-    mudraya("%ld\n", vide.dairghyam());
-    mana simple = csv_parse("x,y\n");
+    mudraya("%ld %ld\n", vide.is_some(), vide.unwrap_or([]).dairghyam());
+    mana simple = csv_parse("x,y\n").unwrap_or([]);
     mudraya("%ld %s\n", simple.dairghyam(), simple[0][1]);
     pratigaccha 0;
 }

@@ -1,0 +1,25 @@
+// Revue 2.1 — un identifiant de pile propre déclaré dans une branche ne doit
+// jamais être réutilisé tant que la fonction vit : le sommet de l'appelant
+// doit être restauré au retour (P1), et une tranche rangée dans une variable
+// extérieure doit garder ses données (P2).
+karyam helper() -> purnanka {
+    yadi (satyam) {
+        mana tmp: shreni[purnanka] = [10, 20, 30];
+        mudraya("tmp=%ld\n", tmp[0]);
+    }
+    pratigaccha 0;
+}
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [1, 2];
+    helper();
+    a.yojaya(3);
+    mudraya("a=%ld %ld %ld\n", a[0], a[1], a[2]);
+    parivartya s: purnanka[:] = [0];
+    yadi (satyam) {
+        mana b: shreni[purnanka] = [10, 20, 30];
+        s = b[:];
+    }
+    mana c: shreni[purnanka] = [999, 888, 777];
+    mudraya("s=%ld %ld %ld c=%ld\n", s[0], s[1], s[2], c[0]);
+    pratigaccha 0;
+}

@@ -1,0 +1,12 @@
+// Revue 2.9 — la promotion d'un `T[..k]` ne visite que les éléments
+// effectivement présents (len), pas toute la capacité statique.
+rupam Wrap { b: shreni[purnanka][..4] }
+karyam make_wrap() -> Wrap {
+    mana b: shreni[purnanka][..4] = [[42, 43]];
+    pratigaccha Wrap { b: b };
+}
+karyam mukhyam() -> purnanka {
+    mana w = make_wrap();
+    mudraya("%ld %ld %ld\n", w.b.dairghyam(), w.b[0][0], w.b[0][1]);
+    pratigaccha 0;
+}

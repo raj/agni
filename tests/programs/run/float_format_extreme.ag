@@ -6,6 +6,9 @@ karyam mukhyam() -> purnanka {
     print(string_format_float(-1.5e300, 0));
     mana inf: dashamsha = 1.0e308 * 10.0;
     print(string_format_float(inf, 2));
-    print(string_format_float(inf - inf, 2));
+    // NaN via le runtime (pas inf-inf constant plié par `opt`, dont le
+    // signe du NaN canonique n'est pas stable d'un niveau d'optimisation
+    // à l'autre).
+    print(string_format_float(parse_float("nan"), 2));
     pratigaccha 0;
 }

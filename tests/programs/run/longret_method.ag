@@ -1,0 +1,20 @@
+// Revue 2.11 — un retour longue distance armé dans une méthode interrompt
+// bien la fonction appelante (test du drapeau après l'appel de méthode).
+rupam S { v: purnanka }
+karyam inner() -> purnanka { pratigaccha 99 from outer; }
+sadhayati S {
+    karyam call_inner() -> purnanka {
+        mana x = inner();
+        pratigaccha x + 1;
+    }
+}
+karyam outer() -> purnanka {
+    mana s = S { v: 1 };
+    mana r = s.call_inner();
+    mudraya("BUG: outer continued after method longret! r=%ld\n", r);
+    pratigaccha r + 10;
+}
+karyam mukhyam() -> purnanka {
+    mudraya("outer=%ld\n", outer());
+    pratigaccha 0;
+}

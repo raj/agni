@@ -1,4 +1,13 @@
 target
 .git
-fuzz/target
+.github
+fuzz
+docs
+benches
+playground
+editors
+selfhost
 *.ll
+*.o
+__pycache__
+.agni-packages

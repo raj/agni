@@ -24,4 +24,5 @@
 आयात "std/audio.ag" ;
 आयात "std/physics.ag" ;
 आयात "std/ui.ag" ;
-आयात "std/sdl.ag" ;
+// `std/sdl.ag` n'est volontairement pas importé ici : il impose `-lSDL3` à
+// tout programme important le parapluie. Importez-le explicitement.

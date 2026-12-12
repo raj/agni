@@ -1,0 +1,4 @@
+// Revue 2.10 — exporter un symbole du runtime/libc est refusé au typage
+// plutôt que de laisser llc échouer sur une redéfinitions.
+export karyam printf() -> purnanka { pratigaccha 1; }
+karyam mukhyam() -> purnanka { pratigaccha 0; }

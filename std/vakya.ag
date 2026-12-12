@@ -201,28 +201,46 @@ karyam vakya_decode_at(s: vakyam, i: purnanka) -> purnanka, purnanka {
         cp = cp * 64 + (bx - 128);
         j = j + 1;
     }
-    yadi (cp < mincp || cp > 1114111) { pratigaccha -1, 1; }
+    yadi (cp < mincp || cp > 1114111 || (cp >= 55296 && cp <= 57343)) { pratigaccha -1, 1; }
     pratigaccha cp, need;
 }
 
-// Minuscule Unicode d'un point de code (plages traitées documentées ici ;
-// `cp` inchangé hors plages). İ (U+0130) est traité par l'appelant.
+// Minuscule Unicode d'un point de code. Plages traitées (vérifiées
+// exhaustivement contre les tables Unicode des blocs concernés, aucun
+// mapping faux) : ASCII, Latin-1, Latin Extended-A, grec (dont les voyelles
+// accentuées à tonos), cyrillique et cyrillique étendu. Hors plages :
+// inchangé. İ (U+0130) est traité par l'appelant.
 karyam vakya_lower_cp(cp: purnanka) -> purnanka {
     yadi (cp >= 65 && cp <= 90) { pratigaccha cp + 32; }
     yadi (cp >= 192 && cp <= 222 && cp != 215) { pratigaccha cp + 32; }
     yadi (cp >= 256 && cp <= 302 && cp % 2 == 0) { pratigaccha cp + 1; }
+    yadi (cp >= 306 && cp <= 311 && cp % 2 == 0) { pratigaccha cp + 1; }
     yadi (cp >= 313 && cp <= 327 && cp % 2 == 1) { pratigaccha cp + 1; }
-    yadi (cp >= 330 && cp <= 376 && cp % 2 == 0) { pratigaccha cp + 1; }
+    yadi (cp >= 330 && cp <= 372 && cp % 2 == 0) { pratigaccha cp + 1; }
+    yadi (cp == 374) { pratigaccha 375; }
+    yadi (cp == 376) { pratigaccha 255; }
     yadi (cp >= 377 && cp <= 381 && cp % 2 == 1) { pratigaccha cp + 1; }
     yadi (cp >= 913 && cp <= 929) { pratigaccha cp + 32; }
     yadi (cp >= 931 && cp <= 939) { pratigaccha cp + 32; }
+    yadi (cp == 902) { pratigaccha 940; }
+    yadi (cp == 904) { pratigaccha 941; }
+    yadi (cp == 905) { pratigaccha 942; }
+    yadi (cp == 906) { pratigaccha 943; }
+    yadi (cp == 908) { pratigaccha 972; }
+    yadi (cp == 910) { pratigaccha 973; }
+    yadi (cp == 911) { pratigaccha 974; }
     yadi (cp >= 1024 && cp <= 1039) { pratigaccha cp + 80; }
     yadi (cp >= 1040 && cp <= 1071) { pratigaccha cp + 32; }
+    yadi (cp >= 1136 && cp <= 1152 && cp % 2 == 0) { pratigaccha cp + 1; }
+    yadi (cp >= 1162 && cp <= 1214 && cp % 2 == 0) { pratigaccha cp + 1; }
+    yadi (cp == 1216) { pratigaccha 1231; }
+    yadi (cp >= 1217 && cp <= 1229 && cp % 2 == 1) { pratigaccha cp + 1; }
+    yadi (cp >= 1232 && cp <= 1278 && cp % 2 == 0) { pratigaccha cp + 1; }
     pratigaccha cp;
 }
 
 // Majuscule Unicode d'un point de code (miroir de la minuscule, avec
-// ς -> Σ, ſ -> S, µ -> Μ et ı -> I).
+// ς -> Σ, ſ -> S, µ -> Μ et ı -> I ; ß est traité par l'appelant).
 karyam vakya_upper_cp(cp: purnanka) -> purnanka {
     yadi (cp >= 97 && cp <= 122) { pratigaccha cp - 32; }
     yadi (cp >= 224 && cp <= 254 && cp != 247) { pratigaccha cp - 32; }
@@ -231,13 +249,28 @@ karyam vakya_upper_cp(cp: purnanka) -> purnanka {
     yadi (cp == 383) { pratigaccha 83; }
     yadi (cp == 181) { pratigaccha 924; }
     yadi (cp >= 257 && cp <= 303 && cp % 2 == 1) { pratigaccha cp - 1; }
+    yadi (cp >= 307 && cp <= 311 && cp % 2 == 1) { pratigaccha cp - 1; }
     yadi (cp >= 314 && cp <= 328 && cp % 2 == 0) { pratigaccha cp - 1; }
-    yadi (cp >= 331 && cp <= 382 && cp % 2 == 1) { pratigaccha cp - 1; }
+    yadi (cp >= 331 && cp <= 373 && cp % 2 == 1) { pratigaccha cp - 1; }
+    yadi (cp == 375) { pratigaccha 374; }
+    yadi (cp >= 378 && cp <= 382 && cp % 2 == 0) { pratigaccha cp - 1; }
     yadi (cp >= 945 && cp <= 961) { pratigaccha cp - 32; }
     yadi (cp == 962) { pratigaccha 931; }
     yadi (cp >= 963 && cp <= 971) { pratigaccha cp - 32; }
+    yadi (cp == 940) { pratigaccha 902; }
+    yadi (cp == 941) { pratigaccha 904; }
+    yadi (cp == 942) { pratigaccha 905; }
+    yadi (cp == 943) { pratigaccha 906; }
+    yadi (cp == 972) { pratigaccha 908; }
+    yadi (cp == 973) { pratigaccha 910; }
+    yadi (cp == 974) { pratigaccha 911; }
     yadi (cp >= 1072 && cp <= 1103) { pratigaccha cp - 32; }
-    yadi (cp >= 1104 && cp <= 1115) { pratigaccha cp - 80; }
+    yadi (cp >= 1104 && cp <= 1119) { pratigaccha cp - 80; }
+    yadi (cp >= 1137 && cp <= 1153 && cp % 2 == 1) { pratigaccha cp - 1; }
+    yadi (cp >= 1163 && cp <= 1215 && cp % 2 == 1) { pratigaccha cp - 1; }
+    yadi (cp >= 1218 && cp <= 1230 && cp % 2 == 0) { pratigaccha cp - 1; }
+    yadi (cp == 1231) { pratigaccha 1216; }
+    yadi (cp >= 1233 && cp <= 1279 && cp % 2 == 1) { pratigaccha cp - 1; }
     pratigaccha cp;
 }
 
@@ -289,21 +322,26 @@ karyam string_to_upper(s: vakyam) -> vakyam {
             out.yojaya(s[i]);
             i = i + 1;
         } anyatha {
-            mana cp2 = vakya_upper_cp(cp);
-            yadi (cp2 < 128) {
-                out.yojaya(cp2 as u8);
-            } anyatha yadi (cp2 < 2048) {
-                out.yojaya((192 + cp2 / 64) as u8);
-                out.yojaya((128 + cp2 % 64) as u8);
-            } anyatha yadi (cp2 < 65536) {
-                out.yojaya((224 + cp2 / 4096) as u8);
-                out.yojaya((128 + (cp2 / 64) % 64) as u8);
-                out.yojaya((128 + cp2 % 64) as u8);
+            yadi (cp == 223) {
+                out.yojaya(83 as u8);
+                out.yojaya(83 as u8);
             } anyatha {
-                out.yojaya((240 + cp2 / 262144) as u8);
-                out.yojaya((128 + (cp2 / 4096) % 64) as u8);
-                out.yojaya((128 + (cp2 / 64) % 64) as u8);
-                out.yojaya((128 + cp2 % 64) as u8);
+                mana cp2 = vakya_upper_cp(cp);
+                yadi (cp2 < 128) {
+                    out.yojaya(cp2 as u8);
+                } anyatha yadi (cp2 < 2048) {
+                    out.yojaya((192 + cp2 / 64) as u8);
+                    out.yojaya((128 + cp2 % 64) as u8);
+                } anyatha yadi (cp2 < 65536) {
+                    out.yojaya((224 + cp2 / 4096) as u8);
+                    out.yojaya((128 + (cp2 / 64) % 64) as u8);
+                    out.yojaya((128 + cp2 % 64) as u8);
+                } anyatha {
+                    out.yojaya((240 + cp2 / 262144) as u8);
+                    out.yojaya((128 + (cp2 / 4096) % 64) as u8);
+                    out.yojaya((128 + (cp2 / 64) % 64) as u8);
+                    out.yojaya((128 + cp2 % 64) as u8);
+                }
             }
             i = i + w;
         }
@@ -376,33 +414,26 @@ karyam string_parse_int(s: vakyam) -> purnanka, satyam {
 }
 
 karyam string_parse_float(s: vakyam) -> dashamsha, satyam {
+    // Validation syntaxique décimale pure (signe, chiffres, point unique,
+    // exposant), puis conversion exacte par strtod : l'ancien calcul
+    // digit par digit débordait sur les longues mantisses compensées par
+    // l'exposant et perdait des ULP.
     mana n: purnanka = s.dairghyam();
     yadi (n == 0) {
         pratigaccha 0.0, mithya;
     }
-    parivartya neg: satyam = mithya;
     parivartya i: purnanka = 0;
-    mana first: u8 = s[0];
-    yadi (first == 45) {
-        neg = satyam;
-        i = 1;
+    yadi (s[i] == 45 || s[i] == 43) {
+        i = i + 1;
     }
-    anyatha yadi (first == 43) {
-        i = 1;
-    }
-    parivartya value: dashamsha = 0.0;
     parivartya ndigits: purnanka = 0;
     yavat (i < n && s[i] >= 48 && s[i] <= 57) {
-        value = value * 10.0 + (s[i] - 48) as dashamsha;
         ndigits = ndigits + 1;
         i = i + 1;
     }
     yadi (i < n && s[i] == 46) {
         i = i + 1;
-        parivartya scale: dashamsha = 0.1;
         yavat (i < n && s[i] >= 48 && s[i] <= 57) {
-            value = value + ((s[i] - 48) as dashamsha) * scale;
-            scale = scale * 0.1;
             ndigits = ndigits + 1;
             i = i + 1;
         }
@@ -412,45 +443,23 @@ karyam string_parse_float(s: vakyam) -> dashamsha, satyam {
     }
     yadi (i < n && (s[i] == 101 || s[i] == 69)) {
         i = i + 1;
-        parivartya eneg: satyam = mithya;
-        yadi (i < n && s[i] == 45) {
-            eneg = satyam;
+        yadi (i < n && (s[i] == 43 || s[i] == 45)) {
             i = i + 1;
         }
-        anyatha yadi (i < n && s[i] == 43) {
-            i = i + 1;
-        }
-        parivartya exp: purnanka = 0;
         parivartya edigits: purnanka = 0;
         yavat (i < n && s[i] >= 48 && s[i] <= 57) {
-            yadi (exp < 400) {
-                exp = exp * 10 + (s[i] - 48) as purnanka;
-            }
             edigits = edigits + 1;
             i = i + 1;
         }
         yadi (edigits == 0) {
             pratigaccha 0.0, mithya;
         }
-        yadi (eneg) {
-            exp = -exp;
-        }
-        yavat (exp > 0) {
-            value = value * 10.0;
-            exp = exp - 1;
-        }
-        yavat (exp < 0) {
-            value = value / 10.0;
-            exp = exp + 1;
-        }
     }
     yadi (i != n) {
         pratigaccha 0.0, mithya;
     }
-    yadi (neg) {
-        value = -value;
-    }
-    pratigaccha value, satyam;
+    mana v, ok = parse_float_exact(s);
+    pratigaccha v, ok;
 }
 
 karyam string_format_int(n: purnanka) -> vakyam {

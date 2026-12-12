@@ -1,0 +1,17 @@
+// Revue 2.10 — une méthode de structure nommée `push`/`clear` prime sur le
+// dispatch tableau, y compris sur `idam` et sur un receveur `Struct&`.
+rupam Stack { n: purnanka }
+sadhayati Stack {
+    karyam push(x: purnanka) -> shunyam { idam.n = idam.n + x; }
+    karyam clear() -> shunyam { idam.n = 0; }
+    karyam reset() -> shunyam { idam.clear(); }
+}
+karyam do_clear(s: Stack&) -> shunyam { s.clear(); }
+karyam mukhyam() -> purnanka {
+    parivartya s = Stack { n: 10 };
+    s.push(5);
+    s.reset();
+    do_clear(&s);
+    mudraya("%ld\n", s.n);
+    pratigaccha 0;
+}

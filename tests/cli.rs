@@ -860,7 +860,13 @@ fn fetch_installs_from_local_registry() {
         .unwrap();
     assert!(out.status.success(), "fetch : {}", text(&out));
     assert!(String::from_utf8_lossy(&out.stdout).contains("verlib@v1"));
-    assert!(proj.join(".agni-packages/verlib@v1/gfx.ag").is_file());
+    assert!(
+        proj.join(format!(
+            ".agni-packages/{}@v1/gfx.ag",
+            agni::fetch::sanitized_package_name("verlib")
+        ))
+        .is_file()
+    );
     // Le programme résout maintenant le paquet installé.
     let out = w.agnic().arg("run").arg(&main).output().unwrap();
     assert!(out.status.success(), "après fetch : {}", text(&out));
@@ -880,4 +886,116 @@ fn fetch_installs_from_local_registry() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     assert!(text(&out).contains("paquet introuvable"), "{}", text(&out));
+}
+
+/// Revue §4 — une bibliothèque partagée initialise ses globales par un
+/// constructeur `llvm.global_ctors` (aucun `main` ne le ferait).
+#[test]
+fn shared_library_registers_global_initializers() {
+    let w = Work::new("shared_ctor");
+    let src = w.write(
+        "sh.ag",
+        "global parivartya g: purnanka = 42;\n\
+         export karyam get_g() -> purnanka { pratigaccha g; }\n",
+    );
+    let lib = w.path().join("libsh.so");
+    let out = w
+        .agnic()
+        .args(["compile", "--shared", "--emit-llvm", "-o"])
+        .arg(&lib)
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let ll = fs::read_to_string(w.path().join("libsh.ll"))
+        .or_else(|_| fs::read_to_string(w.path().join("libsh.so.ll")))
+        .unwrap_or_default();
+    assert!(
+        ll.contains("@llvm.global_ctors"),
+        "constructeur absent :\n{ll}"
+    );
+    assert!(
+        ll.contains("call void @agni_register_globals()"),
+        "initialiseurs de globales absents du constructeur :\n{ll}"
+    );
+}
+
+/// Revue §5 — le cache de `agnic run` est invalidé par la modification d'un
+/// fichier importé hors du dossier du programme (`../lib.ag`), et un fichier
+/// absent rend une erreur immédiate (aucun parcours récursif du parent).
+#[test]
+fn run_cache_invalidates_on_import_change() {
+    let w = Work::new("run_cache_import");
+    let lib = w.write("lib.ag", "karyam valeur() -> purnanka { pratigaccha 1; }\n");
+    let _main = w.write(
+        "main.ag",
+        "aayaata \"../lib.ag\";\nkaryam mukhyam() -> purnanka { mudraya(\"%ld\\n\", valeur()); pratigaccha 0; }\n",
+    );
+    // main.ag est dans un sous-dossier pour que `../lib.ag` sorte de son dossier.
+    let prog = w.path().join("prog");
+    fs::create_dir_all(&prog).unwrap();
+    let main = prog.join("main.ag");
+    fs::write(&main, "aayaata \"../lib.ag\";\nkaryam mukhyam() -> purnanka { mudraya(\"%ld\\n\", valeur()); pratigaccha 0; }\n").unwrap();
+    let run_val = |w: &Work, main: &PathBuf| {
+        let out = w.agnic().arg("run").arg(main).output().unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(run_val(&w, &main), "1");
+    fs::write(&lib, "karyam valeur() -> purnanka { pratigaccha 2; }\n").unwrap();
+    assert_eq!(
+        run_val(&w, &main),
+        "2",
+        "le cache doit voir ../lib.ag modifié"
+    );
+    // Fichier absent sous un grand dossier : erreur immédiate, pas de scan.
+    let missing = w.path().join("inexistant.ag");
+    let out = w.agnic().arg("run").arg(&missing).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("Impossible de lire"), "{}", text(&out));
+}
+
+/// Revue §5 — `agnic fetch` suit les dépendances transitives des paquets
+/// installés, ne les installe qu'une fois, et le programme les résout.
+#[test]
+fn fetch_installs_transitive_dependencies() {
+    let w = Work::new("fetch_transitive");
+    let registry = w.path().join("registry");
+    let proj = w.path().join("proj");
+    fs::create_dir_all(registry.join("paquet_b")).unwrap();
+    fs::create_dir_all(registry.join("paquet_a")).unwrap();
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(
+        registry.join("paquet_b/b.ag"),
+        "karyam val_b() -> purnanka { pratigaccha 5; }\n",
+    )
+    .unwrap();
+    fs::write(
+        registry.join("paquet_a/a.ag"),
+        "aayaata b from \"paquet_b@v1\";\nkaryam val_a() -> purnanka { pratigaccha val_b() + 1; }\n",
+    )
+    .unwrap();
+    let main = w.write(
+        "proj/main.ag",
+        "aayaata a from \"paquet_a@v1\";\naayaata a from \"paquet_a@v1\";\n\
+         karyam mukhyam() -> purnanka { mudraya(\"%ld\\n\", val_a()); pratigaccha 0; }\n",
+    );
+    let out = w
+        .agnic()
+        .env("AGNI_PACKAGES_DIR", &registry)
+        .args(["fetch"])
+        .arg(&main)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "fetch transitif : {}", text(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        stdout.matches("paquet_a@v1").count(),
+        1,
+        "dédupliqué : {stdout}"
+    );
+    assert!(stdout.contains("paquet_b@v1"), "{stdout}");
+    let out = w.agnic().arg("run").arg(&main).output().unwrap();
+    assert!(out.status.success(), "run transitif : {}", text(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "6");
 }

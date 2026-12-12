@@ -18,6 +18,86 @@ au moment de la correction.
 
 ---
 
+## 0. État au 12 décembre 2026 (corrections §§2–9 + hors fenêtre)
+
+Chaque point ci-dessous a été reproduit avant correction et épinglé par un
+test de non-régression (`tests/programs/{run,fail,panic}/`, tests unitaires
+ou scripts) sauf mention contraire. `cargo test` est vert.
+
+- **§2 (mémoire)** : corrigé — ids de piles conservés jusqu'au retour de
+  fonction (2.1), piles par instance pour les structures racines (2.2),
+  files typées sans conteneurs Data Stack (2.3), poignées de tâche à
+  provenance mourante (2.4), bornes BCE par `(fonction, span)` (2.5),
+  invalidation des faits aux écritures et aux appels (2.6), références
+  relatives bornées et intra-hôte (2.7), `align(N)` avec padding terminal
+  (2.8), promotions vérifiées (2.9), frontière C fermée (2.10–2.11).
+- **§3 (crashs compilateur)** : corrigé — décalages flottants, `offsetof`,
+  chaînes constantes et expressions profondes rejetés proprement ; le
+  pilote tourne sur un thread à grande pile (512 Mio).
+- **§4** : corrigé sauf deux limites maintenues et documentées : les
+  retours longue distance > 256 octets sont rejetés au typage (pas de
+  transport), et la syntaxe IR typée n'a pas migré vers les pointeurs
+  opaques (`ptr`). Le reste (en-tête varint 16 octets, alignements,
+  `T[varint]`, `--shared` avec constructeurs globaux, `.dylib`) est fait.
+- **§5 (CLI/cache/`fetch`)** : corrigé — clé du cache `run` sur le graphe
+  d'imports réel, `fetch` durci (https/git@ seuls, noms assainis, alias
+  de packages transitifs). Reste : aucune éviction du cache `run`
+  (croissance non bornée des binaires cachés, une entrée par source).
+- **§6 (LSP)** : corrigé — bornes de mots (renommage), snapshots de
+  sources par document + symboles d'usage des constantes (définition
+  inter-fichiers déterministe), `range: null`, documents bibliothèque
+  sans `main`, dandas, URI percent-codées, cycle de vie
+  `initialize`/`shutdown`, avertissements en sévérité 2, complétion sur
+  texte incomplet via le dernier programme vérifié.
+- **§7 (stdlib)** : corrigé — `std/mula.ag` n'importe plus SDL3, chaînes
+  terminées par NUL à la frontière `extern`, valeurs copiées dans
+  `Dictionary`/`SlotPool`/`SlicePool`, JSON en builder unique (formats
+  flottants fidèles, `1e999` rejeté, inf/nan → `null`, profondeur 128,
+  UTF-8 validé), regex compilée en VM (motifs invalides rejetés, `[a-\d]`,
+  `{m,n}`, ordre glouton/paresseux, budgets par départ), singletons NFD,
+  casse Unicode étendue sans mapping faux, `string_parse_float` exact,
+  substituts UTF-16 rejetés, dictionnaire anti-tombeaux par réhash,
+  quaternion identité sur axe nul, `csv_parse` en `Option`, `os_run`
+  rend −1 si le programme n'a pas démarré, démos retirées de
+  `exception.ag`. **Reste** : fuite de pile de données par appel à
+  `regex_find` (~400 octets/appel pour un motif trivial, mesurée) — le
+  mécanisme est général (toute allocation de Data Stack faite dans un
+  callelee est comptabilisée au cadre racine et n'est rendue qu'à son
+  retour ; reproduction minimale hors regex dans l'historique de travail),
+  et ni le bloc `kshetra` (incompatible avec les résumés d'échappement dès
+  qu'une méthode reçoit le motif) ni un programme global réutilisé
+  (course entre tâches) ne sont acceptables comme correctifs.
+- **§8** : corrigé sauf le port Windows — playground durci (Content-Type/
+  Host/Origin, sorties bornées en mémoire, sémaphore, `AGNI_NO_CACHE=1`,
+  timeouts socket) ; actions épinglées par SHA (+ Dependabot) ;
+  permissions de release restreintes au job `release` ; Pages publie un
+  site minimal avec `index.html` (brouillons exclus) ; Docker non-root et
+  `std/` hors étape de build ; `agnic compile -O1+` exécute `opt` avant
+  `llc` ; benchmarks honnêtes (conclusion codée supprimée, `run.sh`
+  compile bien en `-O2`, chiffres régénérés dans
+  `benches/comparative/RESULTS.md`) ; lexer auto-hébergé équivalent au
+  lexer Rust sur les 440 fichiers lexables du corpus (441 balayés, 1
+  fichier d'erreur lexicale compté à part) via `selfhost/check-lexer.sh`
+  (`mktemp`, plus de `/tmp/opencode`) ; extension VS Code ramenée à la
+  coloration syntaxique (promesse LSP retirée, LICENSE ajoutée) ;
+  `fuzz_frontend` passe par `compile_to_ir` ; grammaire tree-sitter
+  corrigée et régénérée (`/* */`, dandas hors identifiants, `->`, `.=`).
+  **Reste** : le runtime natif n'est pas porté sous Windows (`runtime.c`
+  POSIX) — la CI Windows est en build+lint seulement, aucun binaire
+  Windows n'est publié, et `agnic compile`/`run` y rendent une erreur
+  explicite (`check` fonctionne).
+- **Hors fenêtre** : corrigé — `.=` (réaffectation de référence) accepte
+  désormais les places champ/élément (`b.r .= &x`, `tab[i] .= null`) ;
+  le refus shared-nothing des tâches ne vise que les références
+  réellement capturées (mentionnées dans le corps ou racines d'une
+  variable mentionnée).
+- **§9 (documentation)** : `TODO.md` (équivalence lexer désormais mesurée
+  par script ; les affirmations LSP multi-documents sont devenues vraies
+  avec §6), `docs/reference.html` (arrondi `string_format_float`,
+  phrase sur les alias devanāgarī, lignes des modules gfx/audio/
+  physics/ui/sdl, `csv_parse` en `Option`), commentaire `std/os.ag`
+  désormais exact après le correctif `os_run`.
+
 ## 1. Corrections apportées (commit `81a62ea`)
 
 - **`agnic format`** : le reflow intra-ligne est retiré (il cassait du code valide).
@@ -356,7 +436,9 @@ Après chaque correction, relancer `cargo test` puis
 
 ## Non reproduits
 
-- Retour longue distance de plus de 256 octets (**[?]**, section 4).
+- Retour longue distance de plus de 256 octets (**[?]**, section 4) :
+  non reproduit comme corruption, mais la limite est désormais appliquée
+  au typage (rejet propre au-delà de 256 octets).
 - Définition inter-fichiers renvoyant vers un **autre** fichier que le bon :
   seule la variante `null` a été reproduite.
 - Courses dans le gestionnaire `SIGSEGV` et dans le redimensionnement de

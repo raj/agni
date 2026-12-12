@@ -1,0 +1,9 @@
+// Hors fenêtre (revue) : l'écriture AU TRAVERS d'un champ optionnel
+// (`b.r = 42`, pas `.=`) reste refusée sans rétrécissement prouvé.
+rupam Box { r: purnanka? }
+karyam mukhyam() -> purnanka {
+    parivartya x: purnanka = 5;
+    parivartya b: Box = Box { r: &x };
+    b.r = 42;
+    pratigaccha 0;
+}

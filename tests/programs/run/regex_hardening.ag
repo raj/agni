@@ -1,0 +1,23 @@
+// Revue §7 : regex durci — motifs invalides qui ne matchent jamais,
+// classe [a-\d], échappements \n \t, quantificateur {m,n}, ordre
+// glouton (ab|a)*, paresseux a.*?, et budgets par départ (long texte).
+aayaata "std/regex.ag";
+karyam mukhyam() -> purnanka {
+    mudraya("%ld %ld %ld %ld %ld\n", regex_is_match("a|b)", "a"), regex_is_match("a|(", "a"), regex_is_match("a|[", "a"), regex_is_match("a|\\", "a"), regex_is_match(")a(|c", "c"));
+    mudraya("%ld %ld %ld %ld %ld\n", regex_is_match("*a", "*a"), regex_is_match("+a", "+a"), regex_is_match("?a", "?a"), regex_is_match("a**", "a*"), regex_is_match("^*", "*"));
+    mudraya("%ld %ld %ld %ld\n", regex_is_match("[a-\\d]", "b"), regex_is_match("[a-\\d]", "5"), regex_is_match("\\n", "\n"), regex_is_match("\\n", "n"));
+    mudraya("%ld %ld %ld %ld\n", regex_is_match("^a{2,3}$", "a"), regex_is_match("^a{2,3}$", "aa"), regex_is_match("^a{2,3}$", "aaa"), regex_is_match("^a{2,3}$", "aaaa"));
+    mudraya("%ld %ld %ld\n", regex_seq("(ab|a)*", 0, 7, "ab", 0).unwrap_or(-1), regex_seq("(aa|a)+", 0, 7, "aa", 0).unwrap_or(-1), regex_seq("a.*?", 0, 4, "abbb", 0).unwrap_or(-1));
+    mana big: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < 30000) { big.yojaya(98 as u8); i = i + 1; }
+    big.yojaya(97 as u8);
+    mudraya("%ld\n", regex_find("a", big));
+    mana s: shreni[u8] = [];
+    i = 0;
+    yavat (i < 600) { s.yojaya(97 as u8); i = i + 1; }
+    s.yojaya(10 as u8); s.yojaya(120 as u8); s.yojaya(97 as u8);
+    s.yojaya(10 as u8); s.yojaya(102 as u8); s.yojaya(111 as u8); s.yojaya(111 as u8);
+    mudraya("%ld\n", regex_find("a.*\nfoo", s));
+    pratigaccha 0;
+}

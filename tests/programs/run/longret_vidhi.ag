@@ -1,0 +1,16 @@
+// Revue 2.11 — même interruption après un appel indirect (`vidhi`).
+karyam inner(x: purnanka) -> purnanka { pratigaccha 99 from outer; }
+karyam call_fn(f: vidhi[purnanka] -> purnanka) -> purnanka {
+    mana x = f(1);
+    mudraya("BUG: call_fn continued after vidhi longret! x=%ld\n", x);
+    pratigaccha x + 1;
+}
+karyam outer() -> purnanka {
+    mana r = call_fn(inner);
+    mudraya("BUG: outer continued! r=%ld\n", r);
+    pratigaccha r + 10;
+}
+karyam mukhyam() -> purnanka {
+    mudraya("outer=%ld\n", outer());
+    pratigaccha 0;
+}

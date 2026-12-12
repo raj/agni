@@ -1,0 +1,13 @@
+// Revue 2.8 — une structure `align(64)` occupe réellement 64 octets dans
+// l'IR : les copies dimensionnées par le layout (file, attente de tâche)
+// ne débordent plus de son alloca (canaris intacts).
+rupam align(64) Aligned { x: purnanka }
+karyam mukhyam() -> purnanka {
+    mana q = queue_new<Aligned>(4);
+    parivartya c1: purnanka = 11111111;
+    parivartya c2: purnanka = 22222222;
+    queue_send(q, Aligned { x: 42 });
+    mana r = queue_recv(q, Aligned { x: 0 });
+    mudraya("sizeof=%ld r=%ld %ld %ld\n", matra(Aligned), r.x, c1, c2);
+    pratigaccha 0;
+}

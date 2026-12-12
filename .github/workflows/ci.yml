@@ -24,15 +24,15 @@ jobs:
     name: Build, lint and test (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           # `llvm-tools` place `llc` et `opt` dans le sysroot rustup : c'est là
           # qu'agnic les cherche quand ils ne sont pas dans le PATH.
           components: rustfmt, clippy, llvm-tools
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       - name: Outils LLVM dans le PATH (secours si le composant llvm-tools manque)
         run: sudo apt-get update && sudo apt-get install -y llvm
@@ -63,11 +63,11 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       - name: cargo-fuzz
         run: cargo install cargo-fuzz --locked
@@ -86,7 +86,7 @@ jobs:
 
       - name: Entrées fautives
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-artifacts
           path: fuzz/artifacts
@@ -95,13 +95,13 @@ jobs:
     name: Build, lint and test (macOS)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy, llvm-tools
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       - name: LLVM dans le PATH
         run: |
@@ -122,17 +122,21 @@ jobs:
           cargo build --release --locked
           target/release/agnic run examples/namaste.ag
 
-  test-windows:
-    name: Build, lint and test (Windows)
+  # Windows : build + lint seulement. Le runtime C est POSIX pur
+    # (mmap/fork/execvp) : `agnic compile`/`run` y rendent une erreur
+    # explicite, donc les tests e2e et l'essai d'exécution ne peuvent
+    # pas y passer — ne pas réactiver avant un port du runtime.
+    test-windows:
+    name: Build and lint (Windows, runtime non porté)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy, llvm-tools
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       - name: gcc (MinGW de Git) dans le PATH
         shell: pwsh
@@ -148,11 +152,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      - name: Tests
-        run: cargo test --locked
-
-      - name: Build (release) et essai
+      - name: Build (release) et frontend seul
         shell: pwsh
         run: |
           cargo build --release --locked
-          target/release/agnic.exe run examples/namaste.ag
+          target/release/agnic.exe --help
+          target/release/agnic.exe check examples/namaste.ag
+          target/release/agnic.exe run examples/namaste.ag 2>&1 | Select-String 'pas encore porté' 

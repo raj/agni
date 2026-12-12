@@ -1,0 +1,10 @@
+// Revue 2.7 — créer une référence relative de pool exige un indice en bornes
+// et un offset qui tient dans le type de stockage : ni troncature silencieuse
+// (65537 en u16 -> pool[1]), ni lecture de l'en-tête (pool[-1]).
+karyam mukhyam() -> purnanka {
+    mana pool: shreni[purnanka] = [10, 20, 30];
+    parivartya grand: purnanka = 65537;
+    mana r: purnanka&<u16 in pool> = &pool[grand];
+    mudraya("%ld\n", r);
+    pratigaccha 0;
+}

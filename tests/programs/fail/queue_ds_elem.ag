@@ -1,0 +1,6 @@
+// Revue 2.3 — une file typée recopie ses éléments octet par octet : une
+// valeur Data Stack y laisserait un pointeur vers la pile de l'émetteur.
+karyam mukhyam() -> purnanka {
+    mana q = queue_new<shreni[purnanka]>(4);
+    pratigaccha 0;
+}

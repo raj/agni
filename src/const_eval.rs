@@ -12,7 +12,27 @@ use crate::ast::{BinOp, ConstDef, Expr, ExprKind, Program, Type, UnOp};
 use crate::diag::Diag;
 use crate::resolve::{explicit_global, qname};
 use crate::ty::{self, FloatKind, IntKind};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+
+/// Profondeur maximale d'évaluation récursive : au-delà, l'expression ou la
+/// chaîne de constantes est refusée plutôt que de faire exploser la pile du
+/// compilateur (une chaîne plate de 3 000 constantes ou de 5 000 termes
+/// `1 + 1 + …` provoquait un débordement brutal).
+const MAX_EVAL_DEPTH: usize = 256;
+
+thread_local! {
+    static EVAL_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Garde de profondeur pour `eval` (décrémentée à la sortie, chemins d'erreur
+/// inclus).
+struct DepthGuard;
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        EVAL_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
 
 /// Valeur d'une expression constante, avec son type.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +140,12 @@ fn value_of(
             path.borrow().join(" -> ")
         )));
     }
+    if path.borrow().len() > MAX_EVAL_DEPTH {
+        return Err(Diag::error(format!(
+            "Erreur de typage : chaîne de constantes trop profonde (plus de {MAX_EVAL_DEPTH} constantes citées) : '{}'",
+            c.name
+        )));
+    }
     path.borrow_mut().push(key.clone());
 
     // Une constante en cite une autre : évaluée à la demande, dans l'espace
@@ -225,14 +251,10 @@ pub fn coerce(v: ConstValue, target: &Type, expr: &Expr) -> Result<ConstValue, S
         (Type::Float(_), ConstValue::Float { value, text, .. }) if literal => {
             let converted = convert(v.clone(), target, false)?;
             match &converted {
-                ConstValue::Float { value: single, .. }
-                    if value.is_finite() && !single.is_finite() =>
-                {
-                    Err(format!(
-                        "{} est hors limites pour le type '{}'",
-                        text, target
-                    ))
-                }
+                ConstValue::Float { value: single, .. } if !single.is_finite() => Err(format!(
+                    "{} est hors limites pour le type '{}'",
+                    text, target
+                )),
                 _ => Ok(converted),
             }
         }
@@ -267,6 +289,18 @@ fn eval(
     consts: &dyn Fn(&str) -> Option<ConstValue>,
     types: &ConstTypes<'_>,
 ) -> Result<ConstValue, String> {
+    let depth = EVAL_DEPTH.with(|d| {
+        let n = d.get() + 1;
+        d.set(n);
+        n
+    });
+    if depth > MAX_EVAL_DEPTH {
+        EVAL_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+        return Err(format!(
+            "expression constante trop profonde (plus de {MAX_EVAL_DEPTH} niveaux d'imbrication)"
+        ));
+    }
+    let _guard = DepthGuard;
     match expr.kind() {
         ExprKind::Number(v) => Ok(ConstValue::Int(i128::from(*v), IntKind::I64)),
         ExprKind::BigInt(v) => Ok(ConstValue::Int(i128::from(*v), IntKind::U64)),
@@ -281,6 +315,13 @@ fn eval(
         ExprKind::SizeOf { ty } => {
             check_known(ty, types)?;
             let (size, _) = ty::layout_size_and_align(ty, types.custom)?;
+            if !IntKind::I64.fits(i128::from(size)) {
+                return Err(format!(
+                    "matra (sizeof) : la taille {} dépasse la plage de '{}'",
+                    size,
+                    IntKind::I64.name()
+                ));
+            }
             Ok(ConstValue::Int(size.into(), IntKind::I64))
         }
         ExprKind::OffsetOf { ty, field } => {
@@ -308,6 +349,13 @@ fn eval(
                     field, struct_name
                 )
             })?;
+            if !IntKind::I64.fits(i128::from(offset)) {
+                return Err(format!(
+                    "विस्थापनम् (offsetof) : le décalage {} dépasse la plage de '{}'",
+                    offset,
+                    IntKind::I64.name()
+                ));
+            }
             Ok(ConstValue::Int(offset.into(), IntKind::I64))
         }
         ExprKind::Cast { expr, ty, checked } => {
@@ -486,6 +534,11 @@ fn int_op(op: BinOp, a: i128, b: i128, k: IntKind) -> Result<ConstValue, String>
             if b == 0 {
                 return Err("modulo par zéro".to_string());
             }
+            // Comme la division : MIN % -1 vaut 0 en i128 mais est indéfini
+            // à la largeur du type (srem trappé sur x86-64).
+            if a == k.min() && b == -1 {
+                return Err(overflow("%"));
+            }
             let v = a.checked_rem(b).ok_or_else(|| overflow("%"))?;
             fits(v, "%")
         }
@@ -566,7 +619,17 @@ fn float_op(op: BinOp, a: f64, b: f64, f: FloatKind) -> Result<ConstValue, Strin
     }
     // Le texte d'un résultat calculé : représentation la plus courte qui
     // retrouve exactement la valeur.
-    Ok(float(value, format!("{value:?}"), f))
+    let result = float(value, format!("{value:?}"), f);
+    // En f32, le résultat peut déborder alors que le calcul en f64 était fini.
+    if let ConstValue::Float { value: v, .. } = &result
+        && !v.is_finite()
+    {
+        return Err(format!(
+            "débordement : le résultat ({value}) n'est pas représentable en '{}'",
+            f.name()
+        ));
+    }
+    Ok(result)
 }
 
 /// Conversion explicite. `checked` : `as` refuse une perte ; `as!` tronque.
@@ -963,5 +1026,46 @@ mod tests {
         // Quel que soit l'ordre de déclaration.
         let src = format!("nityam DERIVE = BASE + 1 ; nityam BASE = 10 ; {MAIN}");
         assert_eq!(eval(&src).unwrap()[0].1, int(11, IntKind::I64));
+    }
+
+    #[test]
+    fn compiler_crashes_are_now_diagnostics() {
+        // Revue §3 : entrées qui faisaient paniquer le compilateur.
+        for (src, needle) in [
+            ("nityam X = 1 << 2.0 ;", "deux entiers"),
+            ("nityam X = 2.0 >> 1 ;", "deux entiers"),
+            (
+                "nityam X = (0 - 9223372036854775807 - 1) % -1 ;",
+                "débordement",
+            ),
+            ("nityam X: f32 = 1e500 ;", "hors limites"),
+            (
+                "nityam A: f32 = 1e38 ; nityam X: f32 = A * 10.0 ;",
+                "débordement",
+            ),
+            (
+                "nityam X = matra(u8[10000000000000000000]);",
+                "dépasse la plage",
+            ),
+        ] {
+            let message = err(&format!("{src} {MAIN}"));
+            assert!(message.contains(needle), "{src} : {message}");
+        }
+        // Chaîne profonde de constantes citées en ordre inverse : refusée
+        // proprement plutôt que débordement de pile. (300 > la limite de 256,
+        // mais le harnais de test n'a pas la grande pile du pilote.)
+        let mut src = String::new();
+        for i in (0..300).rev() {
+            if i == 0 {
+                src.push_str("nityam C0 = 0 ; ");
+            } else {
+                src.push_str(&format!("nityam C{i} = C{} + 1 ; ", i - 1));
+            }
+        }
+        let message = err(&format!("{src} {MAIN}"));
+        assert!(message.contains("trop profonde"), "{message}");
+        // Le cas d'une expression plate de 300 termes est couvert via le
+        // pilote (grande pile) : le harnais de test n'a que 2 Mio de pile et
+        // le typeur y descend récursivement avant l'évaluateur.
     }
 }

@@ -66,8 +66,9 @@ enum Commands {
         #[arg(long)]
         jit: bool,
 
-        /// Arguments transmis au programme, après `--`
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        /// Arguments transmis au programme, après `--` (obligatoire :
+        /// sans lui, `--debug`/`--jit` après le fichier sont appliqués)
+        #[arg(last = true, num_args = 0..)]
         args: Vec<OsString>,
     },
 
@@ -105,7 +106,66 @@ enum Commands {
     },
 }
 
+/// Le pilote s'exécute sur un thread à grande pile : le parser, le typeur et
+/// le codegen descendent récursivement dans l'AST, et une expression plate de
+/// quelques centaines de termes (`1 + 1 + …`) ou 2000 parenthèses dépassaient
+/// la pile principale par défaut (abort, code 134) à toutes les étapes de la
+/// chaîne. La pile virtuelle est réservée paresseusement par l'OS ; en cas
+/// d'échec de création du thread, on retombe sur le thread courant.
+/// Rendu canonique d'un jeton pour `agnic lex`, référence du lexer
+/// auto-hébergé (`selfhost/lexer.ag`) : identique au `Debug` de Rust
+/// sauf l'échappement des chaînes — seuls `"`, `\\`, les contrôles
+/// usuels (`\n` `\r` `\t`) et les autres C0/DEL (`\u{hex}`) sont
+/// échappés ; tout le reste (dont les marques combinantes, que
+/// `escape_debug` échapperait en `\u{...}`) est imprimé tel quel.
+fn format_token_kind(kind: &agni::token::TokenKind) -> String {
+    fn escape(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                    out.push_str(&format!("\\u{{{:x}}}", c as u32));
+                }
+                c => out.push(c),
+            }
+        }
+        out
+    }
+    match kind {
+        agni::token::TokenKind::Ident(s) => format!("Ident(\"{}\")", escape(s)),
+        agni::token::TokenKind::StringLit(s) => format!("StringLit(\"{}\")", escape(s)),
+        agni::token::TokenKind::FloatLit { value, text } => {
+            format!(
+                "FloatLit {{ value: {:?}, text: \"{}\" }}",
+                value,
+                escape(text)
+            )
+        }
+        other => format!("{:?}", other),
+    }
+}
+
 fn main() {
+    match std::thread::Builder::new()
+        .name("agnic".to_string())
+        .stack_size(512 * 1024 * 1024)
+        .spawn(run_cli)
+    {
+        Ok(handle) => {
+            if let Err(payload) = handle.join() {
+                std::panic::resume_unwind(payload);
+            }
+        }
+        Err(_) => run_cli(),
+    }
+}
+
+fn run_cli() {
     let cli = Cli::parse();
 
     match cli.command {
@@ -171,7 +231,7 @@ fn main() {
             match agni::lexer::Lexer::named(&file.to_string_lossy(), &src).tokenize() {
                 Ok(tokens) => {
                     for tok in tokens {
-                        println!("{:?}", tok.kind);
+                        println!("{}", format_token_kind(&tok.kind));
                     }
                 }
                 Err(e) => {
@@ -228,7 +288,7 @@ fn main() {
             // `run` n'écrit RIEN sur stdout en dehors de la sortie du programme :
             // les diagnostics du compilateur vont sur stderr.
             let result = if jit {
-                Compiler::run_jit(&file, &args)
+                Compiler::run_jit(&file, debug, &args)
             } else {
                 Compiler::run(&file, debug, &args)
             };

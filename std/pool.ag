@@ -35,7 +35,7 @@ karyam slice_pool_new<T>() -> SlicePool<T> {
         parivartya start: purnanka = idam.used;
         parivartya i: purnanka = start;
         yavat (i < start + c) {
-            idam.buf[i] = fill;
+            idam.buf[i] = copy(fill);
             i = i + 1;
         }
         idam.used = idam.used + c;
@@ -70,12 +70,12 @@ karyam slot_pool_new<T>() -> SlotPool<T> {
     karyam alloc(default_val: T) -> purnanka {
         yadi (idam.free_list.dairghyam() > 0) {
             mana idx: purnanka = idam.free_list.pop();
-            idam.items[idx] = default_val;
+            idam.items[idx] = copy(default_val);
             idam.live[idx] = 1;
             idam.n = idam.n + 1;
             pratigaccha idx;
         }
-        idam.items.yojaya(default_val);
+        idam.items.yojaya(copy(default_val));
         idam.live.yojaya(1);
         idam.n = idam.n + 1;
         pratigaccha idam.items.dairghyam() - 1;
@@ -90,7 +90,7 @@ karyam slot_pool_new<T>() -> SlotPool<T> {
 
     karyam set(idx: purnanka, value: T) -> satyam {
         yadi (idx >= 0 && idx < idam.live.dairghyam() && idam.live[idx] == 1) {
-            idam.items[idx] = value;
+            idam.items[idx] = copy(value);
             pratigaccha satyam;
         }
         pratigaccha mithya;

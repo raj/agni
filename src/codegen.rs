@@ -113,9 +113,13 @@ struct FnCtx {
     growable_slots: HashMap<String, (i64, String)>,
     /// Prochain identifiant de pile propre (1 = première variable).
     next_stack_id: i64,
-    /// Piles propres des champs de structures racines (P3) :
-    /// (structure, champ) -> (id de pile, alloca du sommet sauvegardé).
-    root_field_stacks: HashMap<(String, String), (i64, String)>,
+    /// Piles propres des champs croissants de structures racines, par
+    /// instance : alloca de l'instance -> champ -> (id de pile, sommet
+    /// sauvegardé). Un identifiant par site d'initialisation littérale,
+    /// transféré de l'alloca temporaire du littéral vers le slot de la
+    /// variable destination à la déclaration/affectation — jamais partagé
+    /// entre deux instances vivantes du même type.
+    root_instance_stacks: HashMap<String, HashMap<String, (i64, String)>>,
     /// Identifiants libérés à la sortie d'une portée `क्षेत्र` (réutilisation
     /// lexicale façon coloration : les portées sœurs partagent le même id).
     free_stack_ids: Vec<i64>,
@@ -139,7 +143,7 @@ impl FnCtx {
             growable_slots: HashMap::new(),
             next_stack_id: 1,
             free_stack_ids: Vec::new(),
-            root_field_stacks: HashMap::new(),
+            root_instance_stacks: HashMap::new(),
             defer_scopes: Vec::new(),
         }
     }
@@ -159,7 +163,9 @@ pub struct CodeGen {
     /// sur les पूर्णाङ्कः. La division est TOUJOURS vérifiée.
     debug_checks: bool,
     /// Spans d'indexation prouvés en bornes par le typeur (BCE, P3).
-    proven_bounds: std::collections::HashSet<crate::diag::Span>,
+    /// Bornes prouvées par le typeur (BCE), rangées par (fonction concrète, span) :
+    /// deux instances d'un même générique partagent leurs spans.
+    proven_bounds: std::collections::HashSet<(String, crate::diag::Span)>,
     /// Départs de lignes des sources (pour les marqueurs de position runtime).
     line_starts: HashMap<usize, Vec<usize>>,
     /// Suppression du prochain contrôle de bornes (posé par les sites
@@ -208,8 +214,21 @@ pub struct CodeGen {
 impl CodeGen {
     /// Fournit les spans d'indexation prouvés en bornes (BCE, P3) : les
     /// contrôles correspondants seront omis à la génération.
-    pub fn set_proven_bounds(&mut self, bounds: std::collections::HashSet<crate::diag::Span>) {
+    pub fn set_proven_bounds(
+        &mut self,
+        bounds: std::collections::HashSet<(String, crate::diag::Span)>,
+    ) {
         self.proven_bounds = bounds;
+    }
+
+    /// Le span d'indexation courant a-t-il été prouvé en bornes pour la
+    /// fonction concrète en cours de génération ? Deux instances d'un même
+    /// générique partagent leurs spans : la clé inclut la fonction.
+    fn bound_proven(&self, span: crate::diag::Span) -> bool {
+        match &self.current_fn_key {
+            Some(key) => self.proven_bounds.contains(&(key.clone(), span)),
+            None => false,
+        }
     }
 
     /// Symbole LLVM d'une fonction par son nom qualifié : symbole C brut si
@@ -287,25 +306,103 @@ impl CodeGen {
         }
     }
 
+    /// Vérifie qu'un offset de référence relative tient dans son type de
+    /// stockage (`i16`/`u32`/…) avant troncature : sans ce contrôle,
+    /// `&pool[65537]` en `u16` désignait silencieusement `pool[1]`.
+    fn emit_relref_range_check(
+        &mut self,
+        off: &str,
+        storage: &Type,
+        out: &mut String,
+    ) -> Result<(), Diag> {
+        let Type::Int(kind) = storage else {
+            return Err(format!(
+                "Erreur interne : stockage de référence relative non entier '{}'",
+                storage
+            ));
+        };
+        let (lo, hi): (i128, i128) = if kind.is_signed() {
+            (kind.min(), kind.max())
+        } else {
+            (0, kind.max())
+        };
+        let below = self.new_reg();
+        out.push_str(&format!("  {} = icmp slt i64 {}, {}\n", below, off, lo));
+        self.emit_panic_if(
+            &below,
+            "référence relative : offset hors de la plage du type de stockage",
+            out,
+        );
+        if kind.is_signed() {
+            let above = self.new_reg();
+            out.push_str(&format!("  {} = icmp sgt i64 {}, {}\n", above, off, hi));
+            self.emit_panic_if(
+                &above,
+                "référence relative : offset hors de la plage du type de stockage",
+                out,
+            );
+        } else {
+            let above = self.new_reg();
+            out.push_str(&format!("  {} = icmp ugt i64 {}, {}\n", above, off, hi));
+            self.emit_panic_if(
+                &above,
+                "référence relative : offset hors de la plage du type de stockage",
+                out,
+            );
+        }
+        Ok(())
+    }
+
+    /// Base (pointeur du premier élément) du pool d'une référence relative,
+    /// résolue depuis les locales — jamais l'adresse de la structure hôte.
+    fn relref_pool_base(
+        &mut self,
+        pool: &str,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        let (pool_slot, pool_ty) = locals
+            .get(pool)
+            .cloned()
+            .ok_or_else(|| format!("Pool '{}' introuvable pour la référence relative", pool))?;
+        let pool_val = self.load_value(&pool_ty, &pool_slot, out);
+        Ok(match &pool_ty {
+            Type::Shreni(e) | Type::FrozenArray(e) | Type::GrowShrinkArray(e) => {
+                self.emit_array_element_ptr_unchecked(&pool_val, "0", e, out)
+            }
+            Type::FixedArray(_, _) => self.emit_fixed_gep(&pool_val, &pool_ty, "0", false, out),
+            other => {
+                return Err(format!(
+                    "Pool de référence relative '{}' : type conteneur non supporté '{}'",
+                    pool, other
+                ));
+            }
+        })
+    }
+
     /// Ligne/colonne (1-based) d'un span, via les départs de lignes cachés.
+    /// Le source est emprunté sur place (`with_source_at`) : aucun clone du
+    /// texte par instruction.
     fn line_col(&mut self, span: crate::diag::Span) -> (usize, usize) {
         let starts = self.line_starts.entry(span.file).or_insert_with(|| {
-            let mut v = vec![0usize];
-            if let Some((_, text)) = crate::diag::source_at(span.file) {
+            crate::diag::with_source_at(span.file, |_name, text| {
+                let mut v = vec![0usize];
                 for (i, b) in text.bytes().enumerate() {
                     if b == b'\n' {
                         v.push(i + 1);
                     }
                 }
-            }
-            v
+                v
+            })
+            .unwrap_or_else(|| vec![0usize])
         });
         let idx = starts.partition_point(|&s| s <= span.start);
         let line = idx;
         let line_start = starts[idx - 1];
-        let col = crate::diag::source_at(span.file)
-            .map(|(_, text)| text[line_start..span.start.min(text.len())].chars().count() + 1)
-            .unwrap_or(1);
+        let col = crate::diag::with_source_at(span.file, |_name, text| {
+            text[line_start..span.start.min(text.len())].chars().count() + 1
+        })
+        .unwrap_or(1);
         (line, col)
     }
 
@@ -324,8 +421,7 @@ impl CodeGen {
             return;
         }
         let (line, col) = self.line_col(span);
-        let file = crate::diag::source_at(span.file)
-            .map(|(name, _)| name.to_string())
+        let file = crate::diag::with_source_at(span.file, |name, _text| name.to_string())
             .unwrap_or_else(|| "?".to_string());
         let loc = format!("{file}:{line}:{col}");
         let idx = self.get_or_create_string(&loc);
@@ -485,47 +581,160 @@ impl CodeGen {
             );
         }
         // 3a. Collecte des cibles de retour longue distance (`return E from fn`).
+        // Parcours exhaustif : toute expression/inspection susceptible de
+        // contenir un bloc armant un retour longue distance (`return E from
+        // fn`), dans n'importe quelle position d'instruction ou d'expression.
         fn collect_longret_targets(stmts: &[Statement], out: &mut HashMap<String, i64>) {
             for s in stmts {
-                match s.kind() {
-                    StatementKind::ReturnFrom { target, .. } => {
-                        let key = explicit_global(target).to_string();
-                        if !out.contains_key(&key) {
-                            let id = (out.len() as i64) + 1;
-                            out.insert(key, id);
-                        }
+                collect_longret_stmt(s, out);
+            }
+        }
+        fn collect_longret_stmt(s: &Statement, out: &mut HashMap<String, i64>) {
+            match s.kind() {
+                StatementKind::ReturnFrom { target, .. } => {
+                    let key = explicit_global(target).to_string();
+                    if !out.contains_key(&key) {
+                        let id = (out.len() as i64) + 1;
+                        out.insert(key, id);
                     }
-                    StatementKind::Scope(b)
-                    | StatementKind::While { body: b, .. }
-                    | StatementKind::For { body: b, .. }
-                    | StatementKind::Defer { body: b }
-                    | StatementKind::Guard { else_body: b, .. } => {
-                        collect_longret_targets(b, out);
-                    }
-                    StatementKind::Expr(e) => collect_longret_expr(e, out),
-                    StatementKind::VarDecl { init, .. }
-                    | StatementKind::TupleDecl { init, .. }
-                    | StatementKind::Assign { expr: init, .. } => collect_longret_expr(init, out),
-                    _ => {}
                 }
+                StatementKind::Return(Some(e)) => collect_longret_expr(e, out),
+                StatementKind::Expr(e)
+                | StatementKind::VarDecl { init: e, .. }
+                | StatementKind::TupleDecl { init: e, .. }
+                | StatementKind::Assign { expr: e, .. }
+                | StatementKind::RefAssign { expr: e, .. }
+                | StatementKind::AssignOp { expr: e, .. } => collect_longret_expr(e, out),
+                StatementKind::FieldAssign { object, expr, .. }
+                | StatementKind::FieldAssignOp { object, expr, .. } => {
+                    collect_longret_expr(object, out);
+                    collect_longret_expr(expr, out);
+                }
+                StatementKind::IndexAssign { array, index, expr } => {
+                    collect_longret_expr(array, out);
+                    collect_longret_expr(index, out);
+                    collect_longret_expr(expr, out);
+                }
+                StatementKind::IndexAssignOp {
+                    array, index, expr, ..
+                } => {
+                    collect_longret_expr(array, out);
+                    collect_longret_expr(index, out);
+                    collect_longret_expr(expr, out);
+                }
+                StatementKind::ChanSend { channel, expr } => {
+                    collect_longret_expr(channel, out);
+                    collect_longret_expr(expr, out);
+                }
+                StatementKind::Scope(b)
+                | StatementKind::Async { body: b, .. }
+                | StatementKind::Defer { body: b } => collect_longret_targets(b, out),
+                StatementKind::For { iter, body, .. } => {
+                    collect_longret_expr(iter, out);
+                    collect_longret_targets(body, out);
+                }
+                StatementKind::While { cond, body } => {
+                    collect_longret_expr(cond, out);
+                    collect_longret_targets(body, out);
+                }
+                StatementKind::Guard { cond, else_body } => {
+                    collect_longret_expr(cond, out);
+                    collect_longret_targets(else_body, out);
+                }
+                StatementKind::ConstFor { body, .. } => collect_longret_targets(body, out),
+                StatementKind::Assert { cond, .. } => collect_longret_expr(cond, out),
+                _ => {}
             }
         }
         fn collect_longret_expr(e: &Expr, out: &mut HashMap<String, i64>) {
             match e.kind() {
                 ExprKind::Block { stmts, .. } => collect_longret_targets(stmts, out),
-                ExprKind::If {
+                ExprKind::Cast { expr, .. }
+                | ExprKind::Unary { expr, .. }
+                | ExprKind::RefOf(expr)
+                | ExprKind::Await(expr)
+                | ExprKind::ChanRecv(expr)
+                | ExprKind::Lambda { body: expr, .. } => collect_longret_expr(expr, out),
+                ExprKind::ConstIf {
+                    cond,
                     then_branch,
                     else_branch,
-                    ..
                 } => {
+                    collect_longret_expr(cond, out);
                     collect_longret_expr(then_branch, out);
                     if let Some(eb) = else_branch {
                         collect_longret_expr(eb, out);
                     }
                 }
-                ExprKind::Match { arms, .. } => {
+                ExprKind::StructInit { fields, .. } => {
+                    for (_, f) in fields {
+                        collect_longret_expr(f, out);
+                    }
+                }
+                ExprKind::FieldAccess { object, .. } => collect_longret_expr(object, out),
+                ExprKind::MethodCall { object, args, .. } => {
+                    collect_longret_expr(object, out);
+                    for a in args {
+                        collect_longret_expr(a, out);
+                    }
+                }
+                ExprKind::ArrayLit(elems) | ExprKind::TupleLit(elems) => {
+                    for el in elems {
+                        collect_longret_expr(el, out);
+                    }
+                }
+                ExprKind::RepeatLit { value, count } => {
+                    collect_longret_expr(value, out);
+                    collect_longret_expr(count, out);
+                }
+                ExprKind::IndexAccess { array, index } => {
+                    collect_longret_expr(array, out);
+                    collect_longret_expr(index, out);
+                }
+                ExprKind::Binary { left, right, .. } => {
+                    collect_longret_expr(left, out);
+                    collect_longret_expr(right, out);
+                }
+                ExprKind::Call { args, .. } => {
+                    for a in args {
+                        collect_longret_expr(a, out);
+                    }
+                }
+                ExprKind::CallValue { callee, args } => {
+                    collect_longret_expr(callee, out);
+                    for a in args {
+                        collect_longret_expr(a, out);
+                    }
+                }
+                ExprKind::EnumVariant {
+                    payload: Some(p), ..
+                } => {
+                    collect_longret_expr(p, out);
+                }
+                ExprKind::EnumVariant { .. } => {}
+                ExprKind::If {
+                    cond,
+                    then_branch,
+                    else_branch,
+                } => {
+                    collect_longret_expr(cond, out);
+                    collect_longret_expr(then_branch, out);
+                    if let Some(eb) = else_branch {
+                        collect_longret_expr(eb, out);
+                    }
+                }
+                ExprKind::Match { expr, arms } => {
+                    collect_longret_expr(expr, out);
                     for arm in arms {
                         collect_longret_expr(&arm.body, out);
+                    }
+                }
+                ExprKind::Range { start, end, .. } => {
+                    if let Some(s) = start {
+                        collect_longret_expr(s, out);
+                    }
+                    if let Some(en) = end {
+                        collect_longret_expr(en, out);
                     }
                 }
                 _ => {}
@@ -615,8 +824,38 @@ impl CodeGen {
 
         // Déclarations des types de structures : les champs रूपम् / जाति sont
         // EMBARQUÉS par valeur (`%struct.Out = type { %struct.In, i64 }`).
+        // Une structure `align(N)` reçoit un champ de bourrage final pour que
+        // la taille LLVM égale la taille du layout déclaré : sinon les copies
+        // dimensionnées par le layout débordent de l'alloca.
         for s in &program.structs {
-            let field_tys: Vec<String> = s.fields.iter().map(|f| self.llvm_type(&f.ty)).collect();
+            let mut field_tys: Vec<String> =
+                s.fields.iter().map(|f| self.llvm_type(&f.ty)).collect();
+            if s.align > 0 {
+                let name = qname(s.namespace.as_deref(), &s.name);
+                if let Ok((declared_size, _)) =
+                    self.layout_size_and_align(&Type::Custom(name.clone()))
+                {
+                    // Taille naturelle (sans l'arrondi déclaré).
+                    let mut offset: u64 = 0;
+                    let mut max_align: u64 = 1;
+                    let mut natural_ok = true;
+                    for f in &s.fields {
+                        if let Ok((fsize, falign)) = self.layout_size_and_align(&f.ty) {
+                            offset = offset.div_ceil(falign) * falign + fsize;
+                            max_align = max_align.max(falign);
+                        } else {
+                            natural_ok = false;
+                            break;
+                        }
+                    }
+                    if natural_ok {
+                        let natural = offset.div_ceil(max_align) * max_align;
+                        if declared_size > natural {
+                            field_tys.push(format!("[{} x i8]", declared_size - natural));
+                        }
+                    }
+                }
+            }
             full_ll.push_str(&format!(
                 "{} = type {{ {} }}\n",
                 struct_type_name(&qname(s.namespace.as_deref(), &s.name)),
@@ -688,6 +927,25 @@ impl CodeGen {
 
         full_ll.push_str(&self.aux_functions);
         full_ll.push_str(&fn_output);
+
+        // Bibliothèque partagée (pas de `main`) : un constructeur
+        // `llvm.global_ctors` initialise les globales et le runtime à la
+        // chargement, comme le prologue de `main` le fait pour un exécutable.
+        let has_main = program
+            .functions
+            .iter()
+            .any(|f| crate::resolve::fn_key(f) == "main");
+        if !has_main {
+            let mut ctor = String::from("define void @agni_ctor() {\nentry:\n");
+            if !program.globals.is_empty() {
+                ctor.push_str("  call void @agni_register_globals()\n");
+            }
+            ctor.push_str("  call void @agni_init()\n  ret void\n}\n\n");
+            full_ll.push_str(&ctor);
+            full_ll.push_str(
+                "@llvm.global_ctors = appending global [1 x { i32, void ()*, i8* }] [{ i32, void ()*, i8* } { i32 65535, void ()* @agni_ctor, i8* null }]\n",
+            );
+        }
         Ok(full_ll)
     }
 
@@ -921,12 +1179,18 @@ impl CodeGen {
     fn alloca(&mut self, ty: &Type) -> String {
         let reg = self.new_reg();
         let ty_str = self.llvm_type(ty);
-        self.ctx.pending_allocas.push(format!(
-            "  {} = alloca {}, align {}\n",
-            reg,
-            ty_str,
-            llvm_align(ty)
-        ));
+        // Alignement du layout (struct `align(N)` incluse), au moins 8 pour
+        // rester compatible avec les load/store d'agrégats émis à align 8.
+        let align = match ty {
+            Type::Custom(_) => self
+                .layout_size_and_align(ty)
+                .map(|(_, a)| (a as usize).max(8))
+                .unwrap_or_else(|_| llvm_align(ty)),
+            _ => llvm_align(ty),
+        };
+        self.ctx
+            .pending_allocas
+            .push(format!("  {} = alloca {}, align {}\n", reg, ty_str, align));
         reg
     }
 
@@ -976,6 +1240,9 @@ impl CodeGen {
         idx: &str,
         out: &mut String,
     ) -> String {
+        if self.suppress_bounds {
+            return self.emit_array_element_ptr_unchecked(slot, idx, elem_ty, out);
+        }
         let len = self.bounded_header_len(slot, ty, out);
         self.emit_bounds_check(idx, &len, out);
         self.emit_array_element_ptr_unchecked(slot, idx, elem_ty, out)
@@ -1024,6 +1291,9 @@ impl CodeGen {
 
     /// Pointeur d'élément d'un `T[..]` contrôlé contre la longueur.
     fn dyn_elem_ptr(&mut self, arr: &str, idx: &str, elem_ty: &Type, out: &mut String) -> String {
+        if self.suppress_bounds {
+            return self.dyn_elem_ptr_unchecked(arr, idx, elem_ty, out);
+        }
         let len = self.new_reg();
         out.push_str(&format!(
             "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -1063,7 +1333,8 @@ impl CodeGen {
         Ok(r)
     }
 
-    /// Données d'un `u8[varint]` (offset fixe 10) et longueur décodée.
+    /// Données d'un `T[varint]` (offset fixe 16, alignement naturel préservé)
+    /// et longueur décodée.
     fn varint_parts(&mut self, arr: &str, out: &mut String) -> (String, String) {
         let len = self.new_reg();
         out.push_str(&format!(
@@ -1074,7 +1345,7 @@ impl CodeGen {
         out.push_str(&format!("  {} = bitcast i64* {} to i8*\n", bytes, arr));
         let data = self.new_reg();
         out.push_str(&format!(
-            "  {} = getelementptr inbounds i8, i8* {}, i64 10\n",
+            "  {} = getelementptr inbounds i8, i8* {}, i64 16\n",
             data, bytes
         ));
         (data, len)
@@ -1087,6 +1358,10 @@ impl CodeGen {
         elem_ty: &Type,
         out: &mut String,
     ) -> String {
+        if self.suppress_bounds {
+            // Site prouvé (BCE) : ni contrôle, ni lecture de longueur morte.
+            return self.emit_array_element_ptr_unchecked(arr, idx, elem_ty, out);
+        }
         let len = self.new_reg();
         out.push_str(&format!(
             "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -1450,6 +1725,7 @@ impl CodeGen {
                 Type::Slice(_)
                 | Type::FixedArray(_, _)
                 | Type::BoundedArray(_, _)
+                | Type::DynBoundedArray(_)
                 | Type::Shreni(_)
                 | Type::FrozenArray(_)
                 | Type::VarintArray(_)
@@ -1781,6 +2057,7 @@ impl CodeGen {
                         ));
                         let diff = self.new_reg();
                         out.push_str(&format!("  {} = sub i64 {}, {}\n", diff, fp, bp));
+                        self.emit_relref_range_check(&diff, &storage, out)?;
                         let off =
                             self.emit_convert(&diff, &Type::Int(IntKind::I64), &storage, out)?;
                         return Ok((off, target.clone()));
@@ -1790,40 +2067,40 @@ impl CodeGen {
                             let (obj_ptr, sname) = self.generate_struct_ptr(object, locals, out)?;
                             let (f_ptr, f_ty2) = self.field_ptr(&obj_ptr, &sname, field, out)?;
                             let elem = match &f_ty2 {
-                                Type::Shreni(e)
-                                | Type::FrozenArray(e)
-                                | Type::GrowShrinkArray(e)
-                                | Type::FixedArray(e, _)
-                                | Type::BoundedArray(e, _)
-                                | Type::Slice(e) => (**e).clone(),
+                                Type::FixedArray(e, _) | Type::BoundedArray(e, _) => (**e).clone(),
                                 other => {
                                     return Err(format!(
-                                        "Référence auto-relative : champ conteneur attendu, trouvé '{}'",
+                                        "Référence auto-relative : élément d'un conteneur indirect '{}' refusé (l'offset ne suivrait pas une copie de l'hôte) ; seuls les tableaux en ligne T[k] et T[..k] le sont",
                                         other
                                     ));
                                 }
                             };
-                            let (esz, _) = self.layout_size_and_align(&elem)?;
                             let (iv, it) = self.generate_expr(index, locals, out)?;
                             let iv64 =
                                 self.emit_convert(&iv, &it, &Type::Int(IntKind::I64), out)?;
+                            // Adresse réelle de l'élément (bornes incluses),
+                            // puis offset depuis la base de l'hôte.
+                            let elem_ptr = match &f_ty2 {
+                                Type::FixedArray(_, _) => {
+                                    self.emit_fixed_gep(&f_ptr, &f_ty2, &iv64, true, out)
+                                }
+                                _ => self.bounded_elem_ptr(&f_ptr, &f_ty2, &elem, &iv64, out),
+                            };
                             let sty = self.llvm_type(&Type::Custom(sname.clone()));
-                            let fp = self.new_reg();
+                            let ety = self.llvm_type(&elem);
+                            let ep = self.new_reg();
                             out.push_str(&format!(
                                 "  {} = ptrtoint {}* {} to i64\n",
-                                fp, sty, f_ptr
+                                ep, ety, elem_ptr
                             ));
                             let bp = self.new_reg();
                             out.push_str(&format!(
                                 "  {} = ptrtoint {}* {} to i64\n",
                                 bp, sty, obj_ptr
                             ));
-                            let d0 = self.new_reg();
-                            out.push_str(&format!("  {} = sub i64 {}, {}\n", d0, fp, bp));
-                            let prod = self.new_reg();
-                            out.push_str(&format!("  {} = mul i64 {}, {}\n", prod, iv64, esz));
                             let diff = self.new_reg();
-                            out.push_str(&format!("  {} = add i64 {}, {}\n", diff, d0, prod));
+                            out.push_str(&format!("  {} = sub i64 {}, {}\n", diff, ep, bp));
+                            self.emit_relref_range_check(&diff, &storage, out)?;
                             let off =
                                 self.emit_convert(&diff, &Type::Int(IntKind::I64), &storage, out)?;
                             return Ok((off, target.clone()));
@@ -1837,7 +2114,31 @@ impl CodeGen {
                         unreachable!()
                     };
                     let (iv, it) = self.generate_expr(index, locals, out)?;
-                    let off = self.emit_convert(&iv, &it, &storage, out)?;
+                    let iv64 = self.emit_convert(&iv, &it, &Type::Int(IntKind::I64), out)?;
+                    // Bornes du pool et plage du type de stockage, avant
+                    // troncature : ni `pool[65537]` en u16, ni `pool[-1]`.
+                    if let Some((pool_slot, pool_ty)) = locals.get(pool).cloned() {
+                        let saved_suppress = self.suppress_bounds;
+                        self.suppress_bounds = false;
+                        match &pool_ty {
+                            Type::Shreni(_) | Type::FrozenArray(_) | Type::GrowShrinkArray(_) => {
+                                let pool_val = self.load_value(&pool_ty, &pool_slot, out);
+                                let len = self.new_reg();
+                                out.push_str(&format!(
+                                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                                    len, pool_val
+                                ));
+                                self.emit_bounds_check(&iv64, &len, out);
+                            }
+                            Type::FixedArray(_, k) => {
+                                self.emit_bounds_check(&iv64, &k.to_string(), out);
+                            }
+                            _ => {}
+                        }
+                        self.suppress_bounds = saved_suppress;
+                    }
+                    self.emit_relref_range_check(&iv64, &storage, out)?;
+                    let off = self.emit_convert(&iv64, &Type::Int(IntKind::I64), &storage, out)?;
                     return Ok((off, target.clone()));
                 }
                 _ => {}
@@ -2207,23 +2508,45 @@ impl CodeGen {
         (id, saved_slot)
     }
 
-    /// Pile propre d'un champ croissant de structure racine (P3) : créée à la
-    /// première initialisation dans la fonction, restaurée comme les piles
-    /// des variables croissantes (entrée `growables`).
-    fn root_field_stack(
+    /// Pile propre d'un champ croissant d'une instance précise de structure
+    /// racine (P3) : un nouvel identifiant par site d'initialisation
+    /// littérale, enregistré sous l'alloca de l'instance (le temporaire du
+    /// littéral, transféré ensuite vers le slot destination). Restaurée
+    /// comme les piles des variables croissantes (entrée `growables`).
+    fn root_instance_stack(
         &mut self,
-        struct_name: &str,
+        instance: &str,
         field: &str,
         out: &mut String,
     ) -> (i64, String) {
-        let key = (struct_name.to_string(), field.to_string());
-        if let Some(v) = self.ctx.root_field_stacks.get(&key) {
-            return v.clone();
-        }
         let (id, saved) = self.declare_growable_slot(out);
         self.ctx.growables.push((id, saved.clone()));
-        self.ctx.root_field_stacks.insert(key, (id, saved.clone()));
+        self.ctx
+            .root_instance_stacks
+            .entry(instance.to_string())
+            .or_default()
+            .insert(field.to_string(), (id, saved.clone()));
         (id, saved)
+    }
+
+    /// Transfère les piles racines enregistrées pour un temporaire de
+    /// littéral vers le slot de la variable qui reçoit la structure.
+    fn transfer_root_instance(&mut self, from: &str, to: &str) {
+        if from == to {
+            return;
+        }
+        if let Some(fields) = self.ctx.root_instance_stacks.remove(from) {
+            self.ctx.root_instance_stacks.insert(to.to_string(), fields);
+        }
+    }
+
+    /// Oublie la pile racine d'un champ réaffecté : sa valeur vient alors
+    /// d'un autre stockage (pile commune ou autre instance) et le push
+    /// doit retomber sur le chemin générique par champ.
+    fn forget_root_instance_field(&mut self, instance: &str, field: &str) {
+        if let Some(fields) = self.ctx.root_instance_stacks.get_mut(instance) {
+            fields.remove(field);
+        }
     }
 
     /// Libère les identifiants des piles propres déclarées depuis `from`
@@ -2234,11 +2557,20 @@ impl CodeGen {
             .iter()
             .map(|(id, _)| *id)
             .collect();
-        for id in freed {
-            let still_live = self.ctx.growables[..from].iter().any(|(x, _)| *x == id);
-            if !still_live && !self.ctx.free_stack_ids.contains(&id) {
-                self.ctx.free_stack_ids.push(id);
+        for id in &freed {
+            let still_live = self.ctx.growables[..from].iter().any(|(x, _)| x == id);
+            if !still_live && !self.ctx.free_stack_ids.contains(id) {
+                self.ctx.free_stack_ids.push(*id);
             }
+        }
+        // Les piles racines de ces identifiants ne sont plus adressables :
+        // purger leurs enregistrements pour qu'aucun push ultérieur ne les
+        // réutilise par un slot d'instance survivant.
+        if !freed.is_empty() {
+            self.ctx.root_instance_stacks.retain(|_, fields| {
+                fields.retain(|_, (id, _)| !freed.contains(id));
+                !fields.is_empty()
+            });
         }
     }
 
@@ -2496,8 +2828,7 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
-                self.suppress_bounds = self.proven_bounds.contains(&expr.span)
-                    || self.proven_bounds.contains(&index.span);
+                self.suppress_bounds = self.bound_proven(expr.span);
                 let result = match &arr_ty {
                     Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
                         let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, elem_ty, out);
@@ -2663,7 +2994,9 @@ impl CodeGen {
             fpreg, callee_val, fnty
         ));
         let arg_parts = self.generate_args(args, &params, locals, out)?;
-        Ok(self.emit_call(&fpreg, &ret, &arg_parts, out))
+        let result = self.emit_call(&fpreg, &ret, &arg_parts, out);
+        self.emit_longret_check(locals, out)?;
+        Ok(result)
     }
 
     /// Émet un appel de fonction / méthode Agni. Un résultat रूपम् / जाति
@@ -2695,7 +3028,7 @@ impl CodeGen {
                 out.push_str(&format!("  store {} {}, {}* {}\n", ty_str, v, ty_str, tmp));
                 (tmp, ret_ty.clone())
             }
-            Type::FixedArray(_, _) | Type::Slice(_) => {
+            Type::FixedArray(_, _) | Type::Slice(_) | Type::BoundedArray(_, _) => {
                 let ty_str = self.llvm_type(ret_ty);
                 let v = self.new_reg();
                 out.push_str(&format!(
@@ -3014,6 +3347,8 @@ impl CodeGen {
 
     /// Méthode d'une रूपम् désignée par son nom qualifié `struct_key`.
     fn generate_method(&mut self, struct_key: &str, f: &Function) -> Result<String, Diag> {
+        // Clé des bornes prouvées (BCE) : même forme qu'au typage.
+        self.current_fn_key = Some(format!("{struct_key}::{}", f.name));
         // Premier paramètre : pointeur sur l'instance de l'appelant (इदम् / idam),
         // NON copié (mutations visibles, comme `&mut self`).
         let self_ty = self.custom_ty(struct_key);
@@ -3064,7 +3399,8 @@ impl CodeGen {
                 .zip(&f.params)
                 .map(|(p, param)| {
                     if param.ty == Type::Satyam {
-                        p.replacen("i1", "zeroext i1", 1)
+                        // Attribut APRÈS le type : `i1 zeroext %arg.0`.
+                        p.replacen("i1 ", "i1 zeroext ", 1)
                     } else {
                         p
                     }
@@ -3422,10 +3758,7 @@ impl CodeGen {
                 self.emit_promote_shreni_body(elem_ty, &mut body)?
             }
             Type::DynBoundedArray(elem_ty) => self.emit_promote_dyn_body(elem_ty, &mut body)?,
-            Type::VarintArray(elem) => {
-                let (esz, _) = self.layout_size_and_align(elem)?;
-                self.emit_promote_varint_body(&mut body, esz)?
-            }
+            Type::VarintArray(elem) => self.emit_promote_varint_body(elem, &mut body)?,
             Type::FixedArray(elem_ty, k) => {
                 self.emit_promote_fixed_body(&ty_llvm, elem_ty, *k, &mut body)?
             }
@@ -3492,7 +3825,8 @@ impl CodeGen {
     /// à décalage 16.
     /// Promotion d'un `u8[varint]` : clone runtime (`10 + len` octets,
     /// longueur décodée), aucun élément composite à promouvoir (u8).
-    fn emit_promote_varint_body(&mut self, body: &mut String, elem_size: u64) -> Result<(), Diag> {
+    fn emit_promote_varint_body(&mut self, elem_ty: &Type, body: &mut String) -> Result<(), Diag> {
+        let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
         let arr = self.new_reg();
         body.push_str(&format!("  {} = load i64*, i64** %arg.ptr, align 8\n", arr));
         let cloned = self.new_reg();
@@ -3507,6 +3841,44 @@ impl CodeGen {
                 cloned, arr, elem_size
             ));
         }
+        // Garde `cloned != arr` comme les autres promotions : si la valeur
+        // vivait déjà sous `entry_top` (paramètre retourné tel quel), elle
+        // n'a pas été clonée et son adresse ne doit pas être décalée.
+        let changed = self.new_reg();
+        body.push_str(&format!(
+            "  {} = icmp ne i64* {}, {}\n",
+            changed, cloned, arr
+        ));
+        let lbl_clone = self.new_label("prom.varint");
+        let lbl_done = self.new_label("prom.varintdone");
+        body.push_str(&format!(
+            "  br i1 {}, label %{}, label %{}\n{}:\n",
+            changed, lbl_clone, lbl_done, lbl_clone
+        ));
+        if self.ty_holds_ds(elem_ty) {
+            // Éléments composites : promotion récursive de chacun (données à
+            // +16 octets, après l'en-tête LEB128 réservé).
+            let elem_llvm = self.llvm_type(elem_ty);
+            let elem_helper = self.ensure_promote_helper(elem_ty)?;
+            let len = self.new_reg();
+            body.push_str(&format!(
+                "  {} = call i64 @agni_varint_len(i64* {})\n",
+                len, cloned
+            ));
+            let data_i8 = self.new_reg();
+            body.push_str(&format!("  {} = bitcast i64* {} to i8*\n", data_i8, cloned));
+            let data_elem = self.new_reg();
+            body.push_str(&format!(
+                "  {} = getelementptr inbounds i8, i8* {}, i64 16\n",
+                data_elem, data_i8
+            ));
+            let data_typed = self.new_reg();
+            body.push_str(&format!(
+                "  {} = bitcast i8* {} to {}*\n",
+                data_typed, data_elem, elem_llvm
+            ));
+            self.emit_promote_index_loop(&len, &elem_llvm, &data_typed, &elem_helper, false, body);
+        }
         let c_int = self.new_reg();
         body.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", c_int, cloned));
         let f_int = self.new_reg();
@@ -3517,7 +3889,10 @@ impl CodeGen {
             "  store i64* {}, i64** %arg.ptr, align 8\n",
             f_ptr
         ));
-        body.push_str("  ret void\n");
+        body.push_str(&format!(
+            "  br label %{}\n{}:\n  ret void\n",
+            lbl_done, lbl_done
+        ));
         Ok(())
     }
 
@@ -3664,14 +4039,19 @@ impl CodeGen {
                 "  {} = getelementptr inbounds {}, {}* %arg.ptr, i32 0, i32 1\n",
                 data, arr_llvm, arr_llvm
             ));
-            self.emit_promote_index_loop(
-                &k.to_string(),
-                &elem_llvm,
-                &data,
-                &elem_helper,
-                false,
-                body,
-            );
+            // Longueur EFFECTIVE en champ 0, pas la capacité statique k :
+            // les cases au-delà de len ne sont pas initialisées.
+            let len_ptr = self.new_reg();
+            body.push_str(&format!(
+                "  {} = getelementptr inbounds {}, {}* %arg.ptr, i32 0, i32 0\n",
+                len_ptr, arr_llvm, arr_llvm
+            ));
+            let len = self.new_reg();
+            body.push_str(&format!(
+                "  {} = load i64, i64* {}, align 8\n",
+                len, len_ptr
+            ));
+            self.emit_promote_index_loop(&len, &elem_llvm, &data, &elem_helper, false, body);
         }
         body.push_str("  ret void\n");
         Ok(())
@@ -3865,6 +4245,11 @@ impl CodeGen {
                 }
                 let slot = self.alloca(&var_ty);
                 self.store_value(&var_ty, &val, &slot, out)?;
+                // Instance racine déclarée par un littéral : ses piles
+                // propres passent du temporaire au slot de la variable.
+                if matches!(init.kind(), ExprKind::StructInit { .. }) {
+                    self.transfer_root_instance(&val, &slot);
+                }
                 locals.insert(name.clone(), (slot, var_ty));
                 Ok(false)
             }
@@ -3989,13 +4374,103 @@ impl CodeGen {
                 }
                 let (val, _) = self.generate_expr_for_target(expr, &var_ty, locals, out)?;
                 self.store_value(&var_ty, &val, &slot, out)?;
+                // Réaffectation par un littéral racine : les piles propres
+                // sont celles du nouveau littéral, pas de l'ancienne valeur.
+                if matches!(expr.kind(), ExprKind::StructInit { .. }) {
+                    self.transfer_root_instance(&val, &slot);
+                }
                 Ok(false)
             }
-            StatementKind::RefAssign { name, expr } => {
+            StatementKind::RefAssign { place, expr } => {
                 // `r .= &x` (étape 9) : réaffectation de la référence elle-même.
-                let (slot, var_ty) = match locals.get(name).cloned() {
+                match place.kind() {
+                    ExprKind::FieldAccess { object, field } => {
+                        let (obj_ptr, struct_name) =
+                            self.generate_struct_ptr(object, locals, out)?;
+                        let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                        if !matches!(f_ty, Type::Ref { .. } | Type::RelRef { .. }) {
+                            return Err(format!(
+                                "`.=` (réaffectation de référence) exige un champ de type référence, '{field}' est de type '{f_ty}'"
+                            ));
+                        }
+                        let (val, _) = self.generate_expr_for_target(expr, &f_ty, locals, out)?;
+                        self.store_value(&f_ty, &val, &f_ptr, out)?;
+                        self.forget_root_instance_field(&obj_ptr, field);
+                        return Ok(false);
+                    }
+                    ExprKind::IndexAccess { array, index } => {
+                        let (arr_val, arr_ty) = self.generate_expr(array, locals, out)?;
+                        let (arr_val, arr_ty) = self.deref_if_ref(arr_val, &arr_ty, out);
+                        let (elem_ty, fixed_container) = match &arr_ty {
+                            Type::Shreni(e)
+                            | Type::FrozenArray(e)
+                            | Type::GrowShrinkArray(e) => ((**e).clone(), None),
+                            Type::FixedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
+                            Type::BoundedArray(e, _) => ((**e).clone(), Some(arr_ty.clone())),
+                            Type::DynBoundedArray(e) => {
+                                ((**e).clone(), Some(arr_ty.clone()))
+                            }
+                            Type::VarintArray(e) => ((**e).clone(), Some(arr_ty.clone())),
+                            Type::Slice(e) => ((**e).clone(), Some(arr_ty.clone())),
+                            other => {
+                                return Err(format!(
+                                    "L'indexation attend une श्रेणी (tableau), trouvé {}",
+                                    other
+                                ));
+                            }
+                        };
+                        if !matches!(elem_ty, Type::Ref { .. } | Type::RelRef { .. }) {
+                            return Err(format!(
+                                "`.=` (réaffectation de référence) exige un élément de type référence, trouvé '{}'",
+                                elem_ty
+                            ));
+                        }
+                        let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
+                        let idx_val = self
+                            .emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
+                        let (val, _) =
+                            self.generate_expr_for_target(expr, &elem_ty, locals, out)?;
+                        self.suppress_bounds = self.bound_proven(index.span);
+                        let ptr = match &fixed_container {
+                            Some(ct) => match ct {
+                                Type::Slice(elem_ty) => {
+                                    let (base, len) =
+                                        self.slice_field_ptrs(&arr_val, elem_ty, out);
+                                    self.emit_bounds_check(&idx_val, &len, out);
+                                    self.emit_elem_gep(&base, &idx_val, elem_ty, out)
+                                }
+                                Type::BoundedArray(elem_ty, _) => {
+                                    self.bounded_elem_ptr(&arr_val, ct, elem_ty, &idx_val, out)
+                                }
+                                Type::DynBoundedArray(elem_ty) => {
+                                    self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
+                                }
+                                Type::VarintArray(_) => {
+                                    self.varint_elem_ptr(&arr_val, &idx_val, &elem_ty, out)?
+                                }
+                                _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
+                            },
+                            None => {
+                                self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out)
+                            }
+                        };
+                        self.suppress_bounds = false;
+                        self.store_value(&elem_ty, &val, &ptr, out)?;
+                        return Ok(false);
+                    }
+                    _ => {}
+                }
+                let name = match place.kind() {
+                    ExprKind::Variable(name) => name.clone(),
+                    _ => {
+                        return Err(
+                            "Cible de réaffectation de référence invalide".to_string()
+                        )
+                    }
+                };
+                let (slot, var_ty) = match locals.get(&name).cloned() {
                     Some(x) => x,
-                    None => match self.global_slot_addr(name, out)? {
+                    None => match self.global_slot_addr(&name, out)? {
                         Some(x) => x,
                         None => {
                             return Err(format!("Variable non déclarée : '{}'", name));
@@ -4022,13 +4497,23 @@ impl CodeGen {
                 // Champ de type référence : `b.r = v` écrit AU TRAVERS (dans
                 // le stockage désigné par la référence).
                 let (dst, dst_ty) = match &f_ty {
-                    Type::RelRef { pointee, .. } => {
+                    Type::RelRef {
+                        pointee, pool, ..
+                    } => {
                         if matches!(expr.kind(), ExprKind::RefOf(_)) {
                             // Réaffectation du champ : l'offset est stocké dans le champ.
                             (f_ptr.clone(), f_ty.clone())
                         } else {
                             let off = self.load_value(&f_ty, &f_ptr, out);
-                            let (ptr, _) = self.relref_to_ptr(&f_ty, &off, &obj_ptr, out)?;
+                            // Base : le pool désigné, jamais l'hôte (écrire au
+                            // travers d'un champ de pool visait sinon le champ
+                            // voisin de la structure).
+                            let base = if pool.is_empty() {
+                                obj_ptr.clone()
+                            } else {
+                                self.relref_pool_base(pool, locals, out)?
+                            };
+                            let (ptr, _) = self.relref_to_ptr(&f_ty, &off, &base, out)?;
                             (ptr, (**pointee).clone())
                         }
                     }
@@ -4040,6 +4525,11 @@ impl CodeGen {
                 };
                 let (val, _) = self.generate_expr_for_target(expr, &dst_ty, locals, out)?;
                 self.store_value(&dst_ty, &val, &dst, out)?;
+                // Le champ vient d'être réaffecté depuis un autre stockage :
+                // sa pile racine éventuelle n'est plus la sienne.
+                if dst == f_ptr {
+                    self.forget_root_instance_field(&obj_ptr, field);
+                }
                 Ok(false)
             }
             StatementKind::Defer { body } => {
@@ -4110,8 +4600,12 @@ impl CodeGen {
                     self.emit_growable_restores(growable0, out);
                     out.push_str(&format!("  br label %{}\n", cond_lbl));
                 }
-                self.release_growable_ids_from(growable0);
-                self.ctx.growables.truncate(growable0);
+                // Pas de libération d'identifiants ici : une tranche, une
+                // référence ou un champ rangé dans une variable extérieure
+                // depuis le corps peut encore viser ces piles. Leurs entrées
+                // restent dans `growables` jusqu'au retour de fonction
+                // (restaurations de sortie), seuls les sommets sont ramenés
+                // à chaque itération ci-dessus.
 
                 out.push_str(&format!("{}:\n", end_lbl));
                 Ok(false)
@@ -4329,7 +4823,7 @@ impl CodeGen {
                     t => t.clone(),
                 };
                 let (val, _) = self.generate_expr_for_target(expr, &store_ty, locals, out)?;
-                self.suppress_bounds = self.proven_bounds.contains(&index.span);
+                self.suppress_bounds = self.bound_proven(index.span);
                 let ptr = match &fixed_container {
                     Some(ct) => match ct {
                         Type::Slice(elem_ty) => {
@@ -4528,6 +5022,20 @@ impl CodeGen {
                 Ok(false)
             }
             StatementKind::Expr(e) => {
+                // Une méthode de structure nommée `push` prime sur le push de
+                // tableau (même garde que dans l'expression de méthode).
+                let push_on_struct = match e.kind() {
+                    ExprKind::MethodCall { object, .. } => {
+                        match self.static_object_ty(object, locals) {
+                            Some(Type::Ref { pointee, .. }) => {
+                                matches!(*pointee, Type::Custom(_))
+                            }
+                            Some(Type::Custom(_)) => true,
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                };
                 if let ExprKind::MethodCall {
                     object,
                     method,
@@ -4535,6 +5043,7 @@ impl CodeGen {
                     ..
                 } = e.kind()
                     && is_push_method(method)
+                    && !push_on_struct
                 {
                     self.generate_push_statement(object, args, locals, out)?;
                     return Ok(false);
@@ -5484,8 +5993,8 @@ impl CodeGen {
             self.emit_growable_restores(growable0, out);
             out.push_str(&format!("  br label %{}\n", inc_lbl));
         }
-        self.release_growable_ids_from(growable0);
-        self.ctx.growables.truncate(growable0);
+        // Pas de libération d'identifiants ici (même raison que la boucle
+        // `यावत्` ci-dessus) : les entrées restent jusqu'au retour.
 
         out.push_str(&format!("{}:\n", inc_lbl));
         let current = self.new_reg();
@@ -5643,7 +6152,6 @@ impl CodeGen {
         locals: &mut Locals,
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
-        let growable0 = self.ctx.growables.len();
         let mut inner = locals.clone();
         if has_value && let Some((last, head)) = stmts.split_last() {
             let StatementKind::Expr(last_expr) = last.kind() else {
@@ -5660,10 +6168,12 @@ impl CodeGen {
         if self.generate_block(stmts, &mut inner, out)? {
             self.reopen_block(out);
         }
-        // Sans valeur de sortie, les piles propres du bloc sont mortes :
-        // leurs identifiants sont réutilisables (coloration C2).
-        self.release_growable_ids_from(growable0);
-        self.ctx.growables.truncate(growable0);
+        // Pas de libération d'identifiants ici : le typeur autorise de ranger
+        // une tranche, une référence ou un champ issus de ce bloc dans une
+        // variable extérieure (contrairement au `क्षेत्र`, dont l'analyse de
+        // provenance borne les évasions). Libérer et réutiliser l'identifiant
+        // écraserait leurs données ; les entrées restent donc dans
+        // `growables` jusqu'au retour de fonction, qui les restaure toutes.
         Ok(("0".to_string(), Type::Shunyam))
     }
 
@@ -5930,7 +6440,12 @@ impl CodeGen {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(f_obj, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
                 let obj_val = self.load_value(&f_ty, &f_ptr, out);
-                // Structure racine (P3) : push direct sur la pile propre du champ.
+                // Structure racine (P3) : push direct sur la pile propre du
+                // champ, seulement pour une instance enregistrée (variable
+                // locale initialisée par un littéral racine). Tout autre
+                // accès (référence, champ imbriqué, réaffectation du champ)
+                // retombe sur le chemin générique par champ, qui recopie sur
+                // la pile commune si besoin.
                 let is_root_field = self
                     .struct_map
                     .get(&struct_name)
@@ -5939,8 +6454,9 @@ impl CodeGen {
                 if is_root_field
                     && let Some((stack_id, _)) = self
                         .ctx
-                        .root_field_stacks
-                        .get(&(struct_name.clone(), field.clone()))
+                        .root_instance_stacks
+                        .get(&obj_ptr)
+                        .and_then(|fields| fields.get(field))
                         .cloned()
                 {
                     (obj_val, f_ty, PushTarget::RootField(stack_id, f_ptr))
@@ -6031,19 +6547,9 @@ impl CodeGen {
         } else {
             self.emit_array_element_ptr_unchecked(&new_ptr, &old_len, elem_ty, out)
         };
-        let elem_ty_str = self.llvm_type(elem_ty);
-        if matches!(elem_ty, Type::Custom(_)) {
-            self.emit_copy(&elem_ty_str, &val, &dst, out);
-        } else {
-            out.push_str(&format!(
-                "  store {} {}, {}* {}, align {}\n",
-                elem_ty_str,
-                val,
-                elem_ty_str,
-                dst,
-                llvm_align(elem_ty)
-            ));
-        }
+        // `store_value` couvre scalaires, agrégats par copie (Custom,
+        // tableau fixe, borné) et tranches — pas seulement les structures.
+        self.store_value(elem_ty, &val, &dst, out)?;
         if dyn_bounded {
             let next = self.new_reg();
             out.push_str(&format!("  {} = add i64 {}, 1\n", next, old_len));
@@ -6178,11 +6684,11 @@ impl CodeGen {
                     ));
                     out.push_str(&format!("{}:\n", grow_lbl));
                     let zero_val: String = match &elem_ty {
+                        // Les poignées (`T[]`, `T[..]`) valent leur pointeur :
+                        // la valeur par défaut nulle, jamais l'adresse d'un alloca.
                         Type::Custom(_)
                         | Type::FixedArray(_, _)
                         | Type::BoundedArray(_, _)
-                        | Type::FrozenArray(_)
-                        | Type::DynBoundedArray(_)
                         | Type::Slice(_) => {
                             let tmp = self.alloca(&elem_ty);
                             let ty_str = self.llvm_type(&elem_ty);
@@ -6710,7 +7216,7 @@ impl CodeGen {
                         && let ExprKind::ArrayLit(elements) = f_expr.kind()
                     {
                         let elem_ty = (**elem_ty).clone();
-                        let (stack_id, saved) = self.root_field_stack(name, f_name, out);
+                        let (stack_id, saved) = self.root_instance_stack(&tmp, f_name, out);
                         let (handle, _) = self.generate_growable_literal(
                             elements,
                             Some(elem_ty),
@@ -6873,10 +7379,11 @@ impl CodeGen {
                 // est statiquement une structure : une méthode de
                 // structure nommée `clear`/`pop`/... (ex. Dictionary)
                 // prime sur le dispatch tableau (P2 vague 17).
-                let receiver_is_struct = matches!(
-                    self.static_object_ty(object, locals),
-                    Some(Type::Custom(_))
-                );
+                let receiver_is_struct = match self.static_object_ty(object, locals) {
+                    Some(Type::Ref { pointee, .. }) => matches!(*pointee, Type::Custom(_)),
+                    Some(Type::Custom(_)) => true,
+                    _ => false,
+                };
                 if is_shrink_method(method) && !receiver_is_struct {
                     return self.generate_shreni_shrink(object, method, args, locals, out);
                 }
@@ -6906,12 +7413,14 @@ impl CodeGen {
                         arg_parts.extend(
                             self.generate_args(args, &sig.params[1..], locals, out)?,
                         );
-                        return Ok(self.emit_call(
+                        let result = self.emit_call(
                             &format!("@{}", self.fn_symbol(&key)),
                             &sig.return_type,
                             &arg_parts,
                             out,
-                        ));
+                        );
+                        self.emit_longret_check(locals, out)?;
+                        return Ok(result);
                     }
                 }
                 self.generate_method_call(obj_ptr, obj_ty, method, args, locals, out)
@@ -7169,8 +7678,7 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
-                self.suppress_bounds = self.proven_bounds.contains(&expr.span)
-                    || self.proven_bounds.contains(&index.span);
+                self.suppress_bounds = self.bound_proven(expr.span);
                 let ptr = match &fixed_container {
                     Some(ct) => match ct {
                         Type::Slice(elem_ty) => {
@@ -7333,6 +7841,10 @@ impl CodeGen {
     /// rétrécissement visent un tableau ou une méthode de structure.
     fn static_object_ty(&self, expr: &Expr, locals: &Locals) -> Option<Type> {
         match expr.kind() {
+            ExprKind::Idam => IDAM_NAMES
+                .iter()
+                .find_map(|n| locals.get(*n))
+                .map(|(_, t)| t.clone()),
             ExprKind::Variable(name) => locals.get(name).map(|(_, t)| t.clone()),
             ExprKind::FieldAccess { object, field } => {
                 let obj_ty = self.static_object_ty(object, locals)?;
@@ -7372,6 +7884,24 @@ impl CodeGen {
     }
 
     fn generate_method_call(
+        &mut self,
+        obj: String,
+        obj_ty: Type,
+        method: &str,
+        args: &[Expr],
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        // Un retour longue distance peut être armé dans une méthode : le
+        // cadre appelant doit le tester ensuite, comme après un appel simple.
+        let result = self.generate_method_call_inner(obj, obj_ty, method, args, locals, out);
+        if result.is_ok() {
+            self.emit_longret_check(locals, out)?;
+        }
+        result
+    }
+
+    fn generate_method_call_inner(
         &mut self,
         obj: String,
         obj_ty: Type,
@@ -8059,6 +8589,16 @@ impl CodeGen {
                         let (_, len) = self.slice_field_ptrs(&val, &elem, out);
                         Ok((len, Type::Int(IntKind::I64)))
                     }
+                    // La longueur `T[varint]` est codée en LEB128 : lire
+                    // l'en-tête brut donnait 456 pour 200 éléments.
+                    Type::VarintArray(_) => {
+                        let r = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = call i64 @agni_varint_len(i64* {})\n",
+                            r, val
+                        ));
+                        Ok((r, Type::Int(IntKind::I64)))
+                    }
                     _ => {
                         let r = self.new_reg();
                         out.push_str(&format!(
@@ -8570,6 +9110,69 @@ impl CodeGen {
                 ));
                 Ok((r, Type::Int(IntKind::I64)))
             }
+            "parse_float_exact" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'parse_float_exact' attend une chaîne".to_string()
+                })?;
+                let cstr = self.gen_u8_cstr(a, locals, out)?;
+                let slot = self.alloca(&Type::Int(IntKind::I64));
+                out.push_str(&format!("  store i64 0, i64* {}, align 8\n", slot));
+                let value = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call double @agni_strtod_checked(i8* {}, i64* {})\n",
+                    value, cstr, slot
+                ));
+                let okraw = self.new_reg();
+                out.push_str(&format!("  {} = load i64, i64* {}, align 8\n", okraw, slot));
+                let ok = self.new_reg();
+                out.push_str(&format!("  {} = trunc i64 {} to i1\n", ok, okraw));
+                let ret_ty = Type::Tuple(vec![Type::Float(FloatKind::F64), Type::Satyam]);
+                let ty_str = self.llvm_type(&ret_ty);
+                let base = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = insertvalue {} zeroinitializer, double {}, 0\n",
+                    base, ty_str, value
+                ));
+                let agg = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = insertvalue {} {}, i1 {}, 1\n",
+                    agg, ty_str, base, ok
+                ));
+                Ok((agg, ret_ty))
+            }
+            "format_float_short" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'format_float_short' attend un flottant".to_string()
+                })?;
+                let (val, ty) = self.generate_expr(a, locals, out)?;
+                let val = self.emit_convert(&val, &ty, &Type::Float(FloatKind::F64), out)?;
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i8* @agni_format_float_shortest(double {})\n",
+                    r, val
+                ));
+                let w = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_cstr_to_shreni(i8* {})\n",
+                    w, r
+                ));
+                Ok((w, Type::Shreni(Box::new(Type::Int(IntKind::U8)))))
+            }
+            "float_is_finite" => {
+                let a = args.first().ok_or_else(|| {
+                    "La fonction 'float_is_finite' attend un flottant".to_string()
+                })?;
+                let (val, ty) = self.generate_expr(a, locals, out)?;
+                let val = self.emit_convert(&val, &ty, &Type::Float(FloatKind::F64), out)?;
+                let raw = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_float_is_finite(double {})\n",
+                    raw, val
+                ));
+                let r = self.new_reg();
+                out.push_str(&format!("  {} = trunc i64 {} to i1\n", r, raw));
+                Ok((r, Type::Satyam))
+            }
             "format_float_exact" => {
                 let a = args.first().ok_or_else(|| {
                     "La fonction 'format_float_exact' attend un flottant".to_string()
@@ -8749,9 +9352,11 @@ impl CodeGen {
                 continue;
             };
             if matches!(pty, Type::Shreni(e) if **e == Type::Int(IntKind::U8)) {
-                let (val, ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
-                let (data, _len) = self.u8_family_parts(&val, &ty, out);
-                parts.push(format!("i8* {}", data));
+                // Chaîne C terminée par NUL : une `वाक्यम्` construite
+                // dynamiquement (`yojaya`, `string_trim`…) n'a pas de NUL
+                // dans son stockage — le passer brut lisait au-delà.
+                let cstr = self.gen_u8_cstr(arg, locals, out)?;
+                parts.push(format!("i8* {}", cstr));
             } else {
                 let (val, _ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
                 parts.push(format!("{} {}", self.extern_llvm_type(pty), val));
@@ -9339,7 +9944,7 @@ fn llvm_float32_constant(value: f64, text: &str) -> String {
 const IDAM_NAMES: [&str; 2] = ["इदम्", "idam"];
 
 /// Déclarations libc et runtime Agni (contrat §3).
-const RUNTIME_DECLS: &str = "declare i32 @printf(i8*, ...)
+pub(crate) const RUNTIME_DECLS: &str = "declare i32 @printf(i8*, ...)
 declare i32 @fflush(i8*)
 declare void @agni_init()
 declare void @agni_set_args(i32, i8**)
@@ -9355,7 +9960,6 @@ declare i64* @agni_promote_clone_array(i64*, i64, i64)
 declare i64* @agni_array_new_dyn(i64, i64, i64)
 declare i64* @agni_array_from_bytes_dyn(i8*, i64, i64, i64)
 declare i64* @agni_promote_clone_dyn(i64*, i64, i64)
-declare i64* @agni_array_promote_dyn(i64*, i64, i64, i64)
 declare i64 @agni_varint_len(i64*)
 declare i64* @agni_varint_from_bytes(i8*, i64)
 declare i64* @agni_varint_clone(i64*)
@@ -9429,6 +10033,9 @@ declare i8* @agni_patha_pankti()
 declare i8* @agni_vakya_sankhya(i64)
 declare i64 @agni_anka_patha(i8*)
 declare double @agni_dashamsha_patha(i8*)
+declare double @agni_strtod_checked(i8*, i64*)
+declare i64 @agni_float_is_finite(double)
+declare i8* @agni_format_float_shortest(double)
 declare i8* @agni_env_alloc(i64)
 declare void @agni_env_free(i8*)
 declare void @agni_longret_set(i64, i8*, i64)
@@ -9567,14 +10174,18 @@ fn expr_contains_async(e: &Expr) -> bool {
 
 /// Noms de variables référencés dans un bloc (sur-approximation : un nom
 /// redéclaré dans le bloc est aussi compté). Sert au calcul des captures.
-fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
+pub(crate) fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
     for s in stmts {
         match s.kind() {
             StatementKind::VarDecl { init, .. } | StatementKind::TupleDecl { init, .. } => {
                 collect_names_in_expr(init, names)
             }
-            StatementKind::Assign { name, expr } | StatementKind::RefAssign { name, expr } => {
+            StatementKind::Assign { name, expr } => {
                 names.insert(name.clone());
+                collect_names_in_expr(expr, names);
+            }
+            StatementKind::RefAssign { place, expr } => {
+                collect_names_in_expr(place, names);
                 collect_names_in_expr(expr, names);
             }
             StatementKind::FieldAssign { object, expr, .. } => {
@@ -9638,7 +10249,7 @@ fn collect_names_in_block(stmts: &[Statement], names: &mut HashSet<String>) {
     }
 }
 
-fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
+pub(crate) fn collect_names_in_expr(e: &Expr, names: &mut HashSet<String>) {
     match e.kind() {
         ExprKind::Variable(n) => {
             names.insert(n.clone());
@@ -9745,6 +10356,8 @@ fn llvm_align(ty: &Type) -> usize {
         Type::Int(k) => (k.bits() / 8).max(1) as usize,
         Type::Float(FloatKind::F32) => 4,
         Type::FixedArray(elem, _) => llvm_align(elem),
+        Type::RelRef { bits, .. } => (*bits / 8).max(1) as usize,
+        Type::Index { base, .. } => llvm_align(base),
         Type::BoundedArray(elem, _) => llvm_align(elem).max(8),
         Type::FrozenArray(_)
         | Type::DynBoundedArray(_)
@@ -11850,8 +12463,12 @@ mod tests {
     }
 
     #[test]
-    fn test_growable_stack_ids_reused_after_loop() {
-        // Palier C2 : les ids libérés à la fin d'une boucle `यावत्` sont réutilisés.
+    fn test_growable_stack_ids_not_reused_after_loop() {
+        // Revue 2.1 : les identifiants déclarés dans une boucle ne sont plus
+        // libérés à sa sortie. Une tranche, une référence ou un champ rangé
+        // dans une variable extérieure depuis le corps peut encore viser
+        // leur pile — la réutiliser écraserait leurs données. Seules les
+        // portées `क्षेत्र` libèrent (provenance bornée par le typeur).
         let ir = generate_ir(
             r#"
         karyam f() -> i64 {
@@ -11874,12 +12491,13 @@ mod tests {
         let f = function_body(&ir, "@agni_f.f(");
         assert_eq!(
             f.matches("@agni_array_push_id(i64 1,").count(),
-            2,
-            "boucle puis variable suivante partagent l'id 1 :\n{f}"
+            1,
+            "la variable de boucle garde l'id 1 :\n{f}"
         );
-        assert!(
-            !f.contains("@agni_array_push_id(i64 2,"),
-            "aucun id 2 :\n{f}"
+        assert_eq!(
+            f.matches("@agni_array_push_id(i64 2,").count(),
+            1,
+            "la variable suivante obtient son propre id 2 (pas de réutilisation) :\n{f}"
         );
     }
 

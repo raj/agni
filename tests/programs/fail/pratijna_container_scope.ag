@@ -1,0 +1,14 @@
+// Revue 2.4 — une poignée de tâche lancée dans un `क्षेत्र` ne peut pas être
+// rangée dans un conteneur déclaré hors du bloc : la tâche y est jointe à la
+// sortie du bloc, la poignée serait pendante.
+rupam Slot { t: pratijna<purnanka>, tag: purnanka }
+karyam mukhyam() -> purnanka {
+    mana t0: pratijna<purnanka> = asamakalika { pratigaccha 1; };
+    parivartya s = Slot { t: t0, tag: 0 };
+    kshetram {
+        mana t1: pratijna<purnanka> = asamakalika { pratigaccha 2; };
+        s.t = t1;
+    }
+    mudraya("%ld\n", pratikshasva(s.t));
+    pratigaccha 0;
+}

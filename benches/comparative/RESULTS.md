@@ -1,20 +1,23 @@
 # Benchmarks comparatifs Agni / C / Rust
 
-- date : 2026-12-11T13:16:23Z
+- date : 2026-12-12T14:48:18Z
 - machine : Linux 7.0.0-48-generic x86_64, 14 cœurs, Intel(R) Core(TM) Ultra 7 255U
-- commit : d22f4e0
+- commit : 6c7f269
 - versions : agnic agnic 0.2.0, gcc 15.2.0, rustc 1.98.1
-- protocole : comme benches/run.sh (échauffement, plancher de 5 lancements, -O2), ligne de contrôle .expected vérifiée pour les trois langages
+- protocole : comme benches/run.sh (échauffement, plancher de 3 lancements, -O2), ligne de contrôle .expected vérifiée pour les trois langages
 - Goose (le langage) : absent de cette machine (le binaire goose présent est l'outil de migrations SQL) — non mesuré
 
 | Kernel | Agni (ms) | C (ms) | Rust (ms) | Agni/C | Agni/Rust | RSS Agni/C/Rust (Ko) |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| loop_arith | 262.88 | 281.01 | 283.38 | 0.94 | 0.93 | 2324 / 1808 / 2232 |
-| array_index | 203.34 | 27.92 | 17.34 | 7.28 | 11.73 | 2868 / 2188 / 2572 |
+| loop_arith | 272.10 | 251.15 | 265.20 | 1.08 | 1.03 | 2300 / 1808 / 2224 |
+| array_index | 137.71 | 19.03 | 13.50 | 7.24 | 10.20 | 2752 / 2188 / 2588 |
 
 Temps plancher en millisecondes ; ratios > 1 : Agni plus lent que la référence.
 
-Lecture : parité sur loop_arith (boucle scalaire et appels). Sur
-array_index, l'écart vient du contrat de sûreté actuel : vérification
-de bornes à chaque accès, sans élimination (BCE/checkfree = TODO ligne 256),
-là où C et Rust parallelisent/vectorisent la somme.
+Protocole : mêmes algorithmes et mêmes nombres d'itérations dans les
+trois langages (ligne de contrôle vérifiée). Différences de modèle à
+garder en tête en lisant les ratios : Agni vérifie les bornes à chaque
+accès tableau et construit ses tableaux par ajouts successifs
+(croissance), là où le C alloue une fois et le Rust itère sur une
+tranche. Aucune conclusion n'est tirée ici : interpréter les ratios
+au vu de ces écarts de modèle.

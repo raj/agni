@@ -1,0 +1,24 @@
+// Revue 2.2 — chaque instance d'une `root rupam` a sa pile propre : la
+// seconde construction n'écrase pas la première, une instance créée dans une
+// branche ne corrompt pas un tableau ordinaire, et un push après
+// réaffectation du champ suit le nouveau stockage.
+root rupam Boite { items: shreni[purnanka] }
+karyam mukhyam() -> purnanka {
+    mana b1 = Boite { items: [10, 20] };
+    mana b2 = Boite { items: [999, 888] };
+    mudraya("b1=%ld %ld b2=%ld %ld\n", b1.items[0], b1.items[1], b2.items[0], b2.items[1]);
+    yadi (satyam) {
+        mana b3 = Boite { items: [7, 8] };
+        mudraya("b3=%ld\n", b3.items[0]);
+    }
+    mana x: shreni[purnanka] = [1, 2, 3];
+    mana b4 = Boite { items: [5, 6] };
+    mudraya("x=%ld %ld %ld b4=%ld\n", x[0], x[1], x[2], b4.items[0]);
+    parivartya b5 = Boite { items: [1, 2] };
+    b5.items = [3, 4];
+    b5.items.yojaya(5);
+    mudraya("b5=%ld %ld %ld\n", b5.items[0], b5.items[1], b5.items[2]);
+    b1.items.yojaya(30);
+    mudraya("b1=%ld %ld %ld len=%ld\n", b1.items[0], b1.items[1], b1.items[2], b1.items.dairghyam());
+    pratigaccha 0;
+}

@@ -12,6 +12,7 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <math.h>
 #include <time.h>
 #include <sys/time.h>
@@ -462,7 +463,7 @@ int64_t agni_mark_depth(void) {
     return agni_stack_get(AGNI_STACK_COMMON_ID)->scope_depth;
 }
 
-void agni_truncate_marks(int64_t depth) {
+static void agni_truncate_marks(int64_t depth) {
     AgniStack* st = agni_stack_get(AGNI_STACK_COMMON_ID);
     if (depth >= 0 && depth <= st->scope_depth) {
         agni_pop_marks_on(st, depth, 1);
@@ -691,6 +692,66 @@ double agni_dashamsha_patha(const char* s) {
     return v;
 }
 
+// Version non paniquante de agni_dashamsha_patha pour
+// `string_parse_float` : couverture complète requise, débordement vers
+// ±inf rejeté (sous-flux accepté tel quel). La syntaxe (décimale pure,
+// sans hex/inf/nan) est validée par l'appelant Agni.
+double agni_strtod_checked(const char* s, int64_t* ok) {
+    *ok = 0;
+    if (!s) {
+        return 0.0;
+    }
+    const char* norm = agni_normalize_devanagari_digits(s);
+    const char* p = norm;
+    agni_skip_ws(&p);
+    if (!*p) {
+        return 0.0;
+    }
+    char* end = NULL;
+    errno = 0;
+    double v = strtod(p, &end);
+    if (end == p) {
+        return 0.0;
+    }
+    const char* q = end;
+    agni_skip_ws(&q);
+    if (*q != '\0') {
+        return 0.0;
+    }
+    if (errno == ERANGE && isinf(v)) {
+        return 0.0;
+    }
+    *ok = 1;
+    return v;
+}
+
+int64_t agni_float_is_finite(double x) {
+    return isfinite(x) ? 1 : 0;
+}
+
+// Plus courte représentation décimale relisant bit à bit la même valeur
+// (pour JSON : pas de perte à six décimales fixes).
+char* agni_format_float_shortest(double v) {
+    char tmp[64];
+    if (!isfinite(v)) {
+        return "";
+    }
+    for (int prec = 1; prec <= 17; prec++) {
+        snprintf(tmp, sizeof(tmp), "%.*g", prec, v);
+        double back = strtod(tmp, NULL);
+        uint64_t a, b;
+        memcpy(&a, &v, 8);
+        memcpy(&b, &back, 8);
+        if (a == b) {
+            break;
+        }
+    }
+    size_t len = strlen(tmp);
+    char* buf = (char*)agni_stack_alloc((uint64_t)len + 1);
+    memcpy(buf, tmp, len + 1);
+    return buf;
+}
+
 // Alloue un tableau d'éléments de taille elem_size sur la pile de données.
 // Structure mémoire plate : [taille (8 octets)] [élément 0] [élément 1] ...
 int64_t* agni_array_new(int64_t len, uint64_t elem_size) {
@@ -740,8 +801,10 @@ int64_t* agni_array_from_bytes_dyn(const uint8_t* p, int64_t len, int64_t cap, u
     return arr;
 }
 
-// Longueurs varint `u8[varint]` (P2 vague 13) : en-tête LEB128 non
-// signé (1 à 10 octets) dans une zone de 10 octets, données à +10.
+// Longueurs varint `T[varint]` : en-tête LEB128 non signé (1 à 10 octets)
+// dans une zone réservée de 16 octets, données à +16 — ainsi chaque élément
+// reste aligné sur son alignement naturel (8 au plus) malgré l'en-tête.
+#define AGNI_VARINT_HDR 16
 static int64_t agni_varint_decode_len(const uint8_t* p) {
     uint64_t v = 0;
     for (int i = 0; i < 10; i++) {
@@ -765,13 +828,13 @@ static int64_t agni_varint_decode_len(const uint8_t* p) {
 }
 
 static int64_t* agni_varint_wrap(const uint8_t* p, int64_t len) {
-    if (len < 0 || (uint64_t)len > UINT64_MAX - 10) {
+    if (len < 0 || (uint64_t)len > UINT64_MAX - AGNI_VARINT_HDR) {
         agni_panic("u8[varint] : taille invalide");
     }
-    uint64_t bytes = 10 + (uint64_t)len;
+    uint64_t bytes = AGNI_VARINT_HDR + (uint64_t)len;
     int64_t* arr = (int64_t*)agni_stack_alloc(bytes);
     uint8_t* hdr = (uint8_t*)arr;
-    memset(hdr, 0, 10);
+    memset(hdr, 0, AGNI_VARINT_HDR);
     uint64_t v = (uint64_t)len;
     for (int i = 0; i < 10; i++) {
         uint8_t b = (uint8_t)(v & 0x7f);
@@ -781,7 +844,7 @@ static int64_t* agni_varint_wrap(const uint8_t* p, int64_t len) {
         if (!v) break;
     }
     if (len > 0) {
-        memcpy(hdr + 10, p, (size_t)len);
+        memcpy(hdr + AGNI_VARINT_HDR, p, (size_t)len);
     }
     return arr;
 }
@@ -800,22 +863,22 @@ int64_t* agni_varint_clone(int64_t* arr) {
         return agni_varint_wrap(NULL, 0);
     }
     int64_t len = agni_varint_len(arr);
-    return agni_varint_wrap((const uint8_t*)arr + 10, len);
+    return agni_varint_wrap((const uint8_t*)arr + AGNI_VARINT_HDR, len);
 }
 
 // Variante taille d'élément quelconque (T[varint], P3) : l'en-tête code le
-// nombre d'éléments, les données suivent à +10, `elem_size` octets chacun.
+// nombre d'éléments, les données suivent à +AGNI_VARINT_HDR, `elem_size` octets chacun.
 int64_t* agni_varint_from_elems(const uint8_t* p, int64_t count, int64_t elem_size) {
     if (count < 0 || elem_size <= 0) {
         agni_panic("T[varint] : taille invalide");
     }
-    if ((uint64_t)count > (UINT64_MAX - 10) / (uint64_t)elem_size) {
+    if ((uint64_t)count > (UINT64_MAX - AGNI_VARINT_HDR) / (uint64_t)elem_size) {
         agni_panic("T[varint] : taille invalide");
     }
-    uint64_t bytes = 10 + (uint64_t)count * (uint64_t)elem_size;
+    uint64_t bytes = AGNI_VARINT_HDR + (uint64_t)count * (uint64_t)elem_size;
     int64_t* arr = (int64_t*)agni_stack_alloc(bytes);
     uint8_t* hdr = (uint8_t*)arr;
-    memset(hdr, 0, 10);
+    memset(hdr, 0, AGNI_VARINT_HDR);
     uint64_t v = (uint64_t)count;
     for (int i = 0; i < 10; i++) {
         uint8_t b = (uint8_t)(v & 0x7f);
@@ -825,7 +888,7 @@ int64_t* agni_varint_from_elems(const uint8_t* p, int64_t count, int64_t elem_si
         if (!v) break;
     }
     if (count > 0) {
-        memcpy(hdr + 10, p, (size_t)count * (size_t)elem_size);
+        memcpy(hdr + AGNI_VARINT_HDR, p, (size_t)count * (size_t)elem_size);
     }
     return arr;
 }
@@ -835,7 +898,7 @@ int64_t* agni_varint_clone_sized(int64_t* arr, int64_t elem_size) {
         return agni_varint_wrap(NULL, 0);
     }
     int64_t count = agni_varint_len(arr);
-    return agni_varint_from_elems((const uint8_t*)arr + 10, count, elem_size);
+    return agni_varint_from_elems((const uint8_t*)arr + AGNI_VARINT_HDR, count, elem_size);
 }
 
 uint8_t* agni_varint_elem_sized(int64_t* arr, int64_t idx, int64_t elem_size) {
@@ -843,20 +906,26 @@ uint8_t* agni_varint_elem_sized(int64_t* arr, int64_t idx, int64_t elem_size) {
     if (idx < 0 || idx >= count) {
         agni_panic("T[varint] : index hors limites");
     }
-    return (uint8_t*)arr + 10 + (uint64_t)idx * (uint64_t)elem_size;
+    return (uint8_t*)arr + AGNI_VARINT_HDR + (uint64_t)idx * (uint64_t)elem_size;
 }
 
 int64_t* agni_promote_clone_varint_sized(int64_t* arr, uint64_t entry_top, int64_t elem_size) {
     if (!arr) {
         return NULL;
     }
+    if (elem_size <= 0) {
+        agni_panic("T[varint] : taille d'élément invalide");
+    }
     int64_t count = agni_varint_len(arr);
+    if ((uint64_t)count > (UINT64_MAX - AGNI_VARINT_HDR) / (uint64_t)elem_size) {
+        agni_panic("T[varint] : taille invalide");
+    }
     AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
     const char* v = (const char*)arr;
     if (v >= common->base && v < common->base + entry_top) {
         return arr;
     }
-    uint64_t bytes = 10 + (uint64_t)count * (uint64_t)elem_size;
+    uint64_t bytes = AGNI_VARINT_HDR + (uint64_t)count * (uint64_t)elem_size;
     char* res = (char*)agni_stack_alloc(bytes);
     memcpy(res, arr, bytes);
     return (int64_t*)res;
@@ -867,7 +936,7 @@ uint8_t* agni_varint_elem(int64_t* arr, int64_t idx) {
     if (idx < 0 || idx >= len) {
         agni_panic("u8[varint] : index hors limites");
     }
-    return (uint8_t*)arr + 10 + idx;
+    return (uint8_t*)arr + AGNI_VARINT_HDR + idx;
 }
 
 int64_t* agni_promote_clone_varint(int64_t* arr, uint64_t entry_top) {
@@ -880,7 +949,7 @@ int64_t* agni_promote_clone_varint(int64_t* arr, uint64_t entry_top) {
     if (v >= common->base && v < common->base + entry_top) {
         return arr;
     }
-    uint64_t bytes = 10 + (uint64_t)len;
+    uint64_t bytes = AGNI_VARINT_HDR + (uint64_t)len;
     char* res = (char*)agni_stack_alloc(bytes);
     memcpy(res, arr, bytes);
     return (int64_t*)res;
@@ -1282,11 +1351,6 @@ int64_t* agni_promote_clone_dyn(int64_t* arr, uint64_t elem_size, uint64_t entry
     return (int64_t*)res;
 }
 
-int64_t* agni_array_promote_dyn(int64_t* arr, uint64_t elem_size, uint64_t entry_top, int64_t marks0) {
-    agni_check_dyn(arr, elem_size, "Promotion d'un T[..] nul au retour (Null pointer)");
-    uint64_t bytes = 16 + (uint64_t)arr[1] * elem_size;
-    return (int64_t*)agni_promote_bytes(arr, bytes, entry_top, marks0);
-}
 
 int64_t* agni_promote_clone_array(int64_t* arr, uint64_t elem_size, uint64_t entry_top) {
     // Slot creux (élément nul d'un tableau clairsemé) : NULL se clone
@@ -1887,15 +1951,42 @@ int64_t agni_os_spawn(const char* path, int64_t* args) {
         argv[i + 1] = copy;
     }
     argv[n + 1] = NULL;
+    // Canal d'erreur d'exec : l'extrémité d'écriture est close-on-exec.
+    // Un execvp réussi la ferme silencieusement (lecture = EOF) ; un
+    // échec y écrit errno AVANT le _exit(127) de l'enfant — sinon le
+    // parent ne peut pas distinguer « programme introuvable » (-1,
+    // jamais démarré) d'un programme qui sort vraiment avec 127.
+    int pipefd[2];
+    if (pipe(pipefd) < 0) {
+        agni_stack_restore(saved);
+        return -1;
+    }
+    int fl = fcntl(pipefd[1], F_GETFD);
+    if (fl < 0 || fcntl(pipefd[1], F_SETFD, fl | FD_CLOEXEC) < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        agni_stack_restore(saved);
+        return -1;
+    }
     pid_t pid = fork();
     if (pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
         agni_stack_restore(saved);
         return -1;
     }
     if (pid == 0) {
+        close(pipefd[0]);
         execvp(path, argv);
+        int e = errno;
+        ssize_t ignored = write(pipefd[1], &e, sizeof(e));
+        (void)ignored;
         _exit(127);
     }
+    close(pipefd[1]);
+    int child_errno = 0;
+    ssize_t got = read(pipefd[0], &child_errno, sizeof(child_errno));
+    close(pipefd[0]);
     int status = 0;
     pid_t w;
     do {
@@ -1903,6 +1994,7 @@ int64_t agni_os_spawn(const char* path, int64_t* args) {
     } while (w < 0 && errno == EINTR);
     agni_stack_restore(saved);
     if (w < 0) return -1;
+    if (got == (ssize_t)sizeof(child_errno)) return -1;
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
     return -1;
@@ -2097,7 +2189,9 @@ static char* agni_unicode_normalize_impl(const char* s, int64_t len, int64_t* ou
         cps[n++] = agni_utf8_decode(bytes, len, i, &used);
         i += used;
     }
-    if (compose) {
+    /* Singletons canoniques d'abord, dans les deux formes : NFD doit aussi
+     * les décomposer (sinon Å, Ω, K… restent inchangés en NFD). */
+    {
         int64_t guard = 0;
         int changed = 1;
         while (changed && guard++ < 64) {

@@ -1,0 +1,34 @@
+// Revue §7 (P29) : les valeurs stockées dans Dictionary/SlotPool/
+// SlicePool sont copiées — une valeur construite en boucle ne doit pas
+// voir toutes les entrées pointer sur la dernière construction.
+aayaata "std/dictionnaire.ag";
+aayaata "std/pool.ag";
+aayaata "std/vakya.ag";
+karyam mukhyam() -> purnanka {
+    parivartya d: Dictionary<vakyam> = dictionary_new<vakyam>();
+    parivartya i: purnanka = 0;
+    yavat (i < 5) {
+        mana v = "val_" + vakya_sankhya(i);
+        d.update(i, v);
+        i = i + 1;
+    }
+    i = 0;
+    yavat (i < 5) { mudraya("%s\n", d.lookup(i).unwrap_or("?")); i = i + 1; }
+    mana sp = slot_pool_new<vakyam>();
+    i = 0;
+    yavat (i < 3) {
+        mana v = "s_" + vakya_sankhya(i);
+        mana idx = sp.alloc(v);
+        i = i + 1;
+    }
+    mudraya("%s %s %s\n", sp.get(0).unwrap_or("?"), sp.get(1).unwrap_or("?"), sp.get(2).unwrap_or("?"));
+    mana sl = slice_pool_new<vakyam>();
+    i = 0;
+    yavat (i < 3) {
+        mana v = "x_" + vakya_sankhya(i);
+        mana part = sl.alloc_slice(1, v);
+        mudraya("%s\n", part[0]);
+        i = i + 1;
+    }
+    pratigaccha 0;
+}

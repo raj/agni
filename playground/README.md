@@ -57,9 +57,13 @@ The server inherits the rest of the environment (notably `AGNI_STD_DIR` for
   with a `...[output truncated]` marker).
 - Time: **5 s per stage** (`agnic check`, then `agnic run`), enforced with
   `subprocess` timeouts.
+- At most **4 concurrent compilations** (further requests get HTTP 503);
+  client sockets time out after 10 s. Output is drained with a hard
+  in-memory cap, so a flooding program cannot grow the server's RAM.
 - Each request gets a fresh temporary directory with a single `main.ag`;
   `agnic` itself compiles in its own private temp dir and cleans up.
-  Commands are run as argv lists — no shell anywhere.
+  Commands are run as argv lists — no shell anywhere. The server forces
+  `AGNI_NO_CACHE=1`, so runs leave no binary in the server user's cache.
 
 ## Security — read this before exposing it
 
@@ -71,6 +75,11 @@ kills it (timeouts do not cap RAM, CPU forks, or disk writes). The size and
 time caps above only bound the obvious accidents.
 
 - **Local / trusted use only.** The default bind is loopback for a reason.
+  `POST /compile` additionally requires `Content-Type: application/json`,
+  a loopback `Host` name (DNS-rebinding guard; extend with
+  `AGNI_PLAYGROUND_ALLOWED_HOSTS=a,b`), and rejects cross-origin
+  requests — so a random web page cannot drive-by POST native code to
+  `127.0.0.1`. These are seatbelts, not isolation (see below).
 - For any shared or public deployment, run it inside a real isolation
   boundary: an unprivileged dedicated user, a container/VM with no network
   egress and read-only or ephemeral filesystem, `ulimit`/cgroup CPU+memory

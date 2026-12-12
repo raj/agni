@@ -1,0 +1,11 @@
+// Revue 2.10 — une fonction rendant un tableau borné `T[..k]` : le résultat
+// agrégat est rangé dans un temporaire avant usage.
+karyam mk() -> purnanka[..4] {
+    mana b: purnanka[..4] = [1, 2];
+    pratigaccha b;
+}
+karyam mukhyam() -> purnanka {
+    mana x = mk();
+    mudraya("%ld %ld\n", x.dairghyam(), x[1]);
+    pratigaccha 0;
+}

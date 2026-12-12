@@ -24,6 +24,7 @@ karyam dictionary_hash(key: purnanka) -> u64 {
     vals: V[>..<],
     etats: purnanka[>..<],
     n: purnanka,
+    tomb: purnanka,
 }
 
 karyam dictionary_new<V>() -> Dictionary<V> {
@@ -33,7 +34,8 @@ karyam dictionary_new<V>() -> Dictionary<V> {
         cles: [0; 8],
         vals: vals,
         etats: [0; 8],
-        n: 0
+        n: 0,
+        tomb: 0
     };
 }
 
@@ -58,7 +60,7 @@ karyam dictionary_new<V>() -> Dictionary<V> {
         parivartya force: satyam = mithya;
         yavat (again) {
             again = mithya;
-            yadi (force || (idam.n + 1) * 10 > idam.capacity() * 7) {
+            yadi (force || (idam.n + idam.tomb + 1) * 10 > idam.capacity() * 7) {
                 force = mithya;
                 // --- croissance x2 en place, sans tableau local ---
                 // (une locale T[>..<] déclarée dans cette branche non
@@ -122,6 +124,7 @@ karyam dictionary_new<V>() -> Dictionary<V> {
                     i0 = i0 + 1;
                 }
                 idam.vals.resize(new_cap);
+                idam.tomb = 0;
                 again = satyam;
             }
             anyatha {
@@ -137,16 +140,17 @@ karyam dictionary_new<V>() -> Dictionary<V> {
                     parivartya j: purnanka = (start + i) & mask;
                     mana etat: purnanka = idam.etats[j];
                     yadi (etat == 1 && idam.cles[j] == key) {
-                        idam.vals[j] = value;
+                        idam.vals[j] = copy(value);
                         done = satyam;
                     }
                     anyatha yadi (etat == 0) {
                         parivartya at: purnanka = j;
                         yadi (tomb >= 0) {
                             at = tomb;
+                            idam.tomb = idam.tomb - 1;
                         }
                         idam.cles[at] = copy(key);
-                        idam.vals[at] = value;
+                        idam.vals[at] = copy(value);
                         idam.etats[at] = 1;
                         idam.n = idam.n + 1;
                         done = satyam;
@@ -158,8 +162,9 @@ karyam dictionary_new<V>() -> Dictionary<V> {
                 }
                 yadi (!done) {
                     yadi (tomb >= 0) {
+                        idam.tomb = idam.tomb - 1;
                         idam.cles[tomb] = copy(key);
-                        idam.vals[tomb] = value;
+                        idam.vals[tomb] = copy(value);
                         idam.etats[tomb] = 1;
                         idam.n = idam.n + 1;
                     }
@@ -216,6 +221,7 @@ karyam dictionary_new<V>() -> Dictionary<V> {
             anyatha yadi (etat == 1 && idam.cles[j] == key) {
                 idam.etats[j] = 2;
                 idam.n = idam.n - 1;
+                idam.tomb = idam.tomb + 1;
                 found = satyam;
                 done = satyam;
             }
@@ -233,6 +239,7 @@ karyam dictionary_new<V>() -> Dictionary<V> {
             i = i + 1;
         }
         idam.n = 0;
+        idam.tomb = 0;
     }
 
     karyam keys() -> shreni[purnanka] {
@@ -266,6 +273,7 @@ karyam dictionary_str_hash(key: u8[:]) -> u64 {
     vals: V[>..<],
     etats: purnanka[>..<],
     n: purnanka,
+    tomb: purnanka,
 }
 
 karyam dictionary_str_new<V>() -> DictionaryStr<V> {
@@ -277,7 +285,8 @@ karyam dictionary_str_new<V>() -> DictionaryStr<V> {
         cles: cles,
         vals: vals,
         etats: [0; 8],
-        n: 0
+        n: 0,
+        tomb: 0
     };
 }
 
@@ -299,7 +308,7 @@ karyam dictionary_str_new<V>() -> DictionaryStr<V> {
         parivartya force: satyam = mithya;
         yavat (again) {
             again = mithya;
-            yadi (force || (idam.n + 1) * 10 > idam.capacity() * 7) {
+            yadi (force || (idam.n + idam.tomb + 1) * 10 > idam.capacity() * 7) {
                 force = mithya;
                 parivartya old_cap: purnanka = idam.capacity();
                 parivartya new_cap: purnanka = old_cap * 2;
@@ -358,6 +367,7 @@ karyam dictionary_str_new<V>() -> DictionaryStr<V> {
                     i0 = i0 + 1;
                 }
                 idam.vals.resize(new_cap);
+                idam.tomb = 0;
                 again = satyam;
             }
             anyatha {
@@ -372,16 +382,17 @@ karyam dictionary_str_new<V>() -> DictionaryStr<V> {
                     parivartya j: purnanka = (start + i) & mask;
                     mana etat: purnanka = idam.etats[j];
                     yadi (etat == 1 && vakya_tulana(idam.cles[j], key) == 0) {
-                        idam.vals[j] = value;
+                        idam.vals[j] = copy(value);
                         done = satyam;
                     }
                     anyatha yadi (etat == 0) {
                         parivartya at: purnanka = j;
                         yadi (tomb >= 0) {
                             at = tomb;
+                            idam.tomb = idam.tomb - 1;
                         }
                         idam.cles[at] = copy(key);
-                        idam.vals[at] = value;
+                        idam.vals[at] = copy(value);
                         idam.etats[at] = 1;
                         idam.n = idam.n + 1;
                         done = satyam;
@@ -393,8 +404,9 @@ karyam dictionary_str_new<V>() -> DictionaryStr<V> {
                 }
                 yadi (!done) {
                     yadi (tomb >= 0) {
+                        idam.tomb = idam.tomb - 1;
                         idam.cles[tomb] = copy(key);
-                        idam.vals[tomb] = value;
+                        idam.vals[tomb] = copy(value);
                         idam.etats[tomb] = 1;
                         idam.n = idam.n + 1;
                     }
@@ -459,6 +471,7 @@ karyam dictionary_str_new<V>() -> DictionaryStr<V> {
             anyatha yadi (etat == 1 && vakya_tulana(idam.cles[j], key) == 0) {
                 idam.etats[j] = 2;
                 idam.n = idam.n - 1;
+                idam.tomb = idam.tomb + 1;
                 found = satyam;
                 done = satyam;
             }
@@ -475,6 +488,7 @@ karyam dictionary_str_new<V>() -> DictionaryStr<V> {
             i = i + 1;
         }
         idam.n = 0;
+        idam.tomb = 0;
     }
 
     karyam keys() -> shreni[vakyam] {

@@ -1,0 +1,8 @@
+// Revue 2.10 — `yojaya` d'un tableau fixe dans une श्रेणी : copie de l'agrégat.
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka[2]] = [];
+    mana f: purnanka[2] = [10, 20];
+    a.yojaya(f);
+    mudraya("%ld %ld\n", a[0][0], a[0][1]);
+    pratigaccha 0;
+}

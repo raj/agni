@@ -411,8 +411,8 @@ impl Names {
                 name,
                 expr: self.expr(expr, ns, tp)?,
             },
-            S::RefAssign { name, expr } => S::RefAssign {
-                name,
+            S::RefAssign { place, expr } => S::RefAssign {
+                place: self.expr(place, ns, tp)?,
                 expr: self.expr(expr, ns, tp)?,
             },
             S::AssignOp { name, op, expr } => S::AssignOp {

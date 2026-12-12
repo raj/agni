@@ -1,0 +1,14 @@
+// Revue 2.6 — réécrire entièrement la structure au travers d'une référence
+// invalide la preuve portée sur son champ optionnel.
+rupam Pt { v: purnanka }
+rupam Boite { r: Pt? }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 41 };
+    parivartya b = Boite { r: &x };
+    yadi (b.r != null) {
+        parivartya rb = &b;
+        rb = Boite { r: null };
+        mudraya("%ld\n", b.r.v);
+    }
+    pratigaccha 0;
+}

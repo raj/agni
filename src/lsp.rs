@@ -22,6 +22,15 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub struct LspState {
     docs: HashMap<String, String>,
+    /// Dernier programme complet vérifié par document (imports compris,
+    /// overlays inclus) : sert à la complétion sur du texte incomplet
+    /// (`p.`, `ns::`) que `parse_only` ne peut pas analyser.
+    programs: HashMap<String, Program>,
+    /// Registre de sources figé juste après la vérification de chaque
+    /// document : les spans des symboles en cache n'y sont valides que
+    /// jusqu'à la compilation du document suivant.
+    doc_sources: HashMap<String, Vec<(String, String)>>,
+    initialized: bool,
     /// Symboles du typeur par document (types inférés / racines exportés,
     /// vague P2) : remplis à chaque diagnostic calculé, consommés par
     /// hover/définition/références/rename/complétion.
@@ -65,9 +74,14 @@ pub fn serve() -> i32 {
 /// Lit un message framé (`Content-Length`) ; `None` sur EOF propre.
 fn read_message<R: BufRead>(input: &mut R) -> Option<String> {
     let mut len: Option<usize> = None;
+    let mut header_bytes = 0usize;
     loop {
         let mut line = String::new();
         if input.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        header_bytes += line.len();
+        if header_bytes > 64 * 1024 {
             return None;
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
@@ -109,17 +123,30 @@ impl LspState {
                 None => Vec::new(),
             }
         };
+        if self.shutdown && id.is_some() {
+            return vec![
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32600, "message": "requête après shutdown"}}),
+            ];
+        }
+        if !self.initialized && method != "initialize" && id.is_some() {
+            return vec![
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": "serveur non initialisé"}}),
+            ];
+        }
         match method {
-            "initialize" => respond(json!({
-                "capabilities": {
-                    "textDocumentSync": 2,
-                    "completionProvider": {"triggerCharacters": [".", ":"]},
-                    "hoverProvider": true,
-                    "definitionProvider": true,
-                    "referencesProvider": true,
-                    "renameProvider": true
-                }
-            })),
+            "initialize" => {
+                self.initialized = true;
+                respond(json!({
+                    "capabilities": {
+                        "textDocumentSync": 2,
+                        "completionProvider": {"triggerCharacters": [".", ":"]},
+                        "hoverProvider": true,
+                        "definitionProvider": true,
+                        "referencesProvider": true,
+                        "renameProvider": true
+                    }
+                }))
+            }
             "shutdown" => {
                 self.shutdown = true;
                 respond(Value::Null)
@@ -152,7 +179,7 @@ impl LspState {
                     .and_then(Value::as_array)
                 {
                     for change in changes {
-                        if !known && change.get("range").is_some() {
+                        if !known && change.get("range").is_some_and(|r| !r.is_null()) {
                             continue;
                         }
                         text = apply_change(&text, change);
@@ -177,6 +204,8 @@ impl LspState {
                     Some(uri) => {
                         self.docs.remove(&uri);
                         self.symbols.remove(&uri);
+                        self.programs.remove(&uri);
+                        self.doc_sources.remove(&uri);
                         let mut out = vec![json!({
                             "jsonrpc": "2.0",
                             "method": "textDocument/publishDiagnostics",
@@ -255,8 +284,16 @@ impl LspState {
         let mut out = Vec::new();
         for uri in uris {
             let text = self.docs[&uri].clone();
-            let (notif, syms) =
+            let (notif, syms, program) =
                 diagnostics_notification_with_symbols(&uri, &text, overlays.clone());
+            // Figer le registre de sources de CETTE compilation : la
+            // suivante l'écrase (`diag::reset`), et les spans en cache
+            // doivent rester résolubles par document.
+            self.doc_sources
+                .insert(uri.clone(), crate::diag::sources_snapshot());
+            if let Some(program) = program {
+                self.programs.insert(uri.clone(), program);
+            }
             if !syms.is_empty() || !self.symbols.contains_key(&uri) {
                 self.symbols.insert(uri, syms);
             }
@@ -269,7 +306,13 @@ impl LspState {
         if let Some(syms) = self.symbols.get(uri) {
             return syms.clone();
         }
-        let (_, syms) = diagnostics_notification_with_symbols(uri, text, self.virtual_files());
+        let (_, syms, program) =
+            diagnostics_notification_with_symbols(uri, text, self.virtual_files());
+        self.doc_sources
+            .insert(uri.to_string(), crate::diag::sources_snapshot());
+        if let Some(program) = program {
+            self.programs.insert(uri.to_string(), program);
+        }
         self.symbols.insert(uri.to_string(), syms.clone());
         syms
     }
@@ -317,8 +360,13 @@ impl LspState {
         let symbols = self.symbols_for(&uri, &text);
         if let Some(sym) =
             symbol_at(&symbols, &text, offset).filter(|s| s.name == word && s.decl_span.file != 0)
-            && let Some((u, t, start, end)) =
-                span_name_range_any(sym.decl_span, &sym.name, &text, &uri)
+            && let Some((u, t, start, end)) = span_name_range_any(
+                sym.decl_span,
+                &sym.name,
+                &text,
+                &uri,
+                self.doc_sources.get(&uri).map(|v| v.as_slice()),
+            )
         {
             return loc_json(&u, &t, start, end);
         }
@@ -349,8 +397,14 @@ impl LspState {
         if let Some(sym) = symbol_at(&symbols, &text, offset)
             .filter(|s| s.name == word && s.decl_span != Span::NONE)
         {
-            let decl_id = span_name_range_any(sym.decl_span, &sym.name, &text, &uri)
-                .map(|(u, _, start, end)| (u, start, end));
+            let decl_id = span_name_range_any(
+                sym.decl_span,
+                &sym.name,
+                &text,
+                &uri,
+                self.doc_sources.get(&uri).map(|v| v.as_slice()),
+            )
+            .map(|(u, _, start, end)| (u, start, end));
             let mut seen: std::collections::HashSet<(String, usize, usize)> =
                 std::collections::HashSet::new();
             let mut locations = Vec::new();
@@ -358,8 +412,13 @@ impl LspState {
                 s.name == sym.name && s.scope == sym.scope && s.decl_span == sym.decl_span
             }) {
                 for raw in [s.span, s.decl_span] {
-                    if let Some((u, t, start, end)) = span_name_range_any(raw, &s.name, &text, &uri)
-                        && seen.insert((u.clone(), start, end))
+                    if let Some((u, t, start, end)) = span_name_range_any(
+                        raw,
+                        &s.name,
+                        &text,
+                        &uri,
+                        self.doc_sources.get(&uri).map(|v| v.as_slice()),
+                    ) && seen.insert((u.clone(), start, end))
                     {
                         if !include_decl && decl_id.as_ref() == Some(&(u.clone(), start, end)) {
                             continue;
@@ -407,6 +466,11 @@ impl LspState {
                 let mut chars = n.chars();
                 matches!(chars.next(), Some(c) if is_word_char(c) && !c.is_numeric())
                     && chars.all(is_word_char)
+                    && matches!(
+                        crate::lexer::Lexer::new(n).tokenize(),
+                        Ok(toks) if toks.len() == 2
+                            && matches!(toks[0].kind, crate::token::TokenKind::Ident(_))
+                    )
             })
         else {
             return Value::Null;
@@ -441,6 +505,14 @@ impl LspState {
         let before = &text[..offset.min(text.len())];
         let mut items: Vec<Value> = Vec::new();
         let symbols = self.symbols_for(&uri, &text);
+        // Programme de référence pour les déclarations : dernier vérifié,
+        // sinon parse tolérant du préfixe (texte en cours de frappe).
+        let fallback_program = if self.programs.contains_key(&uri) {
+            None
+        } else {
+            parse_truncated(&text, offset)
+        };
+        let program_ref = self.programs.get(&uri).or(fallback_program.as_ref());
         if before.trim_end().ends_with('.') {
             // Receveur typé par une structure du document : champs et
             // méthodes de la structure priment sur le repli tableau.
@@ -473,9 +545,12 @@ impl LspState {
                     },
                     _ => None,
                 });
-            if let Some(program) = parse_only(&text)
+            // Programme mémorisé de la dernière vérification complète
+            // (imports et overlays compris) : le texte courant `p.` est
+            // incomplet et ne se parse pas seul.
+            if let Some(program) = program_ref
                 && let Some(fields) =
-                    struct_member_completions(&text, &receiver, &program, typed_name)
+                    struct_member_completions(&text, &receiver, program, typed_name)
             {
                 return Value::Array(fields);
             }
@@ -484,30 +559,41 @@ impl LspState {
             }
             return Value::Array(items);
         }
-        // Complétion qualifiée `ns::` : symboles des modules importés (P3).
+        // Complétion qualifiée `ns::` : symboles des modules importés (P3),
+        // filtrés par le préfixe déjà tapé ; l'étiquette est le nom nu (le
+        // curseur est déjà derrière `ns::`).
         if before.trim_end().ends_with("::") {
-            if let Some(program) = parse_only(&text) {
+            let trimmed = before.trim_end();
+            let typed_ns = prev_token(before, trimmed.len() - 2);
+            if let Some(program) = program_ref {
+                let in_ns = |ns: &String| typed_ns.is_empty() || ns == &typed_ns;
                 for f in &program.functions {
-                    if let Some(ns) = &f.namespace {
-                        let sig = declaration_signature(&program, &f.name).unwrap_or_default();
-                        items.push(
-                            json!({"label": format!("{ns}::{}", f.name), "kind": 3, "detail": sig}),
-                        );
+                    if let Some(ns) = &f.namespace
+                        && in_ns(ns)
+                    {
+                        let sig = declaration_signature(program, &f.name).unwrap_or_default();
+                        items.push(json!({"label": f.name, "kind": 3, "detail": sig}));
                     }
                 }
                 for st in &program.structs {
-                    if let Some(ns) = &st.namespace {
-                        items.push(json!({"label": format!("{ns}::{}", st.name), "kind": 7, "detail": format!("rupam {}", st.name)}));
+                    if let Some(ns) = &st.namespace
+                        && in_ns(ns)
+                    {
+                        items.push(json!({"label": st.name, "kind": 7, "detail": format!("rupam {}", st.name)}));
                     }
                 }
                 for e in &program.enums {
-                    if let Some(ns) = &e.namespace {
-                        items.push(json!({"label": format!("{ns}::{}", e.name), "kind": 7, "detail": format!("jati {}", e.name)}));
+                    if let Some(ns) = &e.namespace
+                        && in_ns(ns)
+                    {
+                        items.push(json!({"label": e.name, "kind": 7, "detail": format!("jati {}", e.name)}));
                     }
                 }
                 for c in &program.consts {
-                    if let Some(ns) = &c.namespace {
-                        items.push(json!({"label": format!("{ns}::{}", c.name), "kind": 21, "detail": "const"}));
+                    if let Some(ns) = &c.namespace
+                        && in_ns(ns)
+                    {
+                        items.push(json!({"label": c.name, "kind": 21, "detail": "const"}));
                     }
                 }
             }
@@ -516,9 +602,9 @@ impl LspState {
         for (label, detail) in KEYWORDS {
             items.push(json!({"label": label, "kind": 14, "detail": detail}));
         }
-        if let Some(program) = parse_only(&text) {
+        if let Some(program) = program_ref {
             for f in &program.functions {
-                let sig = declaration_signature(&program, &f.name).unwrap_or_default();
+                let sig = declaration_signature(program, &f.name).unwrap_or_default();
                 items.push(json!({"label": f.name, "kind": 3, "detail": sig}));
             }
             for s in &program.structs {
@@ -534,12 +620,25 @@ impl LspState {
                     "detail": "const"}));
             }
         }
-        // Variables locales déjà déclarées (types inférés du typeur).
+        // Variables locales déjà déclarées (types inférés du typeur), dans
+        // la portée englobante du curseur seulement.
+        let current_scope = symbol_at(&symbols, &text, offset)
+            .map(|s| s.scope.clone())
+            .or_else(|| {
+                symbols
+                    .iter()
+                    .filter(|s| s.decl_span != Span::NONE && s.decl_span.start < offset)
+                    .max_by_key(|s| s.decl_span.start)
+                    .map(|s| s.scope.clone())
+            })
+            .unwrap_or_default();
         let mut seen_locals: Vec<String> = Vec::new();
-        for sym in symbols
-            .iter()
-            .filter(|s| s.decl_span != Span::NONE && s.decl_span.start < offset)
-        {
+        for sym in symbols.iter().filter(|s| {
+            s.decl_span != Span::NONE
+                && s.decl_span.file == 0
+                && s.decl_span.start < offset
+                && (current_scope.is_empty() || s.scope == current_scope)
+        }) {
             if seen_locals.contains(&sym.name) {
                 continue;
             }
@@ -556,7 +655,8 @@ fn apply_change(text: &str, change: &Value) -> String {
     let Some(new_text) = change.get("text").and_then(Value::as_str) else {
         return text.to_string();
     };
-    let Some(range) = change.get("range") else {
+    // `range` absent ou `null` : remplacement complet du document.
+    let Some(range) = change.get("range").filter(|r| !r.is_null()) else {
         return new_text.to_string();
     };
     let pos = |v: Option<&Value>| -> (usize, usize) {
@@ -589,6 +689,11 @@ fn word_occurrences(text: &str, word: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for (start, _) in text.char_indices() {
         if !is_word_char(text[start..].chars().next().unwrap()) {
+            continue;
+        }
+        // Frontière gauche : un mot ne commence pas au milieu d'un autre
+        // (`a` dans `mana` ne doit pas valoir pour la variable `a`).
+        if text[..start].chars().last().is_some_and(is_word_char) {
             continue;
         }
         let mut end = text.len();
@@ -684,7 +789,7 @@ fn uri_for_source(name: &str, current_uri: &str) -> String {
         }
     };
     let abs = std::fs::canonicalize(&abs).unwrap_or(abs);
-    format!("file://{}", abs.display())
+    format!("file://{}", percent_encode_path(&abs.display().to_string()))
 }
 
 /// Plage nommée d'un span éventuellement inter-fichiers (P3) :
@@ -694,11 +799,14 @@ fn span_name_range_any(
     name: &str,
     current_text: &str,
     current_uri: &str,
+    sources: Option<&[(String, String)]>,
 ) -> Option<(String, String, usize, usize)> {
     let (src_name, src_text) = if raw.file == 0 {
         (current_uri.to_string(), current_text.to_string())
     } else {
-        crate::diag::source_at(raw.file)?
+        // Registre figé pour ce document : le registre thread-local courant
+        // appartient à la dernière compilation, pas nécessairement celle-ci.
+        sources?.get(raw.file)?.clone()
     };
     let local = Span { file: 0, ..raw };
     let (start, end) = name_range(&src_text, local, name)?;
@@ -912,47 +1020,74 @@ fn diagnostics_notification_with_symbols(
     uri: &str,
     text: &str,
     overlays: HashMap<PathBuf, String>,
-) -> (Value, Vec<SymbolInfo>) {
+) -> (Value, Vec<SymbolInfo>, Option<Program>) {
     let (name, base_dir) = uri_path(uri);
-    let (diagnostics, symbols) =
-        match crate::compiler::frontend_with_info(text, &name, base_dir, false, overlays) {
-            Ok((_program, symbols, _bounds)) => (Vec::new(), symbols),
-            Err(diag) => {
-                let message = crate::diag::strip_trailing_position(&diag.message);
-                // Premier label exploitable du document principal (fichier 0) :
-                // ses offsets sont ceux du texte vérifié.
-                let usable = diag.labels.first().filter(|(span, _)| {
-                    span.file == 0
-                        && span.end > span.start
-                        && span.end <= text.len()
-                        && text.is_char_boundary(span.start)
-                        && text.is_char_boundary(span.end)
-                });
-                let (range, message) = match usable {
-                    Some((span, _)) => {
-                        let (sl, sc) = byte_to_pos(text, span.start);
-                        let (el, ec) = byte_to_pos(text, span.end.max(span.start + 1));
-                        (
-                            json!({"start": {"line": sl, "character": sc},
+    let mut first =
+        crate::compiler::frontend_with_info(text, &name, base_dir.clone(), false, overlays.clone());
+    // Document bibliothèque (sans `main`) : pas une erreur dans l'éditeur,
+    // seuls les programmes exécutables l'exigent.
+    if let Err(diag) = &first
+        && diag.message.contains("est absente")
+        && let Ok(ok) = crate::compiler::frontend_with_info(text, &name, base_dir, true, overlays)
+    {
+        first = Ok(ok);
+    }
+    let (mut diagnostics, symbols, program) = match first {
+        Ok((program, symbols, _bounds)) => (Vec::new(), symbols, Some(program)),
+        Err(diag) => {
+            let message = crate::diag::strip_trailing_position(&diag.message);
+            // Premier label exploitable du document principal (fichier 0) :
+            // ses offsets sont ceux du texte vérifié.
+            let usable = diag.labels.first().filter(|(span, _)| {
+                span.file == 0
+                    && span.end > span.start
+                    && span.end <= text.len()
+                    && text.is_char_boundary(span.start)
+                    && text.is_char_boundary(span.end)
+            });
+            let (range, message) = match usable {
+                Some((span, _)) => {
+                    let (sl, sc) = byte_to_pos(text, span.start);
+                    let (el, ec) = byte_to_pos(text, span.end.max(span.start + 1));
+                    (
+                        json!({"start": {"line": sl, "character": sc},
                                "end": {"line": el, "character": ec}}),
-                            message,
-                        )
-                    }
-                    None => (
-                        json!({"start": {"line": 0, "character": 0},
+                        message,
+                    )
+                }
+                None => (
+                    json!({"start": {"line": 0, "character": 0},
                            "end": {"line": 0, "character": 1}}),
-                        diag.message.clone(),
-                    ),
-                };
-                (
-                    vec![json!({
-                        "range": range, "severity": 1, "source": "agnic",
-                        "message": message
-                    })],
-                    Vec::new(),
-                )
-            }
-        };
+                    diag.message.clone(),
+                ),
+            };
+            (
+                vec![json!({
+                    "range": range, "severity": 1, "source": "agnic",
+                    "message": message
+                })],
+                Vec::new(),
+                None,
+            )
+        }
+    };
+    // Avertissements du typeur (code mort…) en sévérité 2, document principal.
+    for (span, msg) in crate::diag::take_warning_spans() {
+        if span.file == 0
+            && span.end > span.start
+            && span.end <= text.len()
+            && text.is_char_boundary(span.start)
+            && text.is_char_boundary(span.end)
+        {
+            let (sl, sc) = byte_to_pos(text, span.start);
+            let (el, ec) = byte_to_pos(text, span.end);
+            diagnostics.push(json!({
+                "range": {"start": {"line": sl, "character": sc},
+                          "end": {"line": el, "character": ec}},
+                "severity": 2, "source": "agnic", "message": msg
+            }));
+        }
+    }
     (
         json!({
             "jsonrpc": "2.0",
@@ -960,24 +1095,95 @@ fn diagnostics_notification_with_symbols(
             "params": {"uri": uri, "diagnostics": diagnostics}
         }),
         symbols,
+        program,
     )
 }
 
-/// `(nom de fichier, répertoire de base)` d'un URI `file://…` (sans
-/// décodage `%XX` en vague 1) ; tout autre URI garde le répertoire courant.
+/// Décodage `%XX` d'un chemin d'URI.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(v) =
+                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Encodage `%XX` d'un chemin pour un URI `file://` (le séparateur `/` et le
+/// `:` d'un lecteur Windows en tête sont conservés).
+fn percent_encode_path(p: &str) -> String {
+    let mut out = String::new();
+    for (i, b) in p.bytes().enumerate() {
+        let keep = b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/')
+            || (b == b':' && i == 1);
+        if keep {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `(nom de fichier, répertoire de base)` d'un URI `file://…` (décodage
+/// `%XX`, lecteur Windows `file:///C:/…` normalisé) ; tout autre URI garde
+/// le répertoire courant.
 fn uri_path(uri: &str) -> (String, Option<PathBuf>) {
     match uri.strip_prefix("file://") {
         Some(rest) => {
-            let path = PathBuf::from(rest);
+            let decoded = percent_decode(rest);
+            let bytes = decoded.as_bytes();
+            let normalized = if bytes.len() >= 3
+                && bytes[0] == b'/'
+                && bytes[1].is_ascii_alphabetic()
+                && bytes[2] == b':'
+            {
+                decoded[1..].to_string()
+            } else {
+                decoded
+            };
+            let path = PathBuf::from(&normalized);
             let base = path.parent().map(PathBuf::from);
-            (rest.to_string(), base)
+            (normalized, base)
         }
         None => (uri.to_string(), None),
     }
 }
 
 /// Parse seul (sans typage) : hover/complétion tolèrent un document en erreur.
+/// Parse tolérant pour la complétion sur texte incomplet (`p.`, `ns::`) :
+/// tronque au curseur, referme l'instruction et les accolades ouvertes, puis
+/// parse. Sert de repli quand aucun programme complet n'a encore été vérifié.
+fn parse_truncated(text: &str, offset: usize) -> Option<Program> {
+    let prefix = &text[..offset.min(text.len())];
+    let trimmed = prefix.trim_end().trim_end_matches(['.', ':']);
+    let depth = trimmed
+        .matches('{')
+        .count()
+        .saturating_sub(trimmed.matches('}').count());
+    let mut cand = String::from(trimmed);
+    cand.push_str(";\n");
+    for _ in 0..depth {
+        cand.push_str("}\n");
+    }
+    parse_only(&cand)
+}
+
 fn parse_only(text: &str) -> Option<Program> {
+    // Borne l'accumulation du registre de sources à chaque appel.
+    crate::diag::reset();
     let tokens = crate::lexer::Lexer::named("document.ag", text)
         .tokenize()
         .ok()?;
@@ -1071,7 +1277,8 @@ fn offset_at(text: &str, line: usize, character: usize) -> usize {
     }
     let mut units = 0usize;
     for (idx, ch) in text[line_start..].char_indices() {
-        if units >= character || ch == '\n' {
+        // `\r` avant `\n` fait partie de la fin de ligne : on clampe avant.
+        if units >= character || ch == '\n' || ch == '\r' {
             return line_start + idx;
         }
         units += ch.len_utf16();
@@ -1093,7 +1300,25 @@ fn byte_to_pos(text: &str, offset: usize) -> (usize, usize) {
 }
 
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || matches!(c, '\u{0900}'..='\u{097F}')
+    // Les dandas `।`/`॥` (U+0964/U+0965) terminent une instruction : ce sont
+    // des séparateurs, jamais des caractères d'identifiant.
+    if matches!(c, '\u{0964}' | '\u{0965}') {
+        return false;
+    }
+    c.is_alphanumeric()
+        || c == '_'
+        || matches!(
+            c,
+            '\u{0900}'..='\u{097F}'
+                | '\u{0980}'..='\u{09FF}'
+                | '\u{0B80}'..='\u{0BFF}'
+                | '\u{0300}'..='\u{036F}'
+                | '\u{1AB0}'..='\u{1AFF}'
+                | '\u{1DC0}'..='\u{1DFF}'
+                | '\u{20D0}'..='\u{20FF}'
+                | '\u{FE20}'..='\u{FE2F}'
+                | '\u{A8E0}'..='\u{A8FF}'
+        )
 }
 
 /// Mot (identifiant bilingue) touchant `offset`, s'il y en a un.
@@ -1149,8 +1374,7 @@ fn find_declaration(text: &str, word: &str) -> Option<(usize, usize)> {
         "परिवर्त्य",
     ];
     let mut best: Option<(usize, usize)> = None;
-    for (start, _) in text.match_indices(word) {
-        let end = start + word.len();
+    for (start, end) in word_occurrences(text, word) {
         let before_ok = text.is_char_boundary(start) && {
             let pre = text[..start].trim_end();
             let pre_word: String = pre.chars().rev().take_while(|c| is_word_char(*c)).collect();
@@ -1751,6 +1975,93 @@ mod tests {
             def["range"]["start"]["line"], 1,
             "la globale est à la ligne 2 du buffer ouvert : {def}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_stays_on_the_variable_not_the_keyword() {
+        // Revue §6 : `a` est le suffixe de `mana` — le renommage ne doit
+        // toucher ni le mot-clé de déclaration, ni d'autres mots finissant
+        // par le nom.
+        let text = "karyam mukhyam() -> purnanka {\n    mana a = 1;\n    pratigaccha a;\n}\n";
+        let uri = "file:///tmp/opencode/lspkw.ag";
+        let mut st = state_with(uri, text);
+        let pos = json!({"line": 2, "character": 16});
+        let ren = st.rename(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos,
+            "newName": "val"
+        })));
+        let edits = ren["changes"][uri]
+            .as_array()
+            .expect("éditions de renommage");
+        assert_eq!(edits.len(), 2, "déclaration + usage : {ren}");
+        let ranges: Vec<(u64, u64)> = edits
+            .iter()
+            .map(|e| {
+                (
+                    e["range"]["start"]["character"].as_u64().unwrap(),
+                    e["range"]["end"]["character"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(ranges, vec![(9, 10), (16, 17)], "{ren}");
+        // Un mot-clé comme nouveau nom est refusé.
+        let bad = st.rename(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": json!({"line": 2, "character": 16}),
+            "newName": "karyam"
+        })));
+        assert!(bad.is_null(), "mot-clé accepté comme renommage : {bad}");
+    }
+
+    #[test]
+    fn didchange_with_null_range_replaces_document() {
+        // Revue §6 : `"range": null` (client qui sérialise le champ optionnel)
+        // signifie remplacement complet, pas une plage (0,0)..(0,0).
+        let uri = "file:///tmp/opencode/lspnull.ag";
+        let text = "karyam mukhyam() -> purnanka { pratigaccha 0; }\n";
+        let mut st = LspState::default();
+        st.handle(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": text}}
+        }));
+        let out = st.handle(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": uri, "version": 2},
+                       "contentChanges": [{"range": null, "text": text}]}
+        }));
+        for notif in &out {
+            assert!(
+                notif["params"]["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                "document dupliqué ? {notif}"
+            );
+        }
+    }
+
+    #[test]
+    fn definition_of_imported_const_across_documents() {
+        // Revue §6 : l'usage d'une constante importée enregistre un symbole
+        // dont la déclaration pointe dans l'autre document ouvert.
+        let dir = std::env::temp_dir().join(format!("agnic-lsp-const-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib_uri = format!("file://{}/lib.ag", dir.display());
+        std::fs::write(dir.join("lib.ag"), "nityam compteur: purnanka = 41;\n").unwrap();
+        let main_uri = format!("file://{}/main.ag", dir.display());
+        let text = "aayaata \"lib.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha compteur; }\n";
+        let mut st = state_with(&main_uri, text);
+        st.docs.insert(
+            lib_uri.clone(),
+            "nityam compteur: purnanka = 41;\n".to_string(),
+        );
+        let def = st.definition(Some(&json!({
+            "textDocument": {"uri": main_uri},
+            "position": pos_of(text, "compteur", 0)
+        })));
+        assert_eq!(def["uri"], lib_uri, "definition inter-fichiers : {def}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

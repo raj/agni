@@ -1,0 +1,8 @@
+# Les actions GitHub sont épinglées par SHA dans les workflows ;
+# Dependabot propose les montées de version (SHA + commentaire de tag).
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

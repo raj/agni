@@ -1,11 +1,37 @@
 // P3 — module exception : helpers libres et propagation `return … from`.
+// Revue §7 : la démo du patron vit ici (programme de test), plus dans
+// la bibliothèque standard.
 aayaata "std/exception.ag";
+aayaata "std/vakya.ag";
+
+// Analyse un montant entier non négatif ; échec en Result, jamais en panic.
+karyam demo_parse_amount(s: vakyam) -> Result<purnanka, purnanka> {
+    mana v, ok = string_parse_int(s);
+    yadi (!ok) { pratigaccha result_err(1); }
+    yadi (v < 0) { pratigaccha result_err(2); }
+    pratigaccha result_ok(v);
+}
+
+// Étage intermédiaire : sur erreur, propage directement à l'appelant
+// public (`demo_top`) sans la rapatrier à la main dans chaque cadre.
+karyam demo_double_amount(s: vakyam) -> Result<purnanka, purnanka> {
+    mana r = demo_parse_amount(s);
+    yadi (r.is_err()) { pratigaccha r from demo_top; }
+    pratigaccha result_ok(r.unwrap_or(0) * 2);
+}
+
+karyam demo_top(s1: vakyam, s2: vakyam) -> Result<purnanka, purnanka> {
+    mana a = demo_double_amount(s1);
+    mana b = demo_double_amount(s2);
+    pratigaccha result_ok(a.unwrap_or(0) + b.unwrap_or(0));
+}
+
 karyam mukhyam() -> purnanka {
     mana o = exception_ok_or(option_some(41), "absent");
     mana pris = exception_expect_option(option_some(7), "present");
-    mana total = exception_top("21", "3");
-    mana manque = exception_top("x", "3");
-    mana ailleurs = exception_unwrap_or_else(exception_top("x", "3"), (e: purnanka) => 100);
+    mana total = demo_top("21", "3");
+    mana manque = demo_top("x", "3");
+    mana ailleurs = exception_unwrap_or_else(demo_top("x", "3"), (e: purnanka) => 100);
     mudraya("%ld %ld %ld %ld %ld %ld\n", o.unwrap_or(-1), pris, total.unwrap_or(0), manque.is_err(), manque.unwrap_err_or(0), ailleurs);
     pratigaccha 0;
 }

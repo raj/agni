@@ -153,11 +153,16 @@ fn resolve_versioned_import_in(
         }
         if let Some(base) = base_dir {
             let stem = repo.strip_suffix(".ag").unwrap();
-            let installed = base
-                .join(".agni-packages")
-                .join(format!("{stem}@{version}.ag"));
-            if installed.exists() {
-                return Ok(installed);
+            // `.agni-packages` du dossier importeur, puis de ses ancêtres :
+            // un paquet installé importe transitivement ses dépendances, qui
+            // sont ses frères dans le `.agni-packages` du projet.
+            for anc in base.ancestors() {
+                let installed = anc
+                    .join(".agni-packages")
+                    .join(format!("{stem}@{version}.ag"));
+                if installed.exists() {
+                    return Ok(installed);
+                }
             }
         }
         return Ok(primary);
@@ -167,15 +172,17 @@ fn resolve_versioned_import_in(
         return Ok(primary);
     }
     if let Some(base) = base_dir {
-        let installed = base
-            .join(".agni-packages")
-            .join(format!(
-                "{}@{version}",
-                crate::fetch::sanitized_package_name(repo)
-            ))
-            .join(format!("{nom}.ag"));
-        if installed.exists() {
-            return Ok(installed);
+        for anc in base.ancestors() {
+            let installed = anc
+                .join(".agni-packages")
+                .join(format!(
+                    "{}@{version}",
+                    crate::fetch::sanitized_package_name(repo)
+                ))
+                .join(format!("{nom}.ag"));
+            if installed.exists() {
+                return Ok(installed);
+            }
         }
     }
     Ok(primary)
@@ -692,6 +699,7 @@ impl Parser {
         Ok(ConstDef {
             name,
             origin,
+            span: name_tok.span,
             ty,
             value,
             namespace: self.current_namespace.clone(),
@@ -2607,9 +2615,14 @@ impl Parser {
                 "attendu ';' ou '॥' après la réaffectation de référence",
             )?;
             return match expr.kind {
-                ExprKind::Variable(name) => Ok(StatementKind::RefAssign { name, expr: rhs }),
+                ExprKind::Variable(_)
+                | ExprKind::FieldAccess { .. }
+                | ExprKind::IndexAccess { .. } => Ok(StatementKind::RefAssign {
+                    place: expr,
+                    expr: rhs,
+                }),
                 other => Err(format!(
-                    "Cible de réaffectation de référence invalide (variable attendue) : {:?}",
+                    "Cible de réaffectation de référence invalide (variable, champ ou élément attendu) : {:?}",
                     other
                 )),
             };

@@ -1,7 +1,9 @@
 // P3 — sous-processus : os_run lance une commande et rend son code de sortie.
+// Revue §7 : un programme introuvable rend -1 (jamais démarré), pas 127.
 aayaata "std/os.ag";
 karyam mukhyam() -> purnanka {
     mana code: purnanka = os_run("echo", ["bonjour", "monde"]);
     mudraya("code=%ld\n", code);
+    mudraya("missing=%ld false=%ld\n", os_run("commande_inexistante_xyz", []), os_run("false", []));
     pratigaccha 0;
 }

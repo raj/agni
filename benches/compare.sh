@@ -102,8 +102,11 @@ done
   echo
   echo "Temps plancher en millisecondes ; ratios > 1 : Agni plus lent que la référence."
   echo
-  echo "Lecture : parité sur loop_arith (boucle scalaire et appels). Sur"
-  echo "array_index, l'écart vient du contrat de sûreté actuel : vérification"
-  echo "de bornes à chaque accès, sans élimination (BCE/checkfree = TODO ligne 256),"
-  echo "là où C et Rust parallelisent/vectorisent la somme."
+  echo "Protocole : mêmes algorithmes et mêmes nombres d'itérations dans les"
+  echo "trois langages (ligne de contrôle vérifiée). Différences de modèle à"
+  echo "garder en tête en lisant les ratios : Agni vérifie les bornes à chaque"
+  echo "accès tableau et construit ses tableaux par ajouts successifs"
+  echo "(croissance), là où le C alloue une fois et le Rust itère sur une"
+  echo "tranche. Aucune conclusion n'est tirée ici : interpréter les ratios" 
+  echo "au vu de ces écarts de modèle."
 } | tee "${OUT:-/dev/null}"

@@ -1,0 +1,12 @@
+// Revue 2.5 — modifier l'indice au travers d'une référence invalide la
+// preuve de borne : le contrôle doit être réémis et paniquer.
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20];
+    parivartya e = 0;
+    yadi (e >= 0 && e < a.dairghyam()) {
+        parivartya re = &e;
+        re = 5;
+        mudraya("%ld\n", a[e]);
+    }
+    pratigaccha 0;
+}

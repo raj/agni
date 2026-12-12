@@ -3,11 +3,14 @@
 // Parse : champs entre guillemets ("" échappé), fins de ligne LF ou
 // CRLF, dernière ligne sans saut prise en charge (le saut final ne
 // crée pas de ligne vide). Entrée malformée (guillemet non fermé, texte
-// après un champ quoté, guillemet au milieu d'un champ nu) : résultat
-// vide plutôt qu'une lecture silencieusement fausse. Écriture : guillemets si le champ
+// après un champ quoté, guillemet au milieu d'un champ nu) :
+// `option_none()` plutôt qu'une lecture silencieusement fausse
+// (distinguable d'une entrée vide, valide, qui rend zéro ligne). Écriture : guillemets si le champ
 // contient , " \n ou \r (guillemets internes doublés), \n par ligne.
 
-karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
+आयात "std/vikalpa.ag";
+
+karyam csv_parse(s: vakyam) -> Option<shreni[shreni[vakyam]]> {
     mana rows: shreni[shreni[vakyam]] = [];
     parivartya field: shreni[u8] = [];
     parivartya row: shreni[vakyam] = [];
@@ -77,13 +80,13 @@ karyam csv_parse(s: vakyam) -> shreni[shreni[vakyam]] {
         }
     }
     yadi (malformed || in_quotes) {
-        pratigaccha [];
+        pratigaccha option_none();
     }
     yadi (row_started || field_started || row.dairghyam() > 0) {
         row.yojaya(copy(field));
         rows.yojaya(copy(row));
     }
-    pratigaccha rows;
+    pratigaccha option_some(rows);
 }
 
 karyam csv_field_needs_quotes(f: vakyam) -> satyam {

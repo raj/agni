@@ -17,13 +17,26 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlparse
 
 MAX_SOURCE_BYTES = 64 * 1024          # 64 KiB of Agni source
 MAX_BODY_BYTES = 1024 * 1024          # hard cap on the whole request body
 MAX_OUTPUT_BYTES = 64 * 1024          # per stream (stdout / stderr)
 STAGE_TIMEOUT = 5.0                   # seconds, for check and for run alike
+MAX_CONCURRENT = 4                    # simultaneous compilations (semaphore)
+SOCKET_TIMEOUT = 10.0                 # seconds for a client to send its request
+
+# Defense against drive-by pages and DNS rebinding: POST /compile runs
+# untrusted native code, so a browser page from another origin must not
+# be able to reach it, and the Host header must name this machine.
+ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_extra = os.environ.get("AGNI_PLAYGROUND_ALLOWED_HOSTS", "")
+ALLOWED_HOSTS.update(h.strip() for h in _extra.split(",") if h.strip())
+
+COMPILE_SLOTS = threading.Semaphore(MAX_CONCURRENT)
 
 HERE = Path(__file__).resolve().parent
 INDEX_HTML = HERE / "index.html"
@@ -54,6 +67,26 @@ def cap_output(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _drain(stream, sink: dict, key: str) -> None:
+    """Read a pipe to EOF keeping only the first MAX_OUTPUT_BYTES bytes.
+    Draining past the cap (instead of stopping) lets the child finish or
+    hit its timeout; memory stays bounded no matter how much it prints."""
+    kept = bytearray()
+    try:
+        while True:
+            chunk = stream.read1(8192) if hasattr(stream, "read1") else stream.read(8192)
+            if not chunk:
+                break
+            room = MAX_OUTPUT_BYTES - len(kept)
+            if room > 0:
+                kept += chunk[:room]
+            if len(chunk) > room:
+                sink[key] = True
+    except (OSError, ValueError):
+        pass
+    sink[key + "_data"] = bytes(kept)
+
+
 def run_stage(stage: str, source_path: Path) -> dict:
     """Run one agnic stage; returns the /compile result dict (no HTTP code)."""
     import signal
@@ -64,7 +97,9 @@ def run_stage(stage: str, source_path: Path) -> dict:
             cwd=str(source_path.parent),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env={**os.environ, "NO_COLOR": "1"},
+            # AGNI_NO_CACHE: `agnic run` would otherwise leave one cached
+            # binary per distinct source in the server user's cache dir.
+            env={**os.environ, "NO_COLOR": "1", "AGNI_NO_CACHE": "1"},
             start_new_session=True,
         )
     except OSError as exc:
@@ -75,27 +110,42 @@ def run_stage(stage: str, source_path: Path) -> dict:
             "stderr": f"cannot execute agnic ({AGNIC!r}): {exc}",
             "exit_code": None,
         }
+    sink: dict = {}
+    threads = [
+        threading.Thread(target=_drain, args=(proc.stdout, sink, "stdout"), daemon=True),
+        threading.Thread(target=_drain, args=(proc.stderr, sink, "stderr"), daemon=True),
+    ]
+    for t in threads:
+        t.start()
+    timed_out = False
     try:
-        stdout_b, stderr_b = proc.communicate(timeout=STAGE_TIMEOUT)
+        proc.wait(timeout=STAGE_TIMEOUT)
     except subprocess.TimeoutExpired:
+        timed_out = True
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        stdout_b, stderr_b = proc.communicate()
+        proc.wait()
+    for t in threads:
+        t.join(timeout=2.0)
+    stdout_b = sink.get("stdout_data", b"")
+    stderr_b = sink.get("stderr_data", b"")
+    overflow = sink.get("stdout") or sink.get("stderr")
+    if timed_out:
         note = f"\n[agnic {stage} timed out after {STAGE_TIMEOUT:g}s]\n"
         return {
             "ok": False,
             "stage": stage,
-            "stdout": cap_output(stdout_b or b""),
-            "stderr": cap_output((stderr_b or b"") + note.encode()),
+            "stdout": cap_output(stdout_b) + ("\n...[output truncated]" if sink.get("stdout") else ""),
+            "stderr": cap_output(stderr_b + note.encode()),
             "exit_code": None,
         }
     return {
         "ok": proc.returncode == 0,
         "stage": stage,
-        "stdout": cap_output(stdout_b),
-        "stderr": cap_output(stderr_b),
+        "stdout": cap_output(stdout_b) + ("\n...[output truncated]" if sink.get("stdout") else ""),
+        "stderr": cap_output(stderr_b) + ("\n...[output truncated]" if sink.get("stderr") else ""),
         "exit_code": proc.returncode,
     }
 
@@ -157,10 +207,43 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._request_error(404, f"not found: {self.path}")
 
+    def _host_name(self) -> str:
+        host = (self.headers.get("Host") or "").strip()
+        return urlparse(f"//{host}").hostname or ""
+
+    def _check_post_headers(self) -> bool:
+        """Content-Type / Host / Origin gate for POST /compile."""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self._request_error(415, "Content-Type must be application/json")
+            return False
+        if self._host_name() not in ALLOWED_HOSTS:
+            self._request_error(403, "Host not allowed")
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            origin_host = urlparse(origin).hostname or ""
+            if origin_host != self._host_name():
+                self._request_error(403, "cross-origin request refused")
+                return False
+        return True
+
     def do_POST(self) -> None:
         if self.path != "/compile":
             self._request_error(404, f"not found: {self.path}")
             return
+        self.connection.settimeout(SOCKET_TIMEOUT)
+        if not self._check_post_headers():
+            return
+        if not COMPILE_SLOTS.acquire(blocking=False):
+            self._request_error(503, "playground busy (too many concurrent compilations)")
+            return
+        try:
+            self._handle_compile()
+        finally:
+            COMPILE_SLOTS.release()
+
+    def _handle_compile(self) -> None:
 
         try:
             length = int(self.headers.get("Content-Length") or 0)

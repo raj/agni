@@ -1,0 +1,25 @@
+// Hors fenêtre (revue) : `.=` réaffecte le slot de référence d'un
+// champ ou d'un élément `T?` — impossible avant (seule l'écriture au
+// travers existait, refusée sur optionnelle sans rétrécissement).
+rupam Box { r: purnanka? }
+karyam mukhyam() -> purnanka {
+    parivartya x: purnanka = 5;
+    parivartya y: purnanka = 9;
+    parivartya b: Box = Box { r: null };
+    b.r .= &x;
+    mudraya("%ld\n", b.r);
+    b.r .= &y;
+    mudraya("%ld\n", b.r);
+    b.r .= null;
+    yadi (b.r == null) { mudraya("null-ok\n"); }
+    parivartya tab: purnanka?[3] = [null, null, null];
+    tab[1] .= &x;
+    mudraya("%ld\n", tab[1]);
+    tab[1] .= &y;
+    mudraya("%ld\n", tab[1]);
+    tab[1] .= null;
+    yadi (tab[1] == null) { mudraya("elem-null-ok\n"); }
+    x = 6;
+    mudraya("%ld\n", tab[1] == null);
+    pratigaccha 0;
+}
