@@ -19,6 +19,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+# Actions tierces épinglées par SHA complet (Dependabot propose les montées).
+# dtolnay/rust-toolchain : épinglé sur un commit de `master` (les branches
+# stable/nightly sont recyclées), la toolchain passe par l'entrée `toolchain`
+# (requise dès qu'on ne référence plus une branche).
 jobs:
   test:
     name: Build, lint and test (Linux)
@@ -26,13 +30,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           # `llvm-tools` place `llc` et `opt` dans le sysroot rustup : c'est là
           # qu'agnic les cherche quand ils ne sont pas dans le PATH.
           components: rustfmt, clippy, llvm-tools
 
-      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Outils LLVM dans le PATH (secours si le composant llvm-tools manque)
         run: sudo apt-get update && sudo apt-get install -y llvm
@@ -65,9 +70,11 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: nightly
 
-      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: cargo-fuzz
         run: cargo install cargo-fuzz --locked
@@ -97,11 +104,12 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt, clippy, llvm-tools
 
-      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: LLVM dans le PATH
         run: |
@@ -123,20 +131,21 @@ jobs:
           target/release/agnic run examples/namaste.ag
 
   # Windows : build + lint seulement. Le runtime C est POSIX pur
-    # (mmap/fork/execvp) : `agnic compile`/`run` y rendent une erreur
-    # explicite, donc les tests e2e et l'essai d'exécution ne peuvent
-    # pas y passer — ne pas réactiver avant un port du runtime.
-    test-windows:
+  # (mmap/fork/execvp) : `agnic compile`/`run` y rendent une erreur
+  # explicite, donc les tests e2e et l'essai d'exécution ne peuvent
+  # pas y passer — ne pas réactiver avant un port du runtime.
+  test-windows:
     name: Build and lint (Windows, runtime non porté)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt, clippy, llvm-tools
 
-      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: gcc (MinGW de Git) dans le PATH
         shell: pwsh
@@ -157,5 +166,13 @@ jobs:
         run: |
           cargo build --release --locked
           target/release/agnic.exe --help
-          target/release/agnic.exe check examples/namaste.ag
-          target/release/agnic.exe run examples/namaste.ag 2>&1 | Select-String 'pas encore porté' 
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Le runtime natif n'est pas porté : l'échec attendu mentionne le
+          # port ; tout autre échec fait tomber le job.
+          $err = Join-Path $env:RUNNER_TEMP 'agni-run.err'
+          $null = target/release/agnic.exe run examples/namaste.ag 2> $err
+          $code = $LASTEXITCODE
+          $text = if (Test-Path $err) { Get-Content $err -Raw } else { '' }
+          if ($code -eq 0 -or $text -match 'pas encore port') { exit 0 }
+          Write-Host $text
+          exit 1

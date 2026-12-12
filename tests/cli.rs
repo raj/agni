@@ -910,12 +910,15 @@ fn shared_library_registers_global_initializers() {
     let ll = fs::read_to_string(w.path().join("libsh.ll"))
         .or_else(|_| fs::read_to_string(w.path().join("libsh.so.ll")))
         .unwrap_or_default();
+    // L'IR publié est celui que consomme `llc`, après `opt` : le corps du
+    // constructeur peut être réécrit (inline, `tail call`), on n'asserte
+    // donc que les noms stables du constructeur et de l'enregistrement.
     assert!(
         ll.contains("@llvm.global_ctors"),
         "constructeur absent :\n{ll}"
     );
     assert!(
-        ll.contains("call void @agni_register_globals()"),
+        ll.contains("@agni_ctor") && ll.contains("@agni_register_global"),
         "initialiseurs de globales absents du constructeur :\n{ll}"
     );
 }

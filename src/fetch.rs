@@ -219,21 +219,34 @@ fn install_dir(src: &Path, dest: &Path) -> Result<(), String> {
         let _ = fs::remove_dir_all(&stage);
         return Err(e);
     }
-    if dest.exists() {
-        let removed = if dest.is_dir() {
-            fs::remove_dir_all(dest)
-        } else {
-            fs::remove_file(dest)
-        };
-        if let Err(e) = removed.map_err(|e| format!("suppression de {dest:?} : {e}")) {
+    // Un lien symbolique pendant compte comme existant (contrairement à
+    // `Path::exists`).
+    if fs::symlink_metadata(dest).is_err() {
+        return fs::rename(&stage, dest).map_err(|e| {
             let _ = fs::remove_dir_all(&stage);
-            return Err(e);
-        }
+            format!("installation de {dest:?} : {e}")
+        });
     }
-    fs::rename(&stage, dest).map_err(|e| {
+    // Remplacement avec restauration : l'ancienne installation survit à
+    // tout échec. `suppression + rename` n'est pas atomique : un échec
+    // entre les deux détruisait l'installation précédente.
+    let old = stage_path(parent, "pkg-old");
+    let _ = fs::remove_dir_all(&old);
+    fs::rename(dest, &old).map_err(|e| {
         let _ = fs::remove_dir_all(&stage);
-        format!("installation de {dest:?} : {e}")
-    })
+        format!("remplacement de {dest:?} : {e}")
+    })?;
+    if let Err(e) = fs::rename(&stage, dest) {
+        let _ = fs::rename(&old, dest);
+        let _ = fs::remove_dir_all(&stage);
+        return Err(format!("installation de {dest:?} : {e}"));
+    }
+    if old.is_dir() {
+        let _ = fs::remove_dir_all(&old);
+    } else {
+        let _ = fs::remove_file(&old);
+    }
+    Ok(())
 }
 
 /// Installe un fichier paquet unique de façon atomique (fichier d'étape +

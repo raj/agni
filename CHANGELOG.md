@@ -11,7 +11,7 @@ Chaque version est une occasion d'annonce (voir `TODO.md`, Phase 9).
 - Traces d'exécution par cadre Agni en mode debug (`--debug` ou `-O 0`) : pile fantôme TLS, localisation `fichier:ligne:colonne` par cadre dans les panics.
 - Bibliothèque standard : pretty-print JSON (`json_stringify_pretty`) et module dédié `std/exception.ag` (helpers `Option`/`Result`, patron `return … from`).
 - Outillage : LSP multi-documents avec overlays et rafraîchissement des importeurs ouverts.
-- CI macOS et Windows, publication automatique des releases précompilées (Linux/macOS/Windows) sur les tags `v*`.
+- CI Linux et macOS, publication automatique des releases précompilées (Linux/macOS) sur les tags `v*` ; Windows reste en build seul (runtime C non porté).
 
 ### Retiré
 - Reflow intra-ligne de `agnic format` : il cassait du code valide (`as!` → `as !`, `1.5e-2` → `1.5e - 2`, marques combinantes scindées, `x: ::T` → `x:::T`) et altérait les chaînes multi-lignes. Le formateur revient au formatage par lignes ; un test garantit qu'il ne change jamais le verdict de compilation du corpus.

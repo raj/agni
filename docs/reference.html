@@ -537,7 +537,7 @@ b.resize(1) ; b.yojaya(9) ;          <span class="cm">// en place, sans recopie<
 t[0] = 1 ;                          <span class="cm">// contenu mutable</span>
 <span class="cm">// t.yojaya(2) ;                    refusé au typage (figé)</span></code></pre>
 
-<p><strong>Longueurs <code>varint</code> : <code>T[varint]</code>.</strong> Un <code>T[varint]</code> (au départ <code>u8[varint]</code>, généralisé à tout élément plat) range son nombre d'éléments encodé en LEB128 (1 à 10 octets, zone d'en-tête réservée de 10 octets) devant ses éléments&nbsp;: les petites longueurs coûtent 1 octet d'en-tête au lieu de 8. <code>dairghyam()</code>/<code>cap()</code> décodent la longueur, l'indice est contrôlé contre elle, et <code>push</code>/<code>pop</code>/<code>clear</code>/<code>resize</code> sont refusés (longueur encodée à la construction). Conversions et affichage comme les autres familles <code>u8</code>&nbsp;:</p>
+<p><strong>Longueurs <code>varint</code> : <code>T[varint]</code>.</strong> Un <code>T[varint]</code> (au départ <code>u8[varint]</code>, généralisé à tout élément plat) range son nombre d'éléments encodé en LEB128 (1 à 10 octets, zone d'en-tête réservée de 16 octets, alignée naturellement) devant ses éléments&nbsp;: les petites longueurs coûtent 1 octet d'en-tête au lieu de 8. <code>dairghyam()</code>/<code>cap()</code> décodent la longueur, l'indice est contrôlé contre elle, et <code>push</code>/<code>pop</code>/<code>clear</code>/<code>resize</code> sont refusés (longueur encodée à la construction). Conversions et affichage comme les autres familles <code>u8</code>&nbsp;:</p>
 
 <pre><code><span class="kw">mana</span> msg: u8[varint] = [104, 105] ;   <span class="cm">// "hi", en-tête 1 octet</span>
 print(msg) ;                          <span class="cm">// hi</span></code></pre>
@@ -997,7 +997,7 @@ mudraya("corps x=%ld\n", x);        <span class="cm">// corps x=2</span>
 
 <h2 id="s12"><span class="num">12.</span>Modèle mémoire (Data Stack)</h2>
 
-<p>Agni adopte le modèle <strong>Goose-style</strong> : chaque thread possède une <strong>pile de données</strong> de 64 Mo isolée par TLS. Allouer (tableau, chaîne) est un simple incrément de pointeur (<em>pointer bump</em>) ; il n'y a ni Garbage Collector, ni durées de vie manuelles, ni destructeurs.</p>
+<p>Agni adopte le modèle <strong>Goose-style</strong> : chaque thread possède une <strong>pile de données</strong> de 1 Gio (réservée, pages attribuées à la demande, page de garde) isolée par TLS. Allouer (tableau, chaîne) est un simple incrément de pointeur (<em>pointer bump</em>) ; il n'y a ni Garbage Collector, ni durées de vie manuelles, ni destructeurs.</p>
 
 <p>Un bloc <code>क्षेत्र</code> / <code>kshetram</code> sauvegarde le pointeur de pile à l'entrée et le restaure à la sortie&nbsp;: tout ce qui y a été alloué est libéré <strong>en une seule instruction</strong>, sans fuite possible&nbsp;:</p>
 

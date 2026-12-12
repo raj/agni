@@ -154,6 +154,9 @@ pub struct Compiler;
 impl Compiler {
     /// Compile `input_file` en exécutable natif ; renvoie le chemin du binaire.
     pub fn compile(options: CompilerOptions) -> Result<PathBuf, Diag> {
+        // Sous Windows, échouer avant toute chasse aux outils LLVM : le
+        // runtime natif n'y est pas porté (voir `ensure_runtime_portable`).
+        ensure_runtime_portable()?;
         let output_bin = match options.output_file.as_deref() {
             Some(o) => resolve_output_path(&options.input_file, Some(o))?,
             None if options.shared => {
@@ -615,6 +618,10 @@ fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
     if let Some(llc) = std::env::var_os("AGNI_LLC").filter(|v| !v.is_empty()) {
         feed(llc.to_string_lossy().as_bytes());
     }
+    // Le choix de la passe IR (`opt`) change le binaire produit.
+    if let Some(opt) = std::env::var_os("AGNI_OPT").filter(|v| !v.is_empty()) {
+        feed(opt.to_string_lossy().as_bytes());
+    }
     for f in &files {
         feed(f.to_string_lossy().as_bytes());
         feed(&fs::read(f).ok()?);
@@ -787,10 +794,6 @@ fn build(
             ll_path, e
         )
     })?;
-    if let Some(dest) = ll_dest {
-        fs::copy(&ll_path, dest)
-            .map_err(|e| format!("Impossible d'écrire le fichier LLVM IR {:?}: {}", dest, e))?;
-    }
 
     // 5. Passe d'optimisation IR (`opt`) pour -O1 et plus : inlining,
     // SROA, dead-code… sur tout le module généré. `-O0` saute l'étape
@@ -802,6 +805,9 @@ fn build(
         let opt_path = tmp.path().join("module.opt.ll");
         run_tool(
             Command::new(&opt_bin)
+                // `-S` : `opt` écrit sinon du bitcode, et `--emit-llvm`
+                // publierait un fichier binaire.
+                .arg("-S")
                 .arg(opt.opt_flag())
                 .arg(&ll_path)
                 .arg("-o")
@@ -809,6 +815,11 @@ fn build(
             "opt",
         )?;
         ll_for_llc = opt_path;
+    }
+
+    if let Some(dest) = ll_dest {
+        fs::copy(&ll_for_llc, dest)
+            .map_err(|e| format!("Impossible d'écrire le fichier LLVM IR {:?}: {}", dest, e))?;
     }
 
     // 6. LLVM IR -> fichier objet (.o)
@@ -1372,7 +1383,7 @@ fn llc_from_rustc_sysroot() -> Option<PathBuf> {
 pub fn toolchain_report() -> (String, bool) {
     let mut lines = vec![format!("agnic   {AGNIC_VERSION}")];
     let mut ok = true;
-    match find_llc() {
+    let llc_path = match find_llc() {
         Ok(path) => {
             let from_env = std::env::var_os("AGNI_LLC").is_some_and(|v| !v.is_empty());
             let origin = if from_env {
@@ -1388,10 +1399,25 @@ pub fn toolchain_report() -> (String, bool) {
                 origin,
                 version_output_line(&path)
             ));
+            Some(path)
         }
         Result::Err(e) => {
             ok = false;
             lines.push(format!("llc     introuvable : {}", e.message));
+            None
+        }
+    };
+    // `opt` n'est requis qu'à partir de -O1, mais -O2 est le niveau par
+    // défaut : le signaler comme les autres outils du pipeline par défaut.
+    match find_opt_tool(llc_path.as_deref().unwrap_or(Path::new("llc"))) {
+        Ok(path) => lines.push(format!(
+            "opt     {} — requis pour -O1 et plus{}",
+            path.display(),
+            version_output_line(&path)
+        )),
+        Result::Err(e) => {
+            ok = false;
+            lines.push(format!("opt     introuvable : {}", e.message));
         }
     }
     match search_path(OsStr::new("gcc")) {

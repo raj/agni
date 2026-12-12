@@ -33,7 +33,7 @@ Ce document répertorie l'ensemble des chantiers nécessaires pour faire évolue
 | **Contrôle de flux & erreurs** | Langage à expressions (blocs, `यदि`, `परीक्ष`), `for` + intervalles, `assert`, `guard`, `defer`, `return ... from` et BCE livrés | Orienté **expressions**, `for`, `defer`, `guard`, `assert` (BCE), typage sensible au flux, `return ... from` |
 | **Généricité & métaprog.** | Monomorphisation `<T>` complète, traits `धर्म`/`साधयति`, UFCS, `const if`/`const for`, HOF `vidhi` ; manquent `case fn`, types d'index + `checkfree`/BCE | Monomorphisation `<T>`, `const if` / `const for`, fonctions d'ordre supérieur inlinées, UFCS, `case fn`, `checkfree` + types d'index |
 | **Concurrence** | Tâches structurées (résultat `i64` pour l'instant) + canal `नाडी` i64 + **files typées `नाडी[T]` livrées**, tâches typées `प्रतिज्ञा<T>` (poignées en conteneurs locaux), contextes travailleurs isolés livrés | Contextes travailleurs isolés + files typées `queue<T>` pour toute valeur plate via `memcpy` |
-| **FFI, Stdlib & Outillage** | 21 modules `std/` (io, ganita+math, vyavastha, vakya, vikalpa, dictionnaire, algo, os, binary, vec, json, csv, regex, pool, ffi, exception, gfx, audio, physics, ui, sdl), `llc`+`gcc` sur disque, `extern fn` (scalaires et `T&`), vrai LSP `agnic lsp` multi-documents (diagnostics, incrémental, hover/références/complétion avec types et racines inférés exportés du typeur), `agnic format` par lignes (reflow retiré), `agnic fetch` (registres local et distant), tutoriel, benchmarks comparatifs C/Rust, CI Linux/macOS/Windows, releases précompilées automatiques, image Docker et grammaire Tree-sitter ; restent `export fn`, JIT en mémoire, complétion des modules importés dans le LSP | `extern fn`/`export fn`, `run` instantané en mémoire, 16 modules stdlib (`dictionary`, `json`, `regex`, pools…), `format`, vrai LSP |
+| **FFI, Stdlib & Outillage** | 21 modules `std/` (io, ganita+math, vyavastha, vakya, vikalpa, dictionnaire, algo, os, binary, vec, json, csv, regex, pool, ffi, exception, gfx, audio, physics, ui, sdl), `llc`+`gcc` sur disque, `extern fn` (scalaires et `T&`), vrai LSP `agnic lsp` multi-documents (diagnostics, incrémental, hover/références/complétion avec types et racines inférés exportés du typeur), `agnic format` par lignes (reflow retiré), `agnic fetch` (registres local et distant), tutoriel, benchmarks comparatifs C/Rust, CI Linux/macOS (Windows : build seul, runtime non porté), releases Linux/macOS précompilées automatiques, image Docker et grammaire Tree-sitter ; restent `export fn`, JIT en mémoire, complétion des modules importés dans le LSP | `extern fn`/`export fn`, `run` instantané en mémoire, 16 modules stdlib (`dictionary`, `json`, `regex`, pools…), `format`, vrai LSP |
 
 ---
 
@@ -114,7 +114,7 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 | Concurrence | `नाडी<T>` pour toute valeur plate ; `प्रतिज्ञा<T>` | 4 |
 | Stdlib | `print(...)` typé et `format()` ; `memcpy`, `memset` ; `vakya` sur `u8[:]` ; parsing sans panic, formatage, `div_euclid`, `rem`, `sort` ; `dictionary<K, V>` ; `math` ; `os` (args, env, fichiers) | 6 |
 | DX | Vrai LSP : compiler en crate bibliothèque, `publishDiagnostics`, hover, go to definition, references, complétion, export des types et racines | 2 et 7 |
-| Qualité | Benchmarks comparatifs C / Rust / Goose ; CI macOS et Windows ; publication des releases ; tutoriel | 8 |
+| Qualité | Benchmarks comparatifs C / Rust / Goose ; CI macOS (Windows : build seul) ; publication des releases ; tutoriel | 8 |
 
 ### P3 — écosystème et long terme
 
@@ -382,8 +382,8 @@ Un langage moderne ne peut réussir sans un écosystème d'outils de premier ord
 - [ ] `[P0/P2]` **Benchmarks comparatifs** :
   - [ ] `[P0/P2]` Mettre en place une suite de benchmarks comparant Agni face à C, Rust et Goose (temps d'exécution et empreinte mémoire sur Data Stacks). *(Comparaison C/Rust livrée : `benches/compare.sh` + `benches/comparative/RESULTS.md` — parité loop_arith, écart array_index dû aux bornes ; Goose reste à mesurer quand disponible.)* *(base Agni-contre-Agni dans `benches/`)*
 - [ ] `[P0/P2]` **Pipeline CI/CD (GitHub Actions)** :
-  - [ ] `[P0/P2]` Build & Test automatiques sous Linux (Ubuntu), macOS et Windows à chaque commit. *(Linux vert ; jobs macOS et Windows ajoutés au workflow CI (à valider au premier run distant))*
-  - [x] `[P2]` Publication automatique des releases avec binaires précompilés. *(Workflow `release.yml` sur tags `v*` : archives Linux/macOS/Windows avec `agnic` + `std/` — `std/` est retrouvé à côté de l'exécutable, sans `AGNI_STD_DIR` obligatoire.)*
+  - [ ] `[P0/P2]` Build & Test automatiques sous Linux (Ubuntu), macOS et Windows à chaque commit. *(Linux et macOS verts ; Windows en build+lint seulement — runtime C non porté, voir CORRECTIONS.md §8)*
+  - [x] `[P2]` Publication automatique des releases avec binaires précompilés. *(Workflow `release.yml` sur tags `v*` : archives Linux/macOS avec `agnic` + `std/` (Windows non publié : runtime non porté) — `std/` est retrouvé à côté de l'exécutable, sans `AGNI_STD_DIR` obligatoire.)*
 - [ ] `[P2/P3]` **Documentation officielle (« The Agni Book »)** :
   - [x] `[P2]` Tutoriel pas à pas pour les débutants (dans l'esprit du *Tutorial* Goose). *(Livré : `docs/tutoriel.md` + 9 exemples exécutés, sorties relevées par exécution.)*
   - [x] `[P3]` Spécification formelle de la grammaire, des classes de taille, des règles de racines/rétrécissement et du modèle mémoire. *(Livré : `docs/specification.md`.)*
@@ -447,7 +447,7 @@ Réécrire le compilateur (environ 42 000 lignes de Rust : `typechecker.rs` et `
   - [ ] Diagnostics : reprendre le format de `codespan-reporting` (extrait, `^^^`, annotation secondaire) pour que les messages restent identiques d'un compilateur à l'autre.
   - [ ] Organisation : nouveau dossier `agnic/` (ou `selfhost/`) avec un module par passe : `lexer`, `parser`, `typechecker`, `codegen`, `driver`.
 - [ ] `[P3]` **Portage incrémental, passe par passe** (chaque passe validée contre la version Rust avant de passer à la suivante) :
-  - [x] **Lexer** : test d'équivalence (`selfhost/check-lexer.sh`) qui compare le flux de tokens des deux lexers sur tout le corpus `examples/`, `std/`, `lsp/`, `tests/programs/`, `tests/selfhost/` (441 fichiers ; le seul fichier rejeté par le lexer Rust, `stray_underscore.ag`, est compté à part). Rendu canonique partagé par `agnic lex` et `selfhost/lexer.ag`.
+  - [x] **Lexer** : test d'équivalence (`selfhost/check-lexer.sh`) qui compare le flux de tokens des deux lexers sur tout le corpus `examples/`, `std/`, `lsp/`, `tests/programs/`, `tests/selfhost/` (445 fichiers balayés ; le seul fichier rejeté par le lexer Rust, `stray_underscore.ag`, est compté à part). Rendu canonique partagé par `agnic lex` et `selfhost/lexer.ag`.
   - [ ] **Parser** : sortie d'un AST sérialisé (texte) comparé à celui du parser Rust, plus les erreurs de `tests/programs/fail/`.
   - [ ] **Typechecker** : mêmes verdicts et mêmes messages sur `tests/programs/run/` et `fail/`.
   - [ ] **Codegen** : programmes de `tests/programs/` compilés par les deux compilateurs avec des sorties identiques en `-O0` et `-O2`.

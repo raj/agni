@@ -138,7 +138,9 @@ def run_stage(stage: str, source_path: Path) -> dict:
             "ok": False,
             "stage": stage,
             "stdout": cap_output(stdout_b) + ("\n...[output truncated]" if sink.get("stdout") else ""),
-            "stderr": cap_output(stderr_b + note.encode()),
+            # Note ajoutée après `cap_output` : elle doit rester visible
+            # même quand le flux tronqué atteint le plafond.
+            "stderr": cap_output(stderr_b) + note + ("\n...[output truncated]" if sink.get("stderr") else ""),
             "exit_code": None,
         }
     return {

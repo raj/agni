@@ -76,7 +76,7 @@ ou scripts) sauf mention contraire. `cargo test` est vert.
   `llc` ; benchmarks honnêtes (conclusion codée supprimée, `run.sh`
   compile bien en `-O2`, chiffres régénérés dans
   `benches/comparative/RESULTS.md`) ; lexer auto-hébergé équivalent au
-  lexer Rust sur les 440 fichiers lexables du corpus (441 balayés, 1
+  lexer Rust sur les 444 fichiers lexables du corpus (445 balayés, 1
   fichier d'erreur lexicale compté à part) via `selfhost/check-lexer.sh`
   (`mktemp`, plus de `/tmp/opencode`) ; extension VS Code ramenée à la
   coloration syntaxique (promesse LSP retirée, LICENSE ajoutée) ;
