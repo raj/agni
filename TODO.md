@@ -138,6 +138,8 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 5. P2, en commençant par la sûreté des références et `extern fn` (plan : [`docs/PLAN_P2A.md`](docs/PLAN_P2A.md)).
 6. P3 seulement une fois le modèle mémoire stabilisé.
 
+**D'abord (revue des 11 et 12 décembre 2026) :** la revue de ces commits a relevé des trous de mémoire acceptés par le typeur et des défauts dans les outils. Ce qui reste à corriger, par ordre de priorité et avec un programme de preuve par défaut, est dans [`docs/CORRECTIONS.md`](docs/CORRECTIONS.md) ; la liste ci-dessus reprend une fois ces corrections faites.
+
 **En parallèle, indépendamment du langage :** le lancement public (Phase 9) n'attend aucune de ces étapes. Ses prérequis (licence, README anglais, binaires, doc en ligne) se font en quelques jours, et un langage à la v0.2 peut se montrer dès qu'on l'installe en une commande.
 
 **Ensuite :** l'auto-hébergement (Phase 10) commence après les génériques, `Option` / `Result` et `dictionary`, une fois la syntaxe figée. Le portage du lexer peut démarrer plus tôt, comme preuve de concept et détecteur de manques.

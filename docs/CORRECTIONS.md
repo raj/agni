@@ -1,0 +1,846 @@
+# Corrections à faire — revue des commits des 11 et 12 décembre 2026
+
+Revue de code des 102 commits `fc1b6c9..799bf84` (24 heures, 298 fichiers).
+Ce fichier est la liste de tout ce qui reste à corriger, par ordre de priorité.
+La section 1 liste ce qui est déjà corrigé.
+
+**Statut de vérification** de chaque point :
+
+| Marque | Sens |
+| :--- | :--- |
+| **[R]** | reproduit par exécution, en `-O0` et en `-O2` |
+| **[L]** | vérifié par lecture de code, sans exécution |
+| **[?]** | signalé par une revue parallèle, à confirmer avant correction |
+
+Sauf mention contraire, les programmes de preuve sont dans l'[annexe A](#annexe-a--programmes-de-preuve)
+et doivent devenir des tests de non-régression (`tests/programs/fail/`, `run/` ou `panic/`)
+au moment de la correction.
+
+---
+
+## 1. Corrections apportées (commit `81a62ea`)
+
+- **`agnic format`** : le reflow intra-ligne est retiré (il cassait du code valide).
+  Retour au formatage par lignes ; les espaces finaux de la ligne d'ouverture
+  d'une chaîne multi-lignes sont conservés. Garde-fou ajouté :
+  `format_never_changes_compile_verdicts` vérifie sur tout le corpus que formater
+  ne change jamais le verdict de compilation.
+- **Traces Agni** : les marqueurs ne sont émis qu'en mode debug (`--debug` ou `-O 0`).
+  La performance en `-O2` est revenue à parité. Pile fantôme appariée au-delà de
+  1024 cadres ; plus de déduplication des marqueurs.
+- **`extern fn`** : tout agrégat par valeur est refusé (l'ABI C n'était pas respectée).
+  Restent admis les scalaires, `T&` et `वाक्यम्` en paramètre.
+- **`lsp/mukhyam.ag`** recompile (cassé par l'interdiction de copie implicite).
+
+---
+
+## 2. Trous de mémoire et compilations fautives — avant toute release
+
+Programmes acceptés par le typeur qui corrompent la mémoire, lisent hors bornes
+ou plantent.
+
+### 2.1 Identifiants de pile réutilisés sur des tableaux vivants — **[R]**
+- **Origine** : `0f2557a` (coloration C2, `554e316`).
+- **Où** : `src/codegen.rs`, `generate_block_expression` (et les boucles) :
+  `release_growable_ids_from` puis `truncate` de `ctx.growables` **sans**
+  `emit_growable_restores`.
+- **Effet** : preuves P1 (panique « tableau absent du sommet de sa pile propre »)
+  et P2 (une tranche montre le contenu d'un autre tableau).
+- **Correction** : toujours émettre `emit_growable_restores` avant de libérer un
+  identifiant ; ne libérer que si aucune tranche, référence ou champ issue du bloc
+  ne survit (même règle que `क्षेत्र`), sinon conserver l'identifiant jusqu'au retour.
+
+### 2.2 `root rupam` : une pile par type, pas par instance — **[R]**
+- **Origine** : `554e316`.
+- **Où** : `src/codegen.rs`, `FnCtx::root_field_stacks` (clé `(struct, champ)`),
+  lue par `generate_shreni_push`, non purgée à la libération d'un identifiant.
+- **Effet** : preuve P3 (la première instance reçoit le contenu de la seconde),
+  et panique hors bornes quand l'identifiant est recyclé.
+- **Correction** : clé par `alloca` de la variable racine, purge à la libération,
+  et router la réaffectation du champ vers la pile propre.
+
+### 2.3 Files typées transportant une valeur Data Stack — **[R]**
+- **Origine** : `cf55741` (`queue<T>`).
+- **Où** : `src/typechecker.rs`, `queue_new<T>` n'exige pas `!holds_ds(elem)`
+  (contrairement à `pratijna<T>`) ; `runtime/runtime.c`, `agni_tqueue_send` ne
+  recopie que `elem_size` octets, donc un pointeur brut.
+- **Effet** : preuve P4 (SIGSEGV : la pile de la tâche émettrice est libérée).
+- **Correction** : refuser `holds_ds(elem)` et `contains_pratijna(elem)`.
+
+### 2.4 Poignée de tâche qui s'échappe d'un `क्षेत्र` — **[R]**
+- **Origine** : `799bf84` (`pratijna` en conteneurs).
+- **Où** : `src/typechecker.rs`, bras `StatementKind::Async` : la variable de
+  tâche est insérée avec `prov: Prov::NONE`, donc invisible à l'analyse d'échappement.
+- **Effet** : preuve P5 (SIGSEGV sur `pratikshasva` après la sortie du bloc, la
+  tâche y étant jointe et libérée). Même effet par réaffectation entière `s = s2`.
+- **Correction** : `Prov::fresh(env.level)` pour la poignée ; en défense, ne
+  libérer la tâche qu'en fin de fonction.
+
+### 2.5 Élimination de bornes (BCE) qui supprime des contrôles nécessaires — **[R]**
+- **Origine** : `5436409`, `f8d5e18`.
+- **Où et effets** :
+  - `proven_bounds` est un `HashSet<Span>` global : les instances monomorphisées
+    partagent leurs spans. Preuve P6 : la preuve établie pour `T[5]` retire le
+    contrôle pour une `श्रेणी` de 1 élément.
+  - Le typeur ajoute `index.span` aux bornes prouvées : dans `a[b[i]]`, prouver
+    l'accès externe supprime le contrôle interne. Preuve P7.
+  - Un fait de borne survit à la modification de l'indice au travers d'une
+    référence. Preuve P8 (lecture hors bornes sans panique).
+- **Correction** : clé `(fonction, span)` établie après monomorphisation ; ne pas
+  insérer `index.span` ; invalider les faits dont l'indice mentionne une variable
+  modifiée par référence.
+
+### 2.6 Typage de flot : preuves de non-nullité périmées — **[R]**
+- **Origine** : `799bf84` pour les lieux avec indice ; `7199347` (antérieur) pour
+  les lieux de champs.
+- **Où** : `src/typechecker.rs`, `refine_place` et `invalidate_root`, qui ne
+  connaissent que la racine syntaxique.
+- **Effet** : SIGSEGV dans quatre cas, preuves P9 à P12.
+- **Correction** : à toute écriture au travers d'une référence, invalider la
+  racine du référent ; à tout appel (Agni ou externe), invalider les lieux dont
+  l'indice mentionne une variable passée à l'appel.
+
+### 2.7 Références relatives : quatre défauts — **[R]**
+- **Origine** : `f8d5e18` (pool), `0f2557a` (auto-relatif).
+- **Où** : `src/codegen.rs`, `relref_to_ptr`, création `&pool[i]`, `FieldAssign`.
+- **Effets** :
+  - P13 : écrire via un champ `T&<u32 in pool>` écrase le champ voisin
+    (la base utilisée est l'adresse de la structure, pas le pool).
+  - P14 : `&pool[65537]` en `u16` devient `pool[1]`, `&pool[-1]` lit l'en-tête ;
+    ni bornes ni troncature ne sont contrôlées.
+  - P15 : `s.ref = &s.arr[0]` sur une `श्रेणी` rend un pointeur brut.
+  - P16 : `s.r = &big.c` (autre structure) est accepté et lit hors de `s`.
+- **Correction** : résoudre le pool dans `FieldAssign` ; contrôle de bornes et de
+  plage avant troncature ; refuser les conteneurs indirects et les cibles hors de
+  l'hôte.
+
+### 2.8 `align(N)` : le layout LLVM ignore l'alignement déclaré — **[R]**
+- **Origine** : `f8d5e18`.
+- **Où** : `src/codegen.rs`, type LLVM de la structure et `alloca` (taille
+  naturelle), alors que `layout_size_and_align` rend la taille arrondie.
+- **Effet** : preuve P17 — les `memcpy` dimensionnés par le layout (`queue_send`,
+  `pratikshasva`, `longret`) débordent de l'alloca.
+- **Correction** : champ de bourrage final dans `%struct.X`, et alignement du
+  layout dans `alloca`, `load` et `store`.
+
+### 2.9 Promotions au retour — **[R]** sauf (b)
+- **Origine** : `b23a620`, `0f2557a`, `ac99799`.
+- **Effets** :
+  - (a) `emit_promote_varint_body` soustrait le delta sans la garde `icmp ne`
+    présente ailleurs : retour d'un paramètre `T[varint]` après allocation sur la
+    pile commune → pointeur décalé (P18).
+  - (b) **[?]** les éléments composites d'un `T[varint]` ne sont pas promus.
+  - (c) `emit_promote_bounded_body` itère sur la capacité au lieu de la longueur (P19, SIGSEGV).
+  - (d) `resize` sur des éléments `T[]` ou `T[..]` range l'adresse d'un `alloca` (P20).
+- **Correction** : garde `icmp ne` ; promotion récursive ; lire `len` en champ 0 ;
+  retirer `FrozenArray` et `DynBoundedArray` du bras qui crée un `alloca`.
+
+### 2.10 Erreurs internes du compilateur sur du code accepté — **[R]**
+- `export karyam` avec un paramètre `satyam` : attribut `zeroext` mal placé (P21).
+- Retour de `T[..k]` : `emit_call` omet `BoundedArray` (P22).
+- `yojaya` d'un tableau fixe, d'une tranche ou d'un `T[..k]` : `generate_shreni_push`
+  n'appelle `emit_copy` que pour `Custom` (P23).
+- Conversion `T[..]` → `T[]` : bras manquant dans `try_shreni_convert` (P24).
+- Méthode de structure nommée `push` ou `clear` sur `idam` ou `Struct&` (P25).
+- `export karyam printf()` : collision avec le runtime détectée par `llc` seulement (P26).
+- **[?]** `return … from` dans certains contextes : cible « inconnue » en codegen.
+- **[?]** Structure vide : `load %struct.Empty, %struct.Empty* zeroinitializer`.
+
+### 2.11 Retour longue distance ignoré après méthode, UFCS ou `vidhi` — **[R]**
+- **Origine** : `bcab828`.
+- **Où** : `emit_longret_check` n'est émis que par `generate_call`.
+- **Effet** : preuve P27 — l'appelant continue avec `0` ; le drapeau reste armé.
+- **Correction** : émettre le contrôle après `generate_method_call`, les appels
+  UFCS et `generate_indirect_call` ; parcourir toutes les variantes d'instruction
+  dans `collect_longret_targets`.
+
+---
+
+## 3. Plantages du compilateur (préexistants)
+
+`const_eval.rs` et `ty.rs` sont quasi inchangés dans la fenêtre, mais ces entrées
+font planter `agnic` (code 101 ou 134) au lieu de produire un diagnostic.
+
+- **[R]** `nityam X = 1 << 2.0;` → `unreachable!` (`const_eval.rs`, `as_int`).
+  Corriger `ty::common_type` pour exiger deux entiers sur `Shl`/`Shr`.
+- **[R]** `offsetof` sur une structure géante, en présence d'un générique →
+  « attempt to add with overflow » (`ty.rs`, `layout_field_offset`). Passer en
+  `checked_mul` / `checked_add`.
+- **[R]** 3 000 constantes en ordre inverse, ou une expression constante de
+  5 000 termes → débordement de pile. Borner la profondeur de récursion.
+- **[R]** `sizeof` au-delà de `i64::MAX` est accepté et rend une valeur fausse :
+  `matra(u8[10000000000000000000])` affiche `-8446744073709551616`.
+  Vérifier `IntKind::I64::fits` dans `const_eval` (branche `SizeOf`).
+- **[?]** `1e500` accepté en `f32` ; `i64::MIN % -1` évalué à 0.
+
+---
+
+## 4. Compilateur : autres défauts
+
+- **[R]** `dairghyam(a)` (builtin libre) est faux sur `T[varint]` dès 128 éléments
+  (456 au lieu de 200) : cas `VarintArray` manquant (`codegen.rs`, builtin `dairghyam`).
+- **[?]** Alignements LLVM invalides : accès `T[varint]` à l'offset +10 émis avec
+  `align 8` ; `llvm_align` rend 8 pour `RelRef` 16/32 bits, `Index` et petites
+  structures.
+- **[?]** `--shared` : les globales ne sont jamais initialisées (pas de
+  constructeur) ; `.so` au lieu de `.dylib` sur macOS ; `-rdynamic` inutile.
+- **[?]** Retour longue distance d'un agrégat plat de plus de 256 octets :
+  accepté au typage, panique à l'exécution (`agni_longret_buf`).
+- **[?]** Types de pointeurs incohérents dans l'IR (masqués par les pointeurs
+  opaques) ; appels `@agni_array_len` morts quand la borne est supprimée.
+- **[L]** Mode debug seulement : `line_col` et `emit_line_marker` clonent le
+  source entier deux fois par instruction.
+- **[L]** Code mort : déclaration `@agni_array_promote_dyn` ; `Type::Pratijna`
+  dans `ty_holds_ds_rec` sans helper de promotion ; commentaires encore
+  limités à `u8[varint]`.
+
+---
+
+## 5. Outils en ligne de commande
+
+### `agnic run` et son cache
+- **[R]** Parcours récursif de tout le dossier parent à chaque appel, sans limite
+  de profondeur et en suivant les liens symboliques (`compiler.rs`, `collect_ag`).
+  Un fichier absent sous `/usr` ne rend jamais d'erreur. Hacher les fichiers
+  réellement importés, et vérifier l'existence du fichier d'abord.
+- **[R]** Clé de cache incomplète : un import `../lib.ag`, absolu ou issu de
+  `.agni-packages` n'entre pas dans la clé. Après modification, l'ancien binaire
+  est réexécuté (P28). Manquent aussi `AGNI_KEYWORDS_FILE` et `AGNI_LLC`.
+- **[L]** Répertoire de cache créé avec l'umask, binaire en cache exécuté sans
+  vérification, aucune éviction.
+- **[R]** Un drapeau placé après le fichier (`agnic run prog.ag --debug`) est
+  transmis au programme au lieu d'être appliqué. `run` n'a d'ailleurs pas
+  d'option `-O`.
+- **[L]** `run --jit` force les contrôles debug et ignore `extern "lib"`.
+- **[R]** Les avertissements (code mort) ne sortent qu'avec `agnic check` :
+  `frontend_info` ne lit pas `diag::take_warnings()`.
+- **[R]** `agnic toolchain` n'affiche pas la version LLVM (première ligne de
+  `llc --version` seulement) et rend 0 même si `AGNI_STD_DIR` est invalide.
+- **[L]** `compile --shared` sans `-o` écrit à côté de la source et court-circuite
+  `ensure_not_input`.
+- **[?]** `OptLevel::parse` accepte `-2` comme `-O2`.
+
+### `agnic fetch` — **[L]**
+- `git clone` hérite de la configuration utilisateur (pas de
+  `GIT_CONFIG_NOSYSTEM`, sous-modules, filtres, réécritures `insteadOf`).
+- `http://` en clair accepté ; `git@nom` sans `:` est interprété par git comme un
+  chemin local ; `.` et `.ag` acceptés comme noms locaux.
+- L'installation existante est supprimée avant une copie qui peut échouer : perte
+  de l'ancienne version, installation partielle considérée comme valide, dossier
+  `.tmp` non nettoyé.
+- Dépendances transitives non suivies ; collisions de noms assainis.
+
+---
+
+## 6. Serveur LSP (`agnic lsp`)
+
+- **[R]** `rename` sur une variable dont le nom est un suffixe d'un mot-clé
+  (`mana a = 1;`) réécrit le mot-clé : `word_occurrences` ne vérifie pas la
+  frontière gauche.
+- **[R]** La définition inter-fichiers rend `null` dès que deux documents sont
+  ouverts : les symboles en cache référencent un registre de sources
+  thread-local écrasé par la dernière compilation. La cascade de
+  `refresh_all_diagnostics` recompile en outre tous les documents à chaque
+  frappe sans régler le fond.
+- **[R]** `didChange` avec `"range": null` duplique le document au lieu de le
+  remplacer.
+- **[R]** Un fichier bibliothèque sans `main` reçoit un diagnostic d'erreur.
+- **[R]** Danda collé à un identifiant (`प्रतिगच्छ योग॥`) : `hover` et `rename`
+  rendent `null`. `is_word_char` inclut `।`/`॥` et exclut les marques tamoules
+  et bengalies ; `rename` accepte `॥` ou un mot-clé comme nouveau nom.
+- **[L]** URI non décodés (`%20`), chemins Windows.
+- **[?]** Complétion : membres après `p.` et `ns::` inopérants, locales hors
+  portée proposées ; `parse_only` accumule une copie du document par `hover`.
+- **[?]** Cycle de vie : requêtes acceptées après `shutdown`, taille d'en-tête
+  non bornée, avertissements jamais publiés, colonne coupée entre `\r` et `\n`.
+
+---
+
+## 7. Bibliothèque standard
+
+- **[R]** `std/mula.ag` importe `std/sdl.ag` : tout programme qui l'importe exige
+  `libSDL3` à l'édition de liens. Elle est absente du `Dockerfile` et des runners
+  CI. Retirer cet import.
+- **[R]** Un `वाक्यम्` construit dynamiquement passé à un `extern fn` n'est pas
+  terminé par NUL : lecture hors bornes côté C. `os_exists("/tmp")` rend 0 alors
+  que `os_is_dir` rend 1. Terminer à la frontière (`generate_extern_call`) ou
+  passer par des builtins.
+- **[R]** `Dictionary`, `DictionaryStr`, `SlotPool`, `SlicePool` de `वाक्यम्` :
+  la valeur est rangée sans `copy()` ; toutes les entrées montrent la dernière
+  valeur (P29). La même cause tient à l'échappement interprocédural non suivi.
+- **[R]** `json_stringify` et `json_stringify_pretty` : concaténation quadratique,
+  débordement de pile dès ~15 000 éléments (P30). Écrire dans un builder unique.
+- **[R]** `regex` : faux négatifs dès ~500 octets (budget global) et fuite de la
+  pile de données par appel (P31).
+- **[R]** `unicode_nfd` ignore les 1 035 singletons canoniques (U+212B, U+212A,
+  U+2126, formes grecques à oxia, idéogrammes de compatibilité) : la passe des
+  singletons est limitée au mode NFC. Aucun test ne confronte les implémentations
+  Rust et C.
+- **[R]** Casse de `vakya.ag` : `lower('Ÿ')` → `Ź` ; `upper('Ź')` → `Ÿ`,
+  `upper('Ż')` → `ź`, `upper('Ž')` → `ż`. Manquent Ĳ Ĵ Ķ, `ź ż ž` en majuscule,
+  les capitales grecques accentuées.
+- **[?]** `json` : `1e999` accepté, `inf`/`nan` sérialisés (JSON invalide),
+  six décimales fixes ; profondeur limite à 129 au lieu de 128.
+- **[?]** `dictionnaire` : après des cycles insertion/suppression, toutes les
+  cases sont des tombeaux et chaque recherche parcourt toute la table.
+- **[?]** `regex` : motifs invalides qui matchent, `[a-\d]` mal lu, ordre
+  glouton faux sur `(ab|a)*`, `{m,n}` non supporté.
+- **[?]** `string_parse_float` : débordement sur mantisse longue compensée,
+  perte d'ULP ; `vakya_decode_at` accepte les substituts UTF-16.
+- **[?]** `quaternion_from_axis_angle` non unitaire sur axe nul ; `csv_parse`
+  rend `[]` sur entrée malformée ; `os_run` rend 127 et non -1.
+- **[L]** `std/exception.ag` exporte trois fonctions de démonstration codées
+  en dur.
+
+---
+
+## 8. Playground, CI/CD, Docker, benchmarks, éditeurs
+
+- **[L]** Playground : `POST /compile` ne vérifie ni `Content-Type`, ni `Origin`,
+  ni `Host`. Une page web peut lancer du code natif via `127.0.0.1`. La sortie
+  est stockée en RAM avant troncature, le cache de `agnic run` fuit un binaire
+  par requête, aucun semaphore ni délai de socket.
+- **[L]** Le job CI Windows et le binaire Windows de release ne peuvent pas
+  fonctionner : `runtime.c` est POSIX pur (`sys/mman.h`, `fork`, `execvp`) et les
+  outils sont cherchés sans `.exe`.
+- **[L]** Actions tierces épinglées par tag et non par SHA ; `release.yml` donne
+  `contents: write` à tous ses jobs ; Pages publie `docs/` sans `index.html`
+  et expose les brouillons de lancement ; le conteneur tourne en `root`.
+- **[L]** `agnic compile -O2` n'exécute jamais `opt` : aucune passe d'IR
+  (inlining, SROA, vectorisation). `benches/compare.sh` affiche une conclusion
+  codée en dur, périmée, et compare des boucles non équivalentes.
+- **[R]** Le lexer auto-hébergé diverge du lexer Rust dès `examples/namaste.ag`,
+  alors que `TODO.md` coche l'équivalence sur tout le corpus ;
+  `selfhost/check-lexer.sh` dépend de `/tmp/opencode`.
+- **[L]** L'extension VS Code annonce un client LSP qui n'existe pas ;
+  `fuzz_frontend` passe au codegen un AST non monomorphisé.
+- **[?]** Grammaire Tree-sitter : commentaires `/* */` absents, dandas et
+  chiffres devanāgarī dans les identifiants, `->` et `.=` manquants.
+
+---
+
+## 9. Documentation à remettre en cohérence
+
+- **[R]** `TODO.md` : équivalence du lexer auto-hébergé sur tout le corpus
+  (faux), LSP multi-documents « livré » (définition inter-fichiers cassée).
+- **[?]** `docs/reference.html` : arrondi de `string_format_float`, « chaque
+  fonction existe en devanāgarī et en latin », modules P3 absents.
+- **[L]** `std/os.ag` : `-1 si non démarré` (127 en réalité).
+
+---
+
+## 10. Ordre conseillé
+
+1. **Section 2**, dans l'ordre : 2.4 (une ligne), 2.3 (une garde), 2.1 et 2.2
+   (restaurations et clé par instance), 2.5 et 2.6 (clés et invalidations),
+   puis 2.7 à 2.11.
+2. **Section 7**, points marqués **[R]** : ils sont courts et isolés.
+3. **Section 5** : parcours récursif et clé de cache de `agnic run`.
+4. **Section 3** et les erreurs internes de 2.10.
+5. Le reste, après avoir confirmé les points **[?]**.
+
+Après chaque correction, relancer `cargo test` puis
+`benches/run.sh --compare benches/BASELINE.md`.
+
+---
+
+## Hors fenêtre, rencontrés pendant la revue
+
+- **[R]** Un champ ou un élément de type `T?` ne peut pas être réaffecté après
+  construction (`b.r = null` refusé comme « écriture au travers »).
+- **[R]** Toute référence ou tranche visible au point de lancement interdit les
+  tâches, même si le corps ne la capture pas (`typechecker.rs`, contrôle
+  shared-nothing du bras `Async`, `5436409`).
+
+---
+
+## Non reproduits
+
+- Retour longue distance de plus de 256 octets (**[?]**, section 4).
+- Définition inter-fichiers renvoyant vers un **autre** fichier que le bon :
+  seule la variante `null` a été reproduite.
+- Courses dans le gestionnaire `SIGSEGV` et dans le redimensionnement de
+  `agni_stacks` (**[?]**).
+
+---
+
+## Annexe A — programmes de preuve
+
+Chaque programme passe `agnic check`, sauf P32 (refusé à tort) et P33 (entrées
+de `const_eval`). Le commentaire indique le résultat observé. Tous ont été
+rejoués sur le commit `81a62ea`.
+
+### P1 à P2 — identifiants de pile (2.1)
+
+```text
+// P1 : panique « योजय (push) : erreur interne du compilateur »
+karyam helper() -> purnanka {
+    yadi (satyam) {
+        mana tmp: shreni[purnanka] = [10, 20, 30];
+        mudraya("tmp=%ld\n", tmp[0]);
+    }
+    pratigaccha 0;
+}
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [1, 2];
+    helper();
+    a.yojaya(3);
+    pratigaccha 0;
+}
+```
+
+```text
+// P2 : affiche 999 888 777
+karyam mukhyam() -> purnanka {
+    parivartya s: purnanka[:] = [0];
+    yadi (satyam) {
+        mana a: shreni[purnanka] = [10, 20, 30];
+        s = a[:];
+    }
+    mana b: shreni[purnanka] = [999, 888, 777];
+    mudraya("%ld %ld %ld\n", s[0], s[1], s[2]);
+    pratigaccha 0;
+}
+```
+
+### P3 — `root rupam` (2.2)
+
+```text
+// affiche 999 888
+root rupam Boite { items: shreni[purnanka] }
+karyam mukhyam() -> purnanka {
+    mana b1 = Boite { items: [10, 20] };
+    mana b2 = Boite { items: [999, 888] };
+    mudraya("%ld %ld\n", b1.items[0], b1.items[1]);
+    pratigaccha 0;
+}
+```
+
+### P4 — file typée (2.3), P5 — poignée qui s'échappe (2.4)
+
+```text
+// P4 : SIGSEGV
+karyam mukhyam() -> purnanka {
+    mana q = queue_new<shreni[purnanka]>(4);
+    mana t: pratijna<purnanka> = asamakalika {
+        mana s: shreni[purnanka] = [10, 20, 30];
+        queue_send(q, s);
+        pratigaccha 0;
+    };
+    mana done = pratikshasva(t);
+    mana def: shreni[purnanka] = [];
+    mana got = queue_recv(q, def);
+    mudraya("%ld\n", got[0]);
+    pratigaccha 0;
+}
+```
+
+```text
+// P5 : SIGSEGV
+rupam Slot { t: pratijna<purnanka>, tag: purnanka }
+karyam mukhyam() -> purnanka {
+    mana t0: pratijna<purnanka> = asamakalika { pratigaccha 1; };
+    parivartya s = Slot { t: t0, tag: 0 };
+    kshetram {
+        mana t1: pratijna<purnanka> = asamakalika { pratigaccha 2; };
+        s.t = t1;
+    }
+    mudraya("%ld\n", pratikshasva(s.t));
+    pratigaccha 0;
+}
+```
+
+### P6 à P8 — élimination de bornes (2.5)
+
+```text
+// P6 : affiche bad=0 (lecture hors bornes, aucun contrôle)
+karyam get2<T>(a: T) -> purnanka { pratigaccha a[2]; }
+karyam mukhyam() -> purnanka {
+    mana ok: purnanka[5] = [10, 20, 30, 40, 50];
+    mana bad: shreni[purnanka] = [1];
+    mudraya("ok=%ld\nbad=%ld\n", get2(ok), get2(bad));
+    pratigaccha 0;
+}
+```
+
+```text
+// P7 : affiche OOB=100 (b[50] lu sur un tableau de 1 élément)
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [100, 200, 300];
+    mana b: shreni[purnanka] = [1];
+    parivartya i: purnanka = 0;
+    yadi (b[i] >= 0 && b[i] < a.dairghyam()) {
+        i = 50;
+        mudraya("OOB=%ld\n", a[b[i]]);
+    }
+    pratigaccha 0;
+}
+```
+
+```text
+// P8 : affiche 0 au lieu de paniquer
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20];
+    parivartya e = 0;
+    yadi (e >= 0 && e < a.dairghyam()) {
+        parivartya re = &e;
+        re = 5;
+        mudraya("%ld\n", a[e]);
+    }
+    pratigaccha 0;
+}
+```
+
+### P9 à P12 — typage de flot (2.6)
+
+```text
+// P9 : SIGSEGV (indice modifié au travers d'une référence)
+rupam Pt { v: purnanka }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 41 };
+    mana a: shreni[Pt?] = [&x, null];
+    parivartya i = 0;
+    yadi (a[i] != null) {
+        parivartya ri = &i;
+        ri = 1;
+        mudraya("%ld\n", a[i].v);
+    }
+    pratigaccha 0;
+}
+```
+
+```text
+// P10 : SIGSEGV (indice modifié par une fonction Agni)
+karyam modifie(p: purnanka&) -> shunyam { p = 1; }
+rupam Pt { v: purnanka }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 41 };
+    mana a: shreni[Pt?] = [&x, null];
+    parivartya i = 0;
+    yadi (a[i] != null) {
+        modifie(&i);
+        mudraya("%ld\n", a[i].v);
+    }
+    pratigaccha 0;
+}
+```
+
+```text
+// P11 : SIGSEGV (indice écrit par un appel externe C)
+extern fn frexp(x: dashamsha, exp: purnanka&) -> dashamsha;
+rupam Pt { v: purnanka }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 41 };
+    mana a: shreni[Pt?] = [&x, &x, &x, &x, null];
+    parivartya i = 0;
+    yadi (a[i] != null) {
+        mana m = frexp(8.0, &i);
+        mudraya("%f %ld\n", m, a[i].v);
+    }
+    pratigaccha 0;
+}
+```
+
+```text
+// P12 : SIGSEGV (défaut antérieur à la fenêtre : lieu de champ)
+rupam Pt { v: purnanka }
+rupam Boite { r: Pt? }
+karyam mukhyam() -> purnanka {
+    mana x = Pt { v: 41 };
+    parivartya b = Boite { r: &x };
+    yadi (b.r != null) {
+        parivartya rb = &b;
+        rb = Boite { r: null };
+        mudraya("%ld\n", b.r.v);
+    }
+    pratigaccha 0;
+}
+```
+
+### P13 à P16 — références relatives (2.7)
+
+```text
+// P13 : affiche x=777
+rupam Holder { x: purnanka, r: purnanka&<u32 in pool> }
+karyam mukhyam() -> purnanka {
+    mana pool: shreni[purnanka] = [10, 20, 30];
+    parivartya h = Holder { x: 111, r: &pool[0] };
+    h.r = 777;
+    mudraya("x=%ld pool0=%ld\n", h.x, pool[0]);
+    pratigaccha 0;
+}
+```
+
+```text
+// P14 : affiche 20 puis 3, sans paniquer
+karyam mukhyam() -> purnanka {
+    mana pool: shreni[purnanka] = [10, 20, 30];
+    parivartya grand: purnanka = 65537;
+    mana r: purnanka&<u16 in pool> = &pool[grand];
+    parivartya neg: purnanka = -1;
+    mana r2: purnanka&<i16 in pool> = &pool[neg];
+    mudraya("%ld %ld\n", r, r2);
+    pratigaccha 0;
+}
+```
+
+```text
+// P15 : affiche un pointeur brut au lieu de 100
+rupam S { pad: purnanka, arr: shreni[purnanka], ref: purnanka&<u32> }
+karyam mukhyam() -> purnanka {
+    parivartya s = S { pad: 42, arr: [100, 200, 300] };
+    s.ref = &s.arr[0];
+    mudraya("%ld\n", s.ref);
+    pratigaccha 0;
+}
+```
+
+```text
+// P16 : lit hors de Small
+rupam Big { a: purnanka, b: purnanka, c: purnanka }
+rupam Small { x: u8, r: purnanka&<u16> }
+karyam mukhyam() -> purnanka {
+    mana big = Big { a: 1, b: 2, c: 3 };
+    parivartya s = Small { x: 7 };
+    s.r = &big.c;
+    mudraya("%ld\n", s.r);
+    pratigaccha 0;
+}
+```
+
+### P17 à P20 — `align(N)` et promotions (2.8, 2.9)
+
+```text
+// P17 : les canaris valent 42 0 0 en -O2
+rupam align(64) Aligned { x: purnanka }
+karyam mukhyam() -> purnanka {
+    mana q = queue_new<Aligned>(4);
+    parivartya c1: purnanka = 11111111;
+    parivartya c2: purnanka = 22222222;
+    parivartya c3: purnanka = 33333333;
+    queue_send(q, Aligned { x: 42 });
+    mana r = queue_recv(q, Aligned { x: 0 });
+    mudraya("%ld %ld %ld\n", c1, c2, c3);
+    pratigaccha 0;
+}
+```
+
+```text
+// P18 : panique « page de garde »
+karyam identite(a: u8[varint]) -> u8[varint] {
+    mana s: vakyam = "abc";
+    mana t = s + "def";
+    mana n = t.dairghyam();
+    pratigaccha a;
+}
+karyam mukhyam() -> purnanka {
+    mana a: u8[varint] = [104, 105];
+    mana b = identite(a);
+    mudraya("%ld\n", b[0] as purnanka);
+    pratigaccha 0;
+}
+```
+
+```text
+// P19 : SIGSEGV
+rupam Wrap { b: shreni[purnanka][..4] }
+karyam dirty_stack() -> purnanka {
+    mana junk: purnanka[32] = [1; 32];
+    pratigaccha junk[31];
+}
+karyam make_wrap() -> Wrap {
+    mana b: shreni[purnanka][..4] = [[42, 43]];
+    pratigaccha Wrap { b: b };
+}
+karyam mukhyam() -> purnanka {
+    mana d = dirty_stack();
+    mana w = make_wrap();
+    mudraya("%ld\n", w.b[0][0]);
+    pratigaccha 0;
+}
+```
+
+```text
+// P20 : panique « Dépassement de capacité de la pile de données »
+karyam make() -> purnanka[..][..] {
+    mana inner: purnanka[..] = [1, 2];
+    mana b: purnanka[..][..4] = [inner];
+    parivartya d: purnanka[..][..] = b;
+    d.resize(3);
+    pratigaccha d;
+}
+karyam mukhyam() -> purnanka {
+    mana d = make();
+    mudraya("%ld\n", d.dairghyam());
+    pratigaccha 0;
+}
+```
+
+### P21 à P26 — erreurs internes (2.10)
+
+```text
+// P21 : llc refuse (zeroext i1 %arg.0)
+export karyam agni_bool(b: satyam) -> satyam { pratigaccha b; }
+karyam mukhyam() -> purnanka { pratigaccha 0; }
+```
+
+```text
+// P22 : llc refuse (agrégat T[..k] renvoyé tel quel)
+karyam mk() -> purnanka[..4] {
+    mana b: purnanka[..4] = [1, 2];
+    pratigaccha b;
+}
+karyam mukhyam() -> purnanka { mana x = mk(); mudraya("%ld\n", x[0]); pratigaccha 0; }
+```
+
+```text
+// P23 : llc refuse (push d'un tableau fixe)
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka[2]] = [];
+    mana f: purnanka[2] = [10, 20];
+    a.yojaya(f);
+    mudraya("%ld\n", a[0][1]);
+    pratigaccha 0;
+}
+```
+
+```text
+// P24 : « Erreur interne : pas de conversion »
+karyam mukhyam() -> purnanka {
+    mana d: purnanka[..] = [1, 2, 3];
+    mana f: purnanka[] = d;
+    mudraya("%ld\n", f[0]);
+    pratigaccha 0;
+}
+```
+
+```text
+// P25 : « cible de 'clear' non supportée : Idam »
+rupam Stack { n: purnanka }
+sadhayati Stack {
+    karyam clear() -> shunyam { idam.n = 0; }
+    karyam reset() -> shunyam { idam.clear(); }
+}
+karyam mukhyam() -> purnanka { parivartya s = Stack { n: 10 }; s.reset(); pratigaccha 0; }
+```
+
+```text
+// P26 : llc refuse (redefinition de printf)
+export karyam printf() -> purnanka { pratigaccha 1; }
+karyam mukhyam() -> purnanka { pratigaccha 0; }
+```
+
+### P27 — retour longue distance (2.11)
+
+```text
+// affiche « BUG: outer continued after method longret! r=0 »
+rupam S { v: purnanka }
+karyam inner() -> purnanka { pratigaccha 99 from outer; }
+sadhayati S {
+    karyam call_inner() -> purnanka {
+        mana x = inner();
+        pratigaccha x + 1;
+    }
+}
+karyam outer() -> purnanka {
+    mana s = S { v: 1 };
+    mana r = s.call_inner();
+    mudraya("BUG: outer continued after method longret! r=%ld\n", r);
+    pratigaccha r + 10;
+}
+karyam mukhyam() -> purnanka { mudraya("outer=%ld\n", outer()); pratigaccha 0; }
+```
+
+### P28 — cache de `agnic run` (section 5)
+
+Deux fichiers, puis modifier `lib.ag` après le premier `agnic run` : le second
+exécute encore l'ancien binaire.
+
+```text
+// prog/main.ag
+aayaata "../lib.ag";
+karyam mukhyam() -> purnanka { mudraya("valeur=%ld\n", valeur()); pratigaccha 0; }
+
+// lib.ag  (premier passage : pratigaccha 1; second : pratigaccha 2)
+karyam valeur() -> purnanka { pratigaccha 1; }
+```
+
+### P29 à P31 — bibliothèque standard (section 7)
+
+```text
+// P29 : les cinq entrées valent 'val_4'
+aayaata "std/dictionnaire.ag";
+karyam mukhyam() -> purnanka {
+    parivartya d: Dictionary<vakyam> = dictionary_new<vakyam>();
+    parivartya i: purnanka = 0;
+    yavat (i < 5) {
+        mana v = "val_" + vakya_sankhya(i);
+        d.update(i, v);
+        i = i + 1;
+    }
+    mana clobber = "CLOBBERED";
+    i = 0;
+    yavat (i < 5) { mudraya("%s\n", d.lookup(i).unwrap_or("?")); i = i + 1; }
+    pratigaccha 0;
+}
+```
+
+```text
+// P30 : « Data Stack Overflow » (15 000 éléments, ~360 Ko de JSON)
+aayaata "std/json.ag";
+karyam mukhyam() -> purnanka {
+    mana items: shreni[Json] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < 15000) { items.yojaya(Json::str("0123456789abcdefghij")); i = i + 1; }
+    mana out = json_stringify(Json::arr(items));
+    mudraya("%ld\n", out.dairghyam());
+    pratigaccha 0;
+}
+```
+
+```text
+// P31a : affiche -1 (attendu 502)
+aayaata "std/regex.ag";
+karyam mukhyam() -> purnanka {
+    mana s: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < 500) { s.yojaya(97 as u8); i = i + 1; }
+    s.yojaya(10 as u8); s.yojaya(120 as u8); s.yojaya(97 as u8);
+    s.yojaya(10 as u8); s.yojaya(102 as u8); s.yojaya(111 as u8); s.yojaya(111 as u8);
+    mudraya("%ld\n", regex_find("a.*\nfoo", s));
+    pratigaccha 0;
+}
+
+// P31b : 5 000 appels laissent 1,3 Mo sur la pile de données
+aayaata "std/regex.ag";
+karyam mukhyam() -> purnanka {
+    mana m0 = smriti_upayogah();
+    parivartya i: purnanka = 0;
+    yavat (i < 5000) { mana pos = regex_find("xyz", "abcdefghijklmnopqrstuvwxyz0123456789"); i = i + 1; }
+    mudraya("%ld\n", smriti_upayogah() - m0);
+    pratigaccha 0;
+}
+```
+
+### P32 — toute référence visible interdit les tâches (hors fenêtre)
+
+```text
+// refusé : « la référence 'r' ne peut pas être capturée par une tâche »
+karyam mukhyam() -> purnanka {
+    parivartya x = 1;
+    mana r = &x;
+    mana t: pratijna<purnanka> = asamakalika { pratigaccha 41; };
+    mudraya("%ld\n", pratikshasva(t));
+    pratigaccha 0;
+}
+```
+
+### P33 — plantages de `const_eval` (section 3)
+
+```text
+// P33 : entrées de const_eval
+// nityam X = 1 << 2.0;
+//     -> panique du compilateur (code 101), au lieu d'un diagnostic
+// nityam X = matra(u8[10000000000000000000]);
+//     -> accepté ; X vaut -8446744073709551616
+```
