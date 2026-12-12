@@ -177,6 +177,12 @@ pub fn is_float_literal(expr: &Expr) -> bool {
 /// un flottant. Le rétrécissement, le changement de signe à largeur égale,
 /// signé vers non signé et flottant vers entier ne sont jamais implicites.
 pub fn is_implicit(from: &Type, to: &Type) -> bool {
+    if let Type::Index { base, .. } = from {
+        return is_implicit(base, to);
+    }
+    if let Type::Index { base, .. } = to {
+        return is_implicit(from, base);
+    }
     match (from, to) {
         (Type::Int(a), Type::Int(b)) => {
             a.bits() < b.bits() && (b.is_signed() || a.is_signed() == b.is_signed())
@@ -200,6 +206,12 @@ pub fn common_type(op: BinOp, left: &(Type, &Expr), right: &(Type, &Expr)) -> Re
     let (r_ty, r_expr) = right;
     if l_ty == r_ty {
         return Ok(l_ty.clone());
+    }
+    if let Type::Index { base, .. } = l_ty {
+        return common_type(op, &((**base).clone(), l_expr), right);
+    }
+    if let Type::Index { base, .. } = r_ty {
+        return common_type(op, left, &((**base).clone(), r_expr));
     }
     if matches!(op, BinOp::Shl | BinOp::Shr) {
         return Ok(l_ty.clone());
@@ -258,7 +270,7 @@ fn literal_type(c: i128, k: IntKind, ty: &Type) -> Result<Type, String> {
 
 impl Type {
     pub fn is_integer(&self) -> bool {
-        matches!(self, Type::Int(_))
+        matches!(self, Type::Int(_) | Type::Index { .. })
     }
 
     pub fn is_float(&self) -> bool {
@@ -290,7 +302,7 @@ pub fn is_u8_family(ty: &Type) -> bool {
 /// Définition d'un type personnalisé (`रूपम्` ou `जाति`) pour le calcul
 /// de taille et d'alignement.
 pub enum CustomDef<'a> {
-    Struct(&'a [(String, Type)]),
+    Struct(&'a [(String, Type)], u64),
     /// Type du payload de chaque variante, dans l'ordre ; `None` sans payload.
     Enum(Vec<Option<Type>>),
 }
@@ -372,6 +384,8 @@ fn layout_size_and_align_rec(
             FloatKind::F32 => Ok((4, 4)),
             FloatKind::F64 => Ok((8, 8)),
         },
+        Type::Index { base, .. } => layout_size_and_align_rec(base, custom, visiting),
+        Type::RelRef { bits, .. } => Ok(((bits / 8) as u64, ((bits / 8) as u64).max(1))),
         Type::Satyam => Ok((1, 1)),
         Type::Nadi
         | Type::Shreni(_)
@@ -388,9 +402,9 @@ fn layout_size_and_align_rec(
                 return Err(format!("type récursif par valeur : '{}'", name));
             }
             match custom(name) {
-                Some(CustomDef::Struct(fields)) => {
+                Some(CustomDef::Struct(fields, align)) => {
                     visiting.push(name.clone());
-                    let res = layout_struct_rec(fields, custom, visiting);
+                    let res = layout_struct_rec(fields, align, custom, visiting);
                     visiting.pop();
                     res
                 }
@@ -462,6 +476,8 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             Type::Int(k) => Ok(Some(k.bits() as u64 / 8)),
             Type::Float(FloatKind::F32) => Ok(Some(4)),
             Type::Float(FloatKind::F64) => Ok(Some(8)),
+            Type::Index { base, .. } => size(base, custom, visiting),
+            Type::RelRef { bits, .. } => Ok(Some((bits / 8) as u64)),
             Type::Satyam => Ok(Some(1)),
             Type::Nadi
             | Type::Shreni(_)
@@ -485,7 +501,7 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
                     return Err(format!("type récursif par valeur : '{}'", name));
                 }
                 match custom(name) {
-                    Some(CustomDef::Struct(fields)) => {
+                    Some(CustomDef::Struct(fields, align)) => {
                         visiting.push(name.clone());
                         let mut offset = 0u64;
                         for (_, fty) in fields {
@@ -502,7 +518,8 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
                                 .saturating_add(fsize);
                         }
                         visiting.pop();
-                        Ok(Some(offset))
+                        let a = align.max(1);
+                        Ok(Some(offset.div_ceil(a).saturating_mul(a)))
                     }
                     Some(CustomDef::Enum(payloads)) => {
                         visiting.push(name.clone());
@@ -539,11 +556,12 @@ pub fn layout_struct(
     fields: &[(String, Type)],
     custom: &CustomResolver<'_>,
 ) -> Result<(u64, u64), String> {
-    layout_struct_rec(fields, custom, &mut Vec::new())
+    layout_struct_rec(fields, 0, custom, &mut Vec::new())
 }
 
 fn layout_struct_rec(
     fields: &[(String, Type)],
+    align_decl: u64,
     custom: &CustomResolver<'_>,
     visiting: &mut Vec<String>,
 ) -> Result<(u64, u64), String> {
@@ -558,6 +576,7 @@ fn layout_struct_rec(
             .ok_or_else(|| "taille de structure débordante".to_string())?;
         max_align = max_align.max(falign);
     }
+    let max_align = max_align.max(align_decl.max(1));
     let size = offset
         .div_ceil(max_align)
         .checked_mul(max_align)
@@ -797,7 +816,7 @@ mod tests {
         let enum_resolver: &CustomResolver<'_> = &|name| match name {
             "Rien" => Some(CustomDef::Enum(vec![None, None])),
             "Un" => Some(CustomDef::Enum(vec![Some(Type::Int(IntKind::U8)), None])),
-            "Pt2" => Some(CustomDef::Struct(bindu_fields)),
+            "Pt2" => Some(CustomDef::Struct(bindu_fields, 0)),
             "Pt" => Some(CustomDef::Enum(vec![
                 Some(Type::Custom("Pt2".to_string())),
                 None,
@@ -886,7 +905,7 @@ mod tests {
         let fields = [("a".to_string(), huge.clone())];
         let fields: &[(String, Type)] = &fields;
         let resolver: &CustomResolver<'_> = &|name| match name {
-            "Grand" => Some(CustomDef::Struct(fields)),
+            "Grand" => Some(CustomDef::Struct(fields, 0)),
             "GrandEnum" => Some(CustomDef::Enum(vec![Some(huge.clone()), None])),
             "Cycle" => Some(CustomDef::Enum(vec![
                 Some(Type::Custom("Cycle".to_string())),

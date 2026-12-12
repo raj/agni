@@ -224,6 +224,135 @@ impl Compiler {
             .map_err(|e| Diag::error(format!("Erreur lors de l'exécution du binaire : {}", e)))
         // `tmp` (et donc le binaire) est supprimé après la fin du programme.
     }
+
+    /// Exécution JIT en mémoire (P3) : IR Agni + runtime C compilé en bitcode
+    /// LLVM (`clang -emit-llvm`), liés (`llvm-link`) puis exécutés par `lli`
+    /// (JITLink) — aucun `llc` ni lien d'exécutable natif.
+    pub fn run_jit(input_file: &Path, args: &[OsString]) -> Result<ExitStatus, Diag> {
+        let tmp = TempDir::new("agni-jit")
+            .map_err(|e| format!("Impossible de créer le répertoire temporaire : {}", e))?;
+        let (ast, bounds) = frontend_info(input_file, false)?;
+        diag::set_current(Span::NONE);
+        let mut cg = CodeGen::new(true);
+        cg.set_proven_bounds(bounds);
+        let ir = cg.generate(&ast)?;
+        let ll_path = tmp.path().join("module.ll");
+        fs::write(&ll_path, &ir).map_err(|e| {
+            format!(
+                "Impossible d'écrire le fichier LLVM IR {:?}: {}",
+                ll_path, e
+            )
+        })?;
+        let runtime_c = tmp.path().join("agni_runtime.c");
+        fs::write(&runtime_c, RUNTIME_C)
+            .map_err(|e| format!("Impossible d'écrire le runtime C temporaire : {}", e))?;
+        let runtime_ll = ensure_runtime_ll(&tmp, &runtime_c)?;
+        let merged = tmp.path().join("merged.ll");
+        let llvm_link = find_jit_tool("AGNI_LLVM_LINK", &["llvm-link", "llvm-link-21"])?;
+        run_tool(
+            Command::new(&llvm_link)
+                .arg(&ll_path)
+                .arg(&runtime_ll)
+                .arg("-S")
+                .arg("-o")
+                .arg(&merged),
+            "llvm-link",
+        )?;
+        let lli = find_jit_tool("AGNI_LLI", &["lli", "lli-21"])?;
+        Command::new(&lli)
+            .arg(&merged)
+            .args(args)
+            .status()
+            .map_err(|e| Diag::error(format!("Erreur lors de l'exécution JIT (lli) : {}", e)))
+    }
+}
+
+fn find_jit_tool(env_name: &str, names: &[&str]) -> Result<PathBuf, Diag> {
+    if let Some(v) = std::env::var_os(env_name).filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(&v);
+        let found = if p.is_absolute() || p.components().count() > 1 {
+            is_executable(&p).then_some(p)
+        } else {
+            search_path(&v)
+        };
+        return found.ok_or_else(|| {
+            Diag::error(format!(
+                "{env_name}={:?} ne désigne pas un exécutable (chemin inexistant ou non exécutable)",
+                v
+            ))
+        });
+    }
+    for name in names {
+        if let Some(p) = search_path(OsStr::new(name)) {
+            return Ok(p);
+        }
+    }
+    for ver in [21, 20, 19, 18, 17] {
+        for name in names {
+            let p = PathBuf::from(format!("/usr/lib/llvm-{ver}/bin/{name}"));
+            if is_executable(&p) {
+                return Ok(p);
+            }
+        }
+    }
+    if let Some(llc) = llc_from_rustc_sysroot()
+        && let Some(dir) = llc.parent()
+    {
+        for name in names {
+            let p = dir.join(name);
+            if is_executable(&p) {
+                return Ok(p);
+            }
+        }
+    }
+    Err(Diag::error(format!(
+        "Outil JIT introuvable ({}) : installez LLVM (lli/clang/llvm-link) ou utilisez `agnic run` sans --jit",
+        names.join(", ")
+    )))
+}
+
+fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
+    let clang = find_jit_tool("AGNI_CLANG", &["clang", "clang-21"])?;
+    let cache_path = if cache_disabled() {
+        None
+    } else {
+        cache_dir().map(|d| {
+            let key = runtime_cache_key(RUNTIME_C, "jit-llvm", AGNIC_VERSION);
+            d.join(format!("runtime-{key:016x}.ll"))
+        })
+    };
+    if let Some(p) = &cache_path
+        && p.is_file()
+    {
+        return Ok(p.clone());
+    }
+    let out_ll = tmp.path().join("runtime.ll");
+    run_tool(
+        Command::new(&clang)
+            .args(["-emit-llvm", "-S", "-fPIC", "-pthread", "-O2"])
+            .arg(runtime_c)
+            .arg("-o")
+            .arg(&out_ll),
+        "clang (bitcode runtime)",
+    )?;
+    if let Some(cache_path) = &cache_path
+        && let Some(parent) = cache_path.parent()
+    {
+        let _ = fs::create_dir_all(parent);
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let staged = parent.join(format!(
+            ".runtime-tmp-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        if fs::copy(&out_ll, &staged).is_ok() && fs::rename(&staged, cache_path).is_err() {
+            let _ = fs::remove_file(&staged);
+        }
+        if cache_path.is_file() {
+            return Ok(cache_path.clone());
+        }
+    }
+    Ok(out_ll)
 }
 
 /// Clé du cache `agnic run` (P3) : FNV-1a sur la version, le mode debug, le

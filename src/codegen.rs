@@ -16,6 +16,8 @@ pub struct FnSig {
 pub struct StructInfo {
     pub _name: String,
     pub fields: Vec<(String, Type)>,
+    /// Alignement déclaré `align(N)` (0 = naturel).
+    pub align: u64,
     pub field_indices: HashMap<String, usize>,
     /// Valeurs par défaut des champs, parallèles à `fields`.
     pub defaults: Vec<Option<Box<Expr>>>,
@@ -287,6 +289,7 @@ impl CodeGen {
                 StructInfo {
                     _name: key,
                     fields,
+                    align: s.align,
                     field_indices,
                     defaults: s.fields.iter().map(|f| f.default.clone()).collect(),
                 },
@@ -554,6 +557,8 @@ impl CodeGen {
     /// Type LLVM d'une VALEUR Agni (variables, champs, retours).
     fn llvm_type(&self, ty: &Type) -> String {
         match ty {
+            Type::RelRef { bits, .. } => format!("i{}", bits),
+            Type::Index { base, .. } => self.llvm_type(base),
             Type::Int(k) => k.llvm().to_string(),
             Type::Float(f) => f.llvm().to_string(),
             Type::Satyam => "i1".to_string(),
@@ -608,6 +613,8 @@ impl CodeGen {
     /// Valeur nulle bien typée (retour par défaut d'une fonction non-void).
     fn default_value(&self, ty: &Type) -> &'static str {
         match ty {
+            Type::RelRef { .. } => "0",
+            Type::Index { base, .. } => self.default_value(base),
             Type::Int(_) | Type::Satyam => "0",
             Type::Float(_) => "0.0",
             Type::Shreni(_)
@@ -666,7 +673,10 @@ impl CodeGen {
     fn custom_def(&self, name: &str) -> Option<crate::ty::CustomDef<'_>> {
         let name = explicit_global(name);
         if let Some(info) = self.struct_map.get(name) {
-            Some(crate::ty::CustomDef::Struct(info.fields.as_slice()))
+            Some(crate::ty::CustomDef::Struct(
+                info.fields.as_slice(),
+                info.align,
+            ))
         } else {
             self.enum_map.get(name).map(|e| {
                 crate::ty::CustomDef::Enum(
@@ -1554,6 +1564,40 @@ impl CodeGen {
         // pas vers les désignés structurés).
         if matches!(expr.kind(), ExprKind::Null) && matches!(target, Type::Ref { .. }) {
             return Ok(("null".to_string(), target));
+        }
+        // Références relatives (P3) : création `&pool[i]` et copie de variable
+        // produisent directement l'offset (en éléments) au type cible.
+        if let Type::RelRef {
+            bits, signed, pool, ..
+        } = &target
+        {
+            let storage = match (bits, signed) {
+                (16, true) => Type::Int(IntKind::I16),
+                (16, false) => Type::Int(IntKind::U16),
+                (32, true) => Type::Int(IntKind::I32),
+                (32, false) => Type::Int(IntKind::U32),
+                (_, true) => Type::Int(IntKind::I64),
+                (_, false) => Type::Int(IntKind::U64),
+            };
+            match expr.kind() {
+                ExprKind::Variable(name)
+                    if matches!(locals.get(name).map(|(_, t)| t), Some(Type::RelRef { .. })) =>
+                {
+                    let (slot, _) = locals.get(name).unwrap().clone();
+                    let off = self.load_value(&target, &slot, out);
+                    return Ok((off, target.clone()));
+                }
+                ExprKind::RefOf(inner) if matches!(inner.kind(), ExprKind::IndexAccess { array, .. } if matches!(array.kind(), ExprKind::Variable(n) if n == pool)) =>
+                {
+                    let ExprKind::IndexAccess { index, .. } = inner.kind() else {
+                        unreachable!()
+                    };
+                    let (iv, it) = self.generate_expr(index, locals, out)?;
+                    let off = self.emit_convert(&iv, &it, &storage, out)?;
+                    return Ok((off, target.clone()));
+                }
+                _ => {}
+            }
         }
         if let ExprKind::RepeatLit { value, count } = expr.kind() {
             match &target {
@@ -3626,6 +3670,25 @@ impl CodeGen {
                     out.push_str(&format!("  store i64* {}, i64** {}, align 8\n", arr, slot));
                     return Ok(false);
                 }
+                // Référence relative : `r = v` écrit dans le pool au travers.
+                if let Type::RelRef {
+                    pointee, is_const, ..
+                } = &var_ty
+                {
+                    if *is_const {
+                        return Err(format!(
+                            "Écriture au travers de la référence relative constante '{}' interdite",
+                            name
+                        ));
+                    }
+                    let pointee_ty = (**pointee).clone();
+                    let (val, _) = self.generate_expr_for_target(expr, &pointee_ty, locals, out)?;
+                    let var_expr =
+                        Expr::new(ExprKind::Variable(name.clone()), expr.span);
+                    let (ref_ptr, _) = self.generate_expr(&var_expr, locals, out)?;
+                    self.store_value(&pointee_ty, &val, &ref_ptr, out)?;
+                    return Ok(false);
+                }
                 // Étape 9 : `r = v` sur une référence écrit AU TRAVERS.
                 if let Type::Ref {
                     pointee, is_const, ..
@@ -3658,7 +3721,7 @@ impl CodeGen {
                         }
                     },
                 };
-                if !matches!(var_ty, Type::Ref { .. }) {
+                if !matches!(var_ty, Type::Ref { .. } | Type::RelRef { .. }) {
                     return Err(format!(
                         "`.=` (réaffectation de référence) exige une variable référence, '{}' est de type '{}'",
                         name, var_ty
@@ -3974,6 +4037,7 @@ impl CodeGen {
                     t => t.clone(),
                 };
                 let (val, _) = self.generate_expr_for_target(expr, &store_ty, locals, out)?;
+                self.suppress_bounds = self.proven_bounds.contains(&index.span);
                 let ptr = match &fixed_container {
                     Some(ct) => match ct {
                         Type::Slice(elem_ty) => {
@@ -3992,6 +4056,7 @@ impl CodeGen {
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
+                self.suppress_bounds = false;
                 let dst = if through_ref {
                     self.load_value(&elem_ty, &ptr, out)
                 } else {
@@ -6253,6 +6318,51 @@ impl CodeGen {
                     },
                 };
                 let v = self.load_value(&var_ty, &addr, out);
+                // Référence relative (P3) : offset -> pointeur présenté comme `T&`.
+                if let Type::RelRef {
+                    pointee,
+                    bits,
+                    signed,
+                    pool,
+                    is_const,
+                } = &var_ty
+                {
+                    let (pool_slot, pool_ty) = locals.get(pool).cloned().ok_or_else(|| {
+                        format!("Pool '{}' introuvable pour la référence relative", pool)
+                    })?;
+                    let pool_val = self.load_value(&pool_ty, &pool_slot, out);
+                    let base = match &pool_ty {
+                        Type::Shreni(e)
+                        | Type::FrozenArray(e)
+                        | Type::GrowShrinkArray(e) => {
+                            self.emit_array_element_ptr_unchecked(&pool_val, "0", e, out)
+                        }
+                        Type::FixedArray(_, _) => {
+                            self.emit_fixed_gep(&pool_val, &pool_ty, "0", false, out)
+                        }
+                        other => {
+                            return Err(format!(
+                                "Pool de référence relative '{}' : type conteneur non supporté '{}'",
+                                pool, other
+                            ));
+                        }
+                    };
+                    let off64 = self.new_reg();
+                    let op = if *signed { "sext" } else { "zext" };
+                    out.push_str(&format!(
+                        "  {} = {} i{} {} to i64\n",
+                        off64, op, bits, v
+                    ));
+                    let ptr = self.emit_elem_gep(&base, &off64, pointee, out);
+                    return Ok((
+                        ptr,
+                        Type::Ref {
+                            pointee: pointee.clone(),
+                            is_const: *is_const,
+                            optional: false,
+                        },
+                    ));
+                }
                 Ok((v, var_ty))
             }
             ExprKind::Idam => {
@@ -7287,6 +7397,12 @@ impl CodeGen {
         to: &Type,
         out: &mut String,
     ) -> Result<String, Diag> {
+        if let Type::Index { base, .. } = from {
+            return self.emit_convert(val, base, to, out);
+        }
+        if let Type::Index { base, .. } = to {
+            return self.emit_convert(val, from, base, out);
+        }
         if from == to {
             return Ok(val.to_string());
         }
@@ -11489,10 +11605,10 @@ mod tests {
             ir.contains("getelementptr inbounds [4 x i32]"),
             "GEP fixe :\n{ir}"
         );
+        // BCE (P3) : les index littéraux dans les bornes n'émettent plus de contrôle.
         assert!(
-            ir.contains("@agni_bounds_check(i64 1, i64 4)")
-                || ir.contains("@agni_bounds_check(i64 0, i64 4)"),
-            "bornes contre k :\n{ir}"
+            !ir.contains("call void @agni_bounds_check"),
+            "index littéraux prouvés éliminés par BCE :\n{ir}"
         );
     }
 

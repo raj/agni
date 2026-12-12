@@ -452,7 +452,9 @@ impl Parser {
                         Some(TokenKind::Jati) => enums.push(self.parse_enum()?),
                         Some(TokenKind::Dharma) => traits.push(self.parse_trait()?),
                         Some(TokenKind::Karyam) => functions.push(self.parse_function()?),
-                        Some(TokenKind::Ident(s)) if s == "recursive" || s == "export" => {
+                        Some(TokenKind::Ident(s))
+                            if s == "recursive" || s == "export" || s == "checkfree" =>
+                        {
                             functions.push(self.parse_function()?);
                         }
                         Some(TokenKind::Ident(s)) if s == "casefn" => {
@@ -493,7 +495,7 @@ impl Parser {
                 TokenKind::Ident(s) if s == "casefn" => {
                     functions.push(self.parse_case_function()?);
                 }
-                TokenKind::Ident(s) if s == "recursive" || s == "export" => {
+                TokenKind::Ident(s) if s == "recursive" || s == "export" || s == "checkfree" => {
                     functions.push(self.parse_function()?);
                 }
                 TokenKind::Ident(_) => {
@@ -860,6 +862,35 @@ impl Parser {
         let private = self.parse_visibility_prefix();
         let origin = self.origin_here(private);
         self.expect(&TokenKind::Rupam, "attendu mot-clé 'रूपम्' ou 'rupam'")?;
+        // Alignement déclaré optionnel : `rupam align(16)Nom { … }` (P3).
+        let mut align: u64 = 0;
+        if matches!(self.peek_kind(), TokenKind::Ident(s) if s == "align")
+            && matches!(
+                self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                Some(TokenKind::LParen)
+            )
+        {
+            self.advance();
+            self.expect(&TokenKind::LParen, "attendu '(' après 'align'")?;
+            let atok = self.advance().clone();
+            align = match atok.kind {
+                TokenKind::IntLit(v) if v > 0 => v as u64,
+                TokenKind::IntLitU64(v) if v > 0 => v,
+                other => {
+                    return Err(format!(
+                        "Alignement invalide {:?} à {}:{} (entier strictement positif attendu)",
+                        other, atok.line, atok.col
+                    ));
+                }
+            };
+            if !align.is_power_of_two() {
+                return Err(format!(
+                    "Erreur à {}:{} : l'alignement {} doit être une puissance de deux",
+                    atok.line, atok.col, align
+                ));
+            }
+            self.expect(&TokenKind::RParen, "attendu ')' après l'alignement")?;
+        }
         let name_tok = self.advance().clone();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
@@ -914,6 +945,7 @@ impl Parser {
 
         Ok(StructDef {
             name,
+            align,
             type_params,
             fields,
             namespace: self.current_namespace.clone(),
@@ -1098,6 +1130,7 @@ impl Parser {
         // Marqueurs contextuels `recursive` / `export` (P3), dans tout ordre.
         let mut recursive = false;
         let mut exported = false;
+        let mut checkfree = false;
         loop {
             match self.peek().kind.clone() {
                 TokenKind::Ident(s) if s == "recursive" => {
@@ -1106,6 +1139,10 @@ impl Parser {
                 }
                 TokenKind::Ident(s) if s == "export" => {
                     exported = true;
+                    self.advance();
+                }
+                TokenKind::Ident(s) if s == "checkfree" => {
+                    checkfree = true;
                     self.advance();
                 }
                 _ => break,
@@ -1154,6 +1191,7 @@ impl Parser {
             name,
             recursive,
             exported,
+            checkfree,
             type_params,
             params,
             return_type,
@@ -1227,6 +1265,7 @@ impl Parser {
             name,
             recursive: false,
             exported: false,
+            checkfree: false,
             type_params,
             params,
             return_type,
@@ -1577,6 +1616,86 @@ impl Parser {
         }
         let mut ty = self.parse_primary_type()?;
         loop {
+            // Référence relative `T&<u32 in pool>` (P3) : suffixe après le `&`.
+            if self.check(&TokenKind::Less)
+                && matches!(
+                    &ty,
+                    Type::Ref {
+                        optional: false,
+                        ..
+                    }
+                )
+            {
+                let saved = self.pos;
+                self.advance(); // consume '<'
+                let bits_tok = self.advance().clone();
+                let (bits, signed) = match &bits_tok.kind {
+                    TokenKind::Ident(n) if n == "u32" => (32, false),
+                    TokenKind::Ident(n) if n == "i32" => (32, true),
+                    TokenKind::Ident(n) if n == "u16" => (16, false),
+                    TokenKind::Ident(n) if n == "i16" => (16, true),
+                    TokenKind::Ident(n) if n == "u64" => (64, false),
+                    TokenKind::Ident(n) if n == "i64" => (64, true),
+                    _ => {
+                        self.pos = saved;
+                        break;
+                    }
+                };
+                if !matches!(self.peek_kind(), TokenKind::Ident(s) if s == "in") {
+                    self.pos = saved;
+                    break;
+                }
+                self.advance();
+                let pool_tok = self.advance().clone();
+                let pool = match pool_tok.kind {
+                    TokenKind::Ident(n) => n,
+                    other => {
+                        return Err(format!(
+                            "Nom de pool attendu dans la référence relative, trouvé {:?} à {}:{}",
+                            other, pool_tok.line, pool_tok.col
+                        ));
+                    }
+                };
+                self.expect(
+                    &TokenKind::Greater,
+                    "attendu '>' fermant la référence relative",
+                )?;
+                let (pointee, is_const) = match ty {
+                    Type::Ref {
+                        pointee, is_const, ..
+                    } => (pointee, is_const),
+                    _ => unreachable!(),
+                };
+                ty = Type::RelRef {
+                    pointee,
+                    bits,
+                    signed,
+                    pool,
+                    is_const,
+                };
+                continue;
+            }
+            // Type d'index `u32 in conteneur` (P3) : base entière + variable conteneur.
+            if matches!(self.peek_kind(), TokenKind::Ident(s) if s == "in")
+                && matches!(ty, Type::Int(_))
+            {
+                self.advance();
+                let ctok = self.advance().clone();
+                let container = match ctok.kind {
+                    TokenKind::Ident(n) => n,
+                    other => {
+                        return Err(format!(
+                            "Nom de conteneur attendu après 'in' dans le type d'index, trouvé {:?} à {}:{}",
+                            other, ctok.line, ctok.col
+                        ));
+                    }
+                };
+                ty = Type::Index {
+                    container,
+                    base: Box::new(ty),
+                };
+                continue;
+            }
             if self.match_token(&TokenKind::BitAnd) {
                 ty = Type::Ref {
                     pointee: Box::new(ty),

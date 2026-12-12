@@ -1,0 +1,9 @@
+// P3 — conversion vers un type d'index sans preuve de borne refusée.
+karyam somme(a: shreni[purnanka], i: u32 in a) -> purnanka {
+    pratigaccha a[i];
+}
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20, 30];
+    mana i: u32 = 1 as u32;
+    pratigaccha somme(a, i);
+}

@@ -73,6 +73,21 @@ pub enum Type {
     /// n'apparaît que comme type de retour d'une fonction, jamais comme type
     /// de variable, de paramètre ou de champ.
     Tuple(Vec<Type>),
+    /// Référence relative à un pool (P3) : offset (`bits` bits) depuis la
+    /// base de la variable `pool`, ex. `purnanka&<u32 in pool>`.
+    RelRef {
+        pointee: Box<Type>,
+        bits: u32,
+        signed: bool,
+        pool: String,
+        is_const: bool,
+    },
+    /// Type d'index (P3) : entier `base` prouvé dans les bornes du conteneur
+    /// nommé `container` (variable en portée, ex. `u32 in a`).
+    Index {
+        container: String,
+        base: Box<Type>,
+    },
 }
 
 /// Origine d'une déclaration (P2 vague 5, visibilité) : privée au fichier
@@ -97,6 +112,8 @@ pub struct StructField {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDef {
     pub name: String,
+    /// Alignement déclaré `align(N)` (P3 ; 0 = naturel).
+    pub align: u64,
     pub type_params: Vec<String>,
     pub fields: Vec<StructField>,
     /// Espace de noms de la déclaration (`None` = espace global).
@@ -215,6 +232,22 @@ impl std::fmt::Display for Type {
                     write!(f, "प्रतिज्ञा<{}>", elem)
                 }
             }
+            Type::RelRef {
+                pointee,
+                bits,
+                signed,
+                pool,
+                is_const,
+            } => write!(
+                f,
+                "{}{}&<{}{} in {}>",
+                if *is_const { "const " } else { "" },
+                pointee,
+                if *signed { "i" } else { "u" },
+                bits,
+                pool
+            ),
+            Type::Index { container, base } => write!(f, "{} in {}", base, container),
             Type::Tuple(types) => {
                 write!(
                     f,
@@ -681,6 +714,8 @@ pub struct Function {
     pub recursive: bool,
     /// Marqueur `export` (P3) : fonction exposée en ABI C (`--shared`).
     pub exported: bool,
+    /// Marqueur `checkfree` (P3) : erreur si un bounds-check subsiste.
+    pub checkfree: bool,
     pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub return_type: Type,

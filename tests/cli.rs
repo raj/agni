@@ -240,6 +240,45 @@ fn run_prints_only_program_output_on_stdout() {
 }
 
 #[test]
+fn run_jit_executes_program() {
+    // JIT (P3) : nécessite lli + clang + llvm-link ; sinon on saute le test.
+    let has_lli = ["lli", "lli-21"].iter().any(|name| {
+        std::env::var_os("PATH")
+            .map(|paths| {
+                std::env::split_paths(&paths).any(|d| {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let p = d.join(name);
+                        p.is_file()
+                            && fs::metadata(&p)
+                                .map(|m| m.permissions().mode() & 0o111 != 0)
+                                .unwrap_or(false)
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        d.join(name).is_file()
+                    }
+                })
+            })
+            .unwrap_or(false)
+    });
+    if !has_lli {
+        return;
+    }
+    let w = Work::new("jit");
+    let src = w.write("p.ag", HELLO);
+    let o = w.agnic().args(["run", "--jit"]).arg(&src).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "namaste\n",
+        "{}",
+        text(&o)
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+}
+
+#[test]
 fn runtime_object_is_cached() {
     let w = Work::new("cache");
     let src = w.write("p.ag", HELLO);

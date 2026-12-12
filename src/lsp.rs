@@ -639,6 +639,21 @@ fn short_ty(ty: &Type) -> String {
         ),
         Type::Slice(e) => format!("{}[:]", short_ty(e)),
         Type::Nadi => "nadi".to_string(),
+        Type::Index { container, base } => format!("{} in {}", short_ty(base), container),
+        Type::RelRef {
+            pointee,
+            bits,
+            signed,
+            pool,
+            is_const,
+        } => format!(
+            "{}{}&<{}{} in {}>",
+            if *is_const { "const " } else { "" },
+            short_ty(pointee),
+            if *signed { "i" } else { "u" },
+            bits,
+            pool
+        ),
         Type::Pratijna(elem) => {
             if **elem == Type::Int(IntKind::I64) {
                 "pratijna".to_string()

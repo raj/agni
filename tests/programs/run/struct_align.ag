@@ -1,0 +1,7 @@
+// P3 — alignement déclaré des structures : `align(16)` arrondi la taille.
+rupam align(16) Pt { x: u8 }
+rupam Petit { x: u8 }
+karyam mukhyam() -> purnanka {
+    mudraya("%ld %ld\n", matra(Pt), matra(Petit));
+    pratigaccha 0;
+}

@@ -1,0 +1,5 @@
+// P3 — `checkfree` refusé si un bounds-check subsiste (index non prouvé).
+checkfree karyam f(a: shreni[purnanka], i: purnanka) -> purnanka {
+    pratigaccha a[i];
+}
+karyam mukhyam() -> purnanka { pratigaccha f([1], 0); }

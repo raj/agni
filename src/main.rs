@@ -62,6 +62,10 @@ enum Commands {
         #[arg(long)]
         debug: bool,
 
+        /// Exécution JIT en mémoire via lli (P3) : ni llc ni lien natif
+        #[arg(long)]
+        jit: bool,
+
         /// Arguments transmis au programme, après `--`
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<OsString>,
@@ -215,10 +219,20 @@ fn main() {
             }
         }
 
-        Commands::Run { file, debug, args } => {
+        Commands::Run {
+            file,
+            debug,
+            jit,
+            args,
+        } => {
             // `run` n'écrit RIEN sur stdout en dehors de la sortie du programme :
             // les diagnostics du compilateur vont sur stderr.
-            match Compiler::run(&file, debug, &args) {
+            let result = if jit {
+                Compiler::run_jit(&file, &args)
+            } else {
+                Compiler::run(&file, debug, &args)
+            };
+            match result {
                 Ok(status) => {
                     let (code, message) = exit_code_for(&status);
                     if let Some(m) = message {

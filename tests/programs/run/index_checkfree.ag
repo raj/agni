@@ -1,0 +1,12 @@
+// P3 — type d'index (`u32 in a`) + fonction `checkfree` : la borne est
+// prouvée par l'assert à l'appel, aucun contrôle subsiste dans `somme`.
+checkfree karyam somme(a: shreni[purnanka], i: u32 in a) -> purnanka {
+    pratigaccha a[i];
+}
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20, 30];
+    mana i: u32 = 1 as u32;
+    nishchayam(i < a.dairghyam());
+    mudraya("%ld\n", somme(a, i));
+    pratigaccha 0;
+}

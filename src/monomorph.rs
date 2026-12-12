@@ -70,6 +70,8 @@ fn ty_has_generic(ty: &Type) -> bool {
         | Type::GrowShrinkArray(e)
         | Type::Queue(e)
         | Type::Pratijna(e)
+        | Type::Index { base: e, .. }
+        | Type::RelRef { pointee: e, .. }
         | Type::Slice(e) => ty_has_generic(e),
         Type::Ref { pointee, .. } => ty_has_generic(pointee),
         Type::Vidhi { params, ret } => params.iter().any(ty_has_generic) || ty_has_generic(ret),
@@ -240,6 +242,20 @@ pub fn type_key(ty: &Type) -> String {
         Type::Shunyam => "shunyam".to_string(),
         Type::Nadi => "nadi".to_string(),
         Type::Pratijna(e) => format!("pratijna<{}>", type_key(e)),
+        Type::Index { container, base } => format!("index<{} in {}>", type_key(base), container),
+        Type::RelRef {
+            pointee,
+            bits,
+            signed,
+            pool,
+            ..
+        } => format!(
+            "relref<{}&<{}{} in {}>>",
+            type_key(pointee),
+            if *signed { "i" } else { "u" },
+            bits,
+            pool
+        ),
         Type::Custom(name) | Type::TypeParam(name) => name.clone(),
         Type::Generic { name, args } => specialized_name(name, args),
         Type::Shreni(e) => format!("{}[>..]", type_key(e)),
@@ -805,6 +821,8 @@ impl Mono {
             | Type::GrowShrinkArray(e)
             | Type::Queue(e)
             | Type::Pratijna(e)
+            | Type::Index { base: e, .. }
+            | Type::RelRef { pointee: e, .. }
             | Type::Slice(e) => self.prevalidate_type(e, active_tp),
             Type::Ref { pointee, .. } => self.prevalidate_type(pointee, active_tp),
             Type::Tuple(ts) => ts
@@ -830,6 +848,11 @@ impl Mono {
             consts: consts.to_vec(),
             type_aliases: Vec::new(),
         };
+        let align_map: HashMap<String, u64> = self
+            .concrete_structs
+            .iter()
+            .map(|(k, s)| (k.clone(), s.align))
+            .collect();
         let field_map: HashMap<String, Vec<(String, Type)>> = self
             .concrete_structs
             .iter()
@@ -846,7 +869,10 @@ impl Mono {
         let resolver = |name: &str| -> Option<crate::ty::CustomDef<'_>> {
             let name = explicit_global(name);
             if let Some(fields) = field_map.get(name) {
-                Some(crate::ty::CustomDef::Struct(fields.as_slice()))
+                Some(crate::ty::CustomDef::Struct(
+                    fields.as_slice(),
+                    align_map.get(name).copied().unwrap_or(0),
+                ))
             } else {
                 self.concrete_enums.get(name).map(|e| {
                     crate::ty::CustomDef::Enum(
@@ -911,6 +937,8 @@ impl Mono {
             | Type::GrowShrinkArray(e)
             | Type::Queue(e)
             | Type::Pratijna(e)
+            | Type::Index { base: e, .. }
+            | Type::RelRef { pointee: e, .. }
             | Type::Slice(e)
             | Type::Ref { pointee: e, .. } => 1 + self.type_complexity(e),
             Type::Tuple(ts) => 1 + ts.iter().map(|t| self.type_complexity(t)).sum::<usize>(),
@@ -1079,6 +1107,7 @@ impl Mono {
                 spec_qname.clone(),
                 StructDef {
                     name: spec_short.clone(),
+                    align: template.align,
                     type_params: Vec::new(),
                     fields,
                     namespace: ns.clone(),
@@ -1236,6 +1265,7 @@ impl Mono {
                 name: spec_short,
                 recursive: template.recursive,
                 exported: template.exported,
+                checkfree: template.checkfree,
                 type_params: Vec::new(),
                 params,
                 return_type: return_type.clone(),
@@ -1381,6 +1411,7 @@ impl Mono {
             name: spec_method_name.clone(),
             recursive: method.recursive,
             exported: method.exported,
+            checkfree: method.checkfree,
             type_params: Vec::new(),
             params,
             return_type: return_type.clone(),
@@ -2379,6 +2410,7 @@ impl Mono {
                     name: synth.clone(),
                     recursive: false,
                     exported: false,
+                    checkfree: false,
                     type_params: Vec::new(),
                     params: resolved_params.clone(),
                     return_type: ret_ty.clone(),

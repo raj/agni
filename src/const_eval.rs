@@ -294,7 +294,7 @@ fn eval(
                 }
             };
             let fields = match (types.custom)(struct_name) {
-                Some(ty::CustomDef::Struct(fields)) => fields,
+                Some(ty::CustomDef::Struct(fields, _)) => fields,
                 _ => {
                     return Err(format!(
                         "विस्थापनम् (offsetof) : structure inconnue '{}'",

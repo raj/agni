@@ -1,0 +1,14 @@
+// P3 — références relatives à un pool (`T&<u32 in pool>`) : offset 32 bits
+// depuis la base du pool, déréférencement transparent et écriture au travers.
+karyam mukhyam() -> purnanka {
+    mana pool: shreni[purnanka] = [10, 20, 30];
+    mana r: purnanka&<u32 in pool> = &pool[1];
+    mudraya("%ld\n", r);
+    r = 99;
+    mana s: purnanka&<u32 in pool> = r;
+    mudraya("%ld %ld\n", s, pool[1]);
+    parivartya t: purnanka&<i16 in pool> = &pool[0];
+    t .= &pool[2];
+    mudraya("%ld\n", t);
+    pratigaccha 0;
+}

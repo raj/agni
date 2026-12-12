@@ -104,6 +104,8 @@ pub struct StructTypeInfo {
     /// Champs dans l'ordre de la déclaration (nom, type) : c'est aussi celui
     /// du layout en mémoire (`मात्रा`, `विस्थापनम्`).
     pub fields: Vec<(String, Type)>,
+    /// Alignement déclaré `align(N)` (0 = naturel).
+    pub align: u64,
     /// Origine de la structure (visibilité + fichier déclarant).
     pub origin: Origin,
     /// Visibilité privée de chaque champ, parallèle à `fields`.
@@ -1548,6 +1550,8 @@ struct FnCtx {
     file: u32,
     /// Marqueur `recursive` (P3) de la fonction courante.
     recursive_marked: bool,
+    /// Marqueur `checkfree` (P3) de la fonction courante.
+    checkfree: bool,
     /// Nom qualifié de la fonction courante (détection des appels récursifs).
     self_name: Option<String>,
 }
@@ -1771,6 +1775,7 @@ impl TypeChecker {
                 key,
                 StructTypeInfo {
                     fields,
+                    align: s.align,
                     origin: s.origin,
                     field_private,
                     defaults: s.fields.iter().map(|f| f.default.clone()).collect(),
@@ -1856,6 +1861,43 @@ impl TypeChecker {
                         where_
                     ))
                 }
+            }
+            Type::RelRef {
+                pointee,
+                bits,
+                signed: _,
+                pool: _,
+                is_const: _,
+            } => {
+                if !matches!(pos, TypePos::Var | TypePos::Param) {
+                    return Err(format!(
+                        "Erreur de typage : la référence relative '{}' n'est utilisable qu'en variable ou paramètre (vague 1), pas pour {}",
+                        ty, where_
+                    ));
+                }
+                if !matches!(bits, 16 | 32 | 64) {
+                    return Err(format!(
+                        "Erreur de typage : taille de référence relative non supportée ('{}') pour {} (16, 32 ou 64 bits)",
+                        bits, where_
+                    ));
+                }
+                self.validate_type(pointee, TypePos::Element, ctx)
+            }
+            Type::Index { container: _, base } => {
+                if !matches!(pos, TypePos::Param | TypePos::Var) {
+                    return Err(format!(
+                        "Erreur de typage : le type d'index '{}' n'est utilisable qu'en paramètre ou variable locale, pas pour {}",
+                        ty, where_
+                    ));
+                }
+                self.validate_type(base, TypePos::Element, ctx)?;
+                if !matches!(**base, Type::Int(_)) {
+                    return Err(format!(
+                        "Erreur de typage : la base d'un type d'index doit être un entier, trouvé '{}' pour {}",
+                        base, where_
+                    ));
+                }
+                Ok(())
             }
             Type::Pratijna(elem) => {
                 if pos != TypePos::Var {
@@ -2505,7 +2547,7 @@ impl TypeChecker {
     fn custom_def(&self, name: &str) -> Option<crate::ty::CustomDef<'_>> {
         let name = explicit_global(name);
         if let Some(s) = self.structs.get(name) {
-            Some(crate::ty::CustomDef::Struct(s.as_slice()))
+            Some(crate::ty::CustomDef::Struct(s.fields.as_slice(), s.align))
         } else {
             self.enums.get(name).map(|e| {
                 crate::ty::CustomDef::Enum(
@@ -2604,6 +2646,7 @@ impl TypeChecker {
             ret_type: Type::Shunyam,
             summary: Summary::default(),
             recursive_marked: false,
+            checkfree: false,
             self_name: None,
             diverges: false,
             field_views: HashSet::new(),
@@ -2799,6 +2842,7 @@ impl TypeChecker {
                         Some(&s_key),
                         method.origin.file,
                         method.recursive,
+                        method.checkfree,
                     ) {
                         Ok(s) if s != Summary::default() => new
                             .entry(Callee::Method(s_key.clone(), method.name.clone()))
@@ -2825,6 +2869,7 @@ impl TypeChecker {
                     None,
                     func.origin.file,
                     func.recursive,
+                    func.checkfree,
                 ) {
                     Ok(s) if s != Summary::default() => {
                         new.entry(Callee::Func(f_key)).or_default().absorb(&s)
@@ -2869,6 +2914,7 @@ impl TypeChecker {
         receiver: Option<&String>,
         file: u32,
         recursive_marked: bool,
+        checkfree: bool,
     ) -> Result<Summary, Diag> {
         self.cur_file.set(file);
         let mut env = Env {
@@ -2984,6 +3030,7 @@ impl TypeChecker {
             in_defer: false,
             file,
             recursive_marked,
+            checkfree,
             self_name,
         };
         for stmt in body {
@@ -3153,7 +3200,7 @@ impl TypeChecker {
     /// elles ne traversent pas les tâches) ?
     fn type_contains_ref(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
         match ty {
-            Type::Ref { .. } | Type::Slice(_) => true,
+            Type::Ref { .. } | Type::Slice(_) | Type::RelRef { .. } => true,
             Type::FixedArray(e, k) | Type::BoundedArray(e, k) => {
                 *k > 0 && self.type_contains_ref(e, visiting)
             }
@@ -3258,6 +3305,43 @@ impl TypeChecker {
     /// Acceptation d'une valeur contre un type attendu : `compatible`, plus
     /// l'exception « optionnelle certainement non nulle » (rétrécie).
     fn accepts(&self, expected: &Type, expr: &Expr, actual: &Type, env: &Env) -> bool {
+        // Références relatives (P3) : copie d'une variable RelRef (présentée
+        // comme référence pleine aux usages) vers le même pool/même largeur.
+        if let Type::RelRef {
+            bits: eb,
+            signed: es,
+            pool,
+            is_const: ec,
+            ..
+        } = expected
+            && let ExprKind::Variable(name) = expr.kind()
+            && let Some(info) = env.vars.get(name)
+            && let Type::RelRef {
+                bits: ab,
+                signed: as_,
+                pool: apool,
+                is_const: ac,
+                ..
+            } = &info.ty
+        {
+            return eb == ab && es == as_ && pool == apool && (*ec || !*ac);
+        }
+        // Types d'index (P3) : conversion depuis un entier seulement si la
+        // borne est prouvée pour le conteneur nommé ; déballage vers l'entier.
+        if let Type::Index { container, base } = expected {
+            if let Type::Index {
+                container: ac,
+                base: ab,
+            } = actual
+            {
+                return container == ac && Self::compatible(base, expr, ab);
+            }
+            return Self::compatible(base, expr, actual)
+                && self.index_proven_for(env, container, expr, actual);
+        }
+        if let Type::Index { base, .. } = actual {
+            return self.accepts(expected, expr, base, env);
+        }
         if Self::compatible(expected, expr, actual) {
             return true;
         }
@@ -3395,6 +3479,61 @@ impl TypeChecker {
         }
     }
 
+    /// Borne prouvée pour convertir `expr` en index du conteneur nommé ?
+    fn index_proven_for(&self, env: &Env, container: &str, expr: &Expr, actual: &Type) -> bool {
+        if let Type::Index { container: c, .. } = actual
+            && c == container
+        {
+            return true;
+        }
+        if let Some(ik) = Self::expr_key(expr)
+            && env.bounds.contains(&BoundFact {
+                container: format!("v:{container}"),
+                index: ik,
+            })
+        {
+            return true;
+        }
+        if let (Some(lit), Some(info)) = (Self::int_literal(expr), env.vars.get(container))
+            && let Type::FixedArray(_, k) = info.ty
+        {
+            return lit >= 0 && (lit as u64) < k;
+        }
+        false
+    }
+
+    /// Indexation prouvée : fait BCE, type d'index du même conteneur, ou
+    /// littéral dans un tableau fixe.
+    fn index_is_proven(
+        &self,
+        env: &Env,
+        array: &Expr,
+        index: &Expr,
+        arr_ty: &Type,
+        idx_ty: &Type,
+    ) -> bool {
+        if let (Some(ck), Some(ik)) = (Self::expr_key(array), Self::expr_key(index))
+            && env.bounds.contains(&BoundFact {
+                container: ck,
+                index: ik,
+            })
+        {
+            return true;
+        }
+        if let Type::Index { container, .. } = idx_ty
+            && let ExprKind::Variable(n) = array.kind()
+            && n == container
+        {
+            return true;
+        }
+        if let Type::FixedArray(_, k) = arr_ty
+            && let Some(lit) = Self::int_literal(index)
+        {
+            return lit >= 0 && (lit as u64) < *k;
+        }
+        false
+    }
+
     /// Raffine les faits de bornes (BCE) d'une condition vraie :
     /// conjonctions de `0 <= index` (ou index non signé) et `index < len(conteneur)`.
     fn refine_bounds(&self, env: &mut Env, cond: &Expr) {
@@ -3480,6 +3619,35 @@ impl TypeChecker {
         // une `T&`mutable exige une `T&`mutable. Aucune création implicite :
         // attendu référence, trouvé non-référence (ou l'inverse transparent :
         // une référence peut servir là où sontype désigné est attendu).
+        if let Type::RelRef {
+            pointee: ep,
+            bits: eb,
+            signed: es,
+            pool,
+            is_const: ec,
+        } = expected
+        {
+            return match actual {
+                Type::RelRef {
+                    pointee: ap,
+                    bits: ab,
+                    signed: as_,
+                    pool: apool,
+                    is_const: ac,
+                } => ep == ap && eb == ab && es == as_ && pool == apool && (*ec || !*ac),
+                Type::Ref {
+                    pointee: ap,
+                    is_const: ac,
+                    optional: false,
+                } => {
+                    // Création depuis `&pool[i]` : le pool nommé doit être le tableau indexé.
+                    matches!(expr.kind(), ExprKind::RefOf(inner) if matches!(inner.kind(), ExprKind::IndexAccess { array, .. } if matches!(array.kind(), ExprKind::Variable(n) if n == pool)))
+                        && Self::compatible(ep, expr, ap)
+                        && (*ec || !*ac)
+                }
+                _ => false,
+            };
+        }
         if let Type::Ref {
             pointee: ep,
             is_const: ec,
@@ -3492,6 +3660,11 @@ impl TypeChecker {
                     is_const: ac,
                     optional: ao,
                 } => ep == ap && (*ec || !*ac) && (*eo || !*ao),
+                Type::RelRef {
+                    pointee: ap,
+                    is_const: ac,
+                    ..
+                } => ep == ap && (*ec || !*ac) && !*eo,
                 _ => false,
             };
         }
@@ -4616,6 +4789,43 @@ impl TypeChecker {
                 // jeu (comme modifier le champ d'une `मान` composite). La
                 // réaffectation de la référence elle-même est `r .= …`, elle
                 // soumise à la mutabilité.
+                if let Type::RelRef {
+                    pointee, is_const, ..
+                } = &info.ty
+                {
+                    if *is_const {
+                        return Err(format!(
+                            "Erreur de typage : écriture au travers de la référence relative constante '{}' interdite",
+                            name
+                        ));
+                    }
+                    let pointee = (**pointee).clone();
+                    let (expr_ty, expr_prov) = self.check_expr_as(expr, &pointee, env, cx)?;
+                    if !self.accepts(&pointee, expr, &expr_ty, env) {
+                        return Err(Self::mismatch(
+                            &pointee,
+                            expr,
+                            format!(
+                                "Incohérence de type lors de l'assignation au travers de la référence relative '{}' : attendu '{}', trouvé '{}'",
+                                name, pointee, expr_ty
+                            ),
+                        ));
+                    }
+                    let v = self.mask(&pointee, expr_prov);
+                    let value_root = Self::value_root_of(expr, &pointee, env, &self.summaries);
+                    let dest =
+                        StoreDest::new(format!("le référé de la variable '{}'", name), stmt.span);
+                    self.store_check(
+                        v,
+                        info.prov.top,
+                        cx,
+                        env,
+                        expr.span,
+                        value_root.as_ref(),
+                        &dest,
+                    )?;
+                    return Ok(());
+                }
                 if let Type::Ref {
                     pointee: _,
                     is_const: true,
@@ -4759,7 +4969,7 @@ impl TypeChecker {
                     }
                     return Err(diag);
                 }
-                if !matches!(info.ty, Type::Ref { .. }) {
+                if !matches!(info.ty, Type::Ref { .. } | Type::RelRef { .. }) {
                     return Err(format!(
                         "Erreur de typage : `.=` (réaffectation de référence) exige une variable de type référence, '{}' est de type '{}'",
                         name, info.ty
@@ -4964,6 +5174,16 @@ impl TypeChecker {
                             .to_string(),
                     );
                 }
+                let proven = self.index_is_proven(env, array, index, &arr_ty, &idx_ty);
+                if proven {
+                    self.proven_bounds.borrow_mut().insert(index.span);
+                }
+                if cx.checkfree && !proven {
+                    return Err(
+                        "Erreur de typage : bounds-check subsiste dans la fonction `checkfree` pour une assignation indexée — prouvez la borne (assert/garde/type d'index) ou retirez `checkfree`"
+                            .to_string(),
+                    );
+                }
                 let elem_ty = match arr_ty {
                     Type::Shreni(elem_ty)
                     | Type::FrozenArray(elem_ty)
@@ -5069,7 +5289,7 @@ impl TypeChecker {
                 // Étape 9 : `r op= e` sur une référence opère sur le désigné
                 // (écriture au travers : la mutabilité de la variable
                 // référence n'entre pas en jeu, comme pour `r = e`).
-                let through_ref = matches!(info.ty, Type::Ref { .. });
+                let through_ref = matches!(info.ty, Type::Ref { .. } | Type::RelRef { .. });
                 if !through_ref && !info.mutable {
                     return Err(format!(
                         "Erreur de typage : la variable '{}' est immuable (मान / mana) et ne peut pas faire l'objet d'une assignation composée",
@@ -5084,6 +5304,17 @@ impl TypeChecker {
                 }
                 // Étape 9 : `r op= e` sur une référence opère sur le désigné.
                 let var_ty_owned = match &info.ty {
+                    Type::RelRef {
+                        pointee, is_const, ..
+                    } => {
+                        if *is_const {
+                            return Err(format!(
+                                "Erreur de typage : assignation composée au travers de la référence relative constante '{}' interdite",
+                                name
+                            ));
+                        }
+                        (**pointee).clone()
+                    }
                     Type::Ref {
                         pointee,
                         is_const,
@@ -5715,6 +5946,7 @@ impl TypeChecker {
                     ret_type: result_ty.clone(),
                     summary: Summary::default(),
                     recursive_marked: false,
+                    checkfree: false,
                     self_name: None,
                     diverges: false,
                     field_views: cx.field_views.clone(),
@@ -7125,6 +7357,19 @@ impl TypeChecker {
                     info.decl_span,
                     &info.root,
                 );
+                // Référence relative : présentée comme référence pleine aux
+                // usages (le codegen résout l'offset vers le pointeur du pool).
+                if let Type::RelRef {
+                    pointee, is_const, ..
+                } = &info.ty
+                {
+                    let presented = Type::Ref {
+                        pointee: pointee.clone(),
+                        is_const: *is_const,
+                        optional: false,
+                    };
+                    return Ok((presented.clone(), self.mask(&presented, info.prov)));
+                }
                 Ok((info.ty.clone(), self.mask(&info.ty, info.prov)))
             }
             ExprKind::Idam => {
@@ -7414,15 +7659,18 @@ ExprKind::ArrayLit(elements) => {
                         idx_ty
                     ));
                 }
-                // BCE : index prouvé en bornes par le flot (assert/garde/branche).
-                if let (Some(ck), Some(ik)) = (Self::expr_key(array), Self::expr_key(index))
-                    && env.bounds.contains(&BoundFact {
-                        container: ck,
-                        index: ik,
-                    })
-                {
+                // BCE : index prouvé en bornes par le flot (assert/garde/branche),
+                // type d'index, ou littéral dans un tableau fixe.
+                let proven = self.index_is_proven(env, array, index, &arr_ty, &idx_ty);
+                if proven {
                     self.proven_bounds.borrow_mut().insert(expr.span);
                     self.proven_bounds.borrow_mut().insert(index.span);
+                }
+                if cx.checkfree && !proven {
+                    return Err(
+                        "Erreur de typage : bounds-check subsiste dans la fonction `checkfree` pour une indexation — prouvez la borne (assert/garde/type d'index (`u32 in conteneur`)) ou retirez `checkfree`"
+                            .to_string(),
+                    );
                 }
                 match arr_ty {
                     Type::Shreni(elem_ty)
