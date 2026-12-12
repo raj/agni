@@ -1,0 +1,10 @@
+// P3 — structure plate par valeur à la frontière C : reçue et rendue
+// (layout naturel audité, champs scalaires, sans alignement déclaré).
+rupam Pt { x: purnanka, y: purnanka }
+extern fn testffi_point_sum(p: Pt) -> purnanka;
+extern fn testffi_point_swap(p: Pt) -> Pt;
+karyam mukhyam() -> purnanka {
+    mana q = testffi_point_swap(Pt { x: 1, y: 2 });
+    mudraya("%ld %ld %ld\n", testffi_point_sum(Pt { x: 40, y: 2 }), q.x, q.y);
+    pratigaccha 0;
+}

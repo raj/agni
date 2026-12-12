@@ -70,6 +70,14 @@ void agni_task_join_from(int64_t mark);
 // fois est un comportement indéfini.
 static atomic_int agni_panicking = 0;
 
+static __thread int64_t agni_cur_line = 0;
+static __thread int64_t agni_cur_col = 0;
+
+void agni_set_line(int64_t line, int64_t col) {
+    agni_cur_line = line;
+    agni_cur_col = col;
+}
+
 __attribute__((noreturn)) void agni_panic(const char* msg) {
     if (atomic_exchange(&agni_panicking, 1) != 0) {
         // Un autre thread est déjà en train de terminer le processus : attendre.
@@ -78,6 +86,10 @@ __attribute__((noreturn)) void agni_panic(const char* msg) {
         }
     }
     fprintf(stderr, "\n🔥 [अग्नि-प्रमाद / Agni Panic] : %s\n", msg ? msg : "(null)");
+    if (agni_cur_line > 0) {
+        fprintf(stderr, "  (à la ligne %lld, colonne %lld)\n",
+                (long long)agni_cur_line, (long long)agni_cur_col);
+    }
 #if defined(__linux__) || defined(__APPLE__)
     {
         // Stack trace (noms de fonctions si le binaire est lié avec -rdynamic).
@@ -751,6 +763,65 @@ int64_t* agni_varint_clone(int64_t* arr) {
     }
     int64_t len = agni_varint_len(arr);
     return agni_varint_wrap((const uint8_t*)arr + 10, len);
+}
+
+// Variante taille d'élément quelconque (T[varint], P3) : l'en-tête code le
+// nombre d'éléments, les données suivent à +10, `elem_size` octets chacun.
+int64_t* agni_varint_from_elems(const uint8_t* p, int64_t count, int64_t elem_size) {
+    if (count < 0 || elem_size <= 0) {
+        agni_panic("T[varint] : taille invalide");
+    }
+    if ((uint64_t)count > (UINT64_MAX - 10) / (uint64_t)elem_size) {
+        agni_panic("T[varint] : taille invalide");
+    }
+    uint64_t bytes = 10 + (uint64_t)count * (uint64_t)elem_size;
+    int64_t* arr = (int64_t*)agni_stack_alloc(bytes);
+    uint8_t* hdr = (uint8_t*)arr;
+    memset(hdr, 0, 10);
+    uint64_t v = (uint64_t)count;
+    for (int i = 0; i < 10; i++) {
+        uint8_t b = (uint8_t)(v & 0x7f);
+        v >>= 7;
+        if (v) b |= 0x80;
+        hdr[i] = b;
+        if (!v) break;
+    }
+    if (count > 0) {
+        memcpy(hdr + 10, p, (size_t)count * (size_t)elem_size);
+    }
+    return arr;
+}
+
+int64_t* agni_varint_clone_sized(int64_t* arr, int64_t elem_size) {
+    if (!arr) {
+        return agni_varint_wrap(NULL, 0);
+    }
+    int64_t count = agni_varint_len(arr);
+    return agni_varint_from_elems((const uint8_t*)arr + 10, count, elem_size);
+}
+
+uint8_t* agni_varint_elem_sized(int64_t* arr, int64_t idx, int64_t elem_size) {
+    int64_t count = agni_varint_len(arr);
+    if (idx < 0 || idx >= count) {
+        agni_panic("T[varint] : index hors limites");
+    }
+    return (uint8_t*)arr + 10 + (uint64_t)idx * (uint64_t)elem_size;
+}
+
+int64_t* agni_promote_clone_varint_sized(int64_t* arr, uint64_t entry_top, int64_t elem_size) {
+    if (!arr) {
+        return NULL;
+    }
+    int64_t count = agni_varint_len(arr);
+    AgniStack* common = agni_stack_get(AGNI_STACK_COMMON_ID);
+    const char* v = (const char*)arr;
+    if (v >= common->base && v < common->base + entry_top) {
+        return arr;
+    }
+    uint64_t bytes = 10 + (uint64_t)count * (uint64_t)elem_size;
+    char* res = (char*)agni_stack_alloc(bytes);
+    memcpy(res, arr, bytes);
+    return (int64_t*)res;
 }
 
 uint8_t* agni_varint_elem(int64_t* arr, int64_t idx) {
@@ -1861,3 +1932,17 @@ char* agni_patha_pankti(void) {
     buf[len] = '\0';
     return buf;
 }
+
+/* Repères FFI des tests `extern` d'agrégats plats : un point {i64, i64}
+ * passé et renétré par valeur. */
+typedef struct { int64_t x; int64_t y; } testffi_point_t;
+
+int64_t testffi_point_sum(testffi_point_t p) {
+    return p.x + p.y;
+}
+
+testffi_point_t testffi_point_swap(testffi_point_t p) {
+    testffi_point_t r = {p.y, p.x};
+    return r;
+}
+

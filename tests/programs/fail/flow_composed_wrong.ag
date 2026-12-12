@@ -1,0 +1,10 @@
+// Typage sensible au flux : `r != null || ok` vrai ne prouve pas `r`
+// non nul (ok peut suffire) : le déréférencement reste refusé.
+karyam lit(r: purnanka?, ok: satyam) -> purnanka {
+    yadi (r != null || ok) { pratigaccha r + 1; }
+    pratigaccha -1;
+}
+karyam mukhyam() -> purnanka {
+    parivartya r: purnanka? = null;
+    pratigaccha lit(r, satyam);
+}

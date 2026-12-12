@@ -1,0 +1,28 @@
+// Typage sensible au flux : un bras de variante d'un परीक्ष prouve le
+// scrutinee référence optionnel non nul (variable et lieu de champ).
+jati Opt { asti(purnanka), nasti }
+rupam Boite { o: Opt? }
+karyam surface(o: Opt&) -> purnanka {
+    pariksha o {
+        &Opt::asti(v) => { pratigaccha v; }
+        _ => { pratigaccha 0; }
+    }
+}
+karyam lit(o: Opt?) -> purnanka {
+    pariksha o {
+        &Opt::asti(v) => { pratigaccha surface(o) + 1; }
+        _ => { pratigaccha -1; }
+    }
+}
+karyam lit_boite(b: Boite&) -> purnanka {
+    pariksha b.o {
+        &Opt::asti(v) => { pratigaccha surface(b.o) + 1; }
+        _ => { pratigaccha -1; }
+    }
+}
+karyam mukhyam() -> purnanka {
+    mana a = Opt::asti(41);
+    mana bx = Boite { o: &a };
+    mudraya("%ld %ld %ld\n", lit(&a), lit(null), lit_boite(&bx));
+    pratigaccha 0;
+}

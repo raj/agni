@@ -1,0 +1,11 @@
+// P3 — références auto-relatives aux champs (`T&<u32>` sans pool) :
+// offset en octets depuis la base de la structure hôte.
+rupam Cell { val: purnanka, ref: purnanka&<u32> }
+karyam mukhyam() -> purnanka {
+    mana c = Cell { val: 10 };
+    c.ref = &c.val;
+    mudraya("%ld\n", c.ref);
+    c.ref = 77;
+    mudraya("%ld %ld\n", c.val, c.ref);
+    pratigaccha 0;
+}

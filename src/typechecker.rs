@@ -859,6 +859,11 @@ struct Env {
     /// flot) : chemins `b.r` raffinés par un test `!= null`. Jointures en
     /// intersection, invalidés aux mutations de leur racine.
     nonnull_places: HashSet<FieldPath>,
+    /// Lieux avec indice prouvés non nuls (extension flot) : clés
+    /// structurelles (`expr_key`, ex. `v:a[v:i].r`) raffinées par un test
+    /// `!= null`. Même treillis : intersection aux jointures, invalidés
+    /// aux mutations du conteneur, de l'élément ou de la variable d'index.
+    nonnull_index_places: HashSet<String>,
     /// Faits de bornes courants (BCE) : intersection aux jointures, invalidés
     /// aux mutations des racines et aux appels.
     bounds: HashSet<BoundFact>,
@@ -884,6 +889,8 @@ impl Env {
         // qu'aux chemins qui la conservent toutes).
         self.nonnull_places
             .retain(|p| child.nonnull_places.contains(p));
+        self.nonnull_index_places
+            .retain(|p| child.nonnull_index_places.contains(p));
         self.bounds.retain(|b| child.bounds.contains(b));
     }
 
@@ -892,6 +899,8 @@ impl Env {
     fn invalidate_root(&mut self, root: &str) {
         self.nonnull_places
             .retain(|p| !matches!(p.first(), Some(PathSeg::Root(r)) if r == root));
+        self.nonnull_index_places
+            .retain(|p| Self::bound_root(p) != root);
         self.bounds.retain(|b| {
             Self::bound_root(&b.container) != root && Self::bound_root(&b.index) != root
         });
@@ -901,6 +910,20 @@ impl Env {
         let rest = key.strip_prefix("v:").unwrap_or(key);
         let end = rest.find(['.', '[']).unwrap_or(rest.len());
         &rest[..end]
+    }
+
+    /// Retire les lieux indexés dont l'indice mentionne la variable `name`
+    /// (sa réaffectation change ce que `a[name]` désigne).
+    fn invalidate_index_mentioning(&mut self, name: &str) {
+        let needle = format!("[v:{name}]");
+        self.nonnull_index_places.retain(|p| !p.contains(&needle));
+    }
+
+    /// Retire le lieu indexé `key` et ses extensions (`key.champ`, `key[…]`).
+    fn invalidate_index_place(&mut self, key: &str) {
+        self.nonnull_index_places.retain(|p| {
+            p != key && !p.starts_with(&format!("{key}.")) && !p.starts_with(&format!("{key}["))
+        });
     }
 
     fn invalidate_bounds_root(&mut self, root: &str) {
@@ -1868,10 +1891,16 @@ impl TypeChecker {
                 pointee,
                 bits,
                 signed: _,
-                pool: _,
+                pool,
                 is_const: _,
             } => {
-                if !matches!(pos, TypePos::Var | TypePos::Param) {
+                if pool.is_empty() && pos != TypePos::Field {
+                    return Err(format!(
+                        "Erreur de typage : la référence auto-relative '{}' n'est utilisable qu'en champ de structure pour {}",
+                        ty, where_
+                    ));
+                }
+                if !matches!(pos, TypePos::Var | TypePos::Param | TypePos::Field) {
                     return Err(format!(
                         "Erreur de typage : la référence relative '{}' n'est utilisable qu'en variable ou paramètre (vague 1), pas pour {}",
                         ty, where_
@@ -1957,13 +1986,7 @@ impl TypeChecker {
             | Type::GrowShrinkArray(elem)
             | Type::Queue(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::VarintArray(elem) => {
-                // Vague 13 limitée : `u8[varint]` uniquement.
-                if **elem != Type::Int(IntKind::U8) {
-                    return Err(format!(
-                        "Erreur de typage : 'T[varint]' n'admet que l'élément u8 en vague 1 (trouvé '{}') ; utilisez u8[varint]",
-                        elem
-                    ));
-                }
+                // `T[varint]` (P3) : tout élément plat (en-tête = nombre d'éléments).
                 self.validate_type(elem, TypePos::Element, ctx)
             }
             Type::FixedArray(elem, _) | Type::BoundedArray(elem, _) => {
@@ -2373,9 +2396,9 @@ impl TypeChecker {
                             func.name
                         ));
                     }
-                    self.validate_extern_type(&p.ty, false, &func.name)?;
+                    self.validate_extern_type(&p.ty, false, &func.name, false)?;
                 }
-                self.validate_extern_type(&func.return_type, true, &func.name)?;
+                self.validate_extern_type(&func.return_type, true, &func.name, false)?;
             }
             self.fn_origin.insert(key.clone(), func.origin);
             self.functions.insert(
@@ -2448,9 +2471,9 @@ impl TypeChecker {
             self.cur_file.set(e.origin.file);
             self.validate_params(&e.params, &owner)?;
             for p in &e.params {
-                self.validate_extern_type(&p.ty, false, &e.name)?;
+                self.validate_extern_type(&p.ty, false, &e.name, true)?;
             }
-            self.validate_extern_type(&e.return_type, true, &e.name)?;
+            self.validate_extern_type(&e.return_type, true, &e.name, true)?;
             self.fn_origin.insert(key.clone(), e.origin);
             self.functions.insert(
                 key,
@@ -2463,11 +2486,96 @@ impl TypeChecker {
         Ok(())
     }
 
-    /// Types pouvant traverser la frontière C (D4, vague 1) : scalaires,
+    /// Un type agrégé plat (valeur qui traverse la frontière C par valeur)
+    /// est-il représentable en C avec le layout Agni naturel (champs dans
+    /// l'ordre, taille/alignement naturels, aucun bourrage déclaré) ?
+    /// Renvoie la raison du refus, ou `None` si le type est représentable.
+    /// Les enums restent refusés (layout `{tag, zone}` propre à Agni) de
+    /// même que les structures `align(N)` et tout champ non représentable.
+    fn extern_value_reason(
+        &self,
+        ty: &Type,
+        visited: &mut std::collections::HashSet<String>,
+    ) -> Option<String> {
+        match ty {
+            Type::Int(_) | Type::Float(_) | Type::Satyam => None,
+            Type::Ref { pointee, .. } => self.extern_value_reason(pointee, visited),
+            Type::FixedArray(elem, _) => self.extern_value_reason(elem, visited),
+            Type::Custom(name) => {
+                let key = explicit_global(name);
+                if self.enums.contains_key(key) {
+                    return Some(
+                        "une 'जाति' (enum) passée par valeur expose son discriminant et son payload selon le layout Agni, non garanti en C"
+                            .to_string(),
+                    );
+                }
+                let Some(info) = self.structs.get(key) else {
+                    return Some(format!("structure '{name}' inconnue"));
+                };
+                if info.align != 0 {
+                    return Some(format!(
+                        "la structure '{name}' déclare align({}) : son bourrage effectif diffère du layout C naturel",
+                        info.align
+                    ));
+                }
+                if !visited.insert(key.to_string()) {
+                    return None; // cycle par référence : déjà audité
+                }
+                for (_, fty) in &info.fields {
+                    if let Some(r) = self.extern_value_reason(fty, visited) {
+                        visited.remove(key);
+                        return Some(r);
+                    }
+                }
+                visited.remove(key);
+                None
+            }
+            Type::Generic { name, args } => {
+                let base = explicit_global(name);
+                let Some(info) = self.structs.get(base) else {
+                    return Some(format!("structure '{name}' inconnue"));
+                };
+                if info.align != 0 {
+                    return Some(format!(
+                        "la structure '{name}' déclare align({}) : son bourrage effectif diffère du layout C naturel",
+                        info.align
+                    ));
+                }
+                for a in args {
+                    if let Some(r) = self.extern_value_reason(a, visited) {
+                        return Some(r);
+                    }
+                }
+                for (_, fty) in &info.fields {
+                    if matches!(fty, Type::TypeParam(_)) {
+                        continue; // couvert par les arguments ci-dessus
+                    }
+                    if let Some(r) = self.extern_value_reason(fty, visited) {
+                        return Some(r);
+                    }
+                }
+                None
+            }
+            other => Some(format!(
+                "le type '{}' n'a pas d'équivalent C par valeur (poignée ou layout propre à Agni)",
+                other
+            )),
+        }
+    }
+
+    /// Types pouvant traverser la frontière C (D4) : scalaires,
     /// `शून्यम्` en retour, `T&` (pointeur brut), `वाक्यम्` en paramètre
-    /// seulement. Tout le reste est refusé avec la raison (layout ou durée
-    /// de vie), car le typeur ne peut pas suivre ces valeurs côté C.
-    fn validate_extern_type(&self, ty: &Type, is_return: bool, sym: &str) -> Result<(), Diag> {
+    /// seulement, et — pour `extern fn` seulement (`allow_aggregates`) —
+    /// structures/tableaux fixes plats par valeur (layout naturel). Tout
+    /// le reste est refusé avec la raison (layout ou durée de vie), car
+    /// le typeur ne peut pas suivre ces valeurs côté C.
+    fn validate_extern_type(
+        &self,
+        ty: &Type,
+        is_return: bool,
+        sym: &str,
+        allow_aggregates: bool,
+    ) -> Result<(), Diag> {
         let is_vakya = matches!(ty, Type::Shreni(e) if **e == Type::Int(IntKind::U8));
         let pos = if is_return {
             "en retour"
@@ -2488,15 +2596,40 @@ impl TypeChecker {
                 ty, sym, pos
             )),
             Type::Custom(name) => {
-                let kind = if self.enums.contains_key(explicit_global(name)) {
-                    "une 'जाति' (enum) passée par valeur expose son discriminant et son payload selon le layout Agni, non garanti en C"
+                if allow_aggregates
+                    && self
+                        .extern_value_reason(ty, &mut std::collections::HashSet::new())
+                        .is_none()
+                {
+                    return Ok(());
+                }
+                let kind: String = if self.enums.contains_key(explicit_global(name)) {
+                    "une 'जाति' (enum) passée par valeur expose son discriminant et son payload selon le layout Agni, non garanti en C".to_string()
+                } else if let Some(reason) =
+                    self.extern_value_reason(ty, &mut std::collections::HashSet::new())
+                {
+                    reason
                 } else {
-                    "une 'रूपम्' passée par valeur exige un audit ABI de son layout (bourrage, alignement, ordre des champs)"
+                    "une 'रूपम्' passée par valeur n'est admise qu'en 'extern fn' plat (layout naturel, champs scalaires ou agrégats plats) pour une fonction exportée".to_string()
                 };
                 Err(format!(
-                    "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : {} — vague 1 : seuls les scalaires, 'T&' et 'वाक्यम्' en paramètre sont admis (pour une structure, passez un 'T&')",
+                    "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : {} — pour une structure, passez un 'T&' (pointeur brut)",
                     ty, sym, pos, kind
                 ))
+            }
+            Type::Generic { .. } => {
+                if allow_aggregates
+                    && self
+                        .extern_value_reason(ty, &mut std::collections::HashSet::new())
+                        .is_none()
+                {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : seuls les scalaires, 'T&', 'वाक्यम्' en paramètre et les agrégats plats d''extern fn' sont admis",
+                        ty, sym, pos
+                    ))
+                }
             }
             Type::Tuple(_) => Err(format!(
                 "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un retour multiple n'a pas d'équivalent C — rendez une seule valeur ou écrivez les résultats dans des 'T&' paramètres",
@@ -2506,10 +2639,17 @@ impl TypeChecker {
                 "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : une tranche est une vue (adresse, longueur) propre à Agni — passez son adresse ('T&') et sa longueur séparément",
                 ty, sym, pos
             )),
-            Type::FixedArray(_, _) => Err(format!(
-                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un tableau fixe passé par valeur dépend du layout Agni — passez un 'T&' vers son premier élément",
-                ty, sym, pos
-            )),
+            Type::FixedArray(_, _) => {
+                // Par valeur refusé : en C un paramètre tableau décline en
+                // pointeur, et l'agrégat LLVM nu n'a pas d'ABI stable selon
+                // le niveau d'optimisation. Les champs tableau fixe *dans*
+                // une structure restent admis (layout nommé, voir
+                // `extern_value_reason`).
+                Err(format!(
+                    "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un tableau fixe par valeur correspond en C à une structure emballant le tableau (un paramètre tableau C décline en pointeur) — passez un 'T&' vers son premier élément, ou un élément représentable",
+                    ty, sym, pos
+                ))
+            }
             Type::Nadi => Err(format!(
                 "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un 'नाडी' (nadi) est un objet du runtime Agni",
                 ty, sym, pos
@@ -2641,6 +2781,7 @@ impl TypeChecker {
             vars: HashMap::new(),
             level: 1,
             nonnull_places: HashSet::new(),
+            nonnull_index_places: HashSet::new(),
             bounds: HashSet::new(),
         };
         let mut cx = FnCtx {
@@ -2924,6 +3065,7 @@ impl TypeChecker {
             vars: HashMap::new(),
             level: 1,
             nonnull_places: HashSet::new(),
+            nonnull_index_places: HashSet::new(),
             bounds: HashSet::new(),
         };
         if let Some(s_name) = receiver {
@@ -3259,8 +3401,8 @@ impl TypeChecker {
         if matches!(ty, Type::Ref { optional: true, .. }) {
             let proven = match expr.kind() {
                 ExprKind::Variable(name) => env.vars.get(name).is_some_and(|i| i.nonnull),
-                ExprKind::FieldAccess { .. } => {
-                    Self::pure_place_path(expr).is_some_and(|p| env.nonnull_places.contains(&p))
+                ExprKind::FieldAccess { .. } | ExprKind::IndexAccess { .. } => {
+                    Self::place_proven_nonnull(expr, env)
                 }
                 _ => false,
             };
@@ -3274,6 +3416,9 @@ impl TypeChecker {
                 ),
                 ExprKind::FieldAccess { .. } => {
                     "cette référence de champ optionnelle peut valoir null ici".to_string()
+                }
+                ExprKind::IndexAccess { .. } => {
+                    "cette référence d'élément optionnelle peut valoir null ici".to_string()
                 }
                 _ => "cette expression optionnelle ne peut pas être rétrécie (une variable ou un lieu de champ pur est requis)".to_string(),
             };
@@ -3296,8 +3441,8 @@ impl TypeChecker {
             Type::Ref { optional: true, .. } => match expr.kind() {
                 ExprKind::RefOf(_) => true,
                 ExprKind::Variable(name) => env.vars.get(name).map(|i| i.nonnull).unwrap_or(false),
-                ExprKind::FieldAccess { .. } => {
-                    Self::pure_place_path(expr).is_some_and(|p| env.nonnull_places.contains(&p))
+                ExprKind::FieldAccess { .. } | ExprKind::IndexAccess { .. } => {
+                    Self::place_proven_nonnull(expr, env)
                 }
                 _ => false,
             },
@@ -3396,22 +3541,18 @@ impl TypeChecker {
         Some(segs)
     }
 
-    /// Raffine l'état `nonnull` d'après une condition `x == null` /
-    /// `x != null` lue dans le sens `cond_true` : variable (drapeau de flot)
-    /// ou lieu de champs pur (ensemble des lieux prouvés).
-    fn refine_null(env: &mut Env, cond: &Expr, cond_true: bool) {
-        let ExprKind::Binary { op, left, right } = cond.kind() else {
-            return;
-        };
-        // `sense` : la condition vraie prouve-t-elle le non-null ?
-        let (place, sense) = match (left.kind(), right.kind(), op) {
-            (_, ExprKind::Null, BinOp::Ne | BinOp::RefNe) => (left, true),
-            (_, ExprKind::Null, BinOp::Eq | BinOp::RefEq) => (left, false),
-            (ExprKind::Null, _, BinOp::Ne | BinOp::RefNe) => (right, true),
-            (ExprKind::Null, _, BinOp::Eq | BinOp::RefEq) => (right, false),
-            _ => return,
-        };
-        let proven = sense == cond_true;
+    /// Le lieu `expr` (champ pur ou avec indice) est-il prouvé non nul par
+    /// le flot courant ?
+    fn place_proven_nonnull(expr: &Expr, env: &Env) -> bool {
+        if Self::pure_place_path(expr).is_some_and(|p| env.nonnull_places.contains(&p)) {
+            return true;
+        }
+        Self::expr_key(expr).is_some_and(|k| env.nonnull_index_places.contains(&k))
+    }
+
+    /// Raffine le lieu `place` (variable, champ pur, ou lieu avec indice à
+    /// clé structurelle) selon qu'il est prouvé non nul (`proven`).
+    fn refine_place(env: &mut Env, place: &Expr, proven: bool) {
         match place.kind() {
             ExprKind::Variable(name) => {
                 if let Some(info) = env.vars.get_mut(name)
@@ -3427,7 +3568,73 @@ impl TypeChecker {
                     } else {
                         env.nonnull_places.remove(&path);
                     }
+                } else if let Some(key) = Self::expr_key(place) {
+                    if proven {
+                        env.nonnull_index_places.insert(key);
+                    } else {
+                        env.nonnull_index_places.remove(&key);
+                    }
                 }
+            }
+            ExprKind::IndexAccess { .. } => {
+                if let Some(key) = Self::expr_key(place) {
+                    if proven {
+                        env.nonnull_index_places.insert(key);
+                    } else {
+                        env.nonnull_index_places.remove(&key);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Raffine l'état `nonnull` d'après une condition lue dans le sens
+    /// `cond_true` : atome `x == null` / `x != null` sur une variable, un
+    /// lieu de champs pur ou un lieu avec indice, et propositions
+    /// composées — `&&` vrai raffine les deux membres, `||` faux raffine
+    /// les deux en négatif, `!` inverse le sens (les autres combinaisons
+    /// ne prouvent rien).
+    fn refine_null(env: &mut Env, cond: &Expr, cond_true: bool) {
+        match cond.kind() {
+            ExprKind::Binary {
+                op: BinOp::And,
+                left,
+                right,
+            } => {
+                if cond_true {
+                    Self::refine_null(env, left, true);
+                    Self::refine_null(env, right, true);
+                }
+            }
+            ExprKind::Binary {
+                op: BinOp::Or,
+                left,
+                right,
+            } => {
+                if !cond_true {
+                    Self::refine_null(env, left, false);
+                    Self::refine_null(env, right, false);
+                }
+            }
+            ExprKind::Unary {
+                op: UnOp::Not,
+                expr,
+            } => Self::refine_null(env, expr, !cond_true),
+            ExprKind::Binary { op, left, right } => {
+                // `sense` : la condition vraie prouve-t-elle le non-null ?
+                let (place, sense) = match (left.kind(), right.kind(), op) {
+                    (_, ExprKind::Null, BinOp::Ne | BinOp::RefNe) => (left, true),
+                    (_, ExprKind::Null, BinOp::Eq | BinOp::RefEq) => (left, false),
+                    (ExprKind::Null, _, BinOp::Ne | BinOp::RefNe) => (right, true),
+                    (ExprKind::Null, _, BinOp::Eq | BinOp::RefEq) => (right, false),
+                    _ => return,
+                };
+                // Seul un lieu sans appel peut être raffiné : `expr_key` et
+                // `pure_place_path` refusent déjà tout lieu contenant un
+                // appel, donc un atome muté par un appel de la même
+                // condition ne peut pas être prouvé à tort.
+                Self::refine_place(env, place, sense == cond_true);
             }
             _ => {}
         }
@@ -3643,6 +3850,20 @@ impl TypeChecker {
                     is_const: ac,
                     optional: false,
                 } => {
+                    if pool.is_empty() {
+                        // Auto-relative : création depuis `&hote.champ` / `&hote.champ[i]` / `&hote`.
+                        let from_field = match expr.kind() {
+                            ExprKind::RefOf(inner) => match inner.kind() {
+                                ExprKind::FieldAccess { .. } => true,
+                                ExprKind::IndexAccess { array, .. } => {
+                                    matches!(array.kind(), ExprKind::FieldAccess { .. })
+                                }
+                                _ => false,
+                            },
+                            _ => false,
+                        };
+                        return from_field && Self::compatible(ep, expr, ap) && (*ec || !*ac);
+                    }
                     // Création depuis `&pool[i]` : le pool nommé doit être le tableau indexé.
                     matches!(expr.kind(), ExprKind::RefOf(inner) if matches!(inner.kind(), ExprKind::IndexAccess { array, .. } if matches!(array.kind(), ExprKind::Variable(n) if n == pool)))
                         && Self::compatible(ep, expr, ap)
@@ -4605,10 +4826,15 @@ impl TypeChecker {
             StatementKind::VarDecl { name, .. }
             | StatementKind::Assign { name, .. }
             | StatementKind::RefAssign { name, .. }
-            | StatementKind::AssignOp { name, .. } => env.invalidate_bounds_root(name),
+            | StatementKind::AssignOp { name, .. } => {
+                env.invalidate_bounds_root(name);
+                // Une variable réaffectée peut être l'indice d'un lieu prouvé.
+                env.invalidate_index_mentioning(name);
+            }
             StatementKind::TupleDecl { names, .. } => {
                 for n in names.iter().flatten() {
                     env.invalidate_bounds_root(n);
+                    env.invalidate_index_mentioning(n);
                 }
             }
             StatementKind::FieldAssign { object, .. }
@@ -4616,11 +4842,17 @@ impl TypeChecker {
                 if let Some(r) = Self::place_root(object) {
                     env.invalidate_bounds_root(&r);
                 }
+                if let Some(k) = Self::expr_key(object) {
+                    env.invalidate_index_place(&k);
+                }
             }
-            StatementKind::IndexAssign { array, .. }
-            | StatementKind::IndexAssignOp { array, .. } => {
+            StatementKind::IndexAssign { array, index, .. }
+            | StatementKind::IndexAssignOp { array, index, .. } => {
                 if let Some(r) = Self::place_root(array) {
                     env.invalidate_bounds_root(&r);
+                }
+                if let (Some(a), Some(i)) = (Self::expr_key(array), Self::expr_key(index)) {
+                    env.invalidate_index_place(&format!("{a}[{i}]"));
                 }
             }
             _ => {}
@@ -5070,6 +5302,22 @@ impl TypeChecker {
                 // `b.r = v` avec `r : T&` écrit AU TRAVERS de la référence
                 // (dans le stockage désigné), comme pour une variable.
                 let (through, target_ty) = match &f_ty {
+                    Type::RelRef {
+                        pointee, is_const, ..
+                    } => {
+                        if *is_const {
+                            return Err(format!(
+                                "Erreur de typage : écriture au travers du champ référence relative constante '{}' interdite",
+                                field
+                            ));
+                        }
+                        // `c.ref = &hote.champ` réaffecte le champ ; sinon écriture au travers.
+                        if matches!(expr.kind(), ExprKind::RefOf(_)) {
+                            (false, f_ty.clone())
+                        } else {
+                            (true, (**pointee).clone())
+                        }
+                    }
                     Type::Ref {
                         pointee,
                         is_const,
@@ -5144,6 +5392,7 @@ impl TypeChecker {
                     env.invalidate_root(r);
                 } else {
                     env.nonnull_places.clear();
+                    env.nonnull_index_places.clear();
                 }
                 Ok(())
             }
@@ -5690,6 +5939,7 @@ impl TypeChecker {
                     *self.proven_bounds.borrow_mut() = saved_proven.clone();
                     let before_provs = env.provs();
                     let before_places = env.nonnull_places.clone();
+                    let before_index_places = env.nonnull_index_places.clone();
                     let before_bounds = env.bounds.clone();
                     let before_flow: Vec<(String, bool, Option<Root>)> = env
                         .vars
@@ -5709,6 +5959,7 @@ impl TypeChecker {
                         .collect();
                     if env.provs() == before_provs
                         && env.nonnull_places == before_places
+                        && env.nonnull_index_places == before_index_places
                         && env.bounds == before_bounds
                         && after_flow == before_flow
                     {
@@ -5942,6 +6193,7 @@ impl TypeChecker {
                     vars,
                     level: 1,
                     nonnull_places: HashSet::new(),
+            nonnull_index_places: HashSet::new(),
             bounds: HashSet::new(),
                 };
                 let mut task_cx = FnCtx {
@@ -6971,6 +7223,12 @@ impl TypeChecker {
                             }
                         }
                     }
+                    // Un bras de variante prouve le scrutinee référence non
+                    // nul ; le joker sur une optionnelle ne prouve rien.
+                    if ref_layers > 0 {
+                        let proven = !matches!(arm.pattern, Pattern::Wildcard) || !ref_optional;
+                        Self::refine_place(&mut arm_env, expr, proven);
+                    }
                     self.check_match_arm_body(&arm.body, &mut arm_env, cx, env, &mut result)?;
                 }
 
@@ -7029,6 +7287,10 @@ impl TypeChecker {
                                 any_total = true;
                             }
                         }
+                    }
+                    if ref_layers > 0 {
+                        let proven = !matches!(arm.pattern, Pattern::Wildcard) || !ref_optional;
+                        Self::refine_place(&mut arm_env, expr, proven);
                     }
                     self.check_match_arm_body(&arm.body, &mut arm_env, cx, env, &mut result)?;
                 }
@@ -7099,6 +7361,10 @@ impl TypeChecker {
                                 }
                             }
                         }
+                    }
+                    if ref_layers > 0 {
+                        let proven = !matches!(arm.pattern, Pattern::Wildcard) || !ref_optional;
+                        Self::refine_place(&mut arm_env, expr, proven);
                     }
                     self.check_match_arm_body(&arm.body, &mut arm_env, cx, env, &mut result)?;
                 }
@@ -7470,7 +7736,11 @@ impl TypeChecker {
                     .fields
                     .iter()
                     .zip(&s_info.defaults)
-                    .filter(|((f, _), d)| !seen.contains(f.as_str()) && d.is_none())
+                    .filter(|((f, fty), d)| {
+                        !seen.contains(f.as_str())
+                            && d.is_none()
+                            && !matches!(fty, Type::RelRef { .. })
+                    })
                     .map(|((f, _), _)| format!("'{}'", f))
                     .collect();
                 if !missing.is_empty() {
@@ -7509,8 +7779,19 @@ impl TypeChecker {
                                     )
                                 })?;
                         self.check_field_visible(s_name, field, cx)?;
-                        let p = self.mask(&f_ty, obj_prov.inner());
-                        Ok((f_ty, p))
+                        // Référence relative en champ : présentée comme référence pleine.
+                        let presented = match &f_ty {
+                            Type::RelRef {
+                                pointee, is_const, ..
+                            } => Type::Ref {
+                                pointee: pointee.clone(),
+                                is_const: *is_const,
+                                optional: false,
+                            },
+                            t => t.clone(),
+                        };
+                        let p = self.mask(&presented, obj_prov.inner());
+                        Ok((presented, p))
                     }
                     other => Err(format!(
                         "Accès au champ '{}' sur un type non-structure '{}'",
@@ -13683,10 +13964,6 @@ mod tests {
                 "वाक्यम्",
             ),
             (
-                "rupam Pt { x: purnanka } extern fn f(p: Pt) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
-                "audit ABI",
-            ),
-            (
                 "extern fn f() -> purnanka, purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
                 "retour multiple",
             ),
@@ -13699,6 +13976,12 @@ mod tests {
             let e = parse_and_check(code).unwrap_err();
             assert!(e.to_string().contains(needle), "{code} : {e}");
         }
+        // Une structure par valeur dont tous les champs sont des scalaires
+        // C-sûrs (et sans alignement déclaré) est admise (layout audité).
+        let ok_struct = parse_and_check(
+            "rupam Pt { x: purnanka } extern fn f(p: Pt) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha f(Pt { x: 1 }); }",
+        );
+        assert!(ok_struct.is_ok(), "{}", ok_struct.unwrap_err());
     }
 
     #[test]
@@ -14400,11 +14683,11 @@ mod tests {
         )
         .unwrap_err();
         assert!(push.to_string().contains("u8[varint]"), "{push}");
+        // `T[varint]` généralisé (P3) : tout élément plat est admis.
         let elem = parse_and_check(
-            "karyam mukhyam() -> purnanka { mana b: purnanka[varint] = [1]; pratigaccha 0; }",
-        )
-        .unwrap_err();
-        assert!(elem.to_string().contains("élément u8"), "{elem}");
+            "karyam mukhyam() -> purnanka { mana b: purnanka[varint] = [1]; pratigaccha b[0]; }",
+        );
+        assert!(elem.is_ok(), "{}", elem.unwrap_err());
     }
     #[test]
     fn test_grow_shrink_typing() {

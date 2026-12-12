@@ -1,0 +1,5 @@
+// P3 — une `रूपम्` par valeur à layout audité (champs scalaires C-sûrs,
+// sans alignement déclaré) traverse la frontière C par valeur.
+rupam Pt { x: purnanka }
+extern fn f(p: Pt) -> purnanka;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

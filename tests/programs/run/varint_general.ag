@@ -1,0 +1,10 @@
+// P3 — `T[varint]` généralisé : en-tête LEB128 = nombre d'éléments,
+// éléments de 8 octets (purnanka) et de 4 octets (i32).
+karyam mukhyam() -> purnanka {
+    mana a: purnanka[varint] = [100, 200, 300];
+    mana b: i32[varint] = [7, 8];
+    mudraya("%ld %ld %ld %ld %ld\n", a.dairghyam(), a[0], a[2], b.dairghyam(), b[1]);
+    a[1] = 222;
+    mudraya("%ld\n", a[1]);
+    pratigaccha 0;
+}

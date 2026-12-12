@@ -14,6 +14,159 @@ enum Scan {
     BlockComment,
 }
 
+/// Reflow intra-ligne (P3) : espaces canoniques entre jetons, hors
+/// littéraux et commentaires (conservés tels quels). Retourne la ligne
+/// inchangée si un commentaire bloc n'est pas fermé sur la ligne.
+fn reflow_line(line: &str) -> String {
+    #[derive(PartialEq, Clone, Copy)]
+    enum Tok {
+        Word,
+        Str,
+        Open,
+        Close,
+        Punct,
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut toks: Vec<(String, Tok)> = Vec::new();
+    let multi = [
+        "<<=", ">>=", "..=", ".==", ".!=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "=>",
+        "::", "..", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".=", "->",
+    ];
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            toks.push((chars[i..].iter().collect(), Tok::Punct));
+            break;
+        }
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            let mut j = i + 2;
+            let mut closed = false;
+            while j + 1 < chars.len() {
+                if chars[j] == '*' && chars[j + 1] == '/' {
+                    closed = true;
+                    j += 2;
+                    break;
+                }
+                j += 1;
+            }
+            if !closed {
+                return line.to_string();
+            }
+            toks.push((chars[i..j].iter().collect(), Tok::Punct));
+            i = j;
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let quote = c;
+            let mut j = i + 1;
+            while j < chars.len() {
+                if chars[j] == '\\' {
+                    j += 2;
+                    continue;
+                }
+                if chars[j] == quote {
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            toks.push((chars[i..j.min(chars.len())].iter().collect(), Tok::Str));
+            i = j;
+            continue;
+        }
+        let rest: String = chars[i..].iter().take(4).collect();
+        if c == '।' || c == '॥' {
+            toks.push((c.to_string(), Tok::Punct));
+            i += 1;
+            continue;
+        }
+        if let Some(op) = multi.iter().find(|op| rest.starts_with(**op)) {
+            toks.push((op.to_string(), Tok::Punct));
+            i += op.chars().count();
+            continue;
+        }
+        if c.is_ascii_digit() || ('०'..='९').contains(&c) {
+            let mut j = i;
+            while j < chars.len()
+                && (chars[j].is_ascii_alphanumeric()
+                    || chars[j] == '_'
+                    || ('०'..='९').contains(&chars[j]))
+            {
+                j += 1;
+            }
+            toks.push((chars[i..j].iter().collect(), Tok::Word));
+            i = j;
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' || (c as u32) >= 0x800 {
+            let mut j = i;
+            while j < chars.len()
+                && (chars[j].is_alphanumeric() || chars[j] == '_' || (chars[j] as u32) >= 0x800)
+            {
+                j += 1;
+            }
+            toks.push((chars[i..j].iter().collect(), Tok::Word));
+            i = j;
+            continue;
+        }
+        let kind = match c {
+            '(' | '[' => Tok::Open,
+            ')' | ']' => Tok::Close,
+            _ => Tok::Punct,
+        };
+        toks.push((c.to_string(), kind));
+        i += 1;
+    }
+    const KEYWORDS_SPACE_PAREN: &[&str] = &[
+        "yadi",
+        "yavat",
+        "tarhi",
+        "anyatha",
+        "prati",
+        "anu",
+        "guard",
+        "raksha",
+        "यदि",
+        "यावत्",
+        "प्रति",
+        "अनु",
+        "रक्षा",
+    ];
+    let mut out = String::new();
+    for (idx, (tok, kind)) in toks.iter().enumerate() {
+        if idx > 0 {
+            let (prev, prev_kind) = &toks[idx - 1];
+            let prev2 = (idx >= 2).then(|| toks[idx - 2].0.as_str());
+            let unary_prev = (prev == "-" || prev == "+")
+                && matches!(
+                    prev2,
+                    None | Some("(") | Some("[") | Some(",") | Some("=") | Some(";")
+                );
+            let no_space = unary_prev
+                || matches!(
+                    tok.as_str(),
+                    ";" | "," | ")" | "]" | "." | "::" | "?" | "++" | "--" | ":"
+                )
+                || matches!(prev.as_str(), "(" | "[" | "." | "::" | "!" | "~")
+                || (*tok == "("
+                    && matches!(prev_kind, Tok::Word)
+                    && !KEYWORDS_SPACE_PAREN.contains(&prev.as_str()))
+                || (*tok == "[" && matches!(prev_kind, Tok::Word | Tok::Close));
+            if !no_space {
+                out.push(' ');
+            }
+        }
+        out.push_str(tok);
+        let _ = kind;
+    }
+    out
+}
+
 /// Formate un source Agni selon le style canonique v1.
 pub fn format_source(src: &str) -> String {
     let mut out_lines: Vec<String> = Vec::new();
@@ -129,7 +282,11 @@ pub fn format_source(src: &str) -> String {
             out_lines.push(trimmed_end.to_string());
         } else {
             let effective = (depth - i64::from(starts_close)).max(0);
-            out_lines.push(format!("{}{}", "  ".repeat(effective as usize), trimmed));
+            out_lines.push(format!(
+                "{}{}",
+                "  ".repeat(effective as usize),
+                reflow_line(trimmed)
+            ));
         }
         depth = (depth + net).max(0);
     }
@@ -177,6 +334,17 @@ mod tests {
             "karyam f() -> purnanka {\nif satyam {\npratigaccha \"{\";\n}\npratigaccha 0;\n}\n";
         let once = format_source(src);
         assert_eq!(format_source(&once), once);
+    }
+
+    #[test]
+    fn reflows_intra_line_spacing() {
+        let src = "karyam f(a:purnanka,b:purnanka)->purnanka {\npratigaccha a+b*2;\n}\n";
+        let out = format_source(src);
+        assert_eq!(
+            out,
+            "karyam f(a: purnanka, b: purnanka) -> purnanka {\n  pratigaccha a + b * 2;\n}\n"
+        );
+        assert_eq!(format_source(&out), out, "reflow idempotent");
     }
 
     #[test]

@@ -3,7 +3,7 @@ use crate::diag::{Diag, Err, Span, set_current};
 use crate::token::{Token, TokenKind};
 use crate::ty::{FloatKind, IntKind};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -199,6 +199,9 @@ pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     base_dir: Option<PathBuf>,
+    /// Textes d'imports déjà ouverts par l'appelant (LSP multi-documents) :
+    /// chemin canonisé -> source, prioritaire sur le disque.
+    overlays: Rc<HashMap<PathBuf, String>>,
     imported_files: Rc<RefCell<HashSet<PathBuf>>>,
     import_stack: Vec<PathBuf>,
     /// Profondeur de boucles 'यावत्' (while) imbriquées en cours de parsing :
@@ -224,6 +227,7 @@ impl Parser {
             tokens,
             pos: 0,
             base_dir: None,
+            overlays: Rc::new(HashMap::new()),
             imported_files: Rc::new(RefCell::new(HashSet::new())),
             import_stack: Vec::new(),
             loop_depth: 0,
@@ -233,11 +237,18 @@ impl Parser {
         }
     }
 
+    /// Fournit des textes de fichiers importés (buffers ouverts du LSP).
+    pub fn with_virtual_files(mut self, overlays: HashMap<PathBuf, String>) -> Self {
+        self.overlays = Rc::new(overlays);
+        self
+    }
+
     pub fn with_base_dir(tokens: Vec<Token>, base_dir: PathBuf) -> Self {
         Self {
             tokens,
             pos: 0,
             base_dir: Some(base_dir),
+            overlays: Rc::new(HashMap::new()),
             imported_files: Rc::new(RefCell::new(HashSet::new())),
             import_stack: Vec::new(),
             loop_depth: 0,
@@ -824,12 +835,15 @@ impl Parser {
         }
         self.imported_files.borrow_mut().insert(canonical.clone());
 
-        let code = std::fs::read_to_string(&resolved_path).map_err(|e| {
-            format!(
-                "Impossible d'importer le module '{}' ({:?}): {}",
-                path_str, resolved_path, e
-            )
-        })?;
+        let code = match self.overlays.get(&canonical) {
+            Some(text) => text.clone(),
+            None => std::fs::read_to_string(&resolved_path).map_err(|e| {
+                format!(
+                    "Impossible d'importer le module '{}' ({:?}): {}",
+                    path_str, resolved_path, e
+                )
+            })?,
+        };
         let mut lexer = crate::lexer::Lexer::named(&path_str, &code);
         let tokens = lexer.tokenize()?;
 
@@ -847,6 +861,7 @@ impl Parser {
             last_stmt_was_value: false,
             current_namespace: None,
             pending_tok: None,
+            overlays: self.overlays.clone(),
         };
         // Seulement analysé : les noms sont résolus plus tard, sur le
         // programme complet (imports compris).
@@ -1660,20 +1675,20 @@ impl Parser {
                         break;
                     }
                 };
-                if !matches!(self.peek_kind(), TokenKind::Ident(s) if s == "in") {
-                    self.pos = saved;
-                    break;
-                }
-                self.advance();
-                let pool_tok = self.advance().clone();
-                let pool = match pool_tok.kind {
-                    TokenKind::Ident(n) => n,
-                    other => {
-                        return Err(format!(
-                            "Nom de pool attendu dans la référence relative, trouvé {:?} à {}:{}",
-                            other, pool_tok.line, pool_tok.col
-                        ));
+                let pool = if matches!(self.peek_kind(), TokenKind::Ident(s) if s == "in") {
+                    self.advance();
+                    let pool_tok = self.advance().clone();
+                    match pool_tok.kind {
+                        TokenKind::Ident(n) => n,
+                        other => {
+                            return Err(format!(
+                                "Nom de pool attendu dans la référence relative, trouvé {:?} à {}:{}",
+                                other, pool_tok.line, pool_tok.col
+                            ));
+                        }
                     }
+                } else {
+                    String::new() // auto-relative au champ (P3)
                 };
                 self.expect(
                     &TokenKind::Greater,

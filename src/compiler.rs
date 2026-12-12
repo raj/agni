@@ -14,7 +14,7 @@ use crate::diag::{self, Diag, Err, Span};
 use crate::lexer::Lexer;
 use crate::parser::{Parser, std_dir};
 use crate::typechecker::TypeChecker;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
@@ -403,8 +403,11 @@ fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
-    feed(b"agni-run-v2");
+    feed(b"agni-run-v3");
     feed(AGNIC_VERSION.as_bytes());
+    // Le binaire lié embarque le runtime : tout changement de `runtime.c`
+    // doit invalider le cache (la version seule ne suffit pas en dev).
+    feed(RUNTIME_C.as_bytes());
     feed(&[debug_checks as u8]);
     feed(input_file.to_string_lossy().as_bytes());
     for f in &files {
@@ -436,7 +439,8 @@ pub fn frontend_str_with_symbols(
     name: &str,
     base_dir: Option<PathBuf>,
 ) -> Result<(Program, Vec<crate::typechecker::SymbolInfo>), Diag> {
-    frontend_with_info(source, name, base_dir, false).map(|(program, syms, _)| (program, syms))
+    frontend_with_info(source, name, base_dir, false, HashMap::new())
+        .map(|(program, syms, _)| (program, syms))
 }
 
 /// Frontend complet : programme, symboles LSP et spans BCE prouvés (P3).
@@ -445,6 +449,7 @@ pub(crate) fn frontend_with_info(
     name: &str,
     base_dir: Option<PathBuf>,
     allow_no_main: bool,
+    overlays: HashMap<PathBuf, String>,
 ) -> Result<(Program, Vec<crate::typechecker::SymbolInfo>, HashSet<Span>), Diag> {
     // Nouvelle compilation : oublier les sources de la précédente.
     diag::reset();
@@ -453,8 +458,12 @@ pub(crate) fn frontend_with_info(
 
     // 2. Analyse syntaxique
     let mut ast = match base_dir {
-        Some(dir) => Parser::with_base_dir(tokens, dir).parse_program()?,
-        None => Parser::new(tokens).parse_program()?,
+        Some(dir) => Parser::with_base_dir(tokens, dir)
+            .with_virtual_files(overlays)
+            .parse_program()?,
+        None => Parser::new(tokens)
+            .with_virtual_files(overlays)
+            .parse_program()?,
     };
 
     // 3. Monomorphisation + vérification sémantique & typage statique.
@@ -478,7 +487,8 @@ pub fn compile_to_ir(
     base_dir: Option<PathBuf>,
     debug_checks: bool,
 ) -> Result<String, Diag> {
-    let (ast, _symbols, bounds) = frontend_with_info(source, name, base_dir, false)?;
+    let (ast, _symbols, bounds) =
+        frontend_with_info(source, name, base_dir, false, HashMap::new())?;
     for w in diag::take_warnings() {
         eprintln!("{w}");
     }
@@ -523,6 +533,7 @@ fn frontend_info(input_file: &Path, allow_no_main: bool) -> Result<(Program, Has
         &input_file.to_string_lossy(),
         Some(parent_dir),
         allow_no_main,
+        HashMap::new(),
     )?;
     Ok((program, bounds))
 }

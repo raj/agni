@@ -127,7 +127,8 @@ impl LspState {
             "textDocument/didOpen" => {
                 if let Some((uri, text)) = doc_opened(params) {
                     self.docs.insert(uri.clone(), text.clone());
-                    let (notif, syms) = diagnostics_notification_with_symbols(&uri, &text);
+                    let (notif, syms) =
+                        diagnostics_notification_with_symbols(&uri, &text, self.virtual_files());
                     self.symbols.insert(uri, syms);
                     return vec![notif];
                 }
@@ -161,7 +162,8 @@ impl LspState {
                 }
                 if known {
                     self.docs.insert(uri.clone(), text.clone());
-                    let (notif, syms) = diagnostics_notification_with_symbols(&uri, &text);
+                    let (notif, syms) =
+                        diagnostics_notification_with_symbols(&uri, &text, self.virtual_files());
                     // En cas d'erreur temporaire en cours de saisie (ex. `p.`),
                     // conserver les derniers symboles valides connus pour la complétion.
                     if !syms.is_empty() || !self.symbols.contains_key(&uri) {
@@ -234,11 +236,24 @@ impl LspState {
         Some((uri, text, offset))
     }
 
+    /// Buffers ouverts présentés au parseur comme fichiers importés
+    /// (LSP multi-documents : un import édité non enregistré prime sur le disque).
+    fn virtual_files(&self) -> HashMap<PathBuf, String> {
+        let mut map = HashMap::new();
+        for (uri, text) in &self.docs {
+            let (rest, _) = uri_path(uri);
+            let path = PathBuf::from(&rest);
+            let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+            map.insert(canonical, text.clone());
+        }
+        map
+    }
+
     fn symbols_for(&mut self, uri: &str, text: &str) -> Vec<SymbolInfo> {
         if let Some(syms) = self.symbols.get(uri) {
             return syms.clone();
         }
-        let (_, syms) = diagnostics_notification_with_symbols(uri, text);
+        let (_, syms) = diagnostics_notification_with_symbols(uri, text, self.virtual_files());
         self.symbols.insert(uri.to_string(), syms.clone());
         syms
     }
@@ -877,46 +892,51 @@ fn doc_opened(params: Option<&Value>) -> Option<(String, String)> {
 /// Notification `publishDiagnostics` calculée par le vrai frontend, avec
 /// les symboles du typeur (types inférés / racines) pour les requêtes LSP.
 /// Sur document en erreur, les symboles sont vides (repli textuel).
-fn diagnostics_notification_with_symbols(uri: &str, text: &str) -> (Value, Vec<SymbolInfo>) {
+fn diagnostics_notification_with_symbols(
+    uri: &str,
+    text: &str,
+    overlays: HashMap<PathBuf, String>,
+) -> (Value, Vec<SymbolInfo>) {
     let (name, base_dir) = uri_path(uri);
-    let (diagnostics, symbols) = match crate::frontend_str_with_symbols(text, &name, base_dir) {
-        Ok((_, symbols)) => (Vec::new(), symbols),
-        Err(diag) => {
-            let message = crate::diag::strip_trailing_position(&diag.message);
-            // Premier label exploitable du document principal (fichier 0) :
-            // ses offsets sont ceux du texte vérifié.
-            let usable = diag.labels.first().filter(|(span, _)| {
-                span.file == 0
-                    && span.end > span.start
-                    && span.end <= text.len()
-                    && text.is_char_boundary(span.start)
-                    && text.is_char_boundary(span.end)
-            });
-            let (range, message) = match usable {
-                Some((span, _)) => {
-                    let (sl, sc) = byte_to_pos(text, span.start);
-                    let (el, ec) = byte_to_pos(text, span.end.max(span.start + 1));
-                    (
-                        json!({"start": {"line": sl, "character": sc},
+    let (diagnostics, symbols) =
+        match crate::compiler::frontend_with_info(text, &name, base_dir, false, overlays) {
+            Ok((_program, symbols, _bounds)) => (Vec::new(), symbols),
+            Err(diag) => {
+                let message = crate::diag::strip_trailing_position(&diag.message);
+                // Premier label exploitable du document principal (fichier 0) :
+                // ses offsets sont ceux du texte vérifié.
+                let usable = diag.labels.first().filter(|(span, _)| {
+                    span.file == 0
+                        && span.end > span.start
+                        && span.end <= text.len()
+                        && text.is_char_boundary(span.start)
+                        && text.is_char_boundary(span.end)
+                });
+                let (range, message) = match usable {
+                    Some((span, _)) => {
+                        let (sl, sc) = byte_to_pos(text, span.start);
+                        let (el, ec) = byte_to_pos(text, span.end.max(span.start + 1));
+                        (
+                            json!({"start": {"line": sl, "character": sc},
                                "end": {"line": el, "character": ec}}),
-                        message,
-                    )
-                }
-                None => (
-                    json!({"start": {"line": 0, "character": 0},
+                            message,
+                        )
+                    }
+                    None => (
+                        json!({"start": {"line": 0, "character": 0},
                            "end": {"line": 0, "character": 1}}),
-                    diag.message.clone(),
-                ),
-            };
-            (
-                vec![json!({
-                    "range": range, "severity": 1, "source": "agnic",
-                    "message": message
-                })],
-                Vec::new(),
-            )
-        }
-    };
+                        diag.message.clone(),
+                    ),
+                };
+                (
+                    vec![json!({
+                        "range": range, "severity": 1, "source": "agnic",
+                        "message": message
+                    })],
+                    Vec::new(),
+                )
+            }
+        };
     (
         json!({
             "jsonrpc": "2.0",
@@ -1644,6 +1664,37 @@ mod tests {
         })));
         let arr = refs.as_array().unwrap();
         assert_eq!(arr.len(), 2, "déclaration lib + usage main : {refs}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn definition_uses_open_buffer_overlay() {
+        // Multi-documents (P3) : le buffer ouvert de lib.ag (non enregistré,
+        // une ligne de commentaire en plus) prime sur le disque.
+        let dir = std::env::temp_dir().join("agni_lsp_overlay");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("lib.ag"), "global mana compteur: purnanka = 0;\n").unwrap();
+        let text = "aayaata \"lib.ag\";\n\
+                    karyam mukhyam() -> purnanka { pratigaccha compteur + 1; }\n";
+        std::fs::write(dir.join("main.ag"), text).unwrap();
+        let uri = format!("file://{}/main.ag", dir.display());
+        let mut st = state_with(&uri, text);
+        let lib_uri = format!("file://{}/lib.ag", dir.display());
+        st.docs.insert(
+            lib_uri.clone(),
+            "// commentaire ajouté dans l'éditeur\n\
+             global mana compteur: purnanka = 0;\n"
+                .to_string(),
+        );
+        let def = st.definition(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "compteur", 0)
+        })));
+        assert_eq!(
+            def["range"]["start"]["line"], 1,
+            "la globale est à la ligne 2 du buffer ouvert : {def}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

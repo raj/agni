@@ -160,6 +160,10 @@ pub struct CodeGen {
     debug_checks: bool,
     /// Spans d'indexation prouvés en bornes par le typeur (BCE, P3).
     proven_bounds: std::collections::HashSet<crate::diag::Span>,
+    /// Départs de lignes des sources (pour les marqueurs de ligne runtime).
+    line_starts: HashMap<usize, Vec<usize>>,
+    /// Dernier marqueur de ligne émis (évite les appels redondants).
+    last_line_marker: Option<(usize, usize, usize)>,
     /// Suppression du prochain contrôle de bornes (posé par les sites
     /// d'indexation prouvés BCE, consommé par `emit_bounds_check`).
     suppress_bounds: bool,
@@ -219,6 +223,62 @@ impl CodeGen {
         }
     }
 
+    /// Résout un offset de référence relative (P3) en pointeur présenté `T&` :
+    /// pool nommé -> index d'éléments depuis la base du pool ;
+    /// auto-relative (pool vide) -> offset en octets depuis la base hôte.
+    fn relref_to_ptr(
+        &mut self,
+        rel_ty: &Type,
+        offset: &str,
+        base: &str,
+        out: &mut String,
+    ) -> Result<(String, Type), Diag> {
+        let Type::RelRef {
+            pointee,
+            bits,
+            signed,
+            pool,
+            is_const,
+        } = rel_ty
+        else {
+            return Ok((offset.to_string(), rel_ty.clone()));
+        };
+        let off64 = self.new_reg();
+        let op = if *signed { "sext" } else { "zext" };
+        out.push_str(&format!(
+            "  {} = {} i{} {} to i64\n",
+            off64, op, bits, offset
+        ));
+        let ptr = if pool.is_empty() {
+            let bytes = self.new_reg();
+            out.push_str(&format!(
+                "  {} = bitcast {}* {} to i8*\n",
+                bytes,
+                self.llvm_type(pointee),
+                base
+            ));
+            let p = self.new_reg();
+            out.push_str(&format!(
+                "  {} = getelementptr inbounds i8, i8* {}, i64 {}\n",
+                p, bytes, off64
+            ));
+            let typed = self.new_reg();
+            let ty_str = self.llvm_type(pointee);
+            out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", typed, p, ty_str));
+            typed
+        } else {
+            self.emit_elem_gep(base, &off64, pointee, out)
+        };
+        Ok((
+            ptr,
+            Type::Ref {
+                pointee: pointee.clone(),
+                is_const: *is_const,
+                optional: false,
+            },
+        ))
+    }
+
     /// Émet un contrôle de bornes, sauf si le site courant est prouvé (BCE).
     fn emit_bounds_check(&mut self, idx: &str, len: &str, out: &mut String) {
         if !self.suppress_bounds {
@@ -229,10 +289,51 @@ impl CodeGen {
         }
     }
 
+    /// Ligne/colonne (1-based) d'un span, via les départs de lignes cachés.
+    fn line_col(&mut self, span: crate::diag::Span) -> (usize, usize) {
+        let starts = self.line_starts.entry(span.file).or_insert_with(|| {
+            let mut v = vec![0usize];
+            if let Some((_, text)) = crate::diag::source_at(span.file) {
+                for (i, b) in text.bytes().enumerate() {
+                    if b == b'\n' {
+                        v.push(i + 1);
+                    }
+                }
+            }
+            v
+        });
+        let idx = starts.partition_point(|&s| s <= span.start);
+        let line = idx;
+        let line_start = starts[idx - 1];
+        let col = crate::diag::source_at(span.file)
+            .map(|(_, text)| text[line_start..span.start.min(text.len())].chars().count() + 1)
+            .unwrap_or(1);
+        (line, col)
+    }
+
+    /// Marqueur de ligne runtime (stack traces P3) au début d'une instruction.
+    fn emit_line_marker(&mut self, span: crate::diag::Span, out: &mut String) {
+        if span == crate::diag::Span::NONE || span.end <= span.start {
+            return;
+        }
+        let (line, col) = self.line_col(span);
+        let key = (span.file, line, col);
+        if self.last_line_marker == Some(key) {
+            return;
+        }
+        self.last_line_marker = Some(key);
+        out.push_str(&format!(
+            "  call void @agni_set_line(i64 {}, i64 {})\n",
+            line, col
+        ));
+    }
+
     pub fn new(debug_checks: bool) -> Self {
         Self {
             debug_checks,
             proven_bounds: std::collections::HashSet::new(),
+            line_starts: HashMap::new(),
+            last_line_marker: None,
             suppress_bounds: false,
             overflow_intrinsics: BTreeSet::new(),
             strings: Vec::new(),
@@ -455,37 +556,6 @@ impl CodeGen {
         full_ll.push_str(RUNTIME_DECLS);
         full_ll.push('\n');
 
-        // Déclarations des fonctions externes C (FFI vague 1) : une fois par
-        // symbole brut. `वाक्यम्` en paramètre devient `i8*`, `T&` un
-        // pointeur vers le désigné, les scalaires passent par valeur.
-        {
-            let mut seen: HashSet<String> = HashSet::new();
-            for e in &program.extern_fns {
-                if !seen.insert(e.name.clone()) {
-                    continue;
-                }
-                let ret = if e.return_type == Type::Shunyam {
-                    "void".to_string()
-                } else {
-                    self.extern_llvm_type(&e.return_type)
-                };
-                let params: Vec<String> = e
-                    .params
-                    .iter()
-                    .map(|p| self.extern_llvm_type(&p.ty))
-                    .collect();
-                full_ll.push_str(&format!(
-                    "declare {} @{}({})\n",
-                    ret,
-                    e.name,
-                    params.join(", ")
-                ));
-            }
-            if !program.extern_fns.is_empty() {
-                full_ll.push('\n');
-            }
-        }
-
         // Intrinsic LLVM d'arithmétique vérifiée (mode debug uniquement) :
         // chaque appel retourne { résultat, bit de débordement }.
         for (op, bits) in &self.overflow_intrinsics {
@@ -523,6 +593,37 @@ impl CodeGen {
         }
         if !program.enums.is_empty() {
             full_ll.push('\n');
+        }
+
+        // Déclarations des fonctions externes C (FFI vague 1) : une fois par
+        // symbole brut. `वाक्यम्` en paramètre devient `i8*`, `T&` un
+        // pointeur vers le désigné, les scalaires passent par valeur.
+        {
+            let mut seen: HashSet<String> = HashSet::new();
+            for e in &program.extern_fns {
+                if !seen.insert(e.name.clone()) {
+                    continue;
+                }
+                let ret = if e.return_type == Type::Shunyam {
+                    "void".to_string()
+                } else {
+                    self.extern_llvm_type(&e.return_type)
+                };
+                let params: Vec<String> = e
+                    .params
+                    .iter()
+                    .map(|p| self.extern_llvm_type(&p.ty))
+                    .collect();
+                full_ll.push_str(&format!(
+                    "declare {} @{}({})\n",
+                    ret,
+                    e.name,
+                    params.join(", ")
+                ));
+            }
+            if !program.extern_fns.is_empty() {
+                full_ll.push('\n');
+            }
         }
 
         // Émission des chaînes de caractères globales
@@ -893,13 +994,27 @@ impl CodeGen {
 
     /// Pointeur d'octet d'un `u8[varint]` (contrôle par le runtime
     /// contre la longueur décodée LEB128).
-    fn varint_elem_ptr(&mut self, arr: &str, idx: &str, out: &mut String) -> String {
+    fn varint_elem_ptr(
+        &mut self,
+        arr: &str,
+        idx: &str,
+        elem_ty: &Type,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
         let r = self.new_reg();
-        out.push_str(&format!(
-            "  {} = call i8* @agni_varint_elem(i64* {}, i64 {})\n",
-            r, arr, idx
-        ));
-        r
+        if elem_size == 1 {
+            out.push_str(&format!(
+                "  {} = call i8* @agni_varint_elem(i64* {}, i64 {})\n",
+                r, arr, idx
+            ));
+        } else {
+            out.push_str(&format!(
+                "  {} = call i8* @agni_varint_elem_sized(i64* {}, i64 {}, i64 {})\n",
+                r, arr, idx, elem_size
+            ));
+        }
+        Ok(r)
     }
 
     /// Données d'un `u8[varint]` (offset fixe 10) et longueur décodée.
@@ -1350,10 +1465,17 @@ impl CodeGen {
         };
         let r = self.new_reg();
         if matches!(target, Type::VarintArray(_)) {
-            out.push_str(&format!(
-                "  {} = call i64* @agni_varint_from_bytes(i8* {}, i64 {})\n",
-                r, data, len
-            ));
+            if elem_size == 1 {
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_varint_from_bytes(i8* {}, i64 {})\n",
+                    r, data, len
+                ));
+            } else {
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_varint_from_elems(i8* {}, i64 {}, i64 {})\n",
+                    r, data, len, elem_size
+                ));
+            }
         } else if matches!(target, Type::DynBoundedArray(_)) {
             // Capacité de la copie : borne k préservée, cap dyn préservée,
             // sinon la longueur source.
@@ -1594,6 +1716,75 @@ impl CodeGen {
                     let off = self.load_value(&target, &slot, out);
                     return Ok((off, target.clone()));
                 }
+                ExprKind::RefOf(inner) if pool.is_empty() => match inner.kind() {
+                    ExprKind::Variable(_) => {
+                        let off =
+                            self.emit_convert("0", &Type::Int(IntKind::I64), &storage, out)?;
+                        return Ok((off, target.clone()));
+                    }
+                    ExprKind::FieldAccess { object, field } => {
+                        let (obj_ptr, sname) = self.generate_struct_ptr(object, locals, out)?;
+                        let (f_ptr, _) = self.field_ptr(&obj_ptr, &sname, field, out)?;
+                        let sty = self.llvm_type(&Type::Custom(sname.clone()));
+                        let fp = self.new_reg();
+                        out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", fp, sty, f_ptr));
+                        let bp = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = ptrtoint {}* {} to i64\n",
+                            bp, sty, obj_ptr
+                        ));
+                        let diff = self.new_reg();
+                        out.push_str(&format!("  {} = sub i64 {}, {}\n", diff, fp, bp));
+                        let off =
+                            self.emit_convert(&diff, &Type::Int(IntKind::I64), &storage, out)?;
+                        return Ok((off, target.clone()));
+                    }
+                    ExprKind::IndexAccess { array, index } => {
+                        if let ExprKind::FieldAccess { object, field } = array.kind() {
+                            let (obj_ptr, sname) = self.generate_struct_ptr(object, locals, out)?;
+                            let (f_ptr, f_ty2) = self.field_ptr(&obj_ptr, &sname, field, out)?;
+                            let elem = match &f_ty2 {
+                                Type::Shreni(e)
+                                | Type::FrozenArray(e)
+                                | Type::GrowShrinkArray(e)
+                                | Type::FixedArray(e, _)
+                                | Type::BoundedArray(e, _)
+                                | Type::Slice(e) => (**e).clone(),
+                                other => {
+                                    return Err(format!(
+                                        "Référence auto-relative : champ conteneur attendu, trouvé '{}'",
+                                        other
+                                    ));
+                                }
+                            };
+                            let (esz, _) = self.layout_size_and_align(&elem)?;
+                            let (iv, it) = self.generate_expr(index, locals, out)?;
+                            let iv64 =
+                                self.emit_convert(&iv, &it, &Type::Int(IntKind::I64), out)?;
+                            let sty = self.llvm_type(&Type::Custom(sname.clone()));
+                            let fp = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = ptrtoint {}* {} to i64\n",
+                                fp, sty, f_ptr
+                            ));
+                            let bp = self.new_reg();
+                            out.push_str(&format!(
+                                "  {} = ptrtoint {}* {} to i64\n",
+                                bp, sty, obj_ptr
+                            ));
+                            let d0 = self.new_reg();
+                            out.push_str(&format!("  {} = sub i64 {}, {}\n", d0, fp, bp));
+                            let prod = self.new_reg();
+                            out.push_str(&format!("  {} = mul i64 {}, {}\n", prod, iv64, esz));
+                            let diff = self.new_reg();
+                            out.push_str(&format!("  {} = add i64 {}, {}\n", diff, d0, prod));
+                            let off =
+                                self.emit_convert(&diff, &Type::Int(IntKind::I64), &storage, out)?;
+                            return Ok((off, target.clone()));
+                        }
+                    }
+                    _ => {}
+                },
                 ExprKind::RefOf(inner) if matches!(inner.kind(), ExprKind::IndexAccess { array, .. } if matches!(array.kind(), ExprKind::Variable(n) if n == pool)) =>
                 {
                     let ExprKind::IndexAccess { index, .. } = inner.kind() else {
@@ -2285,7 +2476,7 @@ impl CodeGen {
                         Ok((ptr, (**elem_ty).clone()))
                     }
                     Type::VarintArray(elem_ty) => {
-                        let ptr = self.varint_elem_ptr(&arr_val, &idx_val, out);
+                        let ptr = self.varint_elem_ptr(&arr_val, &idx_val, elem_ty, out)?;
                         Ok((ptr, (**elem_ty).clone()))
                     }
                     other => Err(format!(
@@ -3178,7 +3369,10 @@ impl CodeGen {
                 self.emit_promote_shreni_body(elem_ty, &mut body)?
             }
             Type::DynBoundedArray(elem_ty) => self.emit_promote_dyn_body(elem_ty, &mut body)?,
-            Type::VarintArray(_) => self.emit_promote_varint_body(&mut body)?,
+            Type::VarintArray(elem) => {
+                let (esz, _) = self.layout_size_and_align(elem)?;
+                self.emit_promote_varint_body(&mut body, esz)?
+            }
             Type::FixedArray(elem_ty, k) => {
                 self.emit_promote_fixed_body(&ty_llvm, elem_ty, *k, &mut body)?
             }
@@ -3245,14 +3439,21 @@ impl CodeGen {
     /// à décalage 16.
     /// Promotion d'un `u8[varint]` : clone runtime (`10 + len` octets,
     /// longueur décodée), aucun élément composite à promouvoir (u8).
-    fn emit_promote_varint_body(&mut self, body: &mut String) -> Result<(), Diag> {
+    fn emit_promote_varint_body(&mut self, body: &mut String, elem_size: u64) -> Result<(), Diag> {
         let arr = self.new_reg();
         body.push_str(&format!("  {} = load i64*, i64** %arg.ptr, align 8\n", arr));
         let cloned = self.new_reg();
-        body.push_str(&format!(
-            "  {} = call i64* @agni_promote_clone_varint(i64* {}, i64 %arg.entry_top)\n",
-            cloned, arr
-        ));
+        if elem_size == 1 {
+            body.push_str(&format!(
+                "  {} = call i64* @agni_promote_clone_varint(i64* {}, i64 %arg.entry_top)\n",
+                cloned, arr
+            ));
+        } else {
+            body.push_str(&format!(
+                "  {} = call i64* @agni_promote_clone_varint_sized(i64* {}, i64 %arg.entry_top, i64 {})\n",
+                cloned, arr, elem_size
+            ));
+        }
         let c_int = self.new_reg();
         body.push_str(&format!("  {} = ptrtoint i64* {} to i64\n", c_int, cloned));
         let f_int = self.new_reg();
@@ -3541,6 +3742,7 @@ impl CodeGen {
     ) -> Result<bool, Diag> {
         // Une erreur interne désigne l'instruction qui la provoque.
         let _span = crate::diag::enter(stmt.span);
+        self.emit_line_marker(stmt.span, out);
         match stmt.kind() {
             StatementKind::VarDecl {
                 name,
@@ -3767,6 +3969,16 @@ impl CodeGen {
                 // Champ de type référence : `b.r = v` écrit AU TRAVERS (dans
                 // le stockage désigné par la référence).
                 let (dst, dst_ty) = match &f_ty {
+                    Type::RelRef { pointee, .. } => {
+                        if matches!(expr.kind(), ExprKind::RefOf(_)) {
+                            // Réaffectation du champ : l'offset est stocké dans le champ.
+                            (f_ptr.clone(), f_ty.clone())
+                        } else {
+                            let off = self.load_value(&f_ty, &f_ptr, out);
+                            let (ptr, _) = self.relref_to_ptr(&f_ty, &off, &obj_ptr, out)?;
+                            (ptr, (**pointee).clone())
+                        }
+                    }
                     Type::Ref { pointee, .. } => {
                         let r = self.load_value(&f_ty, &f_ptr, out);
                         (r, (**pointee).clone())
@@ -4078,7 +4290,7 @@ impl CodeGen {
                         Type::DynBoundedArray(elem_ty) => {
                             self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
-                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, out),
+                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, &elem_ty, out)?,
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
@@ -4194,7 +4406,7 @@ impl CodeGen {
                         Type::DynBoundedArray(elem_ty) => {
                             self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
-                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, out),
+                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, &elem_ty, out)?,
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
@@ -5176,7 +5388,7 @@ impl CodeGen {
                     self.emit_elem_gep(&base, &idx, elem_ty, out)
                 }
                 ForContainer::Header => self.emit_array_element_ptr(arr, &idx, elem_ty, out),
-                ForContainer::Varint => self.varint_elem_ptr(arr, &idx, out),
+                ForContainer::Varint => self.varint_elem_ptr(arr, &idx, elem_ty, out)?,
             };
             if matches!(
                 elem_ty,
@@ -5378,6 +5590,7 @@ impl CodeGen {
         locals: &mut Locals,
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
+        let growable0 = self.ctx.growables.len();
         let mut inner = locals.clone();
         if has_value && let Some((last, head)) = stmts.split_last() {
             let StatementKind::Expr(last_expr) = last.kind() else {
@@ -5394,6 +5607,10 @@ impl CodeGen {
         if self.generate_block(stmts, &mut inner, out)? {
             self.reopen_block(out);
         }
+        // Sans valeur de sortie, les piles propres du bloc sont mortes :
+        // leurs identifiants sont réutilisables (coloration C2).
+        self.release_growable_ids_from(growable0);
+        self.ctx.growables.truncate(growable0);
         Ok(("0".to_string(), Type::Shunyam))
     }
 
@@ -6369,11 +6586,11 @@ impl CodeGen {
                 let v = self.load_value(&var_ty, &addr, out);
                 // Référence relative (P3) : offset -> pointeur présenté comme `T&`.
                 if let Type::RelRef {
-                    pointee,
-                    bits,
-                    signed,
+                    pointee: _,
+                    bits: _,
+                    signed: _,
                     pool,
-                    is_const,
+                    is_const: _,
                 } = &var_ty
                 {
                     let (pool_slot, pool_ty) = locals.get(pool).cloned().ok_or_else(|| {
@@ -6396,21 +6613,7 @@ impl CodeGen {
                             ));
                         }
                     };
-                    let off64 = self.new_reg();
-                    let op = if *signed { "sext" } else { "zext" };
-                    out.push_str(&format!(
-                        "  {} = {} i{} {} to i64\n",
-                        off64, op, bits, v
-                    ));
-                    let ptr = self.emit_elem_gep(&base, &off64, pointee, out);
-                    return Ok((
-                        ptr,
-                        Type::Ref {
-                            pointee: pointee.clone(),
-                            is_const: *is_const,
-                            optional: false,
-                        },
-                    ));
+                    return self.relref_to_ptr(&var_ty, &v, &base, out);
                 }
                 Ok((v, var_ty))
             }
@@ -6490,6 +6693,33 @@ impl CodeGen {
             ExprKind::FieldAccess { object, field } => {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(object, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
+                // Référence relative en champ (P3) : offset -> pointeur présenté.
+                if let Type::RelRef { pool, .. } = &f_ty {
+                    let off = self.load_value(&f_ty, &f_ptr, out);
+                    let base = if pool.is_empty() {
+                        obj_ptr.clone()
+                    } else {
+                        let (pool_slot, pool_ty) = locals.get(pool).cloned().ok_or_else(|| {
+                            format!("Pool '{}' introuvable pour la référence relative", pool)
+                        })?;
+                        let pool_val = self.load_value(&pool_ty, &pool_slot, out);
+                        match &pool_ty {
+                            Type::Shreni(e) | Type::FrozenArray(e) | Type::GrowShrinkArray(e) => {
+                                self.emit_array_element_ptr_unchecked(&pool_val, "0", e, out)
+                            }
+                            Type::FixedArray(_, _) => {
+                                self.emit_fixed_gep(&pool_val, &pool_ty, "0", false, out)
+                            }
+                            other => {
+                                return Err(format!(
+                                    "Pool de référence relative '{}' : type conteneur non supporté '{}'",
+                                    pool, other
+                                ));
+                            }
+                        }
+                    };
+                    return self.relref_to_ptr(&f_ty, &off, &base, out);
+                }
                 // Champ रूपम् / जाति embarqué : son adresse est sa valeur
                 let v = self.load_value(&f_ty, &f_ptr, out);
                 Ok((v, f_ty))
@@ -6901,7 +7131,7 @@ impl CodeGen {
                         Type::DynBoundedArray(elem_ty) => {
                             self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
                         }
-                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, out),
+                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, &elem_ty, out)?,
                         _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
@@ -8437,6 +8667,26 @@ impl CodeGen {
                 let (val, ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
                 let (data, _len) = self.u8_family_parts(&val, &ty, out);
                 parts.push(format!("i8* {}", data));
+            } else if matches!(
+                pty,
+                Type::Custom(_) | Type::Generic { .. } | Type::FixedArray(_, _)
+            ) {
+                // Agrégat plat par valeur : la valeur Agni est son adresse,
+                // la frontière C attend la valeur — chargement explicite
+                // (l'ordre du module place les types nommés avant les
+                // `declare`, requis par `llc`).
+                let (val, _ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
+                let lt = self.extern_llvm_type(pty);
+                let v = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = load {}, {}* {}, align {}\n",
+                    v,
+                    lt,
+                    lt,
+                    val,
+                    llvm_align(pty)
+                ));
+                parts.push(format!("{} {}", lt, v));
             } else {
                 let (val, _ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
                 parts.push(format!("{} {}", self.extern_llvm_type(pty), val));
@@ -8584,12 +8834,20 @@ impl CodeGen {
                 )?;
                 Ok((arr, ty.clone()))
             }
-            Type::VarintArray(_) => {
+            Type::VarintArray(elem) => {
+                let (elem_size, _) = self.layout_size_and_align(elem)?;
                 let arr = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = call i64* @agni_varint_clone(i64* {})\n",
-                    arr, val
-                ));
+                if elem_size == 1 {
+                    out.push_str(&format!(
+                        "  {} = call i64* @agni_varint_clone(i64* {})\n",
+                        arr, val
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "  {} = call i64* @agni_varint_clone_sized(i64* {}, i64 {})\n",
+                        arr, val, elem_size
+                    ));
+                }
                 Ok((arr, ty.clone()))
             }
             Type::DynBoundedArray(elem) => {
@@ -9036,6 +9294,10 @@ declare i64* @agni_array_promote_dyn(i64*, i64, i64, i64)
 declare i64 @agni_varint_len(i64*)
 declare i64* @agni_varint_from_bytes(i8*, i64)
 declare i64* @agni_varint_clone(i64*)
+declare i64* @agni_varint_from_elems(i8*, i64, i64)
+declare i64* @agni_varint_clone_sized(i64*, i64)
+declare i8* @agni_varint_elem_sized(i64*, i64, i64)
+declare i64* @agni_promote_clone_varint_sized(i64*, i64, i64)
 declare i8* @agni_varint_elem(i64*, i64)
 declare i64* @agni_promote_clone_varint(i64*, i64)
 declare i64* @agni_varint_encode(i64)
@@ -9105,6 +9367,7 @@ declare void @agni_env_free(i8*)
 declare void @agni_longret_set(i64, i8*, i64)
 declare i64 @agni_longret_active()
 declare void @agni_longret_take(i8*, i64)
+declare void @agni_set_line(i64, i64)
 ";
 
 fn is_push_method(m: &str) -> bool {

@@ -1,0 +1,20 @@
+// Typage sensible au flux : propositions composées && / || / ! raffinées
+// récursivement (vrai de &&, faux de ||, négation) sur un paramètre —
+// jamais prouvé par initialisation.
+karyam lit_and(r: purnanka?, ok: satyam) -> purnanka {
+    yadi (r != null && ok) { pratigaccha r + 1; }
+    pratigaccha -1;
+}
+karyam lit_or(r: purnanka?, ko: satyam) -> purnanka {
+    yadi (r == null || ko) { pratigaccha -1; } anyatha { pratigaccha r + 1; }
+}
+karyam lit_not(r: purnanka?) -> purnanka {
+    yadi (!(r == null)) { pratigaccha r + 1; }
+    pratigaccha -1;
+}
+karyam mukhyam() -> purnanka {
+    parivartya x = 41;
+    mana r: purnanka? = &x;
+    mudraya("%ld %ld %ld %ld\n", lit_and(r, satyam), lit_or(r, mithya), lit_not(r), lit_and(null, satyam));
+    pratigaccha 0;
+}
