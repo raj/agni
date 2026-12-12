@@ -359,6 +359,26 @@ fn run_reports_death_by_signal() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn run_panic_prints_backtrace() {
+    let w = Work::new("backtrace");
+    let src = w.write(
+        "panic.ag",
+        "karyam boom(x: purnanka) -> purnanka { pratigaccha 10 / x; }\n\
+         karyam mukhyam() -> purnanka { pratigaccha boom(0); }\n",
+    );
+    let o = w.agnic().arg("run").arg(&src).output().unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(stderr.contains("Agni Panic"), "{}", text(&o));
+    assert!(
+        stderr.contains("Stack trace"),
+        "trace de pile attendue :\n{}",
+        text(&o)
+    );
+}
+
 /// `agnic check` affiche fichier:ligne:colonne et un extrait du code souligné.
 #[test]
 fn check_prints_source_excerpts() {

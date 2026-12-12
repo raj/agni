@@ -1,0 +1,24 @@
+// P3 — SDL3 headless : init timer, délai, fenêtre refusée sans pilote vidéo,
+// surface logicielle créée et remplie.
+aayaata "std/sdl.ag";
+karyam mukhyam() -> purnanka {
+    mana ok_init: satyam = sdl_init_timer();
+    mana t0: u64 = sdl_ticks();
+    sdl_delay(5 as u32);
+    mana t1: u64 = sdl_ticks();
+    mana surf: purnanka = sdl_create_surface(4 as i32, 4 as i32);
+    mana rect: SdlRect = SdlRect { x: 0 as i32, y: 0 as i32, w: 4 as i32, h: 4 as i32 };
+    mana filled: satyam = sdl_fill_surface_rect(surf, &rect, 0xFF0000FF as u32);
+    mana win: purnanka = sdl_create_window("test", 320 as i32, 240 as i32);
+    yadi (win != 0) {
+        mana wsurf: purnanka = sdl_window_surface(win);
+        mana wrect: SdlRect = SdlRect { x: 0 as i32, y: 0 as i32, w: 320 as i32, h: 240 as i32 };
+        mana wfilled: satyam = sdl_fill_surface_rect(wsurf, &wrect, 0x0000FFFF as u32);
+        yadi (wfilled) { sdl_update_window_surface(win); }
+        sdl_destroy_window(win);
+    }
+    mudraya("%ld %ld %ld\n", ok_init, t1 >= t0, filled);
+    sdl_destroy_surface(surf);
+    sdl_quit();
+    pratigaccha 0;
+}

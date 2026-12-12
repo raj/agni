@@ -284,6 +284,13 @@ impl LspState {
             return Value::Null;
         };
         let symbols = self.symbols_for(&uri, &text);
+        if let Some(sym) =
+            symbol_at(&symbols, &text, offset).filter(|s| s.name == word && s.decl_span.file != 0)
+            && let Some((u, t, start, end)) =
+                span_name_range_any(sym.decl_span, &sym.name, &text, &uri)
+        {
+            return loc_json(&u, &t, start, end);
+        }
         let typed_decl = symbol_at(&symbols, &text, offset).and_then(|sym| {
             (sym.decl_span != Span::NONE)
                 .then(|| name_range(&text, sym.decl_span, &sym.name))
@@ -292,15 +299,7 @@ impl LspState {
         let Some((start, end)) = typed_decl.or_else(|| find_declaration(&text, word)) else {
             return Value::Null;
         };
-        let (sl, sc) = byte_to_pos(&text, start);
-        let (el, ec) = byte_to_pos(&text, end);
-        json!({
-            "uri": uri,
-            "range": {
-                "start": {"line": sl, "character": sc},
-                "end": {"line": el, "character": ec}
-            }
-        })
+        loc_json(&uri, &text, start, end)
     }
 
     fn references(&mut self, params: Option<&Value>) -> Value {
@@ -319,21 +318,24 @@ impl LspState {
         if let Some(sym) = symbol_at(&symbols, &text, offset)
             .filter(|s| s.name == word && s.decl_span != Span::NONE)
         {
-            let decl_range = name_range(&text, sym.decl_span, &sym.name);
+            let decl_id = span_name_range_any(sym.decl_span, &sym.name, &text, &uri)
+                .map(|(u, _, start, end)| (u, start, end));
+            let mut seen: std::collections::HashSet<(String, usize, usize)> =
+                std::collections::HashSet::new();
             let mut locations = Vec::new();
-            for (start, end) in symbol_locations(&symbols, &text, sym) {
-                if !include_decl && decl_range == Some((start, end)) {
-                    continue;
-                }
-                let (sl, sc) = byte_to_pos(&text, start);
-                let (el, ec) = byte_to_pos(&text, end);
-                locations.push(json!({
-                    "uri": uri,
-                    "range": {
-                        "start": {"line": sl, "character": sc},
-                        "end": {"line": el, "character": ec}
+            for s in symbols.iter().filter(|s| {
+                s.name == sym.name && s.scope == sym.scope && s.decl_span == sym.decl_span
+            }) {
+                for raw in [s.span, s.decl_span] {
+                    if let Some((u, t, start, end)) = span_name_range_any(raw, &s.name, &text, &uri)
+                        && seen.insert((u.clone(), start, end))
+                    {
+                        if !include_decl && decl_id.as_ref() == Some(&(u.clone(), start, end)) {
+                            continue;
+                        }
+                        locations.push(loc_json(&u, &t, start, end));
                     }
-                }));
+                }
             }
             return Value::Array(locations);
         }
@@ -380,7 +382,7 @@ impl LspState {
         };
         let symbols = self.symbols_for(&uri, &text);
         let Some(sym) = symbol_at(&symbols, &text, offset)
-            .filter(|s| s.name == word && s.decl_span != Span::NONE)
+            .filter(|s| s.name == word && s.decl_span != Span::NONE && s.decl_span.file == 0)
         else {
             return Value::Null;
         };
@@ -448,6 +450,35 @@ impl LspState {
             }
             for (label, detail) in ARRAY_METHODS {
                 items.push(json!({"label": label, "kind": 2, "detail": detail}));
+            }
+            return Value::Array(items);
+        }
+        // Complétion qualifiée `ns::` : symboles des modules importés (P3).
+        if before.trim_end().ends_with("::") {
+            if let Some(program) = parse_only(&text) {
+                for f in &program.functions {
+                    if let Some(ns) = &f.namespace {
+                        let sig = declaration_signature(&program, &f.name).unwrap_or_default();
+                        items.push(
+                            json!({"label": format!("{ns}::{}", f.name), "kind": 3, "detail": sig}),
+                        );
+                    }
+                }
+                for st in &program.structs {
+                    if let Some(ns) = &st.namespace {
+                        items.push(json!({"label": format!("{ns}::{}", st.name), "kind": 7, "detail": format!("rupam {}", st.name)}));
+                    }
+                }
+                for e in &program.enums {
+                    if let Some(ns) = &e.namespace {
+                        items.push(json!({"label": format!("{ns}::{}", e.name), "kind": 7, "detail": format!("jati {}", e.name)}));
+                    }
+                }
+                for c in &program.consts {
+                    if let Some(ns) = &c.namespace {
+                        items.push(json!({"label": format!("{ns}::{}", c.name), "kind": 21, "detail": "const"}));
+                    }
+                }
             }
             return Value::Array(items);
         }
@@ -594,6 +625,58 @@ fn symbol_locations(symbols: &[SymbolInfo], text: &str, sym: &SymbolInfo) -> Vec
     }
     ranges.sort_unstable();
     ranges
+}
+
+fn loc_json(uri: &str, text: &str, start: usize, end: usize) -> Value {
+    let (sl, sc) = byte_to_pos(text, start);
+    let (el, ec) = byte_to_pos(text, end);
+    json!({
+        "uri": uri,
+        "range": {
+            "start": {"line": sl, "character": sc},
+            "end": {"line": el, "character": ec}
+        }
+    })
+}
+
+fn uri_for_source(name: &str, current_uri: &str) -> String {
+    if name.contains("://") {
+        return name.to_string();
+    }
+    let path = PathBuf::from(name);
+    let abs = if path.is_absolute() {
+        path
+    } else {
+        match uri_path(current_uri).1 {
+            Some(base) => base.join(&path),
+            None => path,
+        }
+    };
+    let abs = std::fs::canonicalize(&abs).unwrap_or(abs);
+    format!("file://{}", abs.display())
+}
+
+/// Plage nommée d'un span éventuellement inter-fichiers (P3) :
+/// `(uri, texte, début, fin)` dans le fichier propriétaire du span.
+fn span_name_range_any(
+    raw: Span,
+    name: &str,
+    current_text: &str,
+    current_uri: &str,
+) -> Option<(String, String, usize, usize)> {
+    let (src_name, src_text) = if raw.file == 0 {
+        (current_uri.to_string(), current_text.to_string())
+    } else {
+        crate::diag::source_at(raw.file)?
+    };
+    let local = Span { file: 0, ..raw };
+    let (start, end) = name_range(&src_text, local, name)?;
+    let uri = if raw.file == 0 {
+        current_uri.to_string()
+    } else {
+        uri_for_source(&src_name, current_uri)
+    };
+    Some((uri, src_text, start, end))
 }
 
 /// Nom de type court pour le hover (le `Display` de `Type` est verbeux :
@@ -1500,5 +1583,67 @@ mod tests {
             .collect();
         assert!(labels.contains(&"x"), "{labels:?}");
         assert!(labels.contains(&"y"), "{labels:?}");
+    }
+
+    #[test]
+    fn definition_and_rename_parameter() {
+        let text = "karyam double(x: purnanka) -> purnanka { pratigaccha x * 2; }\n\
+                    karyam mukhyam() -> purnanka { pratigaccha double(21); }\n";
+        let uri = "file:///tmp/opencode/lsp_param.ag";
+        let mut st = state_with(uri, text);
+        let (line, character) = byte_to_pos(text, text.find("(x").unwrap() + 1);
+        let def = st.definition(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "x *", 0)
+        })));
+        assert_eq!(
+            def["range"]["start"],
+            json!({"line": line, "character": character}),
+            "{def}"
+        );
+        let renamed = st.rename(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "x *", 0),
+            "newName": "z"
+        })));
+        let edits = renamed["changes"][uri].as_array().unwrap();
+        assert_eq!(edits.len(), 2, "paramètre + usage : {renamed}");
+    }
+
+    #[test]
+    fn definition_and_references_cross_file_global() {
+        let dir = std::env::temp_dir().join("agni_lsp_cross_file");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib_text = "global mana compteur: purnanka = 0;\n";
+        std::fs::write(dir.join("lib.ag"), lib_text).unwrap();
+        let text = "aayaata \"lib.ag\";\n\
+                    karyam mukhyam() -> purnanka { pratigaccha compteur + 1; }\n";
+        std::fs::write(dir.join("main.ag"), text).unwrap();
+        let uri = format!("file://{}/main.ag", dir.display());
+        let mut st = state_with(&uri, text);
+        let def = st.definition(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "compteur", 0)
+        })));
+        let def_uri = def["uri"].as_str().unwrap_or("");
+        assert!(
+            def_uri.ends_with("lib.ag"),
+            "définition inter-fichiers : {def}"
+        );
+        let (line, character) = byte_to_pos(lib_text, lib_text.find("compteur").unwrap());
+        assert_eq!(
+            def["range"]["start"],
+            json!({"line": line, "character": character}),
+            "{def}"
+        );
+        let refs = st.references(Some(&json!({
+            "textDocument": {"uri": uri},
+            "position": pos_of(text, "compteur", 0),
+            "context": {"includeDeclaration": true}
+        })));
+        let arr = refs.as_array().unwrap();
+        assert_eq!(arr.len(), 2, "déclaration lib + usage main : {refs}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

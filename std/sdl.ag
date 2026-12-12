@@ -1,0 +1,75 @@
+// 🔥 मूल sdl (mula::sdl) - Fenêtrage et surfaces via SDL3 (extern "SDL3", P3)
+//
+// Sous-ensemble sûr de la frontière C : les handles opaques (SDL_Window*,
+// SDL_Surface*) transitent en `purnanka` (bits du pointeur, jamais
+// déréférencés côté Agni), les rectangles en `SdlRect&` (layout identique à
+// `SDL_Rect` : quatre `i32`), les titres en `vakyam` (paramètre seulement).
+
+extern "SDL3" {
+    fn SDL_Init(flags: u32) -> satyam;
+    fn SDL_Quit() -> shunyam;
+    fn SDL_Delay(ms: u32) -> shunyam;
+    fn SDL_GetTicks() -> u64;
+    fn SDL_CreateWindow(title: vakyam, w: i32, h: i32, flags: u64) -> purnanka;
+    fn SDL_DestroyWindow(window: purnanka) -> shunyam;
+    fn SDL_GetWindowSurface(window: purnanka) -> purnanka;
+    fn SDL_UpdateWindowSurface(window: purnanka) -> satyam;
+    fn SDL_CreateSurface(w: i32, h: i32, format: u32) -> purnanka;
+    fn SDL_FillSurfaceRect(surface: purnanka, rect: SdlRect&, color: u32) -> satyam;
+    fn SDL_DestroySurface(surface: purnanka) -> shunyam;
+}
+
+rupam SdlRect { x: i32, y: i32, w: i32, h: i32 }
+
+karyam sdl_init(flags: u32) -> satyam {
+    pratigaccha SDL_Init(flags);
+}
+
+// Initialisation minimale (sous-systèmes toujours actifs en SDL3) : sans
+// vidéo, utilisable en contexte headless (tests, CLI).
+karyam sdl_init_timer() -> satyam {
+    pratigaccha SDL_Init(0 as u32);
+}
+
+karyam sdl_quit() -> shunyam {
+    SDL_Quit();
+}
+
+karyam sdl_delay(ms: u32) -> shunyam {
+    SDL_Delay(ms);
+}
+
+karyam sdl_ticks() -> u64 {
+    pratigaccha SDL_GetTicks();
+}
+
+// Fenêtre (0 si échec, ex. pas de pilote vidéo) ; obtaining its surface via
+// sdl_window_surface. Flags SDL3 : 0 = fenêtre standard montrée.
+karyam sdl_create_window(title: vakyam, w: i32, h: i32) -> purnanka {
+    pratigaccha SDL_CreateWindow(title, w, h, 0 as u64);
+}
+
+karyam sdl_destroy_window(window: purnanka) -> shunyam {
+    SDL_DestroyWindow(window);
+}
+
+karyam sdl_window_surface(window: purnanka) -> purnanka {
+    pratigaccha SDL_GetWindowSurface(window);
+}
+
+karyam sdl_update_window_surface(window: purnanka) -> satyam {
+    pratigaccha SDL_UpdateWindowSurface(window);
+}
+
+// Surface logicielle RGBA8888 (format SDL_PIXELFORMAT_RGBA8888).
+karyam sdl_create_surface(w: i32, h: i32) -> purnanka {
+    pratigaccha SDL_CreateSurface(w, h, 0x16462004 as u32);
+}
+
+karyam sdl_fill_surface_rect(surface: purnanka, rect: SdlRect&, color: u32) -> satyam {
+    pratigaccha SDL_FillSurfaceRect(surface, rect, color);
+}
+
+karyam sdl_destroy_surface(surface: purnanka) -> shunyam {
+    SDL_DestroySurface(surface);
+}

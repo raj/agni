@@ -91,6 +91,11 @@ pub fn intern_source(name: impl Into<String>, source: impl Into<String>) -> File
     })
 }
 
+/// (nom, texte) d'un fichier interné par son identifiant, si encore présent.
+pub fn source_at(file: FileId) -> Option<(String, String)> {
+    SOURCES.with(|srcs| srcs.borrow().get(file).cloned())
+}
+
 /// Oublie les fichiers enregistrés et la portion en cours. À appeler au début
 /// de chaque compilation dans un processus qui en enchaîne plusieurs (fuzzing,
 /// serveur LSP) : le registre grossit sinon à chaque source lexé.

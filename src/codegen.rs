@@ -18,6 +18,8 @@ pub struct StructInfo {
     pub fields: Vec<(String, Type)>,
     /// Alignement déclaré `align(N)` (0 = naturel).
     pub align: u64,
+    /// Marqueur `root` (P3) : champs croissants sur piles propres.
+    pub root: bool,
     pub field_indices: HashMap<String, usize>,
     /// Valeurs par défaut des champs, parallèles à `fields`.
     pub defaults: Vec<Option<Box<Expr>>>,
@@ -111,6 +113,9 @@ struct FnCtx {
     growable_slots: HashMap<String, (i64, String)>,
     /// Prochain identifiant de pile propre (1 = première variable).
     next_stack_id: i64,
+    /// Piles propres des champs de structures racines (P3) :
+    /// (structure, champ) -> (id de pile, alloca du sommet sauvegardé).
+    root_field_stacks: HashMap<(String, String), (i64, String)>,
     /// Identifiants libérés à la sortie d'une portée `क्षेत्र` (réutilisation
     /// lexicale façon coloration : les portées sœurs partagent le même id).
     free_stack_ids: Vec<i64>,
@@ -134,6 +139,7 @@ impl FnCtx {
             growable_slots: HashMap::new(),
             next_stack_id: 1,
             free_stack_ids: Vec::new(),
+            root_field_stacks: HashMap::new(),
             defer_scopes: Vec::new(),
         }
     }
@@ -290,6 +296,7 @@ impl CodeGen {
                     _name: key,
                     fields,
                     align: s.align,
+                    root: s.root,
                     field_indices,
                     defaults: s.fields.iter().map(|f| f.default.clone()).collect(),
                 },
@@ -1961,6 +1968,25 @@ impl CodeGen {
             top, saved_slot
         ));
         (id, saved_slot)
+    }
+
+    /// Pile propre d'un champ croissant de structure racine (P3) : créée à la
+    /// première initialisation dans la fonction, restaurée comme les piles
+    /// des variables croissantes (entrée `growables`).
+    fn root_field_stack(
+        &mut self,
+        struct_name: &str,
+        field: &str,
+        out: &mut String,
+    ) -> (i64, String) {
+        let key = (struct_name.to_string(), field.to_string());
+        if let Some(v) = self.ctx.root_field_stacks.get(&key) {
+            return v.clone();
+        }
+        let (id, saved) = self.declare_growable_slot(out);
+        self.ctx.growables.push((id, saved.clone()));
+        self.ctx.root_field_stacks.insert(key, (id, saved.clone()));
+        (id, saved)
     }
 
     /// Libère les identifiants des piles propres déclarées depuis `from`
@@ -3819,6 +3845,7 @@ impl CodeGen {
                     self.emit_growable_restores(growable0, out);
                     out.push_str(&format!("  br label %{}\n", cond_lbl));
                 }
+                self.release_growable_ids_from(growable0);
                 self.ctx.growables.truncate(growable0);
 
                 out.push_str(&format!("{}:\n", end_lbl));
@@ -5192,6 +5219,7 @@ impl CodeGen {
             self.emit_growable_restores(growable0, out);
             out.push_str(&format!("  br label %{}\n", inc_lbl));
         }
+        self.release_growable_ids_from(growable0);
         self.ctx.growables.truncate(growable0);
 
         out.push_str(&format!("{}:\n", inc_lbl));
@@ -5593,6 +5621,7 @@ impl CodeGen {
         enum PushTarget {
             OwnStack(i64),
             FieldSlot(String),
+            RootField(i64, String),
             Inline,
         }
         let (obj_val, obj_ty, target) = match object.kind() {
@@ -5631,7 +5660,23 @@ impl CodeGen {
                 let (obj_ptr, struct_name) = self.generate_struct_ptr(f_obj, locals, out)?;
                 let (f_ptr, f_ty) = self.field_ptr(&obj_ptr, &struct_name, field, out)?;
                 let obj_val = self.load_value(&f_ty, &f_ptr, out);
-                (obj_val, f_ty, PushTarget::FieldSlot(f_ptr))
+                // Structure racine (P3) : push direct sur la pile propre du champ.
+                let is_root_field = self
+                    .struct_map
+                    .get(&struct_name)
+                    .is_some_and(|info| info.root)
+                    && matches!(f_ty, Type::Shreni(_) | Type::GrowShrinkArray(_));
+                if is_root_field
+                    && let Some((stack_id, _)) = self
+                        .ctx
+                        .root_field_stacks
+                        .get(&(struct_name.clone(), field.clone()))
+                        .cloned()
+                {
+                    (obj_val, f_ty, PushTarget::RootField(stack_id, f_ptr))
+                } else {
+                    (obj_val, f_ty, PushTarget::FieldSlot(f_ptr))
+                }
             }
             other => {
                 return Err(format!(
@@ -5695,7 +5740,7 @@ impl CodeGen {
             ));
             let new_ptr = self.new_reg();
             match &target {
-                PushTarget::OwnStack(stack_id) => {
+                PushTarget::OwnStack(stack_id) | PushTarget::RootField(stack_id, _) => {
                     out.push_str(&format!(
                         "  {} = call i64* @agni_array_push_id(i64 {}, i64* {}, i64 {})\n",
                         new_ptr, stack_id, obj_val, elem_size
@@ -5746,14 +5791,18 @@ impl CodeGen {
             ));
             out.push_str(&format!("  store i64 {}, i64* {}, align 8\n", next, bc));
         }
-        if bounded_cap.is_none()
-            && !dyn_bounded
-            && let PushTarget::FieldSlot(f_ptr) = target
-        {
-            out.push_str(&format!(
-                "  store i64* {}, i64** {}, align 8\n",
-                new_ptr, f_ptr
-            ));
+        if bounded_cap.is_none() && !dyn_bounded {
+            let store_back = match &target {
+                PushTarget::FieldSlot(f) => Some(f.clone()),
+                PushTarget::RootField(_, f) => Some(f.clone()),
+                _ => None,
+            };
+            if let Some(f_ptr) = store_back {
+                out.push_str(&format!(
+                    "  store i64* {}, i64** {}, align 8\n",
+                    new_ptr, f_ptr
+                ));
+            }
         }
         Ok((new_ptr, obj_ty))
     }
@@ -6398,6 +6447,28 @@ impl CodeGen {
                 // Évaluation dans l'ordre du source
                 for (f_name, f_expr) in fields {
                     let (f_ptr, f_ty) = self.field_ptr(&tmp, name, f_name, out)?;
+                    // Structure racine (P3) : littéral de champ croissant sur
+                    // la pile propre du champ.
+                    if info.root
+                        && let Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) = &f_ty
+                        && let ExprKind::ArrayLit(elements) = f_expr.kind()
+                    {
+                        let elem_ty = (**elem_ty).clone();
+                        let (stack_id, saved) = self.root_field_stack(name, f_name, out);
+                        let (handle, _) = self.generate_growable_literal(
+                            elements,
+                            Some(elem_ty),
+                            stack_id,
+                            &saved,
+                            locals,
+                            out,
+                        )?;
+                        out.push_str(&format!(
+                            "  store i64* {}, i64** {}, align 8\n",
+                            handle, f_ptr
+                        ));
+                        continue;
+                    }
                     let (val, _) = self.generate_expr_for_target(f_expr, &f_ty, locals, out)?;
                     self.store_value(&f_ty, &val, &f_ptr, out)?;
                 }
@@ -11442,6 +11513,40 @@ mod tests {
         assert!(
             f2.contains("@agni_array_push_id(i64 1,") && f2.contains("@agni_array_push_id(i64 2,"),
             "variables simultanées : ids distincts :\n{f2}"
+        );
+    }
+
+    #[test]
+    fn test_growable_stack_ids_reused_after_loop() {
+        // Palier C2 : les ids libérés à la fin d'une boucle `यावत्` sont réutilisés.
+        let ir = generate_ir(
+            r#"
+        karyam f() -> i64 {
+            parivartya acc: purnanka = 0 ;
+            parivartya i: purnanka = 0 ;
+            yavat (i < 2) {
+                mana a: shreni[purnanka] = [i] ;
+                a.yojaya(9) ;
+                acc = acc + a[1] ;
+                i = i + 1 ;
+            }
+            mana c: shreni[purnanka] = [5] ;
+            c.yojaya(6) ;
+            pratigaccha acc + c[1] ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#,
+            false,
+        );
+        let f = function_body(&ir, "@agni_f.f(");
+        assert_eq!(
+            f.matches("@agni_array_push_id(i64 1,").count(),
+            2,
+            "boucle puis variable suivante partagent l'id 1 :\n{f}"
+        );
+        assert!(
+            !f.contains("@agni_array_push_id(i64 2,"),
+            "aucun id 2 :\n{f}"
         );
     }
 

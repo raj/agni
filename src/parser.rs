@@ -460,6 +460,9 @@ impl Parser {
                         Some(TokenKind::Ident(s)) if s == "casefn" => {
                             functions.push(self.parse_case_function()?);
                         }
+                        Some(TokenKind::Ident(s)) if s == "root" => {
+                            structs.push(self.parse_struct()?);
+                        }
                         Some(TokenKind::Nityam) => consts.push(self.parse_const()?),
                         Some(TokenKind::Global) => globals.push(self.parse_global()?),
                         Some(TokenKind::Bahyam) | Some(TokenKind::Ident(_)) if next_is_extern => {
@@ -491,6 +494,9 @@ impl Parser {
                 }
                 TokenKind::Sadhayati => {
                     impls.push(self.parse_impl()?);
+                }
+                TokenKind::Ident(s) if s == "root" => {
+                    structs.push(self.parse_struct()?);
                 }
                 TokenKind::Ident(s) if s == "casefn" => {
                     functions.push(self.parse_case_function()?);
@@ -636,6 +642,7 @@ impl Parser {
         )?;
         Ok(GlobalDef {
             name,
+            span: name_tok.span,
             ty,
             init,
             mutable,
@@ -861,6 +868,13 @@ impl Parser {
     fn parse_struct(&mut self) -> Result<StructDef, Diag> {
         let private = self.parse_visibility_prefix();
         let origin = self.origin_here(private);
+        // Marqueur `root` (P3) : `root rupam Nom { … }`.
+        let root = if matches!(self.peek_kind(), TokenKind::Ident(s) if s == "root") {
+            self.advance();
+            true
+        } else {
+            false
+        };
         self.expect(&TokenKind::Rupam, "attendu mot-clé 'रूपम्' ou 'rupam'")?;
         // Alignement déclaré optionnel : `rupam align(16)Nom { … }` (P3).
         let mut align: u64 = 0;
@@ -945,6 +959,7 @@ impl Parser {
 
         Ok(StructDef {
             name,
+            root,
             align,
             type_params,
             fields,
@@ -1580,7 +1595,11 @@ impl Parser {
                     ));
                 }
             };
-            params.push(Param { name: p_name, ty });
+            params.push(Param {
+                name: p_name,
+                ty,
+                span: p_tok.span,
+            });
 
             if !self.match_token(&TokenKind::Comma) {
                 break;

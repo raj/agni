@@ -582,6 +582,9 @@ fn build(
     // après `-lm -pthread`, dans l'ordre de déclaration, dédoublonnées.
     let runtime_obj = runtime_object(tmp, opt)?;
     let mut gcc = Command::new("gcc");
+    if cfg!(target_os = "linux") {
+        gcc.arg("-rdynamic"); // noms de symboles pour les stack traces (P3)
+    }
     if shared {
         gcc.arg("-shared").arg("-fPIC");
     }

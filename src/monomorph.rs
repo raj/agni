@@ -1108,6 +1108,7 @@ impl Mono {
                 StructDef {
                     name: spec_short.clone(),
                     align: template.align,
+                    root: template.root,
                     type_params: Vec::new(),
                     fields,
                     namespace: ns.clone(),
@@ -1201,6 +1202,7 @@ impl Mono {
         for p in &template.params {
             params.push(Param {
                 name: p.name.clone(),
+                span: p.span,
                 ty: self.instantiate_type(&p.ty, &subst)?,
             });
         }
@@ -1323,6 +1325,7 @@ impl Mono {
         for p in &method.params {
             params.push(Param {
                 name: p.name.clone(),
+                span: p.span,
                 ty: self.instantiate_type(&p.ty, &subst)?,
             });
         }
@@ -2383,6 +2386,7 @@ impl Mono {
                         self.instantiate_type(&p.ty, &empty_subst)?
                     };
                     resolved_params.push(Param {
+                        span: expr.span,
                         name: p.name.clone(),
                         ty,
                     });

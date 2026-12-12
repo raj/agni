@@ -23,3 +23,4 @@
 आयात "std/audio.ag" ;
 आयात "std/physics.ag" ;
 आयात "std/ui.ag" ;
+आयात "std/sdl.ag" ;

@@ -1,0 +1,11 @@
+// P3 — structure racine (`root rupam`) : chaque champ croissant a sa pile
+// propre ; les pushes directs restent stables sans recopie.
+root rupam Boite { items: shreni[purnanka], notes: shreni[purnanka] }
+karyam mukhyam() -> purnanka {
+    mana b = Boite { items: [10, 20], notes: [1] };
+    b.items.yojaya(30);
+    b.notes.yojaya(2);
+    b.notes.yojaya(3);
+    mudraya("%ld %ld %ld %ld\n", b.items.dairghyam(), b.items[2], b.notes.dairghyam(), b.notes[0] + b.notes[1] + b.notes[2]);
+    pratigaccha 0;
+}

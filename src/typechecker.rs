@@ -1588,6 +1588,8 @@ pub struct GlobalInfo {
     pub ty: Type,
     pub mutable: bool,
     pub origin: Origin,
+    /// Span du nom de la globale (LSP inter-fichiers).
+    pub decl_span: Span,
     /// Indice de slot runtime (ordre de déclaration du programme concret).
     pub id: usize,
 }
@@ -2620,7 +2622,7 @@ impl TypeChecker {
             captured: false,
             mutable: g.mutable,
             growable: false,
-            decl_span: Span::NONE,
+            decl_span: g.decl_span,
             root: None,
             nonnull: matches!(
                 g.ty,
@@ -2705,6 +2707,7 @@ impl TypeChecker {
                     ty: ty.clone(),
                     mutable: g.mutable,
                     origin: g.origin,
+                    decl_span: g.span,
                     id,
                 },
             );
@@ -2964,7 +2967,7 @@ impl TypeChecker {
                     captured: false,
                     mutable: true,
                     growable: false,
-                    decl_span: Span::NONE,
+                    decl_span: p.span,
                     root,
                     nonnull: matches!(
                         p.ty,
@@ -7316,6 +7319,15 @@ impl TypeChecker {
                 if !env.vars.contains_key(name)
                     && let Some(info) = self.global_varinfo(name, cx)?
                 {
+                    self.record_symbol(
+                        cx,
+                        name,
+                        &info.ty,
+                        info.mutable,
+                        expr.span,
+                        info.decl_span,
+                        &info.root,
+                    );
                     return Ok((info.ty.clone(), self.mask(&info.ty, info.prov)));
                 }
                 // Fonction nommée comme valeur `vidhi` (P2 vague 6), si

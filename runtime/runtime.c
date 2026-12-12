@@ -20,6 +20,9 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdarg.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <execinfo.h>
+#endif
 
 // Piles de données par thread (style Goose Data Stack), étape 8 : N piles.
 // La pile 0 est la pile commune historique (chaînes, littéraux, promotions) ;
@@ -75,6 +78,19 @@ __attribute__((noreturn)) void agni_panic(const char* msg) {
         }
     }
     fprintf(stderr, "\n🔥 [अग्नि-प्रमाद / Agni Panic] : %s\n", msg ? msg : "(null)");
+#if defined(__linux__) || defined(__APPLE__)
+    {
+        // Stack trace (noms de fonctions si le binaire est lié avec -rdynamic).
+        void* frames[32];
+        int nframes = backtrace(frames, 32);
+        if (nframes > 0) {
+            const char* header = "Stack trace (Agni) :\n";
+            ssize_t ignored = write(STDERR_FILENO, header, strlen(header));
+            (void)ignored;
+            backtrace_symbols_fd(frames, nframes, STDERR_FILENO);
+        }
+    }
+#endif
     exit(1);
 }
 

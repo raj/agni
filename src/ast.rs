@@ -114,6 +114,8 @@ pub struct StructDef {
     pub name: String,
     /// Alignement déclaré `align(N)` (P3 ; 0 = naturel).
     pub align: u64,
+    /// Marqueur `root` (P3) : chaque champ croissant a sa pile propre.
+    pub root: bool,
     pub type_params: Vec<String>,
     pub fields: Vec<StructField>,
     /// Espace de noms de la déclaration (`None` = espace global).
@@ -704,6 +706,8 @@ pub enum StatementKind {
 pub struct Param {
     pub name: String,
     pub ty: Type,
+    /// Span du nom du paramètre dans le source (P3, LSP : définition/rename).
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -763,6 +767,8 @@ pub struct Program {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GlobalDef {
     pub name: String,
+    /// Span du nom dans le source (LSP inter-fichiers, P3).
+    pub span: Span,
     /// Type, déduit par le typeur quand non annoté à la déclaration.
     pub ty: Option<Type>,
     pub init: Expr,
