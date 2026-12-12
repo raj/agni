@@ -1,0 +1,5 @@
+// PLAN_P2A III — D4 : une `रूपम्` par valeur exige un audit ABI du layout,
+// hors vague 1 (passez un `T&` pour un pointeur).
+rupam Pt { x: purnanka }
+extern fn f(p: Pt) -> purnanka;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

@@ -1,0 +1,6 @@
+// Un agrégat par valeur à la frontière C : LLVM n'applique pas l'ABI C à un
+// agrégat passé tel quel. Contre gcc, un `{ i32, i32 }` part dans deux
+// registres là où C n'en utilise qu'un (le champ b arrive à 0) : refusé.
+rupam Pair32 { a: i32, b: i32 }
+extern fn somme(p: Pair32) -> purnanka;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

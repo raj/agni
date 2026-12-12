@@ -72,10 +72,16 @@ static atomic_int agni_panicking = 0;
 
 /* Pile fantôme d'appels (traces par cadre) : un cadre par fonction Agni,
  * poussé à l'entrée, dépilé à chaque retour ; `loc` est la dernière
- * position d'instruction marquée dans le cadre ("fichier:ligne:col"). */
+ * position d'instruction marquée dans le cadre ("fichier:ligne:col").
+ * N'émet des marqueurs que le code compilé en mode debug (`--debug` ou
+ * -O 0) : en mode optimisé, un appel externe par instruction coûterait
+ * 1,4× à 2,9× sur les benchmarks. */
 #define AGNI_MAX_FRAMES 1024
 typedef struct { const char* fn; const char* loc; } AgniFrame;
 static __thread AgniFrame agni_frames[AGNI_MAX_FRAMES];
+/* Profondeur réelle : compte aussi les cadres trop profonds pour être
+ * mémorisés, afin que chaque pop reste apparié à son push (sinon les pop
+ * surnuméraires vidaient la pile des cadres encore vivants). */
 static __thread int64_t agni_frame_depth = 0;
 static __thread const char* agni_cur_loc = NULL;
 
@@ -83,8 +89,8 @@ void agni_frame_push(const char* fn) {
     if (agni_frame_depth < AGNI_MAX_FRAMES) {
         agni_frames[agni_frame_depth].fn = fn;
         agni_frames[agni_frame_depth].loc = NULL;
-        agni_frame_depth++;
     }
+    agni_frame_depth++;
 }
 
 void agni_frame_pop(void) {
@@ -92,18 +98,11 @@ void agni_frame_pop(void) {
 }
 
 void agni_set_loc(const char* loc) {
-    if (agni_frame_depth > 0) {
+    if (agni_frame_depth > 0 && agni_frame_depth <= AGNI_MAX_FRAMES) {
         agni_frames[agni_frame_depth - 1].loc = loc;
-    } else {
+    } else if (agni_frame_depth == 0) {
         agni_cur_loc = loc;
     }
-}
-
-void agni_set_line(int64_t line, int64_t col) {
-    static __thread char buf[64];
-    snprintf(buf, sizeof(buf), "ligne %lld, colonne %lld",
-             (long long)line, (long long)col);
-    agni_set_loc(buf);
 }
 
 __attribute__((noreturn)) void agni_panic(const char* msg) {
@@ -115,9 +114,14 @@ __attribute__((noreturn)) void agni_panic(const char* msg) {
     }
     fprintf(stderr, "\n🔥 [अग्नि-प्रमाद / Agni Panic] : %s\n", msg ? msg : "(null)");
     if (agni_frame_depth > 0) {
-        fprintf(stderr, "  Trace Agni (%lld cadre(s)) :\n", (long long)agni_frame_depth);
-        for (int64_t i = 0; i < agni_frame_depth; i++) {
-            const AgniFrame* f = &agni_frames[agni_frame_depth - 1 - i];
+        /* Seuls les AGNI_MAX_FRAMES cadres les plus externes sont mémorisés. */
+        int64_t shown = agni_frame_depth < AGNI_MAX_FRAMES ? agni_frame_depth : AGNI_MAX_FRAMES;
+        fprintf(stderr, "  Trace Agni (%lld cadre(s)%s) :\n", (long long)agni_frame_depth,
+                agni_frame_depth > AGNI_MAX_FRAMES
+                    ? ", les cadres plus profonds n'ont pas été mémorisés"
+                    : "");
+        for (int64_t i = 0; i < shown; i++) {
+            const AgniFrame* f = &agni_frames[shown - 1 - i];
             fprintf(stderr, "    #%lld %s (%s)\n", (long long)i,
                     f->fn ? f->fn : "?", f->loc ? f->loc : "position inconnue");
         }
@@ -1966,20 +1970,6 @@ char* agni_patha_pankti(void) {
     buf[len] = '\0';
     return buf;
 }
-
-/* Repères FFI des tests `extern` d'agrégats plats : un point {i64, i64}
- * passé et renétré par valeur. */
-typedef struct { int64_t x; int64_t y; } testffi_point_t;
-
-int64_t testffi_point_sum(testffi_point_t p) {
-    return p.x + p.y;
-}
-
-testffi_point_t testffi_point_swap(testffi_point_t p) {
-    testffi_point_t r = {p.y, p.x};
-    return r;
-}
-
 
 /* Normalisation Unicode à l'exécution (NFD/NFC, renormalisation des
  * chaînes) : tables générées dans unicode_decomp.h. Les octets invalides

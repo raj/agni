@@ -1,0 +1,4 @@
+// Un tableau fixe par valeur n'a pas d'équivalent C (un paramètre tableau C
+// décline en pointeur) : passer un 'T&' vers le premier élément.
+extern fn premier(t: purnanka[3]) -> purnanka;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

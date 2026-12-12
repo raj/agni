@@ -160,10 +160,8 @@ pub struct CodeGen {
     debug_checks: bool,
     /// Spans d'indexation prouvés en bornes par le typeur (BCE, P3).
     proven_bounds: std::collections::HashSet<crate::diag::Span>,
-    /// Départs de lignes des sources (pour les marqueurs de ligne runtime).
+    /// Départs de lignes des sources (pour les marqueurs de position runtime).
     line_starts: HashMap<usize, Vec<usize>>,
-    /// Dernier marqueur de ligne émis (évite les appels redondants).
-    last_line_marker: Option<(usize, usize, usize)>,
     /// Suppression du prochain contrôle de bornes (posé par les sites
     /// d'indexation prouvés BCE, consommé par `emit_bounds_check`).
     suppress_bounds: bool,
@@ -314,16 +312,18 @@ impl CodeGen {
     /// Marqueur de position runtime (traces par cadre P3) au début d'une
     /// instruction : met à jour la localisation du cadre courant avec
     /// `fichier:ligne:colonne` (chaîne constante préformatée).
+    ///
+    /// Émis en mode debug seulement (`--debug` ou `-O 0`) : c'est un appel
+    /// externe par instruction, opaque pour l'optimiseur — en mode optimisé,
+    /// il ralentissait les benchmarks de 1,4× à 2,9× (jusqu'à 10× sur une
+    /// boucle d'appels). Jamais dédupliqué : une même instruction peut être
+    /// émise plusieurs fois (corps `defer` recopié à chaque sortie, fonctions
+    /// monomorphisées) et chaque copie doit porter sa propre position.
     fn emit_line_marker(&mut self, span: crate::diag::Span, out: &mut String) {
-        if span == crate::diag::Span::NONE || span.end <= span.start {
+        if !self.debug_checks || span == crate::diag::Span::NONE || span.end <= span.start {
             return;
         }
         let (line, col) = self.line_col(span);
-        let key = (span.file, line, col);
-        if self.last_line_marker == Some(key) {
-            return;
-        }
-        self.last_line_marker = Some(key);
         let file = crate::diag::source_at(span.file)
             .map(|(name, _)| name.to_string())
             .unwrap_or_else(|| "?".to_string());
@@ -339,8 +339,12 @@ impl CodeGen {
     }
 
     /// Empile un cadre de trace (nom de fonction extrait de la signature
-    /// `define ... @nom(...)`) à l'entrée de la fonction.
+    /// `define ... @nom(...)`) à l'entrée de la fonction — mode debug
+    /// seulement, comme [`Self::emit_line_marker`].
     fn emit_frame_push(&mut self, signature: &str, out: &mut String) {
+        if !self.debug_checks {
+            return;
+        }
         let Some(at) = signature.find('@') else {
             return;
         };
@@ -362,8 +366,12 @@ impl CodeGen {
         ));
     }
 
-    /// Dépile le cadre de trace courant (avant chaque `ret`).
+    /// Dépile le cadre de trace courant (avant chaque `ret`) — mode debug
+    /// seulement, comme [`Self::emit_line_marker`].
     fn emit_frame_pop(&mut self, out: &mut String) {
+        if !self.debug_checks {
+            return;
+        }
         out.push_str("  call void @agni_frame_pop()\n");
     }
 
@@ -372,7 +380,6 @@ impl CodeGen {
             debug_checks,
             proven_bounds: std::collections::HashSet::new(),
             line_starts: HashMap::new(),
-            last_line_marker: None,
             suppress_bounds: false,
             overflow_intrinsics: BTreeSet::new(),
             strings: Vec::new(),
@@ -8745,26 +8752,6 @@ impl CodeGen {
                 let (val, ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
                 let (data, _len) = self.u8_family_parts(&val, &ty, out);
                 parts.push(format!("i8* {}", data));
-            } else if matches!(
-                pty,
-                Type::Custom(_) | Type::Generic { .. } | Type::FixedArray(_, _)
-            ) {
-                // Agrégat plat par valeur : la valeur Agni est son adresse,
-                // la frontière C attend la valeur — chargement explicite
-                // (l'ordre du module place les types nommés avant les
-                // `declare`, requis par `llc`).
-                let (val, _ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
-                let lt = self.extern_llvm_type(pty);
-                let v = self.new_reg();
-                out.push_str(&format!(
-                    "  {} = load {}, {}* {}, align {}\n",
-                    v,
-                    lt,
-                    lt,
-                    val,
-                    llvm_align(pty)
-                ));
-                parts.push(format!("{} {}", lt, v));
             } else {
                 let (val, _ty) = self.generate_expr_for_target(arg, pty, locals, out)?;
                 parts.push(format!("{} {}", self.extern_llvm_type(pty), val));
@@ -9447,7 +9434,6 @@ declare void @agni_env_free(i8*)
 declare void @agni_longret_set(i64, i8*, i64)
 declare i64 @agni_longret_active()
 declare void @agni_longret_take(i8*, i64)
-declare void @agni_set_line(i64, i64)
 declare void @agni_set_loc(i8*)
 declare void @agni_frame_push(i8*)
 declare void @agni_frame_pop()
@@ -12286,6 +12272,46 @@ mod tests {
                 "LLVM verifier a refusé l'IR :\n{}\nstderr:\n{}",
                 ir,
                 String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn trace_markers_only_in_debug() {
+        // Les marqueurs de trace (un appel externe par instruction et par
+        // appel de fonction) ne sont émis qu'en mode debug : en mode
+        // optimisé, ils ralentissaient les benchmarks de 1,4× à 2,9×.
+        let program = parse_only(
+            "karyam boom(x: purnanka) -> purnanka { pratigaccha 10 / x; }\n\
+             karyam mukhyam() -> purnanka { pratigaccha boom(0); }\n",
+        );
+        let release = ir_of_program(&program);
+        for marker in [
+            "call void @agni_set_loc",
+            "call void @agni_frame_push",
+            "call void @agni_frame_pop",
+        ] {
+            assert!(
+                !release.contains(marker),
+                "{marker} émis en mode optimisé :\n{release}"
+            );
+        }
+        let debug = CodeGen::new(true)
+            .generate(&program)
+            .unwrap_or_else(|e| panic!("échec de génération : {}", e));
+        for (needle, name) in [("@agni_f.boom(", "boom"), ("@main(", "main")] {
+            let body = function_body(&debug, needle);
+            assert!(
+                body.contains("call void @agni_frame_push("),
+                "{name} : cadre non empilé :\n{body}"
+            );
+            assert!(
+                body.contains("call void @agni_set_loc("),
+                "{name} : position non marquée :\n{body}"
+            );
+            assert!(
+                body.contains("call void @agni_frame_pop()"),
+                "{name} : cadre non dépilé :\n{body}"
             );
         }
     }

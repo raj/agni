@@ -368,19 +368,106 @@ fn run_panic_prints_backtrace() {
         "karyam boom(x: purnanka) -> purnanka { pratigaccha 10 / x; }\n\
          karyam mukhyam() -> purnanka { pratigaccha boom(0); }\n",
     );
+    // Mode par défaut (-O2, sans --debug) : aucun marqueur de trace Agni —
+    // un appel externe par instruction ralentissait les benchmarks de
+    // 1,4× à 2,9×. La trace native reste émise à la panique.
     let o = w.agnic().arg("run").arg(&src).output().unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(stderr.contains("Agni Panic"), "{}", text(&o));
     assert!(
-        stderr.contains("Trace Agni") && stderr.contains(":1:") && stderr.contains("boom"),
-        "trace par cadre avec ligne Agni attendue :\n{}",
+        !stderr.contains("Trace Agni"),
+        "la trace par cadre Agni n'est émise qu'en mode debug :\n{}",
         text(&o)
     );
     assert!(
         stderr.contains("Stack trace"),
         "trace de pile attendue :\n{}",
         text(&o)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_debug_prints_agni_frames() {
+    let w = Work::new("frames");
+    let stderr = |o: &std::process::Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    // Chaque cadre : fonction et position Agni.
+    let src = w.write(
+        "panic.ag",
+        "karyam boom(x: purnanka) -> purnanka { pratigaccha 10 / x; }\n\
+         karyam mukhyam() -> purnanka { pratigaccha boom(0); }\n",
+    );
+    let o = w
+        .agnic()
+        .args(["run", "--debug"])
+        .arg(&src)
+        .output()
+        .unwrap();
+    let err = stderr(&o);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(
+        err.contains("#0 agni_f.boom (") && err.contains(":1:"),
+        "cadre fautif avec sa position attendu :\n{err}"
+    );
+    assert!(err.contains("#1 main ("), "cadre appelant attendu :\n{err}");
+    // Deux instances d'un générique partagent la même position source :
+    // chacune porte son marqueur (pas de déduplication inter-fonctions).
+    let mono = w.write(
+        "mono.ag",
+        r#"karyam div0<T>(x: T) -> T {
+    pratigaccha x / 0;
+}
+karyam mukhyam() -> purnanka {
+    mana b: i32 = 10;
+    mudraya("%d\n", div0(b));
+    pratigaccha 0;
+}
+"#,
+    );
+    let o = w
+        .agnic()
+        .args(["run", "--debug"])
+        .arg(&mono)
+        .output()
+        .unwrap();
+    let err = stderr(&o);
+    assert!(
+        err.contains("div0") && err.contains(":2:"),
+        "position Agni de l'instance i32 attendue :\n{err}"
+    );
+    assert!(
+        !err.contains("position inconnue"),
+        "un marqueur manque dans une fonction monomorphisée :\n{err}"
+    );
+    // Récursion plus profonde que la pile fantôme (1024 cadres) : au retour,
+    // les pop surnuméraires ne doivent pas vider les cadres encore vivants.
+    let deep = w.write(
+        "deep.ag",
+        r#"recursive karyam prof(n: purnanka) -> purnanka {
+    yadi (n == 0) { pratigaccha 0; }
+    mana r = prof(n - 1);
+    pratigaccha r;
+}
+karyam mukhyam() -> purnanka {
+    mana r = prof(1500);
+    mudraya("%ld\n", r);
+    mudraya("%ld\n", 10 / r);
+    pratigaccha 0;
+}
+"#,
+    );
+    let o = w
+        .agnic()
+        .args(["run", "--debug"])
+        .arg(&deep)
+        .output()
+        .unwrap();
+    let err = stderr(&o);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(
+        err.contains("Trace Agni (1 cadre(s))") && err.contains("#0 main ("),
+        "le cadre de main doit survivre au retour d'une récursion profonde :\n{err}"
     );
 }
 
@@ -625,6 +712,121 @@ fn format_rewrites_and_check_mode() {
     let out = w.agnic().arg("format").arg(&src).output().unwrap();
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(fs::read_to_string(&src).unwrap(), formatted);
+}
+
+/// Copie un dossier (fichiers et sous-dossiers) vers `dst`.
+fn copy_tree(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let path = entry.unwrap().path();
+        let to = dst.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_tree(&path, &to);
+        } else {
+            fs::copy(&path, &to).unwrap();
+        }
+    }
+}
+
+/// Le formateur ne doit jamais changer le verdict de compilation d'un
+/// programme : sur tout le corpus (exemples, programmes de test), formater
+/// puis revérifier rend le même verdict qu'avant formatage, et le formatage
+/// est idempotent. La stdlib et le serveur LSP sont couverts par une copie
+/// formatée de `std/` et de `lsp/mukhyam.ag`.
+///
+/// Un reflow intra-ligne heuristique avait cassé 5 programmes valides du
+/// dépôt (`as!`, marques combinantes) sans qu'aucun test ne le voie.
+#[test]
+fn format_never_changes_compile_verdicts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = Work::new("format_corpus");
+
+    let mut files: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for dir in [
+        "examples",
+        "tests/programs/run",
+        "tests/programs/fail",
+        "tests/programs/panic",
+        "tests/programs/debug_panic",
+    ] {
+        let base = root.join(dir);
+        if !base.is_dir() {
+            continue;
+        }
+        for entry in fs::read_dir(&base).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "ag") {
+                files.push((path, base.clone()));
+            }
+        }
+    }
+    assert!(files.len() > 250, "corpus introuvable : {}", files.len());
+
+    let chunks: Vec<Vec<(PathBuf, PathBuf)>> = files.chunks(16).map(<[_]>::to_vec).collect();
+    std::thread::scope(|scope| {
+        for chunk in &chunks {
+            scope.spawn(move || {
+                for (path, dir) in chunk {
+                    let src = fs::read_to_string(path).unwrap();
+                    let name = path.to_string_lossy().into_owned();
+                    let before = agni::compiler::frontend_str(&src, &name, Some(dir.clone()));
+                    let formatted = agni::format::format_source(&src);
+                    let after = agni::compiler::frontend_str(&formatted, &name, Some(dir.clone()));
+                    assert_eq!(
+                        before.is_ok(),
+                        after.is_ok(),
+                        "le formatage change le verdict de {}",
+                        path.display()
+                    );
+                    assert_eq!(
+                        agni::format::format_source(&formatted),
+                        formatted,
+                        "formatage non idempotent sur {}",
+                        path.display()
+                    );
+                }
+            });
+        }
+    });
+
+    // Stdlib formatée : un programme qui importe tout `std/mula.ag` doit
+    // encore passer la vérification avec cette copie.
+    let std_copy = work.path().join("std");
+    copy_tree(&root.join("std"), &std_copy);
+    for entry in fs::read_dir(&std_copy).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "ag") {
+            let src = fs::read_to_string(&path).unwrap();
+            fs::write(&path, agni::format::format_source(&src)).unwrap();
+        }
+    }
+    let driver = work.write(
+        "driver.ag",
+        "aayaata \"std/mula.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha 0; }\n",
+    );
+    let out = work
+        .agnic()
+        .arg("check")
+        .arg(&driver)
+        .env("AGNI_STD_DIR", &std_copy)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "la stdlib formatée est invalide :\n{}",
+        text(&out)
+    );
+
+    let lsp = work.write(
+        "lsp_mukhyam.ag",
+        &agni::format::format_source(&fs::read_to_string(root.join("lsp/mukhyam.ag")).unwrap()),
+    );
+    let out = work.agnic().arg("check").arg(&lsp).output().unwrap();
+    assert!(
+        out.status.success(),
+        "le serveur LSP formaté est invalide :\n{}",
+        text(&out)
+    );
 }
 
 #[test]

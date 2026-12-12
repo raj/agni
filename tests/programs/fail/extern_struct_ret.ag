@@ -1,0 +1,5 @@
+// Même refus en retour : au-delà de 16 octets, C rend la structure par
+// pointeur caché (sret), l'agrégat LLVM nu non.
+rupam Vec3 { x: purnanka, y: purnanka, z: purnanka }
+extern fn fabrique(x: purnanka, y: purnanka, z: purnanka) -> Vec3;
+karyam mukhyam() -> purnanka { pratigaccha 0; }

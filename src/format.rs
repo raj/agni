@@ -1,9 +1,17 @@
 //! Formateur `agnic format` (vague 1, `docs/PLAN_P2AS.md`) : formatage
 //! par lignes qui préserve le découpage de l'auteur — indentation de
 //! 2 espaces par profondeur d'accolades (hors chaînes, caractères et
-//! commentaires), trim terminal, blancs multiples réduits à un,
-//! CRLF converti en LF, newline final garanti. Aucun reflow
-//! intra-ligne.
+//! commentaires), espaces finaux supprimés, lignes vides consécutives
+//! réduites à une, CRLF converti en LF, newline final garanti.
+//!
+//! Aucun reflow intra-ligne : le contenu d'une ligne est recopié tel quel.
+//! Un reflow heuristique a été essayé et retiré : sans vraie tokenisation,
+//! il cassait du code valide (`as!` → `as !`, `1.5e-2` → `1.5e - 2`,
+//! marques combinantes scindées, `x: ::T` → `x:::T`). Un reflow réel doit
+//! passer par le lexer du langage.
+//!
+//! Les littéraux multi-lignes sont recopiés intacts, y compris les espaces
+//! finaux de leur ligne d'ouverture : ils font partie de la chaîne.
 
 #[derive(Clone, Copy, PartialEq)]
 enum Scan {
@@ -12,159 +20,6 @@ enum Scan {
     Chr,
     LineComment,
     BlockComment,
-}
-
-/// Reflow intra-ligne (P3) : espaces canoniques entre jetons, hors
-/// littéraux et commentaires (conservés tels quels). Retourne la ligne
-/// inchangée si un commentaire bloc n'est pas fermé sur la ligne.
-fn reflow_line(line: &str) -> String {
-    #[derive(PartialEq, Clone, Copy)]
-    enum Tok {
-        Word,
-        Str,
-        Open,
-        Close,
-        Punct,
-    }
-    let chars: Vec<char> = line.chars().collect();
-    let mut toks: Vec<(String, Tok)> = Vec::new();
-    let multi = [
-        "<<=", ">>=", "..=", ".==", ".!=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "=>",
-        "::", "..", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".=", "->",
-    ];
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        if c.is_whitespace() {
-            i += 1;
-            continue;
-        }
-        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
-            toks.push((chars[i..].iter().collect(), Tok::Punct));
-            break;
-        }
-        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
-            let mut j = i + 2;
-            let mut closed = false;
-            while j + 1 < chars.len() {
-                if chars[j] == '*' && chars[j + 1] == '/' {
-                    closed = true;
-                    j += 2;
-                    break;
-                }
-                j += 1;
-            }
-            if !closed {
-                return line.to_string();
-            }
-            toks.push((chars[i..j].iter().collect(), Tok::Punct));
-            i = j;
-            continue;
-        }
-        if c == '"' || c == '\'' {
-            let quote = c;
-            let mut j = i + 1;
-            while j < chars.len() {
-                if chars[j] == '\\' {
-                    j += 2;
-                    continue;
-                }
-                if chars[j] == quote {
-                    j += 1;
-                    break;
-                }
-                j += 1;
-            }
-            toks.push((chars[i..j.min(chars.len())].iter().collect(), Tok::Str));
-            i = j;
-            continue;
-        }
-        let rest: String = chars[i..].iter().take(4).collect();
-        if c == '।' || c == '॥' {
-            toks.push((c.to_string(), Tok::Punct));
-            i += 1;
-            continue;
-        }
-        if let Some(op) = multi.iter().find(|op| rest.starts_with(**op)) {
-            toks.push((op.to_string(), Tok::Punct));
-            i += op.chars().count();
-            continue;
-        }
-        if c.is_ascii_digit() || ('०'..='९').contains(&c) {
-            let mut j = i;
-            while j < chars.len()
-                && (chars[j].is_ascii_alphanumeric()
-                    || chars[j] == '_'
-                    || ('०'..='९').contains(&chars[j]))
-            {
-                j += 1;
-            }
-            toks.push((chars[i..j].iter().collect(), Tok::Word));
-            i = j;
-            continue;
-        }
-        if c.is_alphabetic() || c == '_' || (c as u32) >= 0x800 {
-            let mut j = i;
-            while j < chars.len()
-                && (chars[j].is_alphanumeric() || chars[j] == '_' || (chars[j] as u32) >= 0x800)
-            {
-                j += 1;
-            }
-            toks.push((chars[i..j].iter().collect(), Tok::Word));
-            i = j;
-            continue;
-        }
-        let kind = match c {
-            '(' | '[' => Tok::Open,
-            ')' | ']' => Tok::Close,
-            _ => Tok::Punct,
-        };
-        toks.push((c.to_string(), kind));
-        i += 1;
-    }
-    const KEYWORDS_SPACE_PAREN: &[&str] = &[
-        "yadi",
-        "yavat",
-        "tarhi",
-        "anyatha",
-        "prati",
-        "anu",
-        "guard",
-        "raksha",
-        "यदि",
-        "यावत्",
-        "प्रति",
-        "अनु",
-        "रक्षा",
-    ];
-    let mut out = String::new();
-    for (idx, (tok, kind)) in toks.iter().enumerate() {
-        if idx > 0 {
-            let (prev, prev_kind) = &toks[idx - 1];
-            let prev2 = (idx >= 2).then(|| toks[idx - 2].0.as_str());
-            let unary_prev = (prev == "-" || prev == "+")
-                && matches!(
-                    prev2,
-                    None | Some("(") | Some("[") | Some(",") | Some("=") | Some(";")
-                );
-            let no_space = unary_prev
-                || matches!(
-                    tok.as_str(),
-                    ";" | "," | ")" | "]" | "." | "::" | "?" | "++" | "--" | ":"
-                )
-                || matches!(prev.as_str(), "(" | "[" | "." | "::" | "!" | "~")
-                || (*tok == "("
-                    && matches!(prev_kind, Tok::Word)
-                    && !KEYWORDS_SPACE_PAREN.contains(&prev.as_str()))
-                || (*tok == "[" && matches!(prev_kind, Tok::Word | Tok::Close));
-            if !no_space {
-                out.push(' ');
-            }
-        }
-        out.push_str(tok);
-        let _ = kind;
-    }
-    out
 }
 
 /// Formate un source Agni selon le style canonique v1.
@@ -256,6 +111,9 @@ pub fn format_source(src: &str) -> String {
         if state == Scan::LineComment {
             state = Scan::Normal;
         }
+        // La ligne s'achève à l'intérieur d'un littéral ouvert sur cette
+        // même ligne : ses espaces finaux sont dans la chaîne.
+        let opens_multiline_literal = matches!(state, Scan::Str | Scan::Chr);
 
         if matches!(state_at_start, Scan::Str | Scan::Chr) {
             // Intérieur d'un littéral multi-lignes : conserver la ligne intacte
@@ -280,13 +138,18 @@ pub fn format_source(src: &str) -> String {
         if matches!(state_at_start, Scan::BlockComment) {
             // Intérieur d'un commentaire bloc multi-lignes : intact.
             out_lines.push(trimmed_end.to_string());
-        } else {
-            let effective = (depth - i64::from(starts_close)).max(0);
+        } else if opens_multiline_literal {
+            // Ouverture d'un littéral multi-lignes : ré-indenter, sans toucher
+            // à la fin de ligne.
+            let start = line.len() - line.trim_start().len();
             out_lines.push(format!(
                 "{}{}",
-                "  ".repeat(effective as usize),
-                reflow_line(trimmed)
+                "  ".repeat((depth - i64::from(starts_close)).max(0) as usize),
+                &line[start..]
             ));
+        } else {
+            let effective = (depth - i64::from(starts_close)).max(0);
+            out_lines.push(format!("{}{}", "  ".repeat(effective as usize), trimmed));
         }
         depth = (depth + net).max(0);
     }
@@ -337,22 +200,53 @@ mod tests {
     }
 
     #[test]
-    fn reflows_intra_line_spacing() {
-        let src = "karyam f(a:purnanka,b:purnanka)->purnanka {\npratigaccha a+b*2;\n}\n";
-        let out = format_source(src);
-        assert_eq!(
-            out,
-            "karyam f(a: purnanka, b: purnanka) -> purnanka {\n  pratigaccha a + b * 2;\n}\n"
-        );
-        assert_eq!(format_source(&out), out, "reflow idempotent");
-    }
-
-    #[test]
     fn block_comment_preserved() {
         let src =
             "karyam f() -> purnanka {\n/* debut\n     milieu } {\nfin */\npratigaccha 0;\n}\n";
         let out = format_source(src);
         assert!(out.contains("     milieu } {\n"), "{out}");
         assert!(out.contains("\n  pratigaccha 0;\n"), "{out}");
+    }
+
+    #[test]
+    fn intra_line_content_is_preserved() {
+        // Régressions d'un reflow heuristique retiré : chacune de ces lignes
+        // valides doit ressortir identique (seule l'indentation change).
+        let lines = [
+            "mana x = 300 as! u8;",
+            "mana y = 1.5e-2 + 1e+5;",
+            "mana cafe\u{301} = 1;",
+            "karyam g(x: ::a::T) -> purnanka { pratigaccha 0; }",
+            "mana p = Pt{a:1,b:2};",
+            "pratigaccha -1;",
+            "\u{092e}\u{0941}\u{0926}\u{094d}\u{0930}\u{092f}(\"%ld\\n\", \u{0915}) \u{0965}",
+        ];
+        let src = format!(
+            "karyam mukhyam() -> purnanka {{\n{}\n}}\n",
+            lines.join("\n")
+        );
+        let out = format_source(&src);
+        for line in lines {
+            assert!(
+                out.contains(&format!("\n  {line}\n")),
+                "{line:?} altéré :\n{out}"
+            );
+        }
+        assert_eq!(format_source(&out), out, "idempotent");
+    }
+
+    #[test]
+    fn multiline_string_literal_is_intact() {
+        // Les espaces finaux de la ligne d'ouverture sont dans la chaîne.
+        let src = "karyam f() -> purnanka {\nmudraya(\"abc   \ndef\");\npratigaccha 0;   \n}\n";
+        let expected =
+            "karyam f() -> purnanka {\n  mudraya(\"abc   \ndef\");\n  pratigaccha 0;\n}\n";
+        let out = format_source(src);
+        assert_eq!(out, expected);
+        assert_eq!(format_source(&out), out);
+        // Ré-indentation de la ligne d'ouverture seulement.
+        let src = "karyam f() -> purnanka {\n    yadi (satyam) {\nmudraya(\"x  \ny\");\n}\n}\n";
+        let out = format_source(src);
+        assert!(out.contains("\n    mudraya(\"x  \ny\");\n"), "{out}");
     }
 }

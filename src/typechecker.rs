@@ -2427,9 +2427,9 @@ impl TypeChecker {
                             func.name
                         ));
                     }
-                    self.validate_extern_type(&p.ty, false, &func.name, false)?;
+                    self.validate_extern_type(&p.ty, false, &func.name)?;
                 }
-                self.validate_extern_type(&func.return_type, true, &func.name, false)?;
+                self.validate_extern_type(&func.return_type, true, &func.name)?;
             }
             self.fn_origin.insert(key.clone(), func.origin);
             self.functions.insert(
@@ -2502,9 +2502,9 @@ impl TypeChecker {
             self.cur_file.set(e.origin.file);
             self.validate_params(&e.params, &owner)?;
             for p in &e.params {
-                self.validate_extern_type(&p.ty, false, &e.name, true)?;
+                self.validate_extern_type(&p.ty, false, &e.name)?;
             }
-            self.validate_extern_type(&e.return_type, true, &e.name, true)?;
+            self.validate_extern_type(&e.return_type, true, &e.name)?;
             self.fn_origin.insert(key.clone(), e.origin);
             self.functions.insert(
                 key,
@@ -2517,96 +2517,15 @@ impl TypeChecker {
         Ok(())
     }
 
-    /// Un type agrégé plat (valeur qui traverse la frontière C par valeur)
-    /// est-il représentable en C avec le layout Agni naturel (champs dans
-    /// l'ordre, taille/alignement naturels, aucun bourrage déclaré) ?
-    /// Renvoie la raison du refus, ou `None` si le type est représentable.
-    /// Les enums restent refusés (layout `{tag, zone}` propre à Agni) de
-    /// même que les structures `align(N)` et tout champ non représentable.
-    fn extern_value_reason(
-        &self,
-        ty: &Type,
-        visited: &mut std::collections::HashSet<String>,
-    ) -> Option<String> {
-        match ty {
-            Type::Int(_) | Type::Float(_) | Type::Satyam => None,
-            Type::Ref { pointee, .. } => self.extern_value_reason(pointee, visited),
-            Type::FixedArray(elem, _) => self.extern_value_reason(elem, visited),
-            Type::Custom(name) => {
-                let key = explicit_global(name);
-                if self.enums.contains_key(key) {
-                    return Some(
-                        "une 'जाति' (enum) passée par valeur expose son discriminant et son payload selon le layout Agni, non garanti en C"
-                            .to_string(),
-                    );
-                }
-                let Some(info) = self.structs.get(key) else {
-                    return Some(format!("structure '{name}' inconnue"));
-                };
-                if info.align != 0 {
-                    return Some(format!(
-                        "la structure '{name}' déclare align({}) : son bourrage effectif diffère du layout C naturel",
-                        info.align
-                    ));
-                }
-                if !visited.insert(key.to_string()) {
-                    return None; // cycle par référence : déjà audité
-                }
-                for (_, fty) in &info.fields {
-                    if let Some(r) = self.extern_value_reason(fty, visited) {
-                        visited.remove(key);
-                        return Some(r);
-                    }
-                }
-                visited.remove(key);
-                None
-            }
-            Type::Generic { name, args } => {
-                let base = explicit_global(name);
-                let Some(info) = self.structs.get(base) else {
-                    return Some(format!("structure '{name}' inconnue"));
-                };
-                if info.align != 0 {
-                    return Some(format!(
-                        "la structure '{name}' déclare align({}) : son bourrage effectif diffère du layout C naturel",
-                        info.align
-                    ));
-                }
-                for a in args {
-                    if let Some(r) = self.extern_value_reason(a, visited) {
-                        return Some(r);
-                    }
-                }
-                for (_, fty) in &info.fields {
-                    if matches!(fty, Type::TypeParam(_)) {
-                        continue; // couvert par les arguments ci-dessus
-                    }
-                    if let Some(r) = self.extern_value_reason(fty, visited) {
-                        return Some(r);
-                    }
-                }
-                None
-            }
-            other => Some(format!(
-                "le type '{}' n'a pas d'équivalent C par valeur (poignée ou layout propre à Agni)",
-                other
-            )),
-        }
-    }
-
     /// Types pouvant traverser la frontière C (D4) : scalaires,
     /// `शून्यम्` en retour, `T&` (pointeur brut), `वाक्यम्` en paramètre
-    /// seulement, et — pour `extern fn` seulement (`allow_aggregates`) —
-    /// structures/tableaux fixes plats par valeur (layout naturel). Tout
-    /// le reste est refusé avec la raison (layout ou durée de vie), car
-    /// le typeur ne peut pas suivre ces valeurs côté C.
-    fn validate_extern_type(
-        &self,
-        ty: &Type,
-        is_return: bool,
-        sym: &str,
-        allow_aggregates: bool,
-    ) -> Result<(), Diag> {
+    /// seulement. Tout agrégat par valeur est refusé avec sa raison :
+    /// LLVM n'applique pas l'ABI C à un agrégat passé tel quel (c'est le
+    /// frontend C qui fait cet abaissement) — `{ i32, i32 }` partirait dans
+    /// deux registres là où C n'en utilise qu'un, et tout retour de plus de
+    /// 16 octets est fautif. Vérifier la disposition des champs champ par
+    /// champ ne suffit donc pas ; passer par `T&` est la voie sûre.
+    fn validate_extern_type(&self, ty: &Type, is_return: bool, sym: &str) -> Result<(), Diag> {
         let is_vakya = matches!(ty, Type::Shreni(e) if **e == Type::Int(IntKind::U8));
         let pos = if is_return {
             "en retour"
@@ -2627,41 +2546,20 @@ impl TypeChecker {
                 ty, sym, pos
             )),
             Type::Custom(name) => {
-                if allow_aggregates
-                    && self
-                        .extern_value_reason(ty, &mut std::collections::HashSet::new())
-                        .is_none()
-                {
-                    return Ok(());
-                }
-                let kind: String = if self.enums.contains_key(explicit_global(name)) {
-                    "une 'जाति' (enum) passée par valeur expose son discriminant et son payload selon le layout Agni, non garanti en C".to_string()
-                } else if let Some(reason) =
-                    self.extern_value_reason(ty, &mut std::collections::HashSet::new())
-                {
-                    reason
+                let kind = if self.enums.contains_key(explicit_global(name)) {
+                    "une 'जाति' (enum) passée par valeur expose son discriminant et son payload selon le layout Agni, non garanti en C"
                 } else {
-                    "une 'रूपम्' passée par valeur n'est admise qu'en 'extern fn' plat (layout naturel, champs scalaires ou agrégats plats) pour une fonction exportée".to_string()
+                    "une 'रूपम्' passée par valeur exige un abaissement à l'ABI C (audit ABI : regroupement des champs en registres, passage par mémoire au-delà de 16 octets) que le compilateur ne fait pas — une structure de deux 'i32' partirait déjà dans deux registres là où C n'en utilise qu'un"
                 };
                 Err(format!(
                     "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : {} — pour une structure, passez un 'T&' (pointeur brut)",
                     ty, sym, pos, kind
                 ))
             }
-            Type::Generic { .. } => {
-                if allow_aggregates
-                    && self
-                        .extern_value_reason(ty, &mut std::collections::HashSet::new())
-                        .is_none()
-                {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : seuls les scalaires, 'T&', 'वाक्यम्' en paramètre et les agrégats plats d''extern fn' sont admis",
-                        ty, sym, pos
-                    ))
-                }
-            }
+            Type::Generic { .. } => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : seuls les scalaires, 'T&' et 'वाक्यम्' en paramètre sont transmis fidèlement — pour une structure, passez un 'T&' (pointeur brut)",
+                ty, sym, pos
+            )),
             Type::Tuple(_) => Err(format!(
                 "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un retour multiple n'a pas d'équivalent C — rendez une seule valeur ou écrivez les résultats dans des 'T&' paramètres",
                 ty, sym, pos
@@ -2670,17 +2568,10 @@ impl TypeChecker {
                 "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : une tranche est une vue (adresse, longueur) propre à Agni — passez son adresse ('T&') et sa longueur séparément",
                 ty, sym, pos
             )),
-            Type::FixedArray(_, _) => {
-                // Par valeur refusé : en C un paramètre tableau décline en
-                // pointeur, et l'agrégat LLVM nu n'a pas d'ABI stable selon
-                // le niveau d'optimisation. Les champs tableau fixe *dans*
-                // une structure restent admis (layout nommé, voir
-                // `extern_value_reason`).
-                Err(format!(
-                    "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un tableau fixe par valeur correspond en C à une structure emballant le tableau (un paramètre tableau C décline en pointeur) — passez un 'T&' vers son premier élément, ou un élément représentable",
-                    ty, sym, pos
-                ))
-            }
+            Type::FixedArray(_, _) => Err(format!(
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un tableau fixe par valeur n'a pas d'équivalent C (un paramètre tableau C décline en pointeur) — passez un 'T&' vers son premier élément",
+                ty, sym, pos
+            )),
             Type::Nadi => Err(format!(
                 "Erreur de typage : le type '{}' de la déclaration externe '{}' {} ne peut pas traverser la frontière C : un 'नाडी' (nadi) est un objet du runtime Agni",
                 ty, sym, pos
@@ -2690,7 +2581,7 @@ impl TypeChecker {
                 ty, sym, pos
             )),
             other => Err(format!(
-                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} n'est pas admis à la frontière C (vague 1 : scalaires, 'शून्यम्' en retour, 'T&', 'वाक्यम्' en paramètre)",
+                "Erreur de typage : le type '{}' de la déclaration externe '{}' {} n'est pas admis à la frontière C (scalaires, 'शून्यम्' en retour, 'T&', 'वाक्यम्' en paramètre)",
                 other, sym, pos
             )),
         }
@@ -14081,12 +13972,41 @@ mod tests {
             let e = parse_and_check(code).unwrap_err();
             assert!(e.to_string().contains(needle), "{code} : {e}");
         }
-        // Une structure par valeur dont tous les champs sont des scalaires
-        // C-sûrs (et sans alignement déclaré) est admise (layout audité).
-        let ok_struct = parse_and_check(
-            "rupam Pt { x: purnanka } extern fn f(p: Pt) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha f(Pt { x: 1 }); }",
+        // Tout agrégat par valeur est refusé, même à disposition de champs
+        // dite « C-sûrs » : LLVM n'applique pas l'ABI C à un agrégat passé
+        // tel quel. Contre-exemple vérifié contre gcc : `{ i32, i32 }`
+        // arrive avec `b = 0`, et un retour de 24 octets plante.
+        let aggregates: &[(&str, &str)] = &[
+            (
+                "rupam Pt { x: purnanka } extern fn f(p: Pt) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "audit ABI",
+            ),
+            (
+                "rupam Pair32 { a: i32, b: i32 } extern fn somme(p: Pair32) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "deux registres",
+            ),
+            (
+                "rupam Pair32 { a: i32, b: i32 } extern fn fabrique(a: i32, b: i32) -> Pair32; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "frontière C",
+            ),
+            (
+                "extern fn premier(t: purnanka[3]) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "tableau fixe par valeur",
+            ),
+            (
+                "rupam In { v: i64 } rupam Out { a: In, b: In } extern fn f(o: Out) -> purnanka; karyam mukhyam() -> purnanka { pratigaccha 0; }",
+                "frontière C",
+            ),
+        ];
+        for (code, needle) in aggregates {
+            let e = parse_and_check(code).unwrap_err();
+            assert!(e.to_string().contains(needle), "{code} : {e}");
+        }
+        // La voie sûre reste admise : la même structure par `T&`.
+        let by_ref = parse_and_check(
+            "rupam Pair32 { a: i32, b: i32 } extern fn somme(p: Pair32&) -> purnanka; karyam mukhyam() -> purnanka { mana p = Pair32 { a: 1, b: 2 }; pratigaccha somme(&p); }",
         );
-        assert!(ok_struct.is_ok(), "{}", ok_struct.unwrap_err());
+        assert!(by_ref.is_ok(), "{}", by_ref.unwrap_err());
     }
 
     #[test]
