@@ -1,0 +1,9 @@
+// P3 — json_stringify_pretty : indentation de 2 espaces par niveau,
+// conteneurs vides compacts, scalaires comme le compact.
+aayaata "std/json.ag";
+karyam mukhyam() -> purnanka {
+    mana v = json_parse("{\"nom\": \"agni\", \"vals\": [1, 2.5, true, null], \"obj\": {\"x\": -3}, \"vide\": []}");
+    print(json_stringify_pretty(v.unwrap_or(Json::nul)));
+    print(json_stringify_pretty(json_parse("2.5").unwrap_or(Json::nul)));
+    pratigaccha 0;
+}

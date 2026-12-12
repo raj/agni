@@ -229,6 +229,8 @@ pub(crate) enum Builtin {
     QueueLen,
     QueueCapacity,
     FormatFloatExact,
+    UnicodeNfd,
+    UnicodeNfc,
 }
 
 /// Tous les noms reconnus (alias devanāgarī / latin / anglais). Le premier
@@ -275,6 +277,8 @@ const BUILTINS: &[(&[&str], Builtin)] = &[
         &["varint_decodage", "varint_decode"],
         Builtin::VarintDecodage,
     ),
+    (&["unicode_nfd"], Builtin::UnicodeNfd),
+    (&["unicode_nfc"], Builtin::UnicodeNfc),
     (&["os_env"], Builtin::OsEnv),
     (&["os_read_dir"], Builtin::OsReadDir),
     (&["os_read_bytes"], Builtin::OsReadBytes),
@@ -381,6 +385,9 @@ pub(crate) fn builtin_sig(b: Builtin) -> BuiltinSig {
         Builtin::VarintEncodage => (vec![Ty(Type::Int(IntKind::Varint))], RetSpec::Ty(v), true),
         // Module os (P2 vague 20) : environnement, répertoires, binaire.
         Builtin::OsEnv | Builtin::OsReadBytes => (vec![Utf8Family], RetSpec::Ty(v.clone()), true),
+        Builtin::UnicodeNfd | Builtin::UnicodeNfc => {
+            (vec![Utf8Family], RetSpec::Ty(v.clone()), true)
+        }
         Builtin::OsReadDir => (
             vec![Utf8Family],
             RetSpec::Ty(Type::Shreni(Box::new(v.clone()))),
@@ -1603,6 +1610,9 @@ enum TypePos {
     Payload,
     Var,
     Element,
+    /// Élément d'un tableau en ligne (`T[k]`, `T[..k]`) : ne vit que dans
+    /// le stockage de son hôte, jamais promu séparément.
+    InlineElement,
 }
 
 /// Globale par thread enregistrée (P2 vague 7).
@@ -1876,6 +1886,18 @@ impl TypeChecker {
         } else {
             ctx.to_string()
         };
+        // Un type contenant une poignée de tâche ne traverse jamais une
+        // frontière de fonction (la tâche est jointe à la sortie de la
+        // fonction hôte) : refus en paramètre et en retour, même niché.
+        if matches!(pos, TypePos::Param | TypePos::Return)
+            && !matches!(ty, Type::Pratijna(_))
+            && self.contains_pratijna(ty)
+        {
+            return Err(format!(
+                "Erreur de typage : le type '{}' pour {} contient une 'प्रतिज्ञा' (tâche) : une poignée de tâche ne peut ni entrer ni sortir d'une fonction (jointure structurée à la sortie de la fonction hôte)",
+                ty, where_
+            ));
+        }
         match ty {
             Type::Shunyam => {
                 if pos == TypePos::Return {
@@ -1931,9 +1953,18 @@ impl TypeChecker {
                 Ok(())
             }
             Type::Pratijna(elem) => {
-                if pos != TypePos::Var {
+                // La poignée vit avec la fonction (jointure structurée) :
+                // admise en variable locale, en champ ou payload, et en
+                // élément de tableau en ligne ; jamais en paramètre, en
+                // retour, en globale ni en élément de conteneur promouvable
+                // (les types qui la contiennent sont refusés à ces positions
+                // par le garde en tête de `validate_type`).
+                if !matches!(
+                    pos,
+                    TypePos::Var | TypePos::Field | TypePos::Payload | TypePos::InlineElement
+                ) {
                     return Err(format!(
-                        "Erreur de typage : 'प्रतिज्ञा' (pratijna / tâche) n'est utilisable que comme variable locale, pas pour {}",
+                        "Erreur de typage : 'प्रतिज्ञा' (pratijna / tâche) n'est utilisable qu'en variable locale, champ, payload ou élément de tableau en ligne, pas pour {}",
                         where_
                     ));
                 }
@@ -1990,7 +2021,7 @@ impl TypeChecker {
                 self.validate_type(elem, TypePos::Element, ctx)
             }
             Type::FixedArray(elem, _) | Type::BoundedArray(elem, _) => {
-                self.validate_type(elem, TypePos::Element, ctx)?;
+                self.validate_type(elem, TypePos::InlineElement, ctx)?;
                 // Un tableau fixe/borné est alloué en ligne : refuser les
                 // tailles déraisonnables avant que `llc` n'explose en mémoire.
                 let custom = |name: &str| self.custom_def(name);
@@ -2811,6 +2842,12 @@ impl TypeChecker {
             let (ty, prov) = match &g.ty {
                 Some(t) => {
                     self.validate_type(t, TypePos::Var, &format!("la globale '{}'", g.name))?;
+                    if self.contains_pratijna(t) {
+                        return Err(format!(
+                            "Erreur de typage : la globale '{}' ne peut pas contenir de 'प्रतिज्ञा' (tâche) : une poignée de tâche est jointe à la sortie de la fonction hôte et ne peut pas vivre en globale",
+                            g.name
+                        ));
+                    }
                     let (init_ty, init_prov) = self.check_expr_as(&g.init, t, &mut env, &mut cx)?;
                     if !self.accepts(t, &g.init, &init_ty, &env) {
                         return Err(Self::mismatch(
@@ -2839,6 +2876,12 @@ impl TypeChecker {
             if ty == Type::Shunyam {
                 return Err(format!(
                     "Erreur de typage : impossible d'initialiser la globale '{}' avec une expression de type 'शून्यम्' (void)",
+                    g.name
+                ));
+            }
+            if self.contains_pratijna(&ty) {
+                return Err(format!(
+                    "Erreur de typage : la globale '{}' ne peut pas contenir de 'प्रतिज्ञा' (tâche) : une poignée de tâche est jointe à la sortie de la fonction hôte et ne peut pas vivre en globale",
                     g.name
                 ));
             }
@@ -3303,6 +3346,7 @@ impl TypeChecker {
             | Type::FrozenArray(_)
             | Type::DynBoundedArray(_)
             | Type::VarintArray(_)
+            | Type::Pratijna(_)
             | Type::GrowShrinkArray(_) => true,
             // Une référence pointe vers un stockage qui meurt avec sa racine :
             // pour le masquage de provenance, elle « tient » toujours de la
@@ -3336,6 +3380,56 @@ impl TypeChecker {
                     return res;
                 }
                 false
+            }
+            _ => false,
+        }
+    }
+
+    /// Un type contient-il une poignée `प्रतिज्ञा` (directement ou dans un
+    /// champ/payload/élément) ? Ces types ne peuvent ni entrer ni sortir
+    /// d'une fonction, ni vivre en globale : la tâche est jointe à la
+    /// sortie de la fonction hôte.
+    fn contains_pratijna(&self, ty: &Type) -> bool {
+        self.contains_pratijna_rec(ty, &mut HashSet::new())
+    }
+
+    fn contains_pratijna_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
+        match ty {
+            Type::Pratijna(_) => true,
+            Type::Ref { pointee, .. } => self.contains_pratijna_rec(pointee, visiting),
+            Type::FixedArray(e, _)
+            | Type::BoundedArray(e, _)
+            | Type::Shreni(e)
+            | Type::FrozenArray(e)
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e)
+            | Type::GrowShrinkArray(e)
+            | Type::Queue(e)
+            | Type::Slice(e) => self.contains_pratijna_rec(e, visiting),
+            Type::Tuple(ts) => ts.iter().any(|t| self.contains_pratijna_rec(t, visiting)),
+            Type::Custom(name) => {
+                if !visiting.insert(name.clone()) {
+                    return false;
+                }
+                let res = if let Some(e) = self.enums.get(name) {
+                    e.variants.iter().any(|v| {
+                        v.payload_ty
+                            .as_ref()
+                            .is_some_and(|t| self.contains_pratijna_rec(t, visiting))
+                    })
+                } else if let Some(s) = self.structs.get(name) {
+                    s.fields
+                        .iter()
+                        .any(|(_, f)| self.contains_pratijna_rec(f, visiting))
+                } else {
+                    false
+                };
+                visiting.remove(name);
+                res
+            }
+            Type::Generic { name, args } => {
+                args.iter().any(|a| self.contains_pratijna_rec(a, visiting))
+                    || self.contains_pratijna_rec(&Type::Custom(name.clone()), visiting)
             }
             _ => false,
         }
@@ -7620,9 +7714,9 @@ impl TypeChecker {
                     Some(info) => info,
                     None => return Err(self.unknown_variable_error(name, env)),
                 };
-                if info.captured && matches!(info.ty, Type::Pratijna(_)) {
+                if info.captured && self.contains_pratijna(&info.ty) {
                     return Err(format!(
-                        "Erreur de typage : la प्रतिज्ञा (tâche) '{}' ne peut pas être capturée par une tâche असमकालिक",
+                        "Erreur de typage : la प्रतिज्ञा (tâche) contenue dans '{}' ne peut pas être capturée par une tâche असमकालिक (la poignée appartient au thread hôte)",
                         name
                     ));
                 }
@@ -10289,6 +10383,8 @@ mod tests {
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
             | Type::VarintArray(e)
+            | Type::FixedArray(e, _)
+            | Type::BoundedArray(e, _)
             | Type::GrowShrinkArray(e) => subst_ty(e),
             Type::Tuple(types) => types.iter_mut().for_each(subst_ty),
             _ => {}
@@ -11175,17 +11271,26 @@ mod tests {
             ),
             &["variable locale"],
         );
-        err(
-            &format!("rupam S {{ t: PRATIJNA_T }} {}", main),
-            &["variable locale"],
-        );
+        // Conteneurs en ligne : champ, payload et tableau fixe admis (la
+        // poignée vit avec la fonction hôte).
+        ok(&format!("rupam S {{ t: PRATIJNA_T }} {}", main));
+        ok(&format!("jati E {{ a(PRATIJNA_T) }} {}", main));
+        ok(&format!("rupam S2 {{ ts: PRATIJNA_T[2] }} {}", main));
         err(
             &format!("karyam f(a: shreni[PRATIJNA_T]) -> shunyam {{ }} {}", main),
-            &["élément de श्रेणी"],
+            &["contient une 'प्रतिज्ञा'"],
+        );
+        // Un conteneur de poignées ne sort pas d'une fonction.
+        err(
+            &format!(
+                "rupam S {{ t: PRATIJNA_T }} karyam f(s: S) -> shunyam {{ }} {}",
+                main
+            ),
+            &["contient une 'प्रतिज्ञा'"],
         );
         err(
-            &format!("jati E {{ a(PRATIJNA_T) }} {}", main),
-            &["variable locale"],
+            &format!("rupam S {{ t: PRATIJNA_T }} karyam f() -> S {{ }} {}", main),
+            &["contient"],
         );
         err(
             "karyam mukhyam() -> purnanka { mana TASKVAR_t = 0; asamakalika { } mana TASKVAR_u = 0; asamakalika { } t = u; pratigaccha 0; }",

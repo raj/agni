@@ -1,0 +1,9 @@
+// P3 — un conteneur de poignée de tâche ne peut pas entrer dans une
+// fonction (la tâche est jointe dans la fonction hôte).
+rupam Slot { t: pratijna<purnanka> }
+karyam lit(s: Slot) -> purnanka { pratigaccha 0; }
+karyam mukhyam() -> purnanka {
+    mana t: pratijna<purnanka> = asamakalika { pratigaccha 41; };
+    mana s = Slot { t: t };
+    pratigaccha lit(s);
+}

@@ -70,12 +70,40 @@ void agni_task_join_from(int64_t mark);
 // fois est un comportement indéfini.
 static atomic_int agni_panicking = 0;
 
-static __thread int64_t agni_cur_line = 0;
-static __thread int64_t agni_cur_col = 0;
+/* Pile fantôme d'appels (traces par cadre) : un cadre par fonction Agni,
+ * poussé à l'entrée, dépilé à chaque retour ; `loc` est la dernière
+ * position d'instruction marquée dans le cadre ("fichier:ligne:col"). */
+#define AGNI_MAX_FRAMES 1024
+typedef struct { const char* fn; const char* loc; } AgniFrame;
+static __thread AgniFrame agni_frames[AGNI_MAX_FRAMES];
+static __thread int64_t agni_frame_depth = 0;
+static __thread const char* agni_cur_loc = NULL;
+
+void agni_frame_push(const char* fn) {
+    if (agni_frame_depth < AGNI_MAX_FRAMES) {
+        agni_frames[agni_frame_depth].fn = fn;
+        agni_frames[agni_frame_depth].loc = NULL;
+        agni_frame_depth++;
+    }
+}
+
+void agni_frame_pop(void) {
+    if (agni_frame_depth > 0) agni_frame_depth--;
+}
+
+void agni_set_loc(const char* loc) {
+    if (agni_frame_depth > 0) {
+        agni_frames[agni_frame_depth - 1].loc = loc;
+    } else {
+        agni_cur_loc = loc;
+    }
+}
 
 void agni_set_line(int64_t line, int64_t col) {
-    agni_cur_line = line;
-    agni_cur_col = col;
+    static __thread char buf[64];
+    snprintf(buf, sizeof(buf), "ligne %lld, colonne %lld",
+             (long long)line, (long long)col);
+    agni_set_loc(buf);
 }
 
 __attribute__((noreturn)) void agni_panic(const char* msg) {
@@ -86,9 +114,15 @@ __attribute__((noreturn)) void agni_panic(const char* msg) {
         }
     }
     fprintf(stderr, "\n🔥 [अग्नि-प्रमाद / Agni Panic] : %s\n", msg ? msg : "(null)");
-    if (agni_cur_line > 0) {
-        fprintf(stderr, "  (à la ligne %lld, colonne %lld)\n",
-                (long long)agni_cur_line, (long long)agni_cur_col);
+    if (agni_frame_depth > 0) {
+        fprintf(stderr, "  Trace Agni (%lld cadre(s)) :\n", (long long)agni_frame_depth);
+        for (int64_t i = 0; i < agni_frame_depth; i++) {
+            const AgniFrame* f = &agni_frames[agni_frame_depth - 1 - i];
+            fprintf(stderr, "    #%lld %s (%s)\n", (long long)i,
+                    f->fn ? f->fn : "?", f->loc ? f->loc : "position inconnue");
+        }
+    } else if (agni_cur_loc) {
+        fprintf(stderr, "  (%s)\n", agni_cur_loc);
     }
 #if defined(__linux__) || defined(__APPLE__)
     {
@@ -1946,3 +1980,241 @@ testffi_point_t testffi_point_swap(testffi_point_t p) {
     return r;
 }
 
+
+/* Normalisation Unicode à l'exécution (NFD/NFC, renormalisation des
+ * chaînes) : tables générées dans unicode_decomp.h. Les octets invalides
+ * UTF-8 sont conservés tels quels (sentinelle >= 0x110000). */
+#include "unicode_decomp.h"
+
+#define AGNI_CP_INVALID(cp) ((cp) >= 0x110000u)
+
+static uint8_t agni_ccc_of(uint32_t cp) {
+    size_t lo = 0, hi = sizeof(agni_ccc_table) / sizeof(agni_ccc_table[0]);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (agni_ccc_table[mid].cp < cp) lo = mid + 1;
+        else if (agni_ccc_table[mid].cp > cp) hi = mid;
+        else return agni_ccc_table[mid].ccc;
+    }
+    return 0;
+}
+
+static const AgniDecompEntry* agni_find_decomp(uint32_t cp) {
+    size_t lo = 0, hi = sizeof(agni_decompositions) / sizeof(agni_decompositions[0]);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (agni_decompositions[mid].cp < cp) lo = mid + 1;
+        else if (agni_decompositions[mid].cp > cp) hi = mid;
+        else return &agni_decompositions[mid];
+    }
+    return NULL;
+}
+
+static int64_t agni_find_singleton(uint32_t cp) {
+    size_t lo = 0, hi = sizeof(agni_singleton_src) / sizeof(agni_singleton_src[0]);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (agni_singleton_src[mid] < cp) lo = mid + 1;
+        else if (agni_singleton_src[mid] > cp) hi = mid;
+        else return (int64_t)agni_singleton_dst[mid];
+    }
+    return -1;
+}
+
+static int64_t agni_find_compose(uint32_t a, uint32_t b) {
+    size_t lo = 0, hi = sizeof(agni_compositions) / sizeof(agni_compositions[0]);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const AgniComposeEntry* e = &agni_compositions[mid];
+        if (e->a < a || (e->a == a && e->b < b)) lo = mid + 1;
+        else if (e->a > a || (e->a == a && e->b > b)) hi = mid;
+        else return (int64_t)e->result;
+    }
+    return -1;
+}
+
+static uint32_t agni_hangul_compose(uint32_t a, uint32_t b) {
+    if (a >= 0x1100 && a <= 0x1112 && b >= 0x1161 && b <= 0x1175) {
+        return 0xAC00u + ((a - 0x1100u) * 21u + (b - 0x1161u)) * 28u;
+    }
+    if (a >= 0xAC00u && a <= 0xD7A3u && (a - 0xAC00u) % 28u == 0 && b >= 0x11A8u && b <= 0x11C2u) {
+        return a + (b - 0x11A7u);
+    }
+    return 0;
+}
+
+/* Décode un point de code UTF-8 ; octet invalide -> sentinelle, 1 octet consommé. */
+static uint32_t agni_utf8_decode(const unsigned char* s, int64_t len, int64_t pos, int64_t* used) {
+    unsigned char b0 = s[pos];
+    if (b0 < 0x80u) { *used = 1; return b0; }
+    int need = (b0 >= 0xC2u && b0 <= 0xDFu) ? 2
+             : (b0 >= 0xE0u && b0 <= 0xEFu) ? 3
+             : (b0 >= 0xF0u && b0 <= 0xF4u) ? 4 : 0;
+    if (need == 0 || pos + need > len) { *used = 1; return 0x110000u + b0; }
+    uint32_t cp = (need == 2) ? (uint32_t)(b0 & 0x1Fu)
+                : (need == 3) ? (uint32_t)(b0 & 0x0Fu)
+                              : (uint32_t)(b0 & 0x07u);
+    for (int i = 1; i < need; i++) {
+        unsigned char bx = s[pos + i];
+        if (bx < 0x80u || bx > 0xBFu) { *used = 1; return 0x110000u + b0; }
+        cp = (cp << 6) | (uint32_t)(bx & 0x3Fu);
+    }
+    uint32_t min_cp = (need == 2) ? 0x80u : (need == 3) ? 0x800u : 0x10000u;
+    if (cp < min_cp || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+        *used = 1;
+        return 0x110000u + b0;
+    }
+    *used = need;
+    return cp;
+}
+
+static int64_t agni_utf8_encode(uint32_t cp, unsigned char* out) {
+    if (AGNI_CP_INVALID(cp)) {
+        out[0] = (unsigned char)(cp - 0x110000u);
+        return 1;
+    }
+    if (cp < 0x80u) { out[0] = (unsigned char)cp; return 1; }
+    if (cp < 0x800u) {
+        out[0] = (unsigned char)(0xC0u | (cp >> 6));
+        out[1] = (unsigned char)(0x80u | (cp & 0x3Fu));
+        return 2;
+    }
+    if (cp < 0x10000u) {
+        out[0] = (unsigned char)(0xE0u | (cp >> 12));
+        out[1] = (unsigned char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (unsigned char)(0x80u | (cp & 0x3Fu));
+        return 3;
+    }
+    out[0] = (unsigned char)(0xF0u | (cp >> 18));
+    out[1] = (unsigned char)(0x80u | ((cp >> 12) & 0x3Fu));
+    out[2] = (unsigned char)(0x80u | ((cp >> 6) & 0x3Fu));
+    out[3] = (unsigned char)(0x80u | (cp & 0x3Fu));
+    return 4;
+}
+
+static char* agni_unicode_normalize_impl(const char* s, int64_t len, int64_t* out_len, int compose) {
+    if (!s || len < 0) len = 0;
+    const unsigned char* bytes = (const unsigned char*)s;
+    /* Chaque point de code s'étend en au plus 4 points de code décomposés. */
+    uint64_t cap_cps = (uint64_t)(len > 0 ? len : 1) * 4u + 16u;
+    uint32_t* buf_a = (uint32_t*)agni_mmap_zero(cap_cps * sizeof(uint32_t), "unicode: tampons");
+    uint32_t* buf_b = (uint32_t*)agni_mmap_zero(cap_cps * sizeof(uint32_t), "unicode: tampons");
+    uint32_t* cps = buf_a;
+    uint32_t* nxt = buf_b;
+    int64_t n = 0;
+    for (int64_t i = 0; i < len;) {
+        int64_t used = 1;
+        cps[n++] = agni_utf8_decode(bytes, len, i, &used);
+        i += used;
+    }
+    if (compose) {
+        int64_t guard = 0;
+        int changed = 1;
+        while (changed && guard++ < 64) {
+            changed = 0;
+            for (int64_t i = 0; i < n; i++) {
+                int64_t to = agni_find_singleton(cps[i]);
+                if (to >= 0 && (uint32_t)to != cps[i]) { cps[i] = (uint32_t)to; changed = 1; }
+            }
+        }
+    }
+    /* Expansion canonique jusqu'au point fixe (tables + hangul), ping-pong. */
+    {
+        int64_t guard = 0;
+        int changed = 1;
+        while (changed && guard++ < 64) {
+            changed = 0;
+            int64_t w = 0;
+            for (int64_t i = 0; i < n; i++) {
+                uint32_t cp = cps[i];
+                if (cp >= 0xAC00u && cp <= 0xD7A3u) {
+                    uint32_t sidx = cp - 0xAC00u;
+                    nxt[w++] = 0x1100u + sidx / 588u;
+                    nxt[w++] = 0x1161u + (sidx % 588u) / 28u;
+                    if (sidx % 28u) nxt[w++] = 0x11A7u + sidx % 28u;
+                    changed = 1;
+                } else if (!AGNI_CP_INVALID(cp)) {
+                    const AgniDecompEntry* e = agni_find_decomp(cp);
+                    if (e) {
+                        for (uint8_t j = 0; j < e->len; j++) nxt[w++] = e->seq[j];
+                        changed = 1;
+                    } else {
+                        nxt[w++] = cp;
+                    }
+                } else {
+                    nxt[w++] = cp;
+                }
+            }
+            n = w;
+            uint32_t* swap_tmp = cps;
+            cps = nxt;
+            nxt = swap_tmp;
+        }
+    }
+    /* Réordonnancement canonique (bulles par classe combinante). */
+    for (int64_t pass = 0; pass < n; pass++) {
+        int swapped = 0;
+        for (int64_t i = 1; i < n; i++) {
+            uint8_t a = agni_ccc_of(cps[i - 1]);
+            uint8_t b = agni_ccc_of(cps[i]);
+            if (a > b && a != 0 && b != 0) {
+                uint32_t tmp = cps[i - 1];
+                cps[i - 1] = cps[i];
+                cps[i] = tmp;
+                swapped = 1;
+            }
+        }
+        if (!swapped) break;
+    }
+    if (compose) {
+        /* Composition primaire avec blocage (miroir du lexer Rust), dans l'autre tampon. */
+        uint32_t* out = nxt;
+        int64_t m = 0;
+        int64_t last_starter = -1;
+        uint8_t last_ccc = 0;
+        for (int64_t i = 0; i < n; i++) {
+            uint32_t ch = cps[i];
+            uint8_t ccc = agni_ccc_of(ch);
+            int composed = 0;
+            if (last_starter >= 0 && (last_ccc == 0 || last_ccc < ccc)) {
+                uint32_t comp = agni_hangul_compose(out[last_starter], ch);
+                if (!comp) {
+                    int64_t r = agni_find_compose(out[last_starter], ch);
+                    if (r >= 0) comp = (uint32_t)r;
+                }
+                if (comp) { out[last_starter] = comp; composed = 1; }
+            }
+            if (!composed) {
+                out[m] = ch;
+                if (ccc == 0) last_starter = m;
+                m++;
+                last_ccc = ccc;
+            }
+        }
+        n = m;
+        uint32_t* swap_tmp = cps;
+        cps = out;
+        nxt = swap_tmp;
+    }
+    uint64_t cap_out = (uint64_t)(len > 0 ? len : 1) * 8u + 64u;
+    unsigned char* tmp = (unsigned char*)agni_mmap_zero(cap_out, "unicode: tampons");
+    int64_t olen = 0;
+    for (int64_t i = 0; i < n; i++) {
+        olen += agni_utf8_encode(cps[i], tmp + olen);
+    }
+    agni_mmap_release(buf_a, cap_cps * sizeof(uint32_t));
+    agni_mmap_release(buf_b, cap_cps * sizeof(uint32_t));
+    char* res = (char*)agni_stack_alloc((uint64_t)olen + 1u);
+    memcpy(res, tmp, (size_t)olen);
+    res[olen] = '\0';
+    agni_mmap_release(tmp, cap_out);
+    if (out_len) *out_len = olen;
+    return res;
+}
+char* agni_unicode_nfd(const char* s, int64_t len, int64_t* out_len) {
+    return agni_unicode_normalize_impl(s, len, out_len, 0);
+}
+
+char* agni_unicode_nfc(const char* s, int64_t len, int64_t* out_len) {
+    return agni_unicode_normalize_impl(s, len, out_len, 1);
+}

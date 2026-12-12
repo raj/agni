@@ -855,6 +855,85 @@ pub fn normalize_nfc(input: &str) -> String {
     out.into_iter().collect()
 }
 
+/// Normalisation NFD (sous-ensemble documenté, miroir de
+/// [`normalize_nfc`]) : décompositions canoniques complètes (table) et
+/// hangul algorithmique, puis réordonnancement canonique. Aucune
+/// composition et aucun repli de ligature (compatibilité, hors NFD).
+/// Le lexing continue de normaliser en NFC ; NFD sert à l'API runtime
+/// (`unicode_nfd`) et aux tests d'équivalence des formes.
+pub fn normalize_nfd(input: &str) -> String {
+    if input.is_ascii() {
+        return input.to_string();
+    }
+    let mut chars: Vec<char> = input.chars().collect();
+    // Expansion jusqu'au point fixe : singletons canoniques, puis
+    // décompositions complètes et hangul, dans n'importe quel ordre.
+    loop {
+        let mut changed = false;
+        for ch in chars.iter_mut() {
+            while let Some(to) = crate::unicode_nfc::canonical_singleton(*ch) {
+                *ch = to;
+                changed = true;
+            }
+        }
+        let mut expanded: Vec<char> = Vec::with_capacity(chars.len());
+        for ch in chars {
+            if let Some(seq) = hangul_decompose(ch) {
+                // `'\0'` marque l'absence de jongseong final (jamais un jamo).
+                expanded.extend(seq.into_iter().filter(|c| *c != '\0'));
+                changed = true;
+            } else if let Some(seq) = crate::unicode_nfc::canonical_decomposition(ch) {
+                for cp in seq.iter().copied() {
+                    if let Some(c) = char::from_u32(cp) {
+                        expanded.push(c);
+                    }
+                }
+                changed = true;
+            } else {
+                expanded.push(ch);
+            }
+        }
+        chars = expanded;
+        if !changed {
+            break;
+        }
+    }
+    // Réordonnancement canonique : bulles adjacentes par classe.
+    for _ in 0..chars.len() {
+        let mut swapped = false;
+        for i in 1..chars.len() {
+            let a = crate::unicode_nfc::combining_class(chars[i - 1]);
+            let b = crate::unicode_nfc::combining_class(chars[i]);
+            if a > b && a != 0 && b != 0 {
+                chars.swap(i - 1, i);
+                swapped = true;
+            }
+        }
+        if !swapped {
+            break;
+        }
+    }
+    chars.into_iter().collect()
+}
+
+/// Décomposition algorithmique d'un hangul syllabique en jamos (inverse
+/// de `hangul_compose`) : `[L, V]` ou `[L, V, T]`.
+fn hangul_decompose(c: char) -> Option<[char; 3]> {
+    let cp = c as u32;
+    if !(0xAC00..=0xD7A3).contains(&cp) {
+        return None;
+    }
+    let s = cp - 0xAC00;
+    let l = char::from_u32(0x1100 + s / 588).unwrap();
+    let v = char::from_u32(0x1161 + (s % 588) / 28).unwrap();
+    let t = s % 28;
+    if t == 0 {
+        Some([l, v, '\0'])
+    } else {
+        Some([l, v, char::from_u32(0x11A7 + t).unwrap()])
+    }
+}
+
 fn hangul_compose(a: char, b: char) -> Option<char> {
     let (a, b) = (a as u32, b as u32);
     if (0x1100..=0x1112).contains(&a) && (0x1161..=0x1175).contains(&b) {
@@ -1579,5 +1658,28 @@ mod tests {
         );
         // ASCII inchangé.
         assert_eq!(normalize_nfc("abc"), "abc");
+    }
+
+    #[test]
+    fn test_nfd_normalization() {
+        // Latin : é composé -> e + accent aigu combinant.
+        assert_eq!(normalize_nfd("\u{e9}"), "e\u{301}");
+        // Décomposition récursive complète : U+1EA4 (A capitale) -> A + circumflex + aigu.
+        assert_eq!(normalize_nfd("\u{1ea4}"), "A\u{302}\u{301}");
+        // Singleton puis décomposition : U+212B -> U+00C5 -> A + ring.
+        assert_eq!(normalize_nfd("\u{212b}"), "A\u{30a}");
+        // Hangul syllabique -> jamos (L, V, T).
+        assert_eq!(normalize_nfd("\u{ac01}"), "\u{1100}\u{1161}\u{11a8}");
+        assert_eq!(normalize_nfd("\u{ac00}"), "\u{1100}\u{1161}");
+        // Devanagari : lettre précomposée avec nukta -> base + nukta.
+        assert_eq!(normalize_nfd("\u{958}"), "\u{915}\u{93c}");
+        // Réordonnancement canonique par classe combinante (220 < 230).
+        assert_eq!(normalize_nfd("a\u{301}\u{323}"), "a\u{323}\u{301}");
+        // Aller-retour : NFD puis NFC redonne la forme composée.
+        assert_eq!(
+            normalize_nfc(&normalize_nfd("\u{e9}t\u{e9}")),
+            "\u{e9}t\u{e9}"
+        );
+        assert_eq!(normalize_nfd("abc"), "abc");
     }
 }

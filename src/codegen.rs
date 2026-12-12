@@ -311,7 +311,9 @@ impl CodeGen {
         (line, col)
     }
 
-    /// Marqueur de ligne runtime (stack traces P3) au début d'une instruction.
+    /// Marqueur de position runtime (traces par cadre P3) au début d'une
+    /// instruction : met à jour la localisation du cadre courant avec
+    /// `fichier:ligne:colonne` (chaîne constante préformatée).
     fn emit_line_marker(&mut self, span: crate::diag::Span, out: &mut String) {
         if span == crate::diag::Span::NONE || span.end <= span.start {
             return;
@@ -322,10 +324,47 @@ impl CodeGen {
             return;
         }
         self.last_line_marker = Some(key);
+        let file = crate::diag::source_at(span.file)
+            .map(|(name, _)| name.to_string())
+            .unwrap_or_else(|| "?".to_string());
+        let loc = format!("{file}:{line}:{col}");
+        let idx = self.get_or_create_string(&loc);
+        let (_, byte_len) = escape_llvm_string(&loc);
         out.push_str(&format!(
-            "  call void @agni_set_line(i64 {}, i64 {})\n",
-            line, col
+            "  call void @agni_set_loc(i8* getelementptr inbounds ([{} x i8], [{} x i8]* @str.{}, i32 0, i32 0))\n",
+            byte_len + 1,
+            byte_len + 1,
+            idx
         ));
+    }
+
+    /// Empile un cadre de trace (nom de fonction extrait de la signature
+    /// `define ... @nom(...)`) à l'entrée de la fonction.
+    fn emit_frame_push(&mut self, signature: &str, out: &mut String) {
+        let Some(at) = signature.find('@') else {
+            return;
+        };
+        let rest = &signature[at + 1..];
+        let name = match rest.find('(') {
+            Some(end) => &rest[..end],
+            None => rest.trim(),
+        };
+        if name.is_empty() {
+            return;
+        }
+        let idx = self.get_or_create_string(name);
+        let (_, byte_len) = escape_llvm_string(name);
+        out.push_str(&format!(
+            "  call void @agni_frame_push(i8* getelementptr inbounds ([{} x i8], [{} x i8]* @str.{}, i32 0, i32 0))\n",
+            byte_len + 1,
+            byte_len + 1,
+            idx
+        ));
+    }
+
+    /// Dépile le cadre de trace courant (avant chaque `ret`).
+    fn emit_frame_pop(&mut self, out: &mut String) {
+        out.push_str("  call void @agni_frame_pop()\n");
     }
 
     pub fn new(debug_checks: bool) -> Self {
@@ -2926,6 +2965,9 @@ impl CodeGen {
             self.ctx.task_mark = Some(tm);
         }
 
+        // Trace par cadre : empilé avant le corps, dépilé avant chaque ret.
+        self.emit_frame_push(&signature, &mut out);
+
         prologue(self, &mut locals, &mut out)?;
 
         if !self.generate_block(body, &mut locals, &mut out)? {
@@ -3238,6 +3280,7 @@ impl CodeGen {
                     p, v, elem_size, entry_top, marks0
                 ));
                 self.emit_growable_restores(0, out);
+                self.emit_frame_pop(out);
                 out.push_str(&format!("  ret i64* {}\n", p));
                 return Ok(());
             }
@@ -3285,6 +3328,7 @@ impl CodeGen {
                 ret_slot,
                 llvm_align(&ret_type)
             ));
+            self.emit_frame_pop(out);
             out.push_str(&format!("  ret {} {}\n", ret_llvm, final_v));
             return Ok(());
         }
@@ -3292,6 +3336,7 @@ impl CodeGen {
         // 4. Rollback des क्षेत्र actifs puis retour
         self.emit_stack_restores(0, out);
         self.emit_growable_restores(0, out);
+        self.emit_frame_pop(out);
         match ret_val {
             Some(v) => out.push_str(&format!("  ret {} {}\n", ret_llvm, v)),
             None => out.push_str("  ret void\n"),
@@ -3311,6 +3356,7 @@ impl CodeGen {
             | Type::FrozenArray(_)
             | Type::DynBoundedArray(_)
             | Type::VarintArray(_)
+            | Type::Pratijna(_)
             | Type::GrowShrinkArray(_) => true,
             // Une tranche en elle-même n'exige rien : sa valeur se recopie
             // telle quelle, et le typeur refuse qu'elle vise un stockage
@@ -7685,6 +7731,11 @@ impl CodeGen {
         {
             return Ok(llvm_float32_constant(*value, text));
         }
+        // Littéral `null` vers une référence optionnelle quelconque : la
+        // valeur nulle ne dépend pas du type par défaut de l'expression.
+        if matches!(expr.kind(), ExprKind::Null) && matches!(target, Type::Ref { .. }) {
+            return Ok("null".to_string());
+        }
         self.emit_convert(&val, ty, target, out)
     }
 
@@ -8417,6 +8468,33 @@ impl CodeGen {
                     r, p, c
                 ));
                 Ok((r, Type::Int(IntKind::I64)))
+            }
+            "unicode_nfd" | "unicode_nfc" => {
+                let a = args
+                    .first()
+                    .ok_or_else(|| format!("La fonction '{func}' attend un argument"))?;
+                let target = Type::Shreni(Box::new(Type::Int(IntKind::U8)));
+                let (val, ty) = self.generate_expr_for_target(a, &target, locals, out)?;
+                let (data, len) = self.u8_family_parts(&val, &ty, out);
+                let outlen_slot = self.alloca(&Type::Int(IntKind::I64));
+                let sym = if func == "unicode_nfc" {
+                    "agni_unicode_nfc"
+                } else {
+                    "agni_unicode_nfd"
+                };
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i8* @{} (i8* {}, i64 {}, i64* {})\n",
+                    r, sym, data, len, outlen_slot
+                ));
+                let olen = self.new_reg();
+                out.push_str(&format!("  {} = load i64, i64* {}\n", olen, outlen_slot));
+                let w = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_bytes_to_shreni(i8* {}, i64 {})\n",
+                    w, r, olen
+                ));
+                Ok((w, target))
             }
             "patha_pankti" | "पठ_पङ्क्ति" => {
                 let r = self.new_reg();
@@ -9306,6 +9384,8 @@ declare void @agni_promote_finish(i64, i64)
 declare void @agni_bounds_check(i64, i64)
 declare i64* @agni_array_from_bytes(i8*, i64, i64)
 declare i64* @agni_bytes_to_shreni(i8*, i64)
+declare i8* @agni_unicode_nfd(i8*, i64, i64*)
+declare i8* @agni_unicode_nfc(i8*, i64, i64*)
 declare i64* @agni_cstr_to_shreni(i8*)
 declare i8* @agni_bytes_to_cstr(i8*, i64)
 declare i64* @agni_bytes_concat(i8*, i64, i8*, i64)
@@ -9368,6 +9448,9 @@ declare void @agni_longret_set(i64, i8*, i64)
 declare i64 @agni_longret_active()
 declare void @agni_longret_take(i8*, i64)
 declare void @agni_set_line(i64, i64)
+declare void @agni_set_loc(i8*)
+declare void @agni_frame_push(i8*)
+declare void @agni_frame_pop()
 ";
 
 fn is_push_method(m: &str) -> bool {
@@ -11076,14 +11159,15 @@ mod tests {
                 name,
                 f
             );
-            // Chaque ret est précédé de la jointure
+            // Chaque ret est précédé de la jointure (fenêtre élargie au
+            // dépilage de cadre de trace émis juste avant le ret).
             let lines: Vec<&str> = f.lines().collect();
             for (i, l) in lines.iter().enumerate() {
                 if l.trim_start().starts_with("ret ") {
                     let before = lines[..i]
                         .iter()
                         .rev()
-                        .take(4)
+                        .take(10)
                         .any(|p| p.contains("@agni_task_join_from(i64 %r"));
                     assert!(
                         before,

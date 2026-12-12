@@ -180,16 +180,101 @@ karyam string_join(parts: shreni[vakyam], sep: vakyam) -> vakyam {
     pratigaccha out;
 }
 
+// Décode le point de code UTF-8 à `i` : rend (point de code ou -1 si
+// octet invalide, largeur). Les casse ci-dessous sont Unicode (latin,
+// grec, cyrillique) ; les octets invalides sont recopiés tels quels.
+karyam vakya_decode_at(s: vakyam, i: purnanka) -> purnanka, purnanka {
+    mana n = s.dairghyam();
+    mana b0: purnanka = s[i] as purnanka;
+    yadi (b0 < 128) { pratigaccha b0, 1; }
+    parivartya need: purnanka = 0;
+    parivartya mincp: purnanka = 0;
+    parivartya cp: purnanka = 0;
+    yadi (b0 >= 194 && b0 <= 223) { need = 2; mincp = 128; cp = b0 - 192; }
+    anyatha yadi (b0 >= 224 && b0 <= 239) { need = 3; mincp = 2048; cp = b0 - 224; }
+    anyatha yadi (b0 >= 240 && b0 <= 244) { need = 4; mincp = 65536; cp = b0 - 240; }
+    yadi (need == 0 || i + need > n) { pratigaccha -1, 1; }
+    parivartya j: purnanka = 1;
+    yavat (j < need) {
+        mana bx: purnanka = s[i + j] as purnanka;
+        yadi (bx < 128 || bx > 191) { pratigaccha -1, 1; }
+        cp = cp * 64 + (bx - 128);
+        j = j + 1;
+    }
+    yadi (cp < mincp || cp > 1114111) { pratigaccha -1, 1; }
+    pratigaccha cp, need;
+}
+
+// Minuscule Unicode d'un point de code (plages traitées documentées ici ;
+// `cp` inchangé hors plages). İ (U+0130) est traité par l'appelant.
+karyam vakya_lower_cp(cp: purnanka) -> purnanka {
+    yadi (cp >= 65 && cp <= 90) { pratigaccha cp + 32; }
+    yadi (cp >= 192 && cp <= 222 && cp != 215) { pratigaccha cp + 32; }
+    yadi (cp >= 256 && cp <= 302 && cp % 2 == 0) { pratigaccha cp + 1; }
+    yadi (cp >= 313 && cp <= 327 && cp % 2 == 1) { pratigaccha cp + 1; }
+    yadi (cp >= 330 && cp <= 376 && cp % 2 == 0) { pratigaccha cp + 1; }
+    yadi (cp >= 377 && cp <= 381 && cp % 2 == 1) { pratigaccha cp + 1; }
+    yadi (cp >= 913 && cp <= 929) { pratigaccha cp + 32; }
+    yadi (cp >= 931 && cp <= 939) { pratigaccha cp + 32; }
+    yadi (cp >= 1024 && cp <= 1039) { pratigaccha cp + 80; }
+    yadi (cp >= 1040 && cp <= 1071) { pratigaccha cp + 32; }
+    pratigaccha cp;
+}
+
+// Majuscule Unicode d'un point de code (miroir de la minuscule, avec
+// ς -> Σ, ſ -> S, µ -> Μ et ı -> I).
+karyam vakya_upper_cp(cp: purnanka) -> purnanka {
+    yadi (cp >= 97 && cp <= 122) { pratigaccha cp - 32; }
+    yadi (cp >= 224 && cp <= 254 && cp != 247) { pratigaccha cp - 32; }
+    yadi (cp == 255) { pratigaccha 376; }
+    yadi (cp == 305) { pratigaccha 73; }
+    yadi (cp == 383) { pratigaccha 83; }
+    yadi (cp == 181) { pratigaccha 924; }
+    yadi (cp >= 257 && cp <= 303 && cp % 2 == 1) { pratigaccha cp - 1; }
+    yadi (cp >= 314 && cp <= 328 && cp % 2 == 0) { pratigaccha cp - 1; }
+    yadi (cp >= 331 && cp <= 382 && cp % 2 == 1) { pratigaccha cp - 1; }
+    yadi (cp >= 945 && cp <= 961) { pratigaccha cp - 32; }
+    yadi (cp == 962) { pratigaccha 931; }
+    yadi (cp >= 963 && cp <= 971) { pratigaccha cp - 32; }
+    yadi (cp >= 1072 && cp <= 1103) { pratigaccha cp - 32; }
+    yadi (cp >= 1104 && cp <= 1115) { pratigaccha cp - 80; }
+    pratigaccha cp;
+}
+
 karyam string_to_lower(s: vakyam) -> vakyam {
     mana out: shreni[u8] = [];
     parivartya i: purnanka = 0;
-    yavat (i < s.dairghyam()) {
-        parivartya b: u8 = s[i];
-        yadi (b >= 65 && b <= 90) {
-            b = (b + 32) as u8;
+    mana n = s.dairghyam();
+    yavat (i < n) {
+        mana cp, w = vakya_decode_at(s, i);
+        yadi (cp < 0) {
+            out.yojaya(s[i]);
+            i = i + 1;
+        } anyatha {
+            yadi (cp == 304) {
+                out.yojaya(105 as u8);
+                out.yojaya(204 as u8);
+                out.yojaya(135 as u8);
+            } anyatha {
+                mana cp2 = vakya_lower_cp(cp);
+                yadi (cp2 < 128) {
+                    out.yojaya(cp2 as u8);
+                } anyatha yadi (cp2 < 2048) {
+                    out.yojaya((192 + cp2 / 64) as u8);
+                    out.yojaya((128 + cp2 % 64) as u8);
+                } anyatha yadi (cp2 < 65536) {
+                    out.yojaya((224 + cp2 / 4096) as u8);
+                    out.yojaya((128 + (cp2 / 64) % 64) as u8);
+                    out.yojaya((128 + cp2 % 64) as u8);
+                } anyatha {
+                    out.yojaya((240 + cp2 / 262144) as u8);
+                    out.yojaya((128 + (cp2 / 4096) % 64) as u8);
+                    out.yojaya((128 + (cp2 / 64) % 64) as u8);
+                    out.yojaya((128 + cp2 % 64) as u8);
+                }
+            }
+            i = i + w;
         }
-        out.yojaya(b);
-        i = i + 1;
     }
     pratigaccha out;
 }
@@ -197,15 +282,43 @@ karyam string_to_lower(s: vakyam) -> vakyam {
 karyam string_to_upper(s: vakyam) -> vakyam {
     mana out: shreni[u8] = [];
     parivartya i: purnanka = 0;
-    yavat (i < s.dairghyam()) {
-        parivartya b: u8 = s[i];
-        yadi (b >= 97 && b <= 122) {
-            b = (b - 32) as u8;
+    mana n = s.dairghyam();
+    yavat (i < n) {
+        mana cp, w = vakya_decode_at(s, i);
+        yadi (cp < 0) {
+            out.yojaya(s[i]);
+            i = i + 1;
+        } anyatha {
+            mana cp2 = vakya_upper_cp(cp);
+            yadi (cp2 < 128) {
+                out.yojaya(cp2 as u8);
+            } anyatha yadi (cp2 < 2048) {
+                out.yojaya((192 + cp2 / 64) as u8);
+                out.yojaya((128 + cp2 % 64) as u8);
+            } anyatha yadi (cp2 < 65536) {
+                out.yojaya((224 + cp2 / 4096) as u8);
+                out.yojaya((128 + (cp2 / 64) % 64) as u8);
+                out.yojaya((128 + cp2 % 64) as u8);
+            } anyatha {
+                out.yojaya((240 + cp2 / 262144) as u8);
+                out.yojaya((128 + (cp2 / 4096) % 64) as u8);
+                out.yojaya((128 + (cp2 / 64) % 64) as u8);
+                out.yojaya((128 + cp2 % 64) as u8);
+            }
+            i = i + w;
         }
-        out.yojaya(b);
-        i = i + 1;
     }
     pratigaccha out;
+}
+
+// Renormalisation Unicode à l'exécution (builtins runtime) : formes
+// canoniques NFD (décomposée) et NFC (composée) d'une chaîne.
+karyam string_nfd(s: vakyam) -> vakyam {
+    pratigaccha unicode_nfd(s);
+}
+
+karyam string_nfc(s: vakyam) -> vakyam {
+    pratigaccha unicode_nfc(s);
 }
 
 // --- Parsing non-paniquant & formatage (P2 vague 19) ---

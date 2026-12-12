@@ -4,8 +4,7 @@ rupam Pt { v: purnanka }
 karyam mukhyam() -> purnanka {
     mana x = Pt { v: 41 };
     mana y = Pt { v: 7 };
-    parivartya rn: Pt? = null;
-    mana a: shreni[Pt?] = [&x, rn, &y];
+    mana a: shreni[Pt?] = [&x, null, &y];
     mana i = 0;
     yadi (a[i] != null) { mudraya("%ld\n", a[i].v); }
     yadi (a[1] != null) { mudraya("nul\n"); } anyatha { mudraya("un\n"); }

@@ -1,0 +1,20 @@
+// P3 — poignées `pratijna<T>` en conteneur : champ de structure, payload
+// d'enum et élément de tableau fixe ; l'attente lit la poignée rangée.
+rupam Slot { t: pratijna<purnanka>, tag: purnanka }
+jati Boite { pleine(pratijna<purnanka>), vide }
+karyam mukhyam() -> purnanka {
+    mana t1: pratijna<purnanka> = asamakalika { pratigaccha 20; };
+    mana t2: pratijna<purnanka> = asamakalika { pratigaccha 22; };
+    mana s = Slot { t: t1, tag: 1 };
+    mana b = Boite::pleine(t2);
+    mana paire: pratijna<purnanka>[2] = [t1, t2];
+    mana r_slot = pratikshasva(s.t);
+    mana r_paire = pratikshasva(paire[0]) + pratikshasva(paire[1]);
+    parivartya r_boite = -1;
+    pariksha b {
+        Boite::pleine(h) => { r_boite = pratikshasva(h); }
+        _ => { }
+    }
+    mudraya("%ld %ld %ld %ld\n", r_slot, r_paire, r_boite, s.tag);
+    pratigaccha 0;
+}

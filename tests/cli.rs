@@ -373,8 +373,8 @@ fn run_panic_prints_backtrace() {
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(stderr.contains("Agni Panic"), "{}", text(&o));
     assert!(
-        stderr.contains("ligne 1"),
-        "ligne Agni de l'instruction fautive attendue :\n{}",
+        stderr.contains("Trace Agni") && stderr.contains(":1:") && stderr.contains("boom"),
+        "trace par cadre avec ligne Agni attendue :\n{}",
         text(&o)
     );
     assert!(

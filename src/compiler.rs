@@ -25,6 +25,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const RUNTIME_C: &str = include_str!("../runtime/runtime.c");
+const UNICODE_DECOMP_H: &str = include_str!("../runtime/unicode_decomp.h");
+
+/// Source runtime complète : l'en-tête de tables Unicode est inliné à la
+/// place de son `#include` (le runtime est compilé seul, en temporaire).
+fn runtime_source() -> String {
+    RUNTIME_C.replacen("#include \"unicode_decomp.h\"", UNICODE_DECOMP_H, 1)
+}
 
 /// Version du compilateur, intégrée à la clé du cache du runtime.
 const AGNIC_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -244,7 +251,7 @@ impl Compiler {
             )
         })?;
         let runtime_c = tmp.path().join("agni_runtime.c");
-        fs::write(&runtime_c, RUNTIME_C)
+        fs::write(&runtime_c, runtime_source())
             .map_err(|e| format!("Impossible d'écrire le runtime C temporaire : {}", e))?;
         let runtime_ll = ensure_runtime_ll(&tmp, &runtime_c)?;
         let merged = tmp.path().join("merged.ll");
@@ -317,7 +324,7 @@ fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
         None
     } else {
         cache_dir().map(|d| {
-            let key = runtime_cache_key(RUNTIME_C, "jit-llvm", AGNIC_VERSION);
+            let key = runtime_cache_key(&runtime_source(), "jit-llvm", AGNIC_VERSION);
             d.join(format!("runtime-{key:016x}.ll"))
         })
     };
@@ -407,7 +414,7 @@ fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
     feed(AGNIC_VERSION.as_bytes());
     // Le binaire lié embarque le runtime : tout changement de `runtime.c`
     // doit invalider le cache (la version seule ne suffit pas en dev).
-    feed(RUNTIME_C.as_bytes());
+    feed(runtime_source().as_bytes());
     feed(&[debug_checks as u8]);
     feed(input_file.to_string_lossy().as_bytes());
     for f in &files {
@@ -899,7 +906,7 @@ fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, Diag> {
         return compile_runtime(tmp, gcc_flag);
     };
 
-    let key = runtime_cache_key(RUNTIME_C, gcc_flag, AGNIC_VERSION);
+    let key = runtime_cache_key(&runtime_source(), gcc_flag, AGNIC_VERSION);
     let cached = dir.join(format!("runtime-{:016x}.o", key));
     if fs::metadata(&cached)
         .map(|m| m.is_file() && m.len() > 0)
@@ -916,7 +923,7 @@ fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, Diag> {
 
 fn compile_runtime(tmp: &TempDir, gcc_flag: &str) -> Result<PathBuf, Diag> {
     let src = tmp.path().join("agni_runtime.c");
-    fs::write(&src, RUNTIME_C)
+    fs::write(&src, runtime_source())
         .map_err(|e| format!("Impossible d'écrire le runtime C temporaire : {}", e))?;
     let obj = tmp.path().join("agni_runtime.o");
     run_tool(

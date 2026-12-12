@@ -127,10 +127,9 @@ impl LspState {
             "textDocument/didOpen" => {
                 if let Some((uri, text)) = doc_opened(params) {
                     self.docs.insert(uri.clone(), text.clone());
-                    let (notif, syms) =
-                        diagnostics_notification_with_symbols(&uri, &text, self.virtual_files());
-                    self.symbols.insert(uri, syms);
-                    return vec![notif];
+                    // Multi-documents : l'ouverture peut changer les
+                    // diagnostics des autres documents ouverts l'importe.
+                    return self.refresh_all_diagnostics();
                 }
                 Vec::new()
             }
@@ -162,14 +161,8 @@ impl LspState {
                 }
                 if known {
                     self.docs.insert(uri.clone(), text.clone());
-                    let (notif, syms) =
-                        diagnostics_notification_with_symbols(&uri, &text, self.virtual_files());
-                    // En cas d'erreur temporaire en cours de saisie (ex. `p.`),
-                    // conserver les derniers symboles valides connus pour la complétion.
-                    if !syms.is_empty() || !self.symbols.contains_key(&uri) {
-                        self.symbols.insert(uri, syms);
-                    }
-                    vec![notif]
+                    // Rafraîchit aussi les documents qui importent celui-ci.
+                    self.refresh_all_diagnostics()
                 } else {
                     Vec::new()
                 }
@@ -184,11 +177,14 @@ impl LspState {
                     Some(uri) => {
                         self.docs.remove(&uri);
                         self.symbols.remove(&uri);
-                        vec![json!({
+                        let mut out = vec![json!({
                             "jsonrpc": "2.0",
                             "method": "textDocument/publishDiagnostics",
                             "params": {"uri": uri, "diagnostics": []}
-                        })]
+                        })];
+                        // Les importeurs relisent le disque : diagnostics à jour.
+                        out.extend(self.refresh_all_diagnostics());
+                        out
                     }
                     None => Vec::new(),
                 }
@@ -247,6 +243,26 @@ impl LspState {
             map.insert(canonical, text.clone());
         }
         map
+    }
+
+    /// Recalcule les diagnostics de tous les documents ouverts (l'édition
+    /// d'un module change les diagnostics de ses importeurs ouverts).
+    /// En cas d'erreur temporaire de saisie, les symboles précédents du
+    /// document sont conservés pour la complétion.
+    fn refresh_all_diagnostics(&mut self) -> Vec<Value> {
+        let uris: Vec<String> = self.docs.keys().cloned().collect();
+        let overlays = self.virtual_files();
+        let mut out = Vec::new();
+        for uri in uris {
+            let text = self.docs[&uri].clone();
+            let (notif, syms) =
+                diagnostics_notification_with_symbols(&uri, &text, overlays.clone());
+            if !syms.is_empty() || !self.symbols.contains_key(&uri) {
+                self.symbols.insert(uri, syms);
+            }
+            out.push(notif);
+        }
+        out
     }
 
     fn symbols_for(&mut self, uri: &str, text: &str) -> Vec<SymbolInfo> {
@@ -1326,6 +1342,46 @@ mod tests {
                        "contentChanges": [{"text": good}]}
         }));
         assert_eq!(out[0]["params"]["diagnostics"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn multi_document_open_refreshes_importer() {
+        // `main` importe `lib` (absent du disque) : diagnostics en erreur.
+        // L'ouverture de `lib` (buffer non enregistré) rafraîchit `main`.
+        let main_uri = "file:///tmp/opencode/lspmulti/main.ag";
+        let lib_uri = "file:///tmp/opencode/lspmulti/lib.ag";
+        let main_text =
+            "aayaata \"lib.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha valeur(); }\n";
+        let mut st = LspState::default();
+        let out = st.handle(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": main_uri, "text": main_text}}
+        }));
+        assert_eq!(out.len(), 1);
+        assert!(
+            !out[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{out:?}"
+        );
+        let lib_text = "karyam valeur() -> purnanka { pratigaccha 41; }\n";
+        let out = st.handle(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": lib_uri, "text": lib_text}}
+        }));
+        assert_eq!(out.len(), 2, "{out:?}");
+        let main_notif = out
+            .iter()
+            .find(|n| n["params"]["uri"] == main_uri)
+            .expect("notification pour main");
+        assert!(
+            main_notif["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{main_notif:?}"
+        );
     }
 
     #[test]

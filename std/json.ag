@@ -485,6 +485,62 @@ karyam json_stringify(v: Json) -> vakyam {
     };
 }
 
+// --- Pretty-print (indentation de 2 espaces par niveau) ---
+
+karyam json_indent_text(depth: purnanka) -> vakyam {
+    parivartya out: vakyam = "";
+    parivartya i: purnanka = 0;
+    yavat (i < depth) {
+        out = out + "  ";
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+
+karyam json_stringify_pretty_arr(items: shreni[Json], depth: purnanka) -> vakyam {
+    yadi (items.dairghyam() == 0) { pratigaccha "[]"; }
+    parivartya out: vakyam = "[\n";
+    parivartya i: purnanka = 0;
+    yavat (i < items.dairghyam()) {
+        yadi (i > 0) {
+            out = out + ",\n";
+        }
+        out = out + json_indent_text(depth + 1) + json_stringify_pretty_at(items[i], depth + 1);
+        i = i + 1;
+    }
+    pratigaccha out + "\n" + json_indent_text(depth) + "]";
+}
+
+karyam json_stringify_pretty_obj(pairs: shreni[JsonPair], depth: purnanka) -> vakyam {
+    yadi (pairs.dairghyam() == 0) { pratigaccha "{}"; }
+    parivartya out: vakyam = "{\n";
+    parivartya i: purnanka = 0;
+    yavat (i < pairs.dairghyam()) {
+        yadi (i > 0) {
+            out = out + ",\n";
+        }
+        out = out + json_indent_text(depth + 1) + json_quote(pairs[i].key) + ": " + json_stringify_pretty_at(pairs[i].value, depth + 1);
+        i = i + 1;
+    }
+    pratigaccha out + "\n" + json_indent_text(depth) + "}";
+}
+
+karyam json_stringify_pretty_at(v: Json, depth: purnanka) -> vakyam {
+    pratigaccha pariksha v {
+        Json::nul => json_lit("null"),
+        Json::bool(b) => json_lit(yadi b { "true" } anyatha { "false" }),
+        Json::int(n) => vakya_sankhya(n),
+        Json::float(x) => string_format_float(x, 6),
+        Json::str(t) => json_quote(t),
+        Json::arr(items) => json_stringify_pretty_arr(items, depth),
+        Json::obj(pairs) => json_stringify_pretty_obj(pairs, depth),
+    };
+}
+
+karyam json_stringify_pretty(v: Json) -> vakyam {
+    pratigaccha json_stringify_pretty_at(v, 0);
+}
+
 // --- Accès ---
 
 karyam json_get_in(pairs: shreni[JsonPair], key: vakyam) -> Option<Json> {

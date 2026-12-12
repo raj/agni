@@ -1,0 +1,16 @@
+// P3 — casse Unicode de vakya (latin/grec/cyrillique, İ spécial) et
+// renormalisation NFD/NFC à l'exécution (builtins runtime).
+aayaata "std/vakya.ag";
+karyam mukhyam() -> purnanka {
+    print(string_to_lower("CAFÉ ÀΣЖЁ"));
+    print(string_to_upper("café àσжё"));
+    mana di = string_to_lower("İ");
+    mudraya("%ld %ld %ld %ld\n", di.dairghyam(), di[0] as purnanka, di[1] as purnanka, di[2] as purnanka);
+    mana comp = "café";
+    mana dec = string_nfd(comp);
+    mana rec = string_nfc(dec);
+    mudraya("%ld %ld %ld %ld %ld %ld\n", dec.dairghyam(), dec[4] as purnanka, dec[5] as purnanka, rec.dairghyam(), string_compare(rec, comp), string_compare(dec, comp) != 0);
+    mana dev = string_nfd("क़");
+    mudraya("%ld %ld %ld %ld %ld %ld %ld\n", dev.dairghyam(), dev[0] as purnanka, dev[1] as purnanka, dev[2] as purnanka, dev[3] as purnanka, dev[4] as purnanka, dev[5] as purnanka);
+    pratigaccha 0;
+}

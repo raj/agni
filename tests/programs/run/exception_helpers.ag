@@ -1,0 +1,11 @@
+// P3 — module exception : helpers libres et propagation `return … from`.
+aayaata "std/exception.ag";
+karyam mukhyam() -> purnanka {
+    mana o = exception_ok_or(option_some(41), "absent");
+    mana pris = exception_expect_option(option_some(7), "present");
+    mana total = exception_top("21", "3");
+    mana manque = exception_top("x", "3");
+    mana ailleurs = exception_unwrap_or_else(exception_top("x", "3"), (e: purnanka) => 100);
+    mudraya("%ld %ld %ld %ld %ld %ld\n", o.unwrap_or(-1), pris, total.unwrap_or(0), manque.is_err(), manque.unwrap_err_or(0), ailleurs);
+    pratigaccha 0;
+}
