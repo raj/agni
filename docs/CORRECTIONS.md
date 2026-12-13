@@ -161,6 +161,104 @@ dictionnaire vide après 400 000 cycles distincts, mesuré), le
 `dictionnaire` gardant une capacité qui ne décroît jamais, LSP §2.6 et
 fetch §2.6 (lecture de code, non reproduits).
 
+### 0.c Troisième passe (13/12, `docs/REVUE_CODE_2026-12-13.md`)
+
+Revue complète du commit `8ddfa89` (compilateur, runtime, stdlib, LSP, CLI,
+playground, CI). Les points ci-dessous ont été reproduits par exécution
+avant correction et épinglés par un test de non-régression
+(`tests/programs/{run,fail,panic}/`, tests unitaires, `tests/cli.rs`,
+`tests/lib_api.rs`, `tests/lsp_framing.rs`, `tests/fetch_remote.rs`,
+`tests/cli_format.rs`, `playground/test_server.py`). `cargo test` est vert.
+
+**Sûreté mémoire (critiques)**
+- Type d'index `T in conteneur` (C1) : la borne est prouvée pour
+  l'argument réellement passé au paramètre conteneur (`accepts_index_arg`),
+  plus pour une homonymie chez l'appelant ; le conteneur doit être un
+  paramètre de la même signature, déclaré avant, indexable ; la preuve
+  d'un paramètre de type d'index devient un fait de flot (invalidé par un
+  appel, une réaffectation, un rétrécissement) au lieu d'une propriété du
+  type. Fixtures `index_container_*`, `index_invalidated_by_call`.
+- Raffinements de flot après effet de bord (C3) : seuls les atomes
+  postérieurs au dernier effet de bord d'une condition sont raffinés
+  (`atoms_valid_after_eval`). Fixtures `flow_side_effect_in_condition`
+  (panic), `checkfree_side_effect_condition`, `null_after_call_in_condition`.
+  Sont couverts du même mouvement deux points « Reste » de §0.b
+  (conditions à effets de bord ré-affirmées après coup, `Type::Index` cru).
+- Références relatives à pool (C4) : contrôle de longueur à chaque
+  déréférencement. Fixtures `rel_ref_pool_reassigned` (panic),
+  `rel_ref_pool_follows_content`.
+- `align(N)` (C5, et 1.5.2 de « Reste » en §0.b) : le type LLVM porte les
+  bourrages du modèle de layout (`layout_struct_types`, indices LLVM par
+  champ) ; `sizeof`/`offsetof`/accès/copies coïncident. Alignement plafonné
+  à 4096 (M2) ; élément sur-aligné refusé dans `T[..k]`, `T[varint]` et
+  les payloads. Fixtures `align_nested_struct*`, `align_*` (fail).
+- **C2 non reproduit** (huit variantes d'alias : toutes rejetées à tort
+  de traverser l'invalidation, ou protégées) : comportement épinglé par
+  `bce_alias_mutation`.
+
+**Robustesse du compilateur**
+- Profondeur de syntaxe bornée (C6) : garde unique dans le parseur
+  (`MAX_NESTING_DEPTH`), toute passe en aval est bornée par construction.
+  La bibliothèque s'exécute sur la pile du compilateur
+  (`run_on_compiler_stack`) : un appelant sur un thread ordinaire obtient un
+  diagnostic, pas un débordement. Fixtures `depth_*`.
+- `match` sur un type d'index (H1), arité des files typées (H2), symbole
+  `export` (M3), globales au-delà de la capacité du runtime (B1).
+- Génériques (M4) : `is_const` dans la clé de spécialisation ; `RelRef`,
+  `Index`, `Vidhi` résolus, substitués, unifiés ; `>>` scindé devant une
+  référence relative. Fixtures `generic_relref_*`.
+
+**Frontend**
+- NFC (H4) : décomposition complète avant composition, réordonnancement en
+  O(n log n) ; runtime et lexer auto-hébergé alignés (ligatures).
+  Fixture `unicode_nfc_runtime`.
+- Littéraux (B8) : flottant hors `double` refusé ; caractère vide ou à
+  saut de ligne brut refusé.
+- Diagnostics (B7) : descriptions par `Display`, annotation sur la cible,
+  `strip_trailing_position` sans tranche hors bornes, avertissements
+  dédupliqués en O(log n), seules les sources annotées rendues.
+- Performances (M1) : imports en O(N), expansion d'alias bornée
+  (`MAX_ALIAS_EXPANSION_NODES`), chaîne de structures en O(N)
+  (`InlineSizeChecker`).
+
+**Runtime**
+- Débordement de la pile d'appels (B2) : message Agni et code 1 (pile de
+  signal alternative, bornes par thread). Fixtures `deep_recursion_*`
+  (Linux).
+- `os_run` (B3) : recherche dans le PATH chez le parent, `execve` seul
+  dans l'enfant ; panique par `write(2)` puis `_exit`. Fixtures
+  `os_run_absolute_path`, `os_run_from_tasks`.
+- `--shared` (M6) : `agni_init` à l'entrée des fonctions `export` ; piles
+  rendues à la sortie de tout thread. Test
+  `shared_library_export_sees_globals_from_foreign_threads`.
+
+**Outils**
+- `agnic fetch` (H3) : verrou `agni.lock`, `--update-lock`, avertissement
+  sur dépendance distante transitive ; paquet mono-fichier assaini.
+- Cache (B4) : versions des outils, cible et empreinte du compilateur dans
+  les clés ; `0700` forcé.
+- `agnic format` (B6) : écriture atomique, symlinks, cause `io`.
+- LSP (B5) : cadrage borné, `-32700` au lieu d'une sortie silencieuse,
+  coalescence et recalcul sélectif.
+- Playground (M7) : environnement en liste blanche, lecture avant le
+  sémaphore, `Origin` complet.
+- CI (M8, §7) : Docker, lexer auto-hébergé, playground et `SHA256SUMS` ;
+  audit hebdomadaire ; Dependabot `cargo`/`docker` ; harnais fuzz sur la
+  pile du pilote.
+
+**Reste (documenté dans `TODO.md`)**
+- Libération des canaux et files fermés (M5) : le retrait sûr demande une
+  règle de possession côté compilateur (un lecteur peut vider une file
+  après `close`) ; bornes `pthread_*_init` vérifiées, limite documentée.
+- Point fixe interprocédural quadratique (chaîne d'appels profonde).
+- Découpage des monolithes (`check_statement`, `check_expr`,
+  `generate_*`) et unification des récursions sur le graphe de types.
+- Lexer : source gardée en trois exemplaires.
+- NFC : sous-ensemble de tables documenté (U+0345 reste tel quel : `ᾀ`
+  écrit `α` + ypogegrammeni ne recompose pas en U+1F80).
+- Dockerfile : images épinglées par digest (fait) ; workflows non
+  exécutés hors `ubuntu-latest`/`macos-latest` à vérifier par la CI.
+
 ## 1. Corrections apportées (commit `81a62ea`)
 
 - **`agnic format`** : le reflow intra-ligne est retiré (il cassait du code valide).
