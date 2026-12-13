@@ -1,0 +1,5 @@
+// Revue du 13/12 (C5) — la zone de payload d'une जाति suit le tag `i64` :
+// elle est alignée à 8 au plus.
+rupam align(16) Inner { a: purnanka }
+jati E { vide, plein(Inner) }
+karyam mukhyam() -> purnanka { pratigaccha 0; }

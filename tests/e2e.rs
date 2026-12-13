@@ -213,12 +213,15 @@ fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> 
         .collect()
 }
 
-/// Programmes `.ag` d'un répertoire, triés.
+/// Programmes `.ag` d'un répertoire, triés. Un fichier vide `<nom>.linux` à
+/// côté d'un programme le réserve à Linux : le comportement attendu n'y est
+/// vérifié que là (ex. détection d'un débordement de la pile d'appels).
 fn programs_in(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("lecture de {:?} : {}", dir, e))
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "ag"))
+        .filter(|p| cfg!(target_os = "linux") || !p.with_extension("linux").exists())
         .collect();
     v.sort();
     v

@@ -1,0 +1,16 @@
+// Revue du 13/12 (C5) — une structure `align(N)` embarquée par valeur est
+// placée par l'IR LLVM où le modèle de layout la met : `sizeof` et `offsetof`
+// disent la vérité, les accès aux champs tombent juste.
+rupam align(16) Inner { a: purnanka }
+rupam Outer { x: purnanka, inner: Inner, y: purnanka }
+karyam mukhyam() -> purnanka {
+    mana o = Outer { x: 1, inner: Inner { a: 2 }, y: 3 };
+    mudraya("sizeof=%ld inner=%ld y=%ld\n", matra(Outer), visthapanam(Outer, inner), visthapanam(Outer, y));
+    mudraya("%ld %ld %ld\n", o.x, o.inner.a, o.y);
+    o.inner.a = 20;
+    o.y = 30;
+    mudraya("%ld %ld %ld\n", o.x, o.inner.a, o.y);
+    mana c = copy(o);
+    mudraya("copie %ld %ld %ld sizeof(Inner)=%ld\n", c.x, c.inner.a, c.y, matra(Inner));
+    pratigaccha 0;
+}

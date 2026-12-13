@@ -96,6 +96,10 @@ fn suggest_name<'a>(name: &str, candidates: &'a [&str]) -> Option<&'a str> {
 #[derive(Debug, Clone)]
 pub struct FunctionSignature {
     pub param_types: Vec<Type>,
+    /// Noms des paramètres, dans l'ordre : un paramètre de type d'index
+    /// `T in conteneur` désigne par son nom le paramètre conteneur, et
+    /// l'appelant doit prouver la borne sur *l'argument* de celui-ci.
+    pub param_names: Vec<String>,
     pub return_type: Type,
 }
 
@@ -143,6 +147,8 @@ impl StructTypeInfo {
 pub struct MethodTypeInfo {
     pub return_type: Type,
     pub param_types: Vec<Type>,
+    /// Noms des paramètres (cf. [`FunctionSignature::param_names`]).
+    pub param_names: Vec<String>,
     pub origin: Origin,
 }
 
@@ -2039,7 +2045,13 @@ impl TypeChecker {
             | Type::Queue(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::VarintArray(elem) => {
                 // `T[varint]` (P3) : tout élément plat (en-tête = nombre d'éléments).
-                self.validate_type(elem, TypePos::Element, ctx)
+                self.validate_type(elem, TypePos::Element, ctx)?;
+                self.check_header_alignment(
+                    elem,
+                    16,
+                    "un tableau à en-tête varint (`T[varint]`)",
+                    &where_,
+                )
             }
             Type::FixedArray(elem, _) | Type::BoundedArray(elem, _) => {
                 self.validate_type(elem, TypePos::InlineElement, ctx)?;
@@ -2049,10 +2061,22 @@ impl TypeChecker {
                 if let std::result::Result::Err(e) = crate::ty::check_inline_size(ty, &custom) {
                     return Err(format!("Erreur de typage : {} pour {}", e, where_));
                 }
+                if matches!(ty, Type::BoundedArray(..)) {
+                    // En-tête de longueur de 8 octets devant les éléments.
+                    self.check_header_alignment(elem, 8, "un tableau borné (`T[..k]`)", &where_)?;
+                }
                 Ok(())
             }
             Type::Vidhi { params, ret } => {
                 for p in params {
+                    // Un type d'index nomme un paramètre conteneur de la
+                    // signature : un type fonction n'en a pas.
+                    if matches!(p, Type::Index { .. }) {
+                        return Err(format!(
+                            "Erreur de typage : un type d'index ('{{entier}} in {{conteneur}}') ne peut pas paramétrer un type fonction 'vidhi' pour {}",
+                            where_
+                        ));
+                    }
                     self.validate_type(p, TypePos::Param, ctx)?;
                 }
                 self.validate_type(ret, TypePos::Return, ctx)
@@ -2119,6 +2143,10 @@ impl TypeChecker {
 
     fn validate_type_defs(&self, program: &Program) -> Result<(), Diag> {
         let custom = |name: &str| self.custom_def(name);
+        // Un seul vérificateur pour tout le programme : la taille d'une
+        // structure est calculée une fois (chaîne de N structures : O(N)
+        // au lieu de O(N³)).
+        let mut sizes = crate::ty::InlineSizeChecker::new(&custom);
         for s in &program.structs {
             self.cur_file.set(s.origin.file);
             for f in &s.fields {
@@ -2129,9 +2157,7 @@ impl TypeChecker {
                 )?;
             }
             let key = qname(s.namespace.as_deref(), &s.name);
-            if let std::result::Result::Err(e) =
-                crate::ty::check_inline_size(&Type::Custom(key), &custom)
-            {
+            if let std::result::Result::Err(e) = sizes.check(&Type::Custom(key)) {
                 return Err(format!(
                     "Erreur de typage : {} pour la structure '{}'",
                     e, s.name
@@ -2142,17 +2168,14 @@ impl TypeChecker {
             self.cur_file.set(e.origin.file);
             for v in &e.variants {
                 if let Some(ty) = &v.payload_ty {
-                    self.validate_type(
-                        ty,
-                        TypePos::Payload,
-                        &format!("la valeur de la variante '{}::{}'", e.name, v.name),
-                    )?;
+                    let ctx = format!("la valeur de la variante '{}::{}'", e.name, v.name);
+                    self.validate_type(ty, TypePos::Payload, &ctx)?;
+                    // La zone de payload suit le tag `i64` : alignée à 8 au plus.
+                    self.check_header_alignment(ty, 8, "une जाति (zone de payload)", &ctx)?;
                 }
             }
             let key = qname(e.namespace.as_deref(), &e.name);
-            if let std::result::Result::Err(err) =
-                crate::ty::check_inline_size(&Type::Custom(key), &custom)
-            {
+            if let std::result::Result::Err(err) = sizes.check(&Type::Custom(key)) {
                 return Err(format!(
                     "Erreur de typage : {} pour la जाति '{}'",
                     err, e.name
@@ -2261,7 +2284,7 @@ impl TypeChecker {
 
     fn validate_params(&self, params: &[Param], owner: &str) -> Result<(), Diag> {
         let mut seen = HashSet::new();
-        for p in params {
+        for (pos, p) in params.iter().enumerate() {
             if !seen.insert(&p.name) {
                 return Err(format!(
                     "Erreur de typage : paramètre en double '{}' dans {}",
@@ -2273,8 +2296,94 @@ impl TypeChecker {
                 TypePos::Param,
                 &format!("le paramètre '{}' de {}", p.name, owner),
             )?;
+            // Type d'index `T in conteneur` (P3) : le conteneur nommé doit
+            // être un paramètre de la même signature, déclaré avant, et
+            // indexable. La preuve de bornes est établie à chaque appel, sur
+            // l'argument passé à ce paramètre : elle ne peut viser ni une
+            // variable inconnue, ni un paramètre déclaré plus loin, ni un
+            // scalaire.
+            if let Type::Index { container, .. } = &p.ty {
+                let ctx = format!("le paramètre '{}' de {}", p.name, owner);
+                let Some(container_param) = params[..pos].iter().find(|q| &q.name == container)
+                else {
+                    return Err(format!(
+                        "Erreur de typage : le type d'index de {} nomme le conteneur '{}', qui n'est pas un paramètre de la même signature déclaré avant lui",
+                        ctx, container
+                    ));
+                };
+                if !Self::is_indexable_container(&container_param.ty) {
+                    return Err(format!(
+                        "Erreur de typage : le type d'index de {} nomme le conteneur '{}', de type '{}' : un tableau est attendu",
+                        ctx, container, container_param.ty
+                    ));
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Un conteneur à en-tête (`{ i64, [k x T] }`) place ses éléments juste
+    /// après l'en-tête dans l'IR : un élément dont le modèle de layout exige
+    /// un alignement plus fort que la taille de l'en-tête y serait mal
+    /// aligné, et l'IR contredirait le modèle (`sizeof`, `offsetof`, copies).
+    /// Refusé, au bénéfice des tableaux fixes (sans en-tête) et des श्रेणी.
+    fn check_header_alignment(
+        &self,
+        elem: &Type,
+        header: u64,
+        what: &str,
+        ctx: &str,
+    ) -> Result<(), Diag> {
+        let custom = |name: &str| self.custom_def(name);
+        if let Ok((_, align)) = crate::ty::layout_size_and_align(elem, &custom)
+            && align > header
+        {
+            return Err(format!(
+                "Erreur de typage : {what} ne peut pas contenir un élément aligné à plus de {header} octets — '{elem}' en exige {align}, pour {ctx} ; un tableau fixe `T[k]` ou une श्रेणी respecte cet alignement"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Genre d'entier d'un type entier, type d'index compris (sa base) ;
+    /// `None` pour tout autre type.
+    fn int_kind(ty: &Type) -> Option<IntKind> {
+        match ty {
+            Type::Int(k) => Some(*k),
+            Type::Index { base, .. } => Self::int_kind(base),
+            _ => None,
+        }
+    }
+
+    /// [`Self::int_kind`], ou une erreur de typage (jamais un `unreachable!`
+    /// sur une entrée utilisateur).
+    fn int_kind_or_err(ty: &Type) -> Result<IntKind, Diag> {
+        Self::int_kind(ty).ok_or_else(|| {
+            format!(
+                "Erreur de typage : un type entier est attendu ici, trouvé '{}'",
+                ty
+            )
+            .into()
+        })
+    }
+
+    /// Type d'un conteneur indexable par un entier (tableau de la famille
+    /// `श्रेणी`, directement ou par référence).
+    fn is_indexable_container(ty: &Type) -> bool {
+        let inner = match ty {
+            Type::Ref { pointee, .. } => pointee.as_ref(),
+            t => t,
+        };
+        matches!(
+            inner,
+            Type::Shreni(_)
+                | Type::FixedArray(..)
+                | Type::BoundedArray(..)
+                | Type::FrozenArray(_)
+                | Type::DynBoundedArray(_)
+                | Type::VarintArray(_)
+                | Type::GrowShrinkArray(_)
+        )
     }
 
     fn register_traits(&mut self, program: &Program) -> Result<(), Diag> {
@@ -2341,6 +2450,7 @@ impl TypeChecker {
                     MethodTypeInfo {
                         return_type: method.return_type.clone(),
                         param_types: method.params.iter().map(|p| p.ty.clone()).collect(),
+                        param_names: method.params.iter().map(|p| p.name.clone()).collect(),
                         origin: method.origin,
                     },
                 );
@@ -2441,32 +2551,39 @@ impl TypeChecker {
             // `export fn` (P3) : seuls les scalaires et `T&` sont admis
             // (pas `vakyam` : sa représentation Agni `i64*` diffère de `const char*`).
             if func.exported {
-                // Le symbole publié est le nom brut : il ne doit ni entrer en
-                // collision avec une déclaration du runtime/libc (`printf`,
-                // `fflush`, `agni_*` — détecté trop tard par llc) ni être
-                // publié deux fois depuis deux espaces de noms distincts.
-                let runtime_syms: std::collections::HashSet<&str> = crate::codegen::RUNTIME_DECLS
-                    .lines()
-                    .filter_map(|l| l.strip_prefix("declare "))
-                    .filter_map(|rest| rest.split('@').nth(1))
-                    .map(|rest| rest.split(['(', ' ']).next().unwrap_or(rest))
-                    .collect();
-                if runtime_syms.contains(func.name.as_str()) {
+                // Le symbole publié est calculé par le codegen
+                // (`export_symbol` : espace de noms joint par `_`, nom
+                // manglé s'il n'est pas ASCII sûr). C'est LUI qui doit être
+                // unique et libre : comparer les noms source laissait passer
+                // `namespace agni; export fn init()` (symbole `agni_init`, du
+                // runtime) et `a::x_y` + `a_x::y` (même symbole `a_x_y`) —
+                // une IR invalide, refusée trop tard par `opt`.
+                let symbol = crate::codegen::export_symbol(func);
+                let reserved = symbol.starts_with("agni_")
+                    || matches!(symbol.as_str(), "printf" | "fflush" | "main");
+                if reserved {
                     return Err(format!(
-                        "Erreur de typage : la fonction exportée '{}' entre en collision avec un symbole du runtime/libc — choisissez un autre nom",
-                        func.name
+                        "Erreur de typage : la fonction exportée '{}' entre en collision avec un symbole du runtime, de libc ou du point d'entrée : elle publie '{}' — choisissez un autre nom ou espace de noms",
+                        func.name, symbol
                     ));
                 }
-                if program
-                    .functions
-                    .iter()
-                    .filter(|f| f.exported && f.name == func.name)
-                    .count()
-                    > 1
-                {
+                let same_symbol =
+                    |f: &Function| f.exported && crate::codegen::export_symbol(f) == symbol;
+                if program.functions.iter().filter(|f| same_symbol(f)).count() > 1 {
+                    let other = program
+                        .functions
+                        .iter()
+                        .find(|f| same_symbol(f) && !std::ptr::eq(*f, func))
+                        .map(|f| qname(f.namespace.as_deref(), &f.name))
+                        .unwrap_or_default();
                     return Err(format!(
-                        "Erreur de typage : le symbole exporté '{}' est publié par plusieurs fonctions (espaces de noms distincts) — renommez-en une",
-                        func.name
+                        "Erreur de typage : le symbole exporté '{symbol}' est publié par deux fonctions ('{}' et '{other}') — les espaces de noms sont joints au nom par '_' : renommez l'une d'elles",
+                        qname(func.namespace.as_deref(), &func.name)
+                    ));
+                }
+                if program.extern_fns.iter().any(|e| e.name == symbol) {
+                    return Err(format!(
+                        "Erreur de typage : le symbole exporté '{symbol}' est aussi déclaré externe ('बाह्यम्' / extern) : il serait à la fois défini ici et attendu d'ailleurs",
                     ));
                 }
                 for p in &func.params {
@@ -2485,6 +2602,7 @@ impl TypeChecker {
                 key,
                 FunctionSignature {
                     param_types: func.params.iter().map(|p| p.ty.clone()).collect(),
+                    param_names: func.params.iter().map(|p| p.name.clone()).collect(),
                     return_type: func.return_type.clone(),
                 },
             );
@@ -2559,6 +2677,7 @@ impl TypeChecker {
                 key,
                 FunctionSignature {
                     param_types: e.params.iter().map(|p| p.ty.clone()).collect(),
+                    param_names: e.params.iter().map(|p| p.name.clone()).collect(),
                     return_type: e.return_type.clone(),
                 },
             );
@@ -3109,6 +3228,19 @@ impl TypeChecker {
                 },
             );
         }
+        // Type d'index (`i: u32 in a`) : la borne est prouvée par l'appelant
+        // à chaque appel (sur l'argument de `a`). Ici, c'est un fait de flot
+        // ordinaire — comme après un `nishchayam` — et non une propriété du
+        // type : il est invalidé dès que `a` ou `i` est modifié, comme
+        // les autres.
+        for p in params {
+            if let Type::Index { container, .. } = &p.ty {
+                env.bounds.insert(BoundFact {
+                    container: format!("v:{container}"),
+                    index: format!("v:{}", p.name),
+                });
+            }
+        }
         let (direct_pushes, direct_shrinks, field_views) = collect_field_pushes_and_views(body);
         let container_views = collect_container_views(body);
         let param_index: HashMap<String, usize> = params
@@ -3547,13 +3679,18 @@ impl TypeChecker {
         }
         // Types d'index (P3) : conversion depuis un entier seulement si la
         // borne est prouvée pour le conteneur nommé ; déballage vers l'entier.
+        // Hors appel (déclaration, réaffectation) : les noms désignent les
+        // mêmes variables dans l'espace courant ; aux appels, la liaison
+        // conteneur ↔ argument passe par [`Self::accepts_arg`].
         if let Type::Index { container, base } = expected {
             if let Type::Index {
                 container: ac,
                 base: ab,
             } = actual
             {
-                return container == ac && Self::compatible(base, expr, ab);
+                return container == ac
+                    && Self::compatible(base, expr, ab)
+                    && Self::index_fact_holds(env, container, expr);
             }
             return Self::compatible(base, expr, actual)
                 && self.index_proven_for(env, container, expr, actual);
@@ -3660,32 +3797,120 @@ impl TypeChecker {
         }
     }
 
+    /// L'évaluation de `e` peut-elle modifier un stockage observable — et
+    /// ainsi invalider ce qu'une comparaison évaluée *avant* elle a prouvé ?
+    /// Oui pour tout appel (fonction, méthode, indirect), une attente, une
+    /// réception et un corps de bloc. Seule une lecture de longueur
+    /// (`.dairghyam()` sans argument) est tenue pour pure : c'est la forme
+    /// même des preuves de bornes (`i < a.dairghyam()`). Les autres appels
+    /// sont traités par prudence comme mutateurs, même purs.
+    fn has_side_effect(e: &Expr) -> bool {
+        match e.kind() {
+            ExprKind::Call { .. } | ExprKind::CallValue { .. } => true,
+            ExprKind::MethodCall { method, args, .. } => {
+                !(args.is_empty() && is_len_method(method))
+            }
+            ExprKind::Await(_) | ExprKind::ChanRecv(_) => true,
+            // Un corps peut contenir des instructions quelconques.
+            ExprKind::Block { .. }
+            | ExprKind::If { .. }
+            | ExprKind::ConstIf { .. }
+            | ExprKind::Match { .. } => true,
+            ExprKind::Unary { expr, .. } | ExprKind::Cast { expr, .. } => {
+                Self::has_side_effect(expr)
+            }
+            ExprKind::RefOf(inner) => Self::has_side_effect(inner),
+            ExprKind::Binary { left, right, .. }
+            | ExprKind::IndexAccess {
+                array: left,
+                index: right,
+            } => Self::has_side_effect(left) || Self::has_side_effect(right),
+            ExprKind::FieldAccess { object, .. } => Self::has_side_effect(object),
+            ExprKind::ArrayLit(es) | ExprKind::TupleLit(es) => es.iter().any(Self::has_side_effect),
+            ExprKind::RepeatLit { value, count } => {
+                Self::has_side_effect(value) || Self::has_side_effect(count)
+            }
+            ExprKind::Range { start, end, .. } => {
+                start.iter().chain(end).any(|e| Self::has_side_effect(e))
+            }
+            ExprKind::StructInit { fields, .. } => {
+                fields.iter().any(|(_, v)| Self::has_side_effect(v))
+            }
+            ExprKind::EnumVariant { payload, .. } => {
+                payload.iter().any(|e| Self::has_side_effect(e))
+            }
+            // Littéraux, variables, इदम्, null, constantes de layout ; une
+            // lambda n'est que créée ici.
+            ExprKind::Number(_)
+            | ExprKind::BigInt(_)
+            | ExprKind::FloatLit { .. }
+            | ExprKind::StringLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Variable(_)
+            | ExprKind::Idam
+            | ExprKind::SizeOf { .. }
+            | ExprKind::OffsetOf { .. }
+            | ExprKind::Lambda { .. } => false,
+        }
+    }
+
+    /// Atomes d'une chaîne de `op` (`a && b && c`, `a || b`), de gauche à
+    /// droite — l'ordre d'évaluation — situés **après le dernier effet de
+    /// bord**.
+    ///
+    /// Les raffinements de flot sont réinsérés après le typage de la
+    /// condition toute entière, alors que celle-ci s'évalue atome par atome :
+    /// ce qu'un atome prouve peut ne plus tenir quand un atome *suivant* a
+    /// des effets (`i < a.dairghyam() && a.pop() >= 0` : la longueur a
+    /// changé depuis la comparaison ; `b.r != null && vide(&b) == 0` : la
+    /// référence a pu être annulée). Pendant le typage, ces effets avaient
+    /// bien invalidé les faits ; il ne faut pas les ressusciter. Seuls les
+    /// atomes postérieurs au dernier effet — et lui-même — sont écartés.
+    fn atoms_valid_after_eval(cond: &Expr, op: BinOp) -> Vec<&Expr> {
+        fn flatten<'a>(e: &'a Expr, op: BinOp, out: &mut Vec<&'a Expr>) {
+            if let ExprKind::Binary {
+                op: o, left, right, ..
+            } = e.kind()
+                && *o == op
+            {
+                flatten(left, op, out);
+                flatten(right, op, out);
+            } else {
+                out.push(e);
+            }
+        }
+        let mut atoms = Vec::new();
+        flatten(cond, op, &mut atoms);
+        let first_valid = atoms
+            .iter()
+            .rposition(|a| Self::has_side_effect(a))
+            .map_or(0, |last| last + 1);
+        atoms[first_valid..].to_vec()
+    }
+
     /// Raffine l'état `nonnull` d'après une condition lue dans le sens
     /// `cond_true` : atome `x == null` / `x != null` sur une variable, un
     /// lieu de champs pur ou un lieu avec indice, et propositions
-    /// composées — `&&` vrai raffine les deux membres, `||` faux raffine
-    /// les deux en négatif, `!` inverse le sens (les autres combinaisons
-    /// ne prouvent rien).
+    /// composées — `&&` vrai raffine ses atomes, `||` faux raffine les siens
+    /// en négatif, `!` inverse le sens (les autres combinaisons ne prouvent
+    /// rien). Dans une chaîne, seuls les atomes encore valides après
+    /// l'évaluation complète de la condition sont raffinés
+    /// ([`Self::atoms_valid_after_eval`]).
     fn refine_null(env: &mut Env, cond: &Expr, cond_true: bool) {
         match cond.kind() {
-            ExprKind::Binary {
-                op: BinOp::And,
-                left,
-                right,
-            } => {
+            ExprKind::Binary { op: BinOp::And, .. } => {
                 if cond_true {
-                    Self::refine_null(env, left, true);
-                    Self::refine_null(env, right, true);
+                    for atom in Self::atoms_valid_after_eval(cond, BinOp::And) {
+                        Self::refine_null(env, atom, true);
+                    }
                 }
             }
-            ExprKind::Binary {
-                op: BinOp::Or,
-                left,
-                right,
-            } => {
+            ExprKind::Binary { op: BinOp::Or, .. } => {
                 if !cond_true {
-                    Self::refine_null(env, left, false);
-                    Self::refine_null(env, right, false);
+                    for atom in Self::atoms_valid_after_eval(cond, BinOp::Or) {
+                        Self::refine_null(env, atom, false);
+                    }
                 }
             }
             ExprKind::Unary {
@@ -3693,6 +3918,11 @@ impl TypeChecker {
                 expr,
             } => Self::refine_null(env, expr, !cond_true),
             ExprKind::Binary { op, left, right } => {
+                // Un atome qui contient lui-même un effet (`g(&b) == 0`) ne
+                // prouve rien sur l'état d'après.
+                if Self::has_side_effect(cond) {
+                    return;
+                }
                 // `sense` : la condition vraie prouve-t-elle le non-null ?
                 let (place, sense) = match (left.kind(), right.kind(), op) {
                     (_, ExprKind::Null, BinOp::Ne | BinOp::RefNe) => (left, true),
@@ -3702,9 +3932,7 @@ impl TypeChecker {
                     _ => return,
                 };
                 // Seul un lieu sans appel peut être raffiné : `expr_key` et
-                // `pure_place_path` refusent déjà tout lieu contenant un
-                // appel, donc un atome muté par un appel de la même
-                // condition ne peut pas être prouvé à tort.
+                // `pure_place_path` refusent tout lieu contenant un appel.
                 Self::refine_place(env, place, sense == cond_true);
             }
             _ => {}
@@ -3760,19 +3988,23 @@ impl TypeChecker {
         }
     }
 
-    /// Borne prouvée pour convertir `expr` en index du conteneur nommé ?
-    fn index_proven_for(&self, env: &Env, container: &str, expr: &Expr, actual: &Type) -> bool {
-        if let Type::Index { container: c, .. } = actual
-            && c == container
-        {
-            return true;
-        }
-        if let Some(ik) = Self::expr_key(expr)
-            && env.bounds.contains(&BoundFact {
+    /// Fait de bornes établi pour `expr` dans le conteneur nommé
+    /// `container` (une variable du même espace de noms) ?
+    fn index_fact_holds(env: &Env, container: &str, expr: &Expr) -> bool {
+        Self::expr_key(expr).is_some_and(|ik| {
+            env.bounds.contains(&BoundFact {
                 container: format!("v:{container}"),
                 index: ik,
             })
-        {
+        })
+    }
+
+    /// Borne prouvée pour convertir `expr` en index du conteneur nommé ?
+    /// Seuls les faits de flot comptent : le type d'index d'une expression
+    /// (`actual`) ne prouve rien par lui-même, il a pu être invalidé depuis
+    /// sa déclaration.
+    fn index_proven_for(&self, env: &Env, container: &str, expr: &Expr, _actual: &Type) -> bool {
+        if Self::index_fact_holds(env, container, expr) {
             return true;
         }
         if let (Some(lit), Some(info)) = (Self::int_literal(expr), env.vars.get(container))
@@ -3783,6 +4015,107 @@ impl TypeChecker {
         false
     }
 
+    /// Borne prouvée pour convertir `expr` en index du conteneur désigné par
+    /// l'expression `container` (variable, champ) — forme générale, utilisée
+    /// aux appels où le conteneur est l'argument d'un paramètre.
+    fn index_proven_for_place(&self, env: &Env, container: &Expr, expr: &Expr) -> bool {
+        if let (Some(ck), Some(ik)) = (Self::expr_key(container), Self::expr_key(expr))
+            && env.bounds.contains(&BoundFact {
+                container: ck,
+                index: ik,
+            })
+        {
+            return true;
+        }
+        if let (ExprKind::Variable(name), Some(lit)) = (container.kind(), Self::int_literal(expr))
+            && let Some(info) = env.vars.get(name)
+            && let Type::FixedArray(_, k) = info.ty
+        {
+            return lit >= 0 && (lit as u64) < k;
+        }
+        false
+    }
+
+    /// Argument passé au paramètre nommé `container` — le paramètre
+    /// conteneur d'un type d'index — `names` et `args` étant alignés.
+    fn container_arg<'a>(names: &[String], args: &'a [Expr], container: &str) -> Option<&'a Expr> {
+        names.iter().position(|n| n == container).map(|j| &args[j])
+    }
+
+    /// Argument passé à un paramètre de type d'index `T in conteneur` :
+    /// `container_arg` est l'expression passée au paramètre conteneur de
+    /// l'appelé, et la preuve doit porter sur elle — jamais sur une homonyme
+    /// de l'appelant (`f(small, i)` avec une preuve sur une autre variable
+    /// `big` ne prouve rien sur `small`). Un argument de type d'index
+    /// (`j: u32 in x`) ne transmet sa preuve que si le conteneur de l'appelé
+    /// reçoit exactement la variable `x`.
+    fn accepts_index_arg(
+        &self,
+        base: &Type,
+        container_arg: &Expr,
+        arg: &Expr,
+        actual: &Type,
+        env: &Env,
+    ) -> bool {
+        if let Type::Index {
+            container: ac,
+            base: ab,
+        } = actual
+        {
+            return matches!(container_arg.kind(), ExprKind::Variable(n) if n == ac)
+                && Self::compatible(base, arg, ab)
+                && Self::index_fact_holds(env, ac, arg);
+        }
+        Self::compatible(base, arg, actual) && self.index_proven_for_place(env, container_arg, arg)
+    }
+
+    /// Diagnostic dédié d'un argument de type d'index dont la borne n'est
+    /// pas prouvée : `None` si `expected` n'est pas un type d'index ou si
+    /// l'argument est refusé pour son type (incohérence ordinaire).
+    fn index_arg_unproven(
+        expected: &Type,
+        arg: &Expr,
+        actual: &Type,
+        container_arg: Option<&Expr>,
+        what: &str,
+    ) -> Option<Diag> {
+        let Type::Index { container, base } = expected else {
+            return None;
+        };
+        if !Self::compatible(base, arg, actual) {
+            return None;
+        }
+        let shown = match container_arg.map(|c| c.kind()) {
+            Some(ExprKind::Variable(n)) => n.clone(),
+            _ => container.clone(),
+        };
+        let mut diag = Diag::error(format!(
+            "Erreur de typage : la borne de {what} de type d'index '{expected}' n'est pas prouvée — elle doit l'être pour le conteneur réellement passé au paramètre '{container}' ('{shown}' à l'appel), pas pour une homonyme : établissez-la avant l'appel (`nishchayam(i < {shown}.dairghyam())`, garde ou type d'index)"
+        ));
+        diag.labels = vec![(arg.span, " borne non prouvée pour ce conteneur".to_string())];
+        Some(diag)
+    }
+
+    /// Contrôle d'un argument de fonction/méthode : comme [`Self::accepts`],
+    /// avec la liaison conteneur ↔ argument pour les paramètres de type
+    /// d'index (`container_arg` : l'argument du paramètre conteneur, `None`
+    /// s'il n'est pas connu).
+    fn accepts_arg(
+        &self,
+        expected: &Type,
+        arg: &Expr,
+        actual: &Type,
+        env: &Env,
+        container_arg: Option<&Expr>,
+    ) -> bool {
+        match expected {
+            Type::Index { base, .. } => {
+                container_arg.is_some_and(|c| self.accepts_index_arg(base, c, arg, actual, env))
+            }
+            _ => self.accepts(expected, arg, actual, env),
+        }
+    }
+
     /// Indexation prouvée : fait BCE, type d'index du même conteneur, ou
     /// littéral dans un tableau fixe.
     fn index_is_proven(
@@ -3791,7 +4124,7 @@ impl TypeChecker {
         array: &Expr,
         index: &Expr,
         arr_ty: &Type,
-        idx_ty: &Type,
+        _idx_ty: &Type,
     ) -> bool {
         if let (Some(ck), Some(ik)) = (Self::expr_key(array), Self::expr_key(index))
             && env.bounds.contains(&BoundFact {
@@ -3801,12 +4134,9 @@ impl TypeChecker {
         {
             return true;
         }
-        if let Type::Index { container, .. } = idx_ty
-            && let ExprKind::Variable(n) = array.kind()
-            && n == container
-        {
-            return true;
-        }
+        // Un index de type `T in conteneur` est prouvé par son fait de flot
+        // (inséré à sa déclaration), déjà couvert par la branche précédente :
+        // le type seul ne prouve rien, il a pu être invalidé.
         if let Type::FixedArray(_, k) = arr_ty
             && let Some(lit) = Self::int_literal(index)
         {
@@ -3817,22 +4147,10 @@ impl TypeChecker {
 
     /// Raffine les faits de bornes (BCE) d'une condition vraie :
     /// conjonctions de `0 <= index` (ou index non signé) et `index < len(conteneur)`.
+    /// Seuls les atomes encore valides après l'évaluation complète de la
+    /// condition sont pris en compte ([`Self::atoms_valid_after_eval`]).
     fn refine_bounds(&self, env: &mut Env, cond: &Expr) {
-        fn collect_and<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
-            if let ExprKind::Binary {
-                op: BinOp::And,
-                left,
-                right,
-            } = e.kind()
-            {
-                collect_and(left, out);
-                collect_and(right, out);
-            } else {
-                out.push(e);
-            }
-        }
-        let mut atoms = Vec::new();
-        collect_and(cond, &mut atoms);
+        let atoms = Self::atoms_valid_after_eval(cond, BinOp::And);
         let mut lowers: HashSet<String> = HashSet::new();
         let mut uppers: Vec<(String, String)> = Vec::new();
         for atom in atoms {
@@ -5104,6 +5422,16 @@ impl TypeChecker {
                     init,
                     &format!("à la déclaration de '{name}'"),
                 )?;
+                // Variable de type d'index : sa borne vient d'être prouvée
+                // par `accepts` (ou héritée du type d'index de son
+                // initialisateur) ; c'est un fait de flot, qui partage la
+                // vie des autres.
+                if let Type::Index { container, .. } = &var_ty {
+                    env.bounds.insert(BoundFact {
+                        container: format!("v:{container}"),
+                        index: format!("v:{name}"),
+                    });
+                }
                 let prov = self.mask(&var_ty, init_prov);
                 let growable = matches!(
                     var_ty,
@@ -5367,6 +5695,14 @@ impl TypeChecker {
                 // La variable est réassignée en entier : les lieux prouvés
                 // enracinés en elle ne valent plus (P2 vague 2, D4).
                 env.invalidate_root(name);
+                // Variable de type d'index : la nouvelle valeur a été prouvée
+                // dans les bornes de son conteneur par `accepts`.
+                if let Type::Index { container, .. } = &info.ty {
+                    env.bounds.insert(BoundFact {
+                        container: format!("v:{container}"),
+                        index: format!("v:{name}"),
+                    });
+                }
                 Ok(())
             }
             StatementKind::RefAssign { place, expr } => {
@@ -7353,13 +7689,8 @@ impl TypeChecker {
             }
             Pattern::Int(v) => {
                 if ty.is_integer() {
-                    Self::check_pattern_int(
-                        *v,
-                        match ty {
-                            Type::Int(k) => *k,
-                            _ => unreachable!("is_integer"),
-                        },
-                    )
+                    // Type d'index : la valeur filtrée est sa base entière.
+                    Self::check_pattern_int(*v, Self::int_kind_or_err(ty)?)
                 } else {
                     Err(format!(
                         "Erreur de typage : le motif entier '{}' ne s'applique pas au type '{}'",
@@ -7369,10 +7700,7 @@ impl TypeChecker {
             }
             Pattern::IntRange { start, end, .. } => {
                 if ty.is_integer() {
-                    let k = match ty {
-                        Type::Int(k) => *k,
-                        _ => unreachable!("is_integer"),
-                    };
+                    let k = Self::int_kind_or_err(ty)?;
                     Self::check_pattern_int(*start, k)?;
                     Self::check_pattern_int(*end, k)
                 } else {
@@ -7568,6 +7896,12 @@ impl TypeChecker {
         cx: &mut FnCtx,
     ) -> Result<(Type, Prov), Diag> {
         let (scrut_ty, scrut_prov) = self.check_expr(expr, env, cx)?;
+        // Type d'index (`u32 in a`, P3) : la valeur filtrée est sa base
+        // entière — la preuve de borne n'intervient pas dans un परीक्ष.
+        let scrut_ty = match &scrut_ty {
+            Type::Index { base, .. } => (**base).clone(),
+            t => t.clone(),
+        };
         // (type, provenance, position) du bras de référence.
         let mut result: Option<(Type, Prov, Span)> = None;
         let mut has_wildcard = false;
@@ -7801,10 +8135,8 @@ impl TypeChecker {
                 }
             }
             ty if ty.is_integer() => {
-                let k = match ty {
-                    Type::Int(k) => *k,
-                    _ => unreachable!("is_integer"),
-                };
+                // Type d'index : la valeur filtrée est sa base entière.
+                let k = Self::int_kind_or_err(ty)?;
                 for (i, arm) in arms.iter().enumerate() {
                     let mut arm_env = env.clone();
                     match &arm.pattern {
@@ -8949,7 +9281,22 @@ ExprKind::ArrayLit(elements) => {
                 let mut ds_args = Vec::new();
                 for (i, (arg, expected_ty)) in args.iter().zip(&sig.param_types).enumerate() {
                     let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
-                    if !self.accepts(expected_ty, arg, &actual_ty, env) {
+                    let container_arg = match expected_ty {
+                        Type::Index { container, .. } => {
+                            Self::container_arg(&sig.param_names, args, container)
+                        }
+                        _ => None,
+                    };
+                    if !self.accepts_arg(expected_ty, arg, &actual_ty, env, container_arg) {
+                        if let Some(diag) = Self::index_arg_unproven(
+                            expected_ty,
+                            arg,
+                            &actual_ty,
+                            container_arg,
+                            &format!("l'argument {} de la fonction '{}'", i + 1, func),
+                        ) {
+                            return Err(diag);
+                        }
                         return Err(Self::mismatch(
                             expected_ty,
                             arg,
@@ -9413,7 +9760,18 @@ ExprKind::ArrayLit(elements) => {
         let mut ds_args = Vec::new();
         for (i, (arg, expected_ty)) in args.iter().zip(&params).enumerate() {
             let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
-            if !self.accepts(expected_ty, arg, &actual_ty, env) {
+            // Un type fonction n'a pas de paramètre de type d'index (refusé
+            // à la validation) : rien à lier.
+            if !self.accepts_arg(expected_ty, arg, &actual_ty, env, None) {
+                if let Some(diag) = Self::index_arg_unproven(
+                    expected_ty,
+                    arg,
+                    &actual_ty,
+                    None,
+                    &format!("l'argument {} de l'appel indirect", i + 1),
+                ) {
+                    return Err(diag);
+                }
                 return Err(Self::mismatch(
                     expected_ty,
                     arg,
@@ -9551,7 +9909,23 @@ ExprKind::ArrayLit(elements) => {
         }
         for (i, (arg, expected_ty)) in args.iter().zip(sig.param_types.iter().skip(1)).enumerate() {
             let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
-            if !self.accepts(expected_ty, arg, &actual_ty, env) {
+            // Le receveur occupe la première place des paramètres.
+            let container_arg = match expected_ty {
+                Type::Index { container, .. } => {
+                    Self::container_arg(&sig.param_names[1..], args, container)
+                }
+                _ => None,
+            };
+            if !self.accepts_arg(expected_ty, arg, &actual_ty, env, container_arg) {
+                if let Some(diag) = Self::index_arg_unproven(
+                    expected_ty,
+                    arg,
+                    &actual_ty,
+                    container_arg,
+                    &format!("l'argument {} de l'appel UFCS '{}'", i + 2, method),
+                ) {
+                    return Err(diag);
+                }
                 return Err(Self::mismatch(
                     expected_ty,
                     arg,
@@ -10081,7 +10455,22 @@ ExprKind::ArrayLit(elements) => {
                 let mut ds_args = Vec::new();
                 for (i, (arg, expected_ty)) in args.iter().zip(&m_info.param_types).enumerate() {
                     let (actual_ty, p) = self.check_expr_as(arg, expected_ty, env, cx)?;
-                    if !self.accepts(expected_ty, arg, &actual_ty, env) {
+                    let container_arg = match expected_ty {
+                        Type::Index { container, .. } => {
+                            Self::container_arg(&m_info.param_names, args, container)
+                        }
+                        _ => None,
+                    };
+                    if !self.accepts_arg(expected_ty, arg, &actual_ty, env, container_arg) {
+                        if let Some(diag) = Self::index_arg_unproven(
+                            expected_ty,
+                            arg,
+                            &actual_ty,
+                            container_arg,
+                            &format!("l'argument {} de la méthode '{}'", i + 1, method),
+                        ) {
+                            return Err(diag);
+                        }
                         return Err(Self::mismatch(
                             expected_ty,
                             arg,

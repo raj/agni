@@ -1,0 +1,10 @@
+// Revue du 13/12 (C3) — un fait de bornes prouvé avant un effet de bord de
+// la même condition ne survit pas à cet effet : `a.pop()` réduit la longueur
+// après la comparaison, l'indexation suivante doit garder son contrôle.
+karyam mukhyam() -> purnanka {
+    mana a: purnanka[>..<] = [10, 20, 30];
+    mana i: purnanka = 2;
+    nishchayam(i >= 0 && i < a.dairghyam() && a.pop() >= 0);
+    mudraya("%ld %ld\n", a[i], a.dairghyam());
+    pratigaccha 0;
+}

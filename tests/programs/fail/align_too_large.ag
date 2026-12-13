@@ -1,0 +1,4 @@
+// Revue du 13/12 (M2) — un alignement déclaré démesuré fait exploser `opt`
+// (tué, code 137) ou planter `llc` : plafonné à la taille d'une page.
+rupam align(1048576) Gros { x: purnanka }
+karyam mukhyam() -> purnanka { pratigaccha 0; }

@@ -1,0 +1,17 @@
+// Revue du 13/12 (C3) — `b.r != null` est prouvé AVANT l'appel de `vide`,
+// qui peut annuler la référence : le corps du यदि ne peut pas la lire sans
+// nouveau rétrécissement.
+rupam Inner { v: purnanka }
+rupam Boite { r: Inner&? }
+karyam vide(b: Boite&) -> purnanka {
+    b.r .= null;
+    pratigaccha 0;
+}
+karyam mukhyam() -> purnanka {
+    mana in = Inner { v: 42 };
+    parivartya b: Boite = Boite { r: &in };
+    yadi (b.r != null && vide(&b) == 0) {
+        mudraya("%ld\n", b.r.v);
+    }
+    pratigaccha 0;
+}

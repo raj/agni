@@ -1,0 +1,16 @@
+// Revue du 13/12 (M4) — deux instanciations d'un générique qui ne diffèrent
+// que par `const` sont deux types distincts : la clé de spécialisation
+// ignorait `is_const`, et la seconde instanciation héritait de la première.
+// La fermeture `>>` (référence relative puis arguments de type) est scindée.
+rupam Holder<T> { x: purnanka, r: T }
+karyam mukhyam() -> purnanka {
+    parivartya pool: shreni[purnanka] = [10, 20, 30];
+    mana h1 = Holder<purnanka&<u32 in pool>> { x: 1, r: &pool[0] };
+    mana h2 = Holder<const purnanka&<u32 in pool>> { x: 2, r: &pool[1] };
+    mana h3 = Holder<const purnanka&<u32 in pool>> { x: 3, r: &pool[2] };
+    mana h4 = Holder<purnanka&<u32 in pool>> { x: 4, r: &pool[2] };
+    h1.r = 111;
+    h4.r = 333;
+    mudraya("%ld %ld %ld %ld %ld %ld\n", h1.x, pool[0], h2.x, h2.r, h3.r, h4.r);
+    pratigaccha 0;
+}

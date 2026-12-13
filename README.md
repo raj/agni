@@ -176,6 +176,15 @@ Les imports `"std/…"` (ex. `आयात "std/mula.ag" ;`) sont résolus dans 
 AGNI_STD_DIR=/chemin/vers/agni/std agnic run mon_programme.ag
 ```
 
+### 5. Paquets versionnés (`agnic fetch`) et verrou `agni.lock`
+Les imports versionnés (`aayaata mod from "paquet@v1";` ou `"https://…@v1"` / `"git@…@v1"`) sont installés sous `<dir>/.agni-packages/` depuis un registre local (`AGNI_PACKAGES_DIR`, défaut `<dir>/packages`) ou un dépôt git distant (clonage durci : `https`/`ssh` uniquement, configuration et hooks neutralisés, sans sous-modules ni liens symboliques) :
+```bash
+./target/release/agnic fetch mon_programme.ag                # installe et fige les dépôts distants dans agni.lock
+./target/release/agnic fetch --force mon_programme.ag        # réinstalle sans jamais accepter un commit différent
+./target/release/agnic fetch --update-lock mon_programme.ag  # accepte explicitement les nouveaux commits et met à jour agni.lock
+```
+Pour chaque dépendance distante, le commit résolu (`git rev-parse HEAD`, SHA complet) est enregistré dans `<dir>/agni.lock` (JSON déterministe à clés triées, prévu pour être committé). Toute dérive ultérieure d'un tag ou d'une branche distante est refusée (y compris avec `--force`) tant que `--update-lock` n'est pas passé explicitement. Toute dépendance distante transitive non déclarée dans le fichier source racine émet un avertissement sur `stderr` lors de son ajout au verrou. Les paquets du registre local ne sont pas verrouillés et un projet sans import distant ne crée pas d'`agni.lock`.
+
 ---
 
 ## 🧑‍💻 Développement

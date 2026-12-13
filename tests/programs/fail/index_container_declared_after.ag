@@ -1,0 +1,6 @@
+// Revue du 13/12 (C1) — le conteneur nommé par un type d'index est déclaré
+// avant lui (la borne se prouve à l'appel, sur son argument).
+karyam f(i: u32 in a, a: shreni[purnanka]) -> purnanka {
+    pratigaccha a[i];
+}
+karyam mukhyam() -> purnanka { pratigaccha 0; }

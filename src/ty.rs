@@ -17,6 +17,7 @@
 //!   flottant. Jamais l'inverse.
 
 use crate::ast::{BinOp, Expr, ExprKind, Type, UnOp};
+use std::collections::HashMap;
 
 /// Largeur et signe d'un type entier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -474,17 +475,53 @@ pub const MAX_INLINE_TYPE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Refuse un type dont la taille en ligne dépasserait
 /// [`MAX_INLINE_TYPE_BYTES`], ainsi qu'un cycle par valeur.
-pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), String> {
-    fn size(
-        ty: &Type,
-        custom: &CustomResolver<'_>,
-        visiting: &mut Vec<String>,
-    ) -> Result<Option<u64>, String> {
+pub fn check_inline_size<'a>(ty: &Type, custom: &'a CustomResolver<'a>) -> Result<(), String> {
+    InlineSizeChecker::new(custom).check(ty)
+}
+
+/// Vérification des tailles en ligne, **avec mémoire** : la taille d'une
+/// structure ou d'une जाति est calculée une fois pour toutes par
+/// vérificateur. À réutiliser pour tous les types d'un même programme.
+///
+/// Sans mémoire, une chaîne de N structures `S_i { f: S_{i-1} }` coûtait
+/// O(N³) — N vérifications, chacune O(N) de profondeur, chacune un
+/// parcours linéaire de la pile des types en cours à chaque niveau : 5 000
+/// structures demandaient 23 secondes, 10 000 ne terminaient pas.
+pub struct InlineSizeChecker<'a> {
+    custom: &'a CustomResolver<'a>,
+    /// Tailles déjà calculées, par nom de type : `None` quand le type n'a
+    /// pas de taille connue (générique non spécialisé). Les erreurs ne sont
+    /// pas mémorisées.
+    sizes: HashMap<String, Option<u64>>,
+}
+
+impl<'a> InlineSizeChecker<'a> {
+    pub fn new(custom: &'a CustomResolver<'a>) -> Self {
+        Self {
+            custom,
+            sizes: HashMap::new(),
+        }
+    }
+
+    /// Vérifie un type (mêmes règles que [`check_inline_size`]).
+    pub fn check(&mut self, ty: &Type) -> Result<(), String> {
+        if let Some(bytes) = self.size(ty, &mut Vec::new())?
+            && bytes > MAX_INLINE_TYPE_BYTES
+        {
+            return Err(format!(
+                "type trop grand pour être alloué en ligne : {} octets (maximum {})",
+                bytes, MAX_INLINE_TYPE_BYTES
+            ));
+        }
+        Ok(())
+    }
+
+    fn size(&mut self, ty: &Type, visiting: &mut Vec<String>) -> Result<Option<u64>, String> {
         match ty {
             Type::Int(k) => Ok(Some(k.bits() as u64 / 8)),
             Type::Float(FloatKind::F32) => Ok(Some(4)),
             Type::Float(FloatKind::F64) => Ok(Some(8)),
-            Type::Index { base, .. } => size(base, custom, visiting),
+            Type::Index { base, .. } => self.size(base, visiting),
             Type::RelRef { bits, .. } => Ok(Some((bits / 8) as u64)),
             Type::Satyam => Ok(Some(1)),
             Type::Nadi
@@ -499,63 +536,78 @@ pub fn check_inline_size(ty: &Type, custom: &CustomResolver<'_>) -> Result<(), S
             | Type::Vidhi { .. } => Ok(Some(8)),
             Type::Slice(_) => Ok(Some(16)),
             Type::FixedArray(elem, k) => {
-                Ok(size(elem, custom, visiting)?.map(|e| e.saturating_mul(*k)))
+                Ok(self.size(elem, visiting)?.map(|e| e.saturating_mul(*k)))
             }
-            Type::BoundedArray(elem, k) => Ok(
-                size(elem, custom, visiting)?.map(|e| 8u64.saturating_add(e.saturating_mul(*k)))
-            ),
+            Type::BoundedArray(elem, k) => Ok(self
+                .size(elem, visiting)?
+                .map(|e| 8u64.saturating_add(e.saturating_mul(*k)))),
             Type::Custom(name) => {
+                if let Some(cached) = self.sizes.get(name) {
+                    return Ok(*cached);
+                }
                 if visiting.iter().any(|n| n == name) {
                     return Err(format!("type récursif par valeur : '{}'", name));
                 }
-                match custom(name) {
-                    Some(CustomDef::Struct(fields, align)) => {
+                let Some(def) = (self.custom)(name) else {
+                    return Ok(None);
+                };
+                let bytes = match def {
+                    CustomDef::Struct(fields, align) => {
                         visiting.push(name.clone());
                         let mut offset = 0u64;
+                        let mut known = true;
                         for (_, fty) in fields {
-                            let Some(fsize) = size(fty, custom, visiting)? else {
-                                visiting.pop();
-                                return Ok(None);
-                            };
-                            let falign = fsize.clamp(1, 8);
-                            // Saturation : un débordement devient « trop grand »
-                            // au lieu de contourner silencieusement la borne.
-                            offset = offset
-                                .div_ceil(falign)
-                                .saturating_mul(falign)
-                                .saturating_add(fsize);
+                            match self.size(fty, visiting) {
+                                Ok(Some(fsize)) => {
+                                    let falign = fsize.clamp(1, 8);
+                                    // Saturation : un débordement devient « trop
+                                    // grand » au lieu de contourner silencieusement
+                                    // la borne.
+                                    offset = offset
+                                        .div_ceil(falign)
+                                        .saturating_mul(falign)
+                                        .saturating_add(fsize);
+                                }
+                                Ok(None) => {
+                                    known = false;
+                                    break;
+                                }
+                                Err(e) => {
+                                    visiting.pop();
+                                    return Err(e);
+                                }
+                            }
                         }
                         visiting.pop();
-                        let a = align.max(1);
-                        Ok(Some(offset.div_ceil(a).saturating_mul(a)))
+                        known.then(|| {
+                            let a = align.max(1);
+                            offset.div_ceil(a).saturating_mul(a)
+                        })
                     }
-                    Some(CustomDef::Enum(payloads)) => {
+                    CustomDef::Enum(payloads) => {
                         visiting.push(name.clone());
                         let mut max_payload = 0u64;
                         for pty in payloads.iter().flatten() {
-                            if let Some(psize) = size(pty, custom, visiting)? {
-                                max_payload = max_payload.max(psize);
+                            match self.size(pty, visiting) {
+                                Ok(Some(psize)) => max_payload = max_payload.max(psize),
+                                Ok(None) => {}
+                                Err(e) => {
+                                    visiting.pop();
+                                    return Err(e);
+                                }
                             }
                         }
                         visiting.pop();
                         let total = 8u64.saturating_add(max_payload);
-                        Ok(Some(total.div_ceil(8).saturating_mul(8)))
+                        Some(total.div_ceil(8).saturating_mul(8))
                     }
-                    None => Ok(None),
-                }
+                };
+                self.sizes.insert(name.clone(), bytes);
+                Ok(bytes)
             }
             Type::Shunyam | Type::Tuple(_) | Type::TypeParam(_) | Type::Generic { .. } => Ok(None),
         }
     }
-    if let Some(bytes) = size(ty, custom, &mut Vec::new())?
-        && bytes > MAX_INLINE_TYPE_BYTES
-    {
-        return Err(format!(
-            "type trop grand pour être alloué en ligne : {} octets (maximum {})",
-            bytes, MAX_INLINE_TYPE_BYTES
-        ));
-    }
-    Ok(())
 }
 
 /// Agencement d'une structure (रूपम्) : taille totale et alignement.
@@ -903,6 +955,58 @@ mod tests {
         assert_eq!(layout_field_offset(mixte_fields, "a", empty), Ok(0));
         assert_eq!(layout_field_offset(mixte_fields, "b", empty), Ok(8));
         assert!(layout_field_offset(bindu_fields, "z", empty).is_err());
+    }
+
+    #[test]
+    fn inline_size_checker_is_linear_on_struct_chains() {
+        // Revue du 13/12 (M1) : une chaîne de N structures `S_i { f: S_{i-1} }`
+        // coûtait O(N³) (5 000 : 23 s ; 10 000 : pas de terme). Avec la
+        // mémoire du vérificateur, chaque taille est calculée une fois.
+        let n = 20_000u64;
+        /// (nom, champs, alignement déclaré)
+        type StructDef = (String, Vec<(String, Type)>, u64);
+        let mut defs: Vec<StructDef> = Vec::with_capacity(n as usize + 1);
+        defs.push((
+            "S0".to_string(),
+            vec![("x".to_string(), Type::Int(IntKind::I64))],
+            0,
+        ));
+        for i in 1..n {
+            defs.push((
+                format!("S{i}"),
+                vec![("f".to_string(), Type::Custom(format!("S{}", i - 1)))],
+                0,
+            ));
+        }
+        let resolver: &CustomResolver<'_> = &|name: &str| {
+            name.strip_prefix('S')?
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| defs.get(i))
+                .map(|(_, fields, align)| CustomDef::Struct(fields.as_slice(), *align))
+        };
+        let mut checker = InlineSizeChecker::new(resolver);
+        let started = std::time::Instant::now();
+        for (key, _, _) in &defs {
+            checker
+                .check(&Type::Custom(key.clone()))
+                .unwrap_or_else(|e| panic!("{key} : {e}"));
+        }
+        // Chaque `S_i` n'a qu'un champ (le précédent) : 8 octets, mais
+        // chacun doit avoir été calculé.
+        assert_eq!(checker.sizes.len(), n as usize);
+        assert_eq!(
+            checker.size(&Type::Custom(format!("S{}", n - 1)), &mut Vec::new()),
+            Ok(Some(8))
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "trop lent : {:?}",
+            started.elapsed()
+        );
+        // Sans mémoire (une vérification par appel), le même travail est
+        // quadratique : la fonction de confort garde ce comportement borné.
+        assert!(check_inline_size(&Type::Custom("S100".to_string()), resolver).is_ok());
     }
 
     #[test]

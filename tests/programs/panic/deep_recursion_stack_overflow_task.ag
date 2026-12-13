@@ -1,0 +1,14 @@
+// Revue du 13/12 (B2) — même détection dans une tâche (pile d'appels propre
+// au thread de la tâche).
+recursive karyam descend(n: purnanka) -> purnanka {
+    mana x = n + 1;
+    mana r = descend(x);
+    pratigaccha (r + n) / 2;
+}
+karyam mukhyam() -> purnanka {
+    mana t: pratijna = asamakalika {
+        pratigaccha descend(0);
+    };
+    mana v = pratikshasva(t);
+    pratigaccha v;
+}

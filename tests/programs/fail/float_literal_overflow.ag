@@ -1,0 +1,4 @@
+// Revue du 13/12 (B8) — un littéral flottant au-delà du plus grand double
+// était accepté et valait `inf` en silence.
+nityam TROP: dashamsha = 1e9999 ;
+karyam mukhyam() -> purnanka { mudraya("%f\n", TROP); pratigaccha 0; }

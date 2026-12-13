@@ -1,0 +1,5 @@
+// Revue du 13/12 (M3) — deux fonctions de noms distincts peuvent publier le
+// même symbole C : `a::x_y` et `a_x::y` donnent tous deux `a_x_y`.
+aayaata "export_lib/a.ag";
+aayaata "export_lib/b.ag";
+karyam mukhyam() -> purnanka { pratigaccha 0; }

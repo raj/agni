@@ -1,0 +1,14 @@
+// Revue du 13/12 (C1) — la borne d'un argument de type d'index doit être
+// prouvée pour le conteneur RÉELLEMENT passé au paramètre conteneur : ici la
+// preuve porte sur `big`, mais l'appel passe `small` (un seul élément).
+checkfree karyam f(big: shreni[purnanka], i: u32 in big) -> purnanka {
+    pratigaccha big[i];
+}
+karyam mukhyam() -> purnanka {
+    mana big: shreni[purnanka] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+    mana small: shreni[purnanka] = [1];
+    mana i: u32 = 5 as u32;
+    nishchayam(i < big.dairghyam());
+    mudraya("%ld\n", f(small, i));
+    pratigaccha 0;
+}

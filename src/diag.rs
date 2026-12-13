@@ -10,14 +10,14 @@
 //! depuis un simple message ([`Diag::from`]) prend cette portion.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 /// Identifiant d'un fichier source enregistré auprès de [`intern_source`].
 pub type FileId = usize;
 
 /// Portion d'un fichier source, en octets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Span {
     pub file: FileId,
     pub start: usize,
@@ -46,22 +46,25 @@ thread_local! {
     static SOURCES: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static CURRENT: Cell<Span> = const { Cell::new(Span::NONE) };
     static WARNINGS: RefCell<Vec<(Span, String)>> = const { RefCell::new(Vec::new()) };
+    /// Clés des warnings déjà retenus : la déduplication de [`warn_at`]
+    /// reste en O(1) (un parcours linéaire par warning était quadratique
+    /// sur un fichier qui en accumule beaucoup).
+    static WARNING_KEYS: RefCell<BTreeSet<(Span, String)>> =
+        const { RefCell::new(BTreeSet::new()) };
 }
 
-/// Enregistre un warning (non bloquant, ex. code mort) à un span.
+/// Enregistre un warning (non bloquant, ex. code mort) à un span. Un même
+/// message au même endroit n'est retenu qu'une fois.
 pub fn warn_at(span: Span, message: impl Into<String>) {
     let msg = message.into();
-    WARNINGS.with(|w| {
-        let mut v = w.borrow_mut();
-        if !v.iter().any(|(s, m)| *s == span && *m == msg) {
-            v.push((span, msg));
-        }
-    });
+    if WARNING_KEYS.with(|k| k.borrow_mut().insert((span, msg.clone()))) {
+        WARNINGS.with(|w| w.borrow_mut().push((span, msg)));
+    }
 }
 
 /// Retire les warnings accumulés, formatés `fichier:ligne:colonne: message`.
 pub fn take_warnings() -> Vec<String> {
-    let warns: Vec<(Span, String)> = WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()));
+    let warns: Vec<(Span, String)> = take_warning_spans();
     warns
         .into_iter()
         .map(|(span, msg)| {
@@ -69,7 +72,13 @@ pub fn take_warnings() -> Vec<String> {
                 let srcs = srcs.borrow();
                 match srcs.get(span.file) {
                     Some((name, text)) => {
-                        let upto = &text[..span.start.min(text.len())];
+                        // `Span` est public : un début au milieu d'un
+                        // caractère multi-octet recule sur sa frontière.
+                        let mut start = span.start.min(text.len());
+                        while start > 0 && !text.is_char_boundary(start) {
+                            start -= 1;
+                        }
+                        let upto = &text[..start];
                         let line = upto.matches('\n').count() + 1;
                         let col = upto.rsplit('\n').next().unwrap_or("").chars().count() + 1;
                         (name.clone(), line, col)
@@ -105,6 +114,7 @@ pub fn sources_snapshot() -> Vec<(String, String)> {
 
 /// Warnings accumulés avec leurs spans (pour les diagnostics LSP).
 pub fn take_warning_spans() -> Vec<(Span, String)> {
+    WARNING_KEYS.with(|k| k.borrow_mut().clear());
     WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()))
 }
 
@@ -115,12 +125,43 @@ pub fn with_source_at<R>(file: FileId, f: impl FnOnce(&str, &str) -> R) -> Optio
     SOURCES.with(|srcs| srcs.borrow().get(file).map(|(name, text)| f(name, text)))
 }
 
+/// État thread-local des diagnostics : registre des sources, portion en
+/// cours, warnings accumulés. Transporté d'un thread à l'autre quand le
+/// compilateur travaille sur un thread à grande pile
+/// ([`crate::compiler::run_on_compiler_stack`]) : les identifiants de
+/// fichiers restent valables pour le thread appelant, qui rend les
+/// diagnostics.
+pub(crate) struct DiagState {
+    sources: Vec<(String, String)>,
+    current: Span,
+    warnings: Vec<(Span, String)>,
+}
+
+/// Retire l'état thread-local complet (le thread se retrouve comme après
+/// [`reset`]).
+pub(crate) fn take_state() -> DiagState {
+    DiagState {
+        sources: SOURCES.with(|s| std::mem::take(&mut *s.borrow_mut())),
+        current: CURRENT.with(|c| c.replace(Span::NONE)),
+        warnings: WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut())),
+    }
+}
+
+/// Installe un état retiré par [`take_state`] sur le thread courant, à la
+/// place du sien.
+pub(crate) fn install_state(state: DiagState) {
+    SOURCES.with(|s| *s.borrow_mut() = state.sources);
+    CURRENT.with(|c| c.set(state.current));
+    WARNINGS.with(|w| *w.borrow_mut() = state.warnings);
+}
+
 /// Oublie les fichiers enregistrés et la portion en cours. À appeler au début
 /// de chaque compilation dans un processus qui en enchaîne plusieurs (fuzzing,
 /// serveur LSP) : le registre grossit sinon à chaque source lexé.
 pub fn reset() {
     SOURCES.with(|sources| sources.borrow_mut().clear());
     WARNINGS.with(|w| w.borrow_mut().clear());
+    WARNING_KEYS.with(|k| k.borrow_mut().clear());
     set_current(Span::NONE);
 }
 
@@ -241,12 +282,18 @@ pub fn strip_trailing_position(message: &str) -> String {
     };
     let tail = &message[at + " à ".len()..];
     let digits = |s: &str| s.chars().take_while(|c| c.is_ascii_digit()).count();
+    // Chaque tranche est gardée : « à 2 », « à » ou « à 2: » doivent
+    // rendre le message tel quel, jamais paniquer (`tail[line + 1..]` sur
+    // un reste plus court était hors bornes).
     let line = digits(tail);
-    let after_col = line + 1 + digits(&tail[line + 1..]);
-    let is_position = line > 0
-        && tail[line..].starts_with(':')
-        && digits(&tail[line + 1..]) > 0
-        && after_col <= tail.len();
+    let Some(after_line) = tail.get(line..) else {
+        return message.to_string();
+    };
+    let Some(after_colon) = after_line.strip_prefix(':') else {
+        return message.to_string();
+    };
+    let after_col = line + 1 + digits(after_colon);
+    let is_position = line > 0 && digits(after_colon) > 0;
     if !is_position {
         return message.to_string();
     }
@@ -277,11 +324,17 @@ fn codespan(
     use codespan_reporting::diagnostic::{Diagnostic, Label};
     use codespan_reporting::files::SimpleFiles;
 
+    // Seuls les fichiers réellement annotés sont ajoutés (et copiés) :
+    // cloner tout le registre — un programme et ses imports — pour chaque
+    // diagnostic coûtait une copie de toutes les sources à chaque erreur.
+    let wanted: HashSet<FileId> = diag.labels.iter().map(|(span, _)| span.file).collect();
     let mut files = SimpleFiles::new();
     let mut ids = HashMap::new();
     SOURCES.with(|sources| {
-        for (id, (name, source)) in sources.borrow().iter().enumerate() {
-            ids.insert(id, files.add(name.clone(), source.clone()));
+        for id in &wanted {
+            if let Some((name, source)) = sources.borrow().get(*id) {
+                ids.insert(*id, files.add(name.clone(), source.clone()));
+            }
         }
     });
 
@@ -369,6 +422,70 @@ mod tests {
             "Erreur de syntaxe : suite"
         );
         assert_eq!(strip_trailing_position("sans position"), "sans position");
+    }
+
+    #[test]
+    fn trailing_position_never_panics_on_the_edges() {
+        // Revue du 13/12 (B7) : « à 2 », « à », « à 2: », « à 12é »…
+        for m in [
+            "x à 2",
+            "x à ",
+            "x à 2:",
+            "x à 12é",
+            "x à 2:3x",
+            "x à",
+            "à 2:3",
+            "x à 007:04 suite",
+        ] {
+            // Rendu sans panique, et seul un vrai `ligne:colonne` final est retiré.
+            let out = strip_trailing_position(m);
+            assert!(!out.is_empty(), "{m}");
+        }
+        // Sans `: ` après la position, le message est conservé tel quel.
+        assert_eq!(
+            strip_trailing_position("x à 007:04 suite"),
+            "x à 007:04 suite"
+        );
+        assert_eq!(strip_trailing_position("x à 007:04 : suite"), "x : suite");
+    }
+
+    #[test]
+    fn warnings_are_deduplicated_in_constant_time_per_warning() {
+        reset();
+        let file = intern_source("w.ag", "a\nb\n");
+        let span = Span {
+            file,
+            start: 1,
+            end: 2,
+        };
+        for _ in 0..1000 {
+            warn_at(span, "code mort");
+        }
+        warn_at(span, "autre");
+        let warns = take_warnings();
+        assert_eq!(warns.len(), 2, "{warns:?}");
+        // Après `take`, un même avertissement peut être émis de nouveau.
+        warn_at(span, "code mort");
+        assert_eq!(take_warnings().len(), 1);
+        reset();
+    }
+
+    #[test]
+    fn only_annotated_sources_are_handed_to_the_renderer() {
+        let a = intern_source("a.ag", "aaa\n");
+        let _b = intern_source("b.ag", "bbb\n");
+        let diag = Diag::error("une erreur").with_span(
+            Span {
+                file: a,
+                start: 0,
+                end: 3,
+            },
+            "",
+        );
+        let text = render(&diag);
+        assert!(text.contains("a.ag:1:1"), "{text}");
+        assert!(!text.contains("b.ag"), "{text}");
+        reset();
     }
 
     #[test]

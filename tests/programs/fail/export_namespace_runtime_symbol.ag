@@ -1,0 +1,6 @@
+// Revue du 13/12 (M3) — le symbole publié est `namespace_nom` : ici
+// `agni_init`, celui du runtime. Comparer les noms source laissait passer
+// une IR invalide, refusée trop tard par `opt`.
+namespace agni;
+export karyam init() -> purnanka { pratigaccha 1; }
+karyam mukhyam() -> purnanka { pratigaccha init(); }

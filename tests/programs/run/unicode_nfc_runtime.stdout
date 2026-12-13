@@ -1,0 +1,9 @@
+e0 a4 95 e0 a4 bc | nfd->nfc oui | e0 a4 95 e0 a4 bc
+e0 a4 96 e0 a4 bc | nfd->nfc oui | e0 a4 96 e0 a4 bc
+c3 a9 | nfd->nfc oui | c3 a9
+c3 85 | nfd->nfc oui | c3 85
+ce a9 | nfd->nfc oui | ce a9
+ea b0 81 | nfd->nfc oui | ea b0 81
+66 69 6e | nfd->nfc oui | 66 69 6e
+ed 95 9c ea b5 ad ec 96 b4 | nfd->nfc oui | ed 95 9c ea b5 ad ec 96 b4
+long: 80000 octets, tete c3 a1 cc 96 cc 96, fin cc 81 cc 81 cc 81

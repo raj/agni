@@ -1,0 +1,10 @@
+// Revue du 13/12 (H1) — un परीक्ष sur une valeur de type d'index filtre sa
+// base entière au lieu de faire paniquer le compilateur.
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20, 30];
+    mana i: u32 = 1 as u32;
+    nishchayam(i < a.dairghyam());
+    mana j: u32 in a = i;
+    pariksha j { 0 => mudraya("zero\n"), 1 => mudraya("un\n"), _ => mudraya("autre\n") }
+    pratigaccha 0;
+}

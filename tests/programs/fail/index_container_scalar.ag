@@ -1,0 +1,5 @@
+// Revue du 13/12 (C1) — le conteneur d'un type d'index est un tableau.
+karyam f(n: purnanka, i: u32 in n) -> purnanka {
+    pratigaccha i;
+}
+karyam mukhyam() -> purnanka { pratigaccha 0; }

@@ -1,0 +1,12 @@
+// Revue du 13/12 (C3) — les comparaisons situées APRÈS le dernier effet de
+// bord d'une condition restent valides : la preuve de bornes est acceptée.
+checkfree karyam lecture(a: purnanka[>..<], i: u32 in a) -> purnanka {
+    pratigaccha a[i];
+}
+karyam mukhyam() -> purnanka {
+    mana a: purnanka[>..<] = [10, 20, 30];
+    mana i: u32 = 1 as u32;
+    nishchayam(a.pop() >= 0 && i < a.dairghyam());
+    mudraya("%ld %ld\n", lecture(a, i), a.dairghyam());
+    pratigaccha 0;
+}

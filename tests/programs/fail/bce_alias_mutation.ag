@@ -1,0 +1,14 @@
+// Revue du 13/12 (C2, non reproduit) — une mutation au travers d'un alias
+// (`rb = &b`) invalide bien les faits de bornes du référent : le contrôle
+// subsiste, `checkfree` est refusé.
+rupam B { items: shreni[purnanka] }
+checkfree karyam mukhyam() -> purnanka {
+    parivartya b: B = B { items: [10, 20, 30] };
+    mana rb = &b;
+    mana i: purnanka = 2;
+    nishchayam(i < b.items.dairghyam());
+    rb.items = [99];
+    mana v = b.items[i];
+    mudraya("v=%ld len=%ld\n", v, b.items.dairghyam());
+    pratigaccha 0;
+}

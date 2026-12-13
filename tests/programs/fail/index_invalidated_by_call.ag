@@ -1,0 +1,19 @@
+// Revue du 13/12 (C1) — la preuve d'un paramètre de type d'index est un fait
+// de flot comme les autres : elle ne survit pas à un appel (l'appelé peut
+// modifier le conteneur au travers d'une référence). Elle n'est plus une
+// propriété du type, valable à jamais.
+karyam bonjour() -> purnanka {
+    mudraya("bonjour\n");
+    pratigaccha 0;
+}
+checkfree karyam somme(a: shreni[purnanka], i: u32 in a) -> purnanka {
+    mana rien = bonjour();
+    pratigaccha a[i];
+}
+karyam mukhyam() -> purnanka {
+    mana a: shreni[purnanka] = [10, 20, 30];
+    mana i: u32 = 1 as u32;
+    nishchayam(i < a.dairghyam());
+    mudraya("%ld\n", somme(a, i));
+    pratigaccha 0;
+}

@@ -1,0 +1,16 @@
+// Revue du 13/12 (C5) — une structure `align(N)` embarquée capturée par une
+// tâche est recopiée en entier (48 octets, la taille du modèle) dans un
+// alloca de 48 octets : avant, 48 octets étaient copiés dans 32.
+rupam align(16) Inner { a: purnanka }
+rupam Outer { x: purnanka, inner: Inner, y: purnanka }
+karyam mukhyam() -> purnanka {
+    mana o = Outer { x: 1, inner: Inner { a: 2 }, y: 3 };
+    mana t: pratijna<Outer> = asamakalika {
+        pratigaccha o;
+    };
+    mana c = pratikshasva(t);
+    mudraya("%ld %ld %ld %ld\n", c.x, c.inner.a, c.y, matra(Outer));
+    mana gardien: purnanka = 123456789;
+    mudraya("%ld\n", gardien);
+    pratigaccha 0;
+}

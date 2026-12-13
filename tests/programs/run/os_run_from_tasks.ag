@@ -1,0 +1,24 @@
+// Revue du 13/12 (B3) — `os_run` depuis des tâches concurrentes : l'enfant
+// né d'un `fork` dans un processus multithreadé n'appelle que des fonctions
+// sûres avant `exec` (plus de `execvp`, qui peut se bloquer sur un verrou
+// d'allocateur hérité).
+aayaata "std/os.ag";
+karyam mukhyam() -> purnanka {
+    mana total: pratijna = asamakalika {
+        mana a: purnanka = os_run("true", []);
+        mana b: purnanka = os_run("false", []);
+        pratigaccha a + b;
+    };
+    mana t2: pratijna = asamakalika {
+        mana a: purnanka = os_run("true", []);
+        mana b: purnanka = os_run("true", []);
+        pratigaccha a + b;
+    };
+    mana t3: pratijna = asamakalika {
+        mana a: purnanka = os_run("commande_inexistante_xyz", []);
+        pratigaccha a;
+    };
+    mana s = pratikshasva(total) + pratikshasva(t2) + pratikshasva(t3);
+    mudraya("somme=%ld\n", s);
+    pratigaccha 0;
+}

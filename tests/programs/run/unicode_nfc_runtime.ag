@@ -1,0 +1,57 @@
+// Revue du 13/12 (H4) — la normalisation NFC du runtime décompose complètement avant de composer : les formes précomposée et décomposée d'une même lettre (क + nukta, composition exclue) donnent les mêmes octets. Le réordonnancement reste linéaire sur une longue suite de marques (le lexer auto-hébergé normalise un fichier entier).
+karyam memes_octets(a: shreni[u8], b: shreni[u8]) -> satyam {
+    yadi (a.dairghyam() != b.dairghyam()) { pratigaccha mithya; }
+    parivartya i: purnanka = 0;
+    yavat (i < a.dairghyam()) {
+        yadi (a[i] != b[i]) { pratigaccha mithya; }
+        i = i + 1;
+    }
+    pratigaccha satyam;
+}
+karyam hexa_fin(s: shreni[u8]) -> vakyam {
+    mana chiffres = "0123456789abcdef";
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = s.dairghyam() - 6;
+    yavat (i < s.dairghyam()) {
+        yadi (i > s.dairghyam() - 6) { out.yojaya(32); }
+        out.yojaya(chiffres[(s[i] / 16) as purnanka]);
+        out.yojaya(chiffres[(s[i] % 16) as purnanka]);
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+karyam oui_non(b: satyam) -> vakyam {
+    yadi (b) { pratigaccha "oui"; }
+    pratigaccha "non";
+}
+karyam hexa(s: shreni[u8], n: purnanka) -> vakyam {
+    mana chiffres = "0123456789abcdef";
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = 0;
+    yavat (i < n && i < s.dairghyam()) {
+        yadi (i > 0) { out.yojaya(32); }
+        out.yojaya(chiffres[(s[i] / 16) as purnanka]);
+        out.yojaya(chiffres[(s[i] % 16) as purnanka]);
+        i = i + 1;
+    }
+    pratigaccha out;
+}
+karyam mukhyam() -> purnanka {
+    mana echantillons: shreni[vakyam] = ["क़", "ख़", "é", "Å", "Ω", "각", "ﬁn", "한국어"];
+    parivartya k: purnanka = 0;
+    yavat (k < echantillons.dairghyam()) {
+        mana s = copy(echantillons[k]);
+        mana nfc = unicode_nfc(s);
+        mudraya("%s | nfd->nfc %s | %s\n", hexa(s, 24), oui_non(memes_octets(nfc, unicode_nfc(unicode_nfd(s)))), hexa(nfc, 24));
+        k = k + 1;
+    }
+    mana marque: shreni[u8] = [97];
+    parivartya i: purnanka = 0;
+    yavat (i < 20000) {
+        marque.yojaya(204); marque.yojaya(129); marque.yojaya(204); marque.yojaya(150);
+        i = i + 1;
+    }
+    mana trie = unicode_nfc(marque);
+    mudraya("long: %ld octets, tete %s, fin %s\n", trie.dairghyam(), hexa(trie, 6), hexa_fin(trie));
+    pratigaccha 0;
+}

@@ -243,14 +243,19 @@ pub fn type_key(ty: &Type) -> String {
         Type::Nadi => "nadi".to_string(),
         Type::Pratijna(e) => format!("pratijna<{}>", type_key(e)),
         Type::Index { container, base } => format!("index<{} in {}>", type_key(base), container),
+        // `is_const` fait partie de la clé : deux instanciations qui ne
+        // diffèrent que par lui sont deux types distincts (l'effacement
+        // faisait rejeter à tort l'un des deux programmes par le premier
+        // arrivé).
         Type::RelRef {
             pointee,
             bits,
             signed,
             pool,
-            ..
+            is_const,
         } => format!(
-            "relref<{}&<{}{} in {}>>",
+            "relref<{}{}&<{}{} in {}>>",
+            if *is_const { "const " } else { "" },
             type_key(pointee),
             if *signed { "i" } else { "u" },
             bits,
@@ -1011,6 +1016,25 @@ impl Mono {
                 is_const: *is_const,
                 optional: *optional,
             },
+            // Référence relative et type d'index : le paramètre de type est
+            // dans le pointé (la base) ; pool et conteneur sont des noms.
+            Type::RelRef {
+                pointee,
+                bits,
+                signed,
+                pool,
+                is_const,
+            } => Type::RelRef {
+                pointee: Box::new(self.instantiate_type(pointee, subst)?),
+                bits: *bits,
+                signed: *signed,
+                pool: pool.clone(),
+                is_const: *is_const,
+            },
+            Type::Index { container, base } => Type::Index {
+                container: container.clone(),
+                base: Box::new(self.instantiate_type(base, subst)?),
+            },
             Type::Tuple(ts) => {
                 let mut out = Vec::with_capacity(ts.len());
                 for t in ts {
@@ -1495,6 +1519,23 @@ impl Mono {
                 pointee: Box::new(self.subst_type_rec(*pointee, subst)?),
                 is_const,
                 optional,
+            },
+            Type::RelRef {
+                pointee,
+                bits,
+                signed,
+                pool,
+                is_const,
+            } => Type::RelRef {
+                pointee: Box::new(self.subst_type_rec(*pointee, subst)?),
+                bits,
+                signed,
+                pool,
+                is_const,
+            },
+            Type::Index { container, base } => Type::Index {
+                container,
+                base: Box::new(self.subst_type_rec(*base, subst)?),
             },
             Type::Tuple(ts) => Type::Tuple(
                 ts.into_iter()
@@ -2946,6 +2987,24 @@ impl Mono {
                     | Builtin::QueueLen
                     | Builtin::QueueCapacity
             ) {
+                // La monomorphisation précède le typeur : une arité fautive
+                // (`queue_new<T>()`, `queue_send(q)`) reçoit son diagnostic
+                // de celui-ci (`check_queue_call`). Ici, on abaisse les
+                // arguments sans rien supposer de leur nombre — jamais un
+                // index hors bornes.
+                let want = match b {
+                    Builtin::QueueNew
+                    | Builtin::QueueClose
+                    | Builtin::QueueLen
+                    | Builtin::QueueCapacity => 1,
+                    _ => 2,
+                };
+                if args.len() != want {
+                    for a in args.iter_mut() {
+                        self.lower_expr(a, None, env)?;
+                    }
+                    return Ok(Type::Shunyam);
+                }
                 let mut queue_elem = |env: &mut LocalEnv| -> Result<Type, LowerErr> {
                     let qt = deref_type(&self.lower_expr(&mut args[0], None, env)?);
                     match qt {
@@ -3358,6 +3417,30 @@ impl Mono {
                 is_const: *is_const,
                 optional: *optional,
             },
+            Type::RelRef {
+                pointee,
+                bits,
+                signed,
+                pool,
+                is_const,
+            } => Type::RelRef {
+                pointee: Box::new(self.partial_subst(pointee, bindings)),
+                bits: *bits,
+                signed: *signed,
+                pool: pool.clone(),
+                is_const: *is_const,
+            },
+            Type::Index { container, base } => Type::Index {
+                container: container.clone(),
+                base: Box::new(self.partial_subst(base, bindings)),
+            },
+            Type::Vidhi { params, ret } => Type::Vidhi {
+                params: params
+                    .iter()
+                    .map(|t| self.partial_subst(t, bindings))
+                    .collect(),
+                ret: Box::new(self.partial_subst(ret, bindings)),
+            },
             Type::Tuple(ts) => {
                 Type::Tuple(ts.iter().map(|t| self.partial_subst(t, bindings)).collect())
             }
@@ -3384,11 +3467,20 @@ impl Mono {
             }
             return;
         }
-        // Déréférencement transparent quand le motif n'attend pas une référence.
-        if !matches!(pattern, Type::Ref { .. })
+        // Déréférencement transparent quand le motif n'attend pas une référence
+        // (une référence relative attend, elle, une prise de référence
+        // ordinaire : le pointé s'y déduit).
+        if !matches!(pattern, Type::Ref { .. } | Type::RelRef { .. })
             && let Type::Ref { pointee, .. } = actual
         {
             self.unify_type(pattern, pointee, is_lit, bindings);
+            return;
+        }
+        // De même pour un type d'index, vu comme sa base entière.
+        if !matches!(pattern, Type::Index { .. })
+            && let Type::Index { base, .. } = actual
+        {
+            self.unify_type(pattern, base, is_lit, bindings);
             return;
         }
         match (pattern, actual) {
@@ -3425,6 +3517,30 @@ impl Mono {
             }
             (Type::Ref { pointee: p, .. }, Type::Ref { pointee: a, .. }) => {
                 self.unify_type(p, a, is_lit, bindings)
+            }
+            (Type::RelRef { pointee: p, .. }, Type::RelRef { pointee: a, .. }) => {
+                self.unify_type(p, a, is_lit, bindings)
+            }
+            // Un champ référence relative s'initialise depuis une prise de
+            // référence ordinaire (`r: &pool[1]`) : le pointé se déduit.
+            (Type::RelRef { pointee: p, .. }, Type::Ref { pointee: a, .. }) => {
+                self.unify_type(p, a, is_lit, bindings)
+            }
+            (Type::Index { base: p, .. }, a) => self.unify_type(p, a, is_lit, bindings),
+            (
+                Type::Vidhi {
+                    params: ps,
+                    ret: pr,
+                },
+                Type::Vidhi {
+                    params: as_,
+                    ret: ar,
+                },
+            ) if ps.len() == as_.len() => {
+                for (p, a) in ps.iter().zip(as_.iter()) {
+                    self.unify_type(p, a, is_lit, bindings);
+                }
+                self.unify_type(pr, ar, is_lit, bindings);
             }
             (Type::Tuple(ps), Type::Tuple(as_)) if ps.len() == as_.len() => {
                 for (p, a) in ps.iter().zip(as_.iter()) {

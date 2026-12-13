@@ -1,0 +1,9 @@
+// Revue du 13/12 (C5) — un tableau borné `T[..k]` porte un en-tête de
+// 8 octets : un élément aligné à plus de 8 octets n'y aurait pas son
+// alignement (et l'IR contredirait le modèle). Tableau fixe ou श्रेणी à la place.
+rupam align(16) Inner { a: purnanka }
+karyam mukhyam() -> purnanka {
+    mana b: Inner[..2] = [Inner { a: 1 }, Inner { a: 2 }];
+    mudraya("%ld\n", b[1].a);
+    pratigaccha 0;
+}

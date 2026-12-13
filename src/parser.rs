@@ -18,6 +18,75 @@ fn token_to_name(tok: &Token) -> Option<String> {
     }
 }
 
+/// Nature d'une expression, pour les messages d'erreur (jamais son dump
+/// interne : `Span { file: 0, … }` ne dit rien à l'utilisateur).
+fn describe_expr(kind: &ExprKind) -> &'static str {
+    match kind {
+        ExprKind::Number(_) | ExprKind::BigInt(_) => "un littéral entier",
+        ExprKind::FloatLit { .. } => "un littéral flottant",
+        ExprKind::StringLit(_) => "un littéral de chaîne",
+        ExprKind::BoolLit(_) => "un littéral booléen",
+        ExprKind::Null => "la littérale null",
+        ExprKind::Idam => "इदम् (idam)",
+        ExprKind::Unary { .. } => "une opération unaire",
+        ExprKind::Binary { .. } => "une opération binaire",
+        ExprKind::Cast { .. } => "une conversion `as`",
+        ExprKind::RefOf(_) => "une prise de référence `&…`",
+        ExprKind::Call { .. } | ExprKind::CallValue { .. } => "un appel de fonction",
+        ExprKind::MethodCall { .. } => "un appel de méthode",
+        ExprKind::StructInit { .. } | ExprKind::EnumVariant { .. } => {
+            "une construction de structure ou de variante"
+        }
+        ExprKind::ArrayLit(_) | ExprKind::RepeatLit { .. } | ExprKind::TupleLit(_) => {
+            "un littéral de tableau ou de n-uplet"
+        }
+        ExprKind::Block { .. } => "un bloc",
+        ExprKind::If { .. } | ExprKind::ConstIf { .. } => "un conditionnel",
+        ExprKind::Match { .. } => "un filtrage परीक्ष",
+        ExprKind::Range { .. } => "un intervalle",
+        ExprKind::Lambda { .. } => "une lambda",
+        ExprKind::Await(_) => "une attente de tâche",
+        ExprKind::ChanRecv(_) => "une réception sur canal",
+        ExprKind::SizeOf { .. } | ExprKind::OffsetOf { .. } => "une constante de layout",
+        ExprKind::Variable(_) | ExprKind::FieldAccess { .. } | ExprKind::IndexAccess { .. } => {
+            "une variable, un champ ou un élément"
+        }
+    }
+}
+
+/// Erreur « cible d'assignation invalide » : nature de la cible en clair et
+/// annotation sur la cible elle-même (pas sur le terminateur qui la suit).
+fn invalid_assign_target(target: &Expr, what: &str) -> Diag {
+    let mut diag = diag_at(
+        target.span,
+        format!(
+            "Cible d'{what} invalide : {} — une variable, un champ ou un élément de tableau est attendu",
+            describe_expr(&target.kind)
+        ),
+    );
+    diag.labels[0].1 = "ne peut pas être affecté".to_string();
+    diag
+}
+
+/// Erreur réduite à son message, annotée sur `span` et rien d'autre (la
+/// portion « en cours » — souvent le terminateur qui suit — n'est pas
+/// répétée comme annotation secondaire muette).
+fn diag_at(span: Span, message: String) -> Diag {
+    let mut diag = Diag::error(message);
+    diag.labels = vec![(span, String::new())];
+    diag
+}
+
+/// Erreur « élément inattendu au niveau supérieur » : le jeton est décrit
+/// par son texte (`Display`), pas par sa forme interne.
+fn unexpected_item(tok: &Token) -> Diag {
+    format!(
+        "Élément inattendu au niveau supérieur : {} à {}:{}",
+        tok.kind, tok.line, tok.col
+    )
+    .into()
+}
+
 fn is_reserved_type_name(s: &str) -> bool {
     matches!(
         s,
@@ -104,24 +173,25 @@ fn resolve_import_path(path_str: &str, base_dir: Option<&Path>) -> PathBuf {
     resolve_import_path_in(path_str, base_dir, &std_dir())
 }
 
-/// Résolution d'un import versionné `nom from "source@version"`
-/// (P2 vague 28) : la version est validée (`v?N(.N)*`) puis ignorée
-/// en résolution locale — la source désigne un répertoire de
-/// paquet `<source>/<nom>.ag` (ou un fichier direct si `.ag`).
-fn resolve_versioned_import(
-    source: &str,
-    nom: &str,
-    base_dir: Option<&Path>,
-) -> Result<PathBuf, String> {
-    resolve_versioned_import_in(source, nom, base_dir, &std_dir())
-}
-
-fn resolve_versioned_import_in(
+/// Candidats de résolution d'un import versionné `nom from "source@version"`
+/// (P2 vague 28), par ordre de priorité : la version est validée
+/// (`v?N(.N)*`) puis ignorée en résolution locale — le premier candidat est
+/// le chemin du source (paquet `<source>/<nom>.ag`, ou fichier direct si
+/// `.ag`), viennent ensuite les paquets installés dans le `.agni-packages`
+/// du dossier importeur puis de ses ancêtres (un paquet installé importe
+/// transitivement ses dépendances, qui sont ses frères dans le
+/// `.agni-packages` du projet). Chemin d'installation construit par
+/// [`crate::fetch::package_install_path`], seule source de vérité.
+///
+/// Source de vérité partagée par le parseur et le serveur LSP (graphe
+/// d'imports) : toute divergence entre les deux ferait diagnostiquer par le
+/// LSP un autre fichier que celui que compile `agnic`.
+pub(crate) fn versioned_import_candidates_in(
     source: &str,
     nom: &str,
     base_dir: Option<&Path>,
     std_dir: &Path,
-) -> Result<PathBuf, String> {
+) -> Result<Vec<PathBuf>, String> {
     let Some((repo, version)) = source.rsplit_once('@') else {
         return std::result::Result::Err(format!(
             "import versionné invalide : '{source}' ne contient pas de '@version' (ex. \"repo@v1\")"
@@ -146,49 +216,71 @@ fn resolve_versioned_import_in(
             "import versionné invalide : source '{repo}' non autorisée dans '{source}'"
         ));
     }
+    let mut candidates = Vec::new();
     if repo.ends_with(".ag") {
-        let primary = resolve_import_path_in(repo, base_dir, std_dir);
-        if primary.exists() {
-            return Ok(primary);
-        }
-        if let Some(base) = base_dir {
-            let stem = repo.strip_suffix(".ag").unwrap();
-            // `.agni-packages` du dossier importeur, puis de ses ancêtres :
-            // un paquet installé importe transitivement ses dépendances, qui
-            // sont ses frères dans le `.agni-packages` du projet.
-            for anc in base.ancestors() {
-                let installed = anc
-                    .join(".agni-packages")
-                    .join(format!("{stem}@{version}.ag"));
-                if installed.exists() {
-                    return Ok(installed);
-                }
-            }
-        }
-        return Ok(primary);
-    }
-    let primary = resolve_import_path_in(&format!("{repo}/{nom}.ag"), base_dir, std_dir);
-    if primary.exists() {
-        return Ok(primary);
+        candidates.push(resolve_import_path_in(repo, base_dir, std_dir));
+    } else {
+        candidates.push(resolve_import_path_in(
+            &format!("{repo}/{nom}.ag"),
+            base_dir,
+            std_dir,
+        ));
     }
     if let Some(base) = base_dir {
         for anc in base.ancestors() {
-            let installed = anc
-                .join(".agni-packages")
-                .join(format!(
-                    "{}@{version}",
-                    crate::fetch::sanitized_package_name(repo)
-                ))
-                .join(format!("{nom}.ag"));
-            if installed.exists() {
-                return Ok(installed);
-            }
+            let installed = crate::fetch::package_install_path(anc, repo, version);
+            // Paquet répertoire : le module importé y est `<nom>.ag`.
+            candidates.push(if repo.ends_with(".ag") {
+                installed
+            } else {
+                installed.join(format!("{nom}.ag"))
+            });
         }
     }
-    Ok(primary)
+    Ok(candidates)
 }
 
-fn resolve_import_path_in(path_str: &str, base_dir: Option<&Path>, std_dir: &Path) -> PathBuf {
+/// Résolution d'un import versionné `nom from "source@version"`
+/// (P2 vague 28) : le premier candidat existant de
+/// [`versioned_import_candidates_in`].
+fn resolve_versioned_import(
+    source: &str,
+    nom: &str,
+    base_dir: Option<&Path>,
+) -> Result<PathBuf, String> {
+    resolve_versioned_import_in(source, nom, base_dir, &std_dir())
+}
+
+fn resolve_versioned_import_in(
+    source: &str,
+    nom: &str,
+    base_dir: Option<&Path>,
+    std_dir: &Path,
+) -> Result<PathBuf, String> {
+    let candidates = versioned_import_candidates_in(source, nom, base_dir, std_dir)?;
+    // Premier candidat existant ; sinon le chemin du source (pour un
+    // diagnostic qui désigne where le module était attendu).
+    Ok(candidates
+        .iter()
+        .find(|p| p.exists())
+        .cloned()
+        .unwrap_or_else(|| candidates[0].clone()))
+}
+
+/// Résolution d'un chemin d'आयात (import) :
+/// - chemin absolu : tel quel ;
+/// - préfixe `std/` : relatif au répertoire de la bibliothèque standard ;
+/// - sinon : relatif au répertoire du fichier qui importe (`base_dir`).
+///
+/// Il n'y a PAS de repli sur le répertoire courant : la compilation ne dépend
+/// pas de l'endroit d'où l'on lance `agnic`. (Sans `base_dir`, cas des tests
+/// unitaires qui parsent une chaîne, le chemin est pris tel quel.) Partagé
+/// avec le serveur LSP, qui doit désigner les mêmes fichiers.
+pub(crate) fn resolve_import_path_in(
+    path_str: &str,
+    base_dir: Option<&Path>,
+    std_dir: &Path,
+) -> PathBuf {
     let raw_path = Path::new(path_str);
     if raw_path.is_absolute() {
         return raw_path.to_path_buf();
@@ -202,6 +294,39 @@ fn resolve_import_path_in(path_str: &str, base_dir: Option<&Path>, std_dir: &Pat
     }
 }
 
+/// Profondeur d'imbrication maximale acceptée par le parseur.
+///
+/// L'unité est le pas de descente du parseur : instruction, expression
+/// parenthésée ou en argument, préfixe unaire, conversion `as`, opération
+/// binaire enchaînée, suffixe `.f` / `[i]` / `(…)`, type, suffixe de type,
+/// motif, import — soit, à une unité près, la profondeur de l'arbre
+/// construit. Le compteur ne la sous-estime jamais : il borne aussi la
+/// propre récursion du parseur, dont la pile doit l'être autant que celle
+/// des passes suivantes.
+///
+/// Le parseur, le résolveur, le typeur, le codegen et les `Drop` dérivés de
+/// l'AST descendent tous récursivement : sans borne, un source forgé
+/// (200 000 parenthèses, ou autant de `+`) fait déborder la pile — un abort
+/// du compilateur ou du serveur LSP, sans diagnostic — et le seuil dépend
+/// de la pile du thread appelant. Un AST qui respecte cette limite est
+/// borné pour toutes les passes suivantes, qui n'ont pas besoin de garde
+/// propre. Seules deux récursions ne viennent pas de la syntaxe : celle de
+/// `const_eval` (évaluations imbriquées, qui a sa propre borne) et le
+/// calcul de layout des types, dont la profondeur est le nombre de types
+/// d'une chaîne de champs — lui-même borné par la taille du source.
+///
+/// Marge mesurée : le corpus du dépôt n'excède pas 24 unités, et des
+/// programmes de 4 096 niveaux compilent en debug comme en release sur le
+/// thread à grande pile du pilote (512 Mio).
+pub const MAX_NESTING_DEPTH: usize = 1024;
+
+/// Alignement maximal déclarable `align(N)` (puissance de deux). Au-delà,
+/// le bourrage du type fait exploser `opt` (tué par manque de mémoire) ou
+/// faire planter `llc` : mesuré dès 65 536, pour quelques lignes de source.
+/// 4 096 (une page) couvre les usages réels — ligne de cache, vecteurs,
+/// pages — et compile en -O0 comme en -O2.
+pub const MAX_DECLARED_ALIGN: u64 = 4096;
+
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -210,7 +335,9 @@ pub struct Parser {
     /// chemin canonisé -> source, prioritaire sur le disque.
     overlays: Rc<HashMap<PathBuf, String>>,
     imported_files: Rc<RefCell<HashSet<PathBuf>>>,
-    import_stack: Vec<PathBuf>,
+    /// Fichiers en cours d'analyse (chaîne d'imports), partagé avec les
+    /// sous-parseurs : détection des imports circulaires.
+    import_stack: Rc<RefCell<HashSet<PathBuf>>>,
     /// Profondeur de boucles 'यावत्' (while) imbriquées en cours de parsing :
     /// 'त्यज' (tyaj / break) et 'पुनः' (punah / continue) ne sont valides
     /// qu'à l'intérieur d'une boucle. Remis à zéro dans les corps abaissés
@@ -225,23 +352,19 @@ pub struct Parser {
     /// Jeton synthétique dédoublé (ex. `>>` ou `>=` en fermeture d'arguments de
     /// type `<...>`), consommé avant `tokens[pos]`.
     pending_tok: Option<Token>,
+    /// Profondeur d'imbrication en cours (voir [`MAX_NESTING_DEPTH`]).
+    depth: usize,
 }
 
 impl Parser {
-    #[allow(dead_code)]
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self {
+        Self::build(
             tokens,
-            pos: 0,
-            base_dir: None,
-            overlays: Rc::new(HashMap::new()),
-            imported_files: Rc::new(RefCell::new(HashSet::new())),
-            import_stack: Vec::new(),
-            loop_depth: 0,
-            last_stmt_was_value: false,
-            current_namespace: None,
-            pending_tok: None,
-        }
+            None,
+            Rc::new(HashMap::new()),
+            Rc::new(RefCell::new(HashSet::new())),
+            Rc::new(RefCell::new(HashSet::new())),
+        )
     }
 
     /// Fournit des textes de fichiers importés (buffers ouverts du LSP).
@@ -251,18 +374,80 @@ impl Parser {
     }
 
     pub fn with_base_dir(tokens: Vec<Token>, base_dir: PathBuf) -> Self {
+        Self::build(
+            tokens,
+            Some(base_dir),
+            Rc::new(HashMap::new()),
+            Rc::new(RefCell::new(HashSet::new())),
+            Rc::new(RefCell::new(HashSet::new())),
+        )
+    }
+
+    /// Constructeur unique. Les jetons sont sanitisés : la chaîne du
+    /// parseur suppose toujours un `Eof` final (un appelant de la
+    /// bibliothèque peut passer un vecteur vide) — [`Parser::peek`] ne
+    /// panique ainsi sur aucune entrée.
+    fn build(
+        mut tokens: Vec<Token>,
+        base_dir: Option<PathBuf>,
+        overlays: Rc<HashMap<PathBuf, String>>,
+        imported_files: Rc<RefCell<HashSet<PathBuf>>>,
+        import_stack: Rc<RefCell<HashSet<PathBuf>>>,
+    ) -> Self {
+        if !matches!(tokens.last().map(|t| &t.kind), Some(TokenKind::Eof)) {
+            // Position de l'éventuel dernier jeton, pour un diagnostic
+            // cohérent ; `Span::NONE` sinon.
+            let (line, col, span) = match tokens.last() {
+                Some(t) => (t.line, t.col, t.span),
+                None => (1, 1, Span::NONE),
+            };
+            tokens.push(Token {
+                kind: TokenKind::Eof,
+                line,
+                col,
+                span,
+            });
+        }
         Self {
             tokens,
             pos: 0,
-            base_dir: Some(base_dir),
-            overlays: Rc::new(HashMap::new()),
-            imported_files: Rc::new(RefCell::new(HashSet::new())),
-            import_stack: Vec::new(),
+            base_dir,
+            overlays,
+            imported_files,
+            import_stack,
             loop_depth: 0,
             last_stmt_was_value: false,
             current_namespace: None,
             pending_tok: None,
+            depth: 0,
         }
+    }
+
+    /// Descend d'un niveau d'imbrication ; au-delà de [`MAX_NESTING_DEPTH`],
+    /// erreur de syntaxe positionnée — jamais un débordement de pile.
+    fn enter_depth(&mut self) -> Result<(), Diag> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING_DEPTH {
+            self.depth -= 1;
+            let tok = self.peek().clone();
+            return Err(format!(
+                "Erreur de syntaxe à {}:{} : imbrication trop profonde (plus de {} niveaux d'instructions, d'expressions, de types ou de motifs) — découpez l'expression ou la structure",
+                tok.line, tok.col, MAX_NESTING_DEPTH
+            ));
+        }
+        Ok(())
+    }
+
+    /// Exécute `f` en la faisant descendre d'un niveau d'imbrication, et
+    /// restaure la profondeur à la sortie (erreur `?` comprise, y compris
+    /// celle que le retour-arrière des lambdas et des arguments de type
+    /// avalerait).
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, Diag>) -> Result<T, Diag> {
+        self.enter_depth()?;
+        let depth_before = self.depth - 1;
+        let result = f(self);
+        self.depth = depth_before;
+        result
     }
 
     /// Jeton courant. C'est aussi la portion de source « en cours » : une
@@ -312,7 +497,7 @@ impl Parser {
             Ok(tok)
         } else {
             Err(format!(
-                "Erreur de syntaxe à {}:{} : attendu {:?}, trouvé {} ({})",
+                "Erreur de syntaxe à {}:{} : attendu {}, trouvé {} ({})",
                 tok.line, tok.col, kind, tok.kind, msg
             ))
         }
@@ -340,7 +525,12 @@ impl Parser {
                     kind: TokenKind::Greater,
                     line: tok.line,
                     col: tok.col + 1,
-                    span: tok.span,
+                    // Le jeton dédoublé est le second caractère de `>>`,
+                    // `>=` ou `>>=` : la position pointe sur lui seul.
+                    span: Span {
+                        start: tok.span.start + 1,
+                        ..tok.span
+                    },
                 });
                 Ok(())
             }
@@ -350,7 +540,12 @@ impl Parser {
                     kind: TokenKind::Equal,
                     line: tok.line,
                     col: tok.col + 1,
-                    span: tok.span,
+                    // Le jeton dédoublé est le second caractère de `>>`,
+                    // `>=` ou `>>=` : la position pointe sur lui seul.
+                    span: Span {
+                        start: tok.span.start + 1,
+                        ..tok.span
+                    },
                 });
                 Ok(())
             }
@@ -360,7 +555,12 @@ impl Parser {
                     kind: TokenKind::GreaterEqual,
                     line: tok.line,
                     col: tok.col + 1,
-                    span: tok.span,
+                    // Le jeton dédoublé est le second caractère de `>>`,
+                    // `>=` ou `>>=` : la position pointe sur lui seul.
+                    span: Span {
+                        start: tok.span.start + 1,
+                        ..tok.span
+                    },
                 });
                 Ok(())
             }
@@ -415,7 +615,7 @@ impl Parser {
         // En-tête optionnelle : `namespace image;` / `नामस्थानम् image ;`
         if self.check(&TokenKind::Namespace) {
             self.advance(); // consume 'namespace' / 'नामस्थानम्'
-            let ns_tok = self.advance().clone();
+            let ns_tok = self.advance();
             let ns = match ns_tok.kind {
                 TokenKind::Ident(n) => n,
                 other => {
@@ -487,10 +687,22 @@ impl Parser {
                             extern_fns.extend(self.parse_extern_decl_block()?);
                         }
                         other => {
-                            let tok = self.peek().clone();
-                            return Err(format!(
-                                "Erreur à {}:{} : un préfixe de visibilité ('गुप्त' / 'प्रकट') doit précéder une déclaration (fonction, structure, जाति, धर्म, constante, externe), trouvé {:?} après le préfixe",
-                                tok.line, tok.col, other
+                            // Le jeton fautif est celui qui suit le préfixe
+                            // (encore en cours) : c'est lui qui est pointé.
+                            let (next, found) = match other {
+                                Some(kind) => {
+                                    let tok = self.tokens[self.pos + 1].clone();
+                                    (tok, kind.to_string())
+                                }
+                                // Fin de fichier juste après le préfixe.
+                                None => (self.peek().clone(), "fin de fichier".to_string()),
+                            };
+                            return Err(diag_at(
+                                next.span,
+                                format!(
+                                    "Erreur à {}:{} : un préfixe de visibilité ('गुप्त' / 'प्रकट') doit précéder une déclaration (fonction, structure, जाति, धर्म, constante, externe), trouvé {} après le préfixe",
+                                    next.line, next.col, found
+                                ),
                             ));
                         }
                     }
@@ -526,25 +738,13 @@ impl Parser {
                     if self.looks_like_impl_after_ident() {
                         impls.push(self.parse_impl()?);
                     } else {
-                        return Err(format!(
-                            "Élément inattendu au niveau supérieur : {:?} à {}:{}",
-                            self.peek_kind(),
-                            self.peek().line,
-                            self.peek().col
-                        ));
+                        return Err(unexpected_item(self.peek()));
                     }
                 }
                 TokenKind::Semicolon => {
                     self.advance();
                 }
-                other => {
-                    return Err(format!(
-                        "Élément inattendu au niveau supérieur : {:?} à {}:{}",
-                        other,
-                        self.peek().line,
-                        self.peek().col
-                    ));
-                }
+                _ => return Err(unexpected_item(self.peek())),
             }
         }
 
@@ -586,7 +786,7 @@ impl Parser {
     /// `प्रकार Nom = T;` / `type Nom = T;` : alias de type.
     fn parse_type_alias(&mut self) -> Result<TypeAlias, Diag> {
         self.advance(); // consume 'प्रकार' / 'prakara' / 'type'
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
             other => {
@@ -634,7 +834,7 @@ impl Parser {
                 tok.line, tok.col, tok.kind
             ));
         };
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
             other => {
@@ -673,7 +873,7 @@ impl Parser {
         let private = self.parse_visibility_prefix();
         let origin = self.origin_here(private);
         self.advance(); // consume 'नित्यम्' / 'const'
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
             other => {
@@ -710,7 +910,7 @@ impl Parser {
         let private = self.parse_visibility_prefix();
         let origin = self.origin_here(private);
         self.advance(); // consume 'jati'
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
             other => return Err(format!("Nom de जाति (enum) attendu, trouvé {}", other)),
@@ -720,7 +920,7 @@ impl Parser {
         let mut variants = Vec::new();
         if !self.check(&TokenKind::RBrace) {
             loop {
-                let v_tok = self.advance().clone();
+                let v_tok = self.advance();
                 let v_name = match token_to_name(&v_tok) {
                     Some(n) => n,
                     None => {
@@ -761,7 +961,37 @@ impl Parser {
     /// `आयात "fichier.ag" ;` : le fichier importé est analysé et TOUTES ses
     /// déclarations sont ajoutées à celles du fichier courant.
     #[allow(clippy::too_many_arguments)]
+    /// Import : le fichier importé est analysé par un sous-parseur, dans la
+    /// foulée — chaque maillon d'une chaîne d'imports descend d'un niveau.
     fn parse_import(
+        &mut self,
+        structs: &mut Vec<StructDef>,
+        enums: &mut Vec<EnumDef>,
+        traits: &mut Vec<TraitDef>,
+        impls: &mut Vec<ImplBlock>,
+        functions: &mut Vec<Function>,
+        extern_fns: &mut Vec<ExternDef>,
+        globals: &mut Vec<GlobalDef>,
+        consts: &mut Vec<ConstDef>,
+        type_aliases: &mut Vec<TypeAlias>,
+    ) -> Result<(), Diag> {
+        self.nested(|p| {
+            p.parse_import_inner(
+                structs,
+                enums,
+                traits,
+                impls,
+                functions,
+                extern_fns,
+                globals,
+                consts,
+                type_aliases,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn parse_import_inner(
         &mut self,
         structs: &mut Vec<StructDef>,
         enums: &mut Vec<EnumDef>,
@@ -781,7 +1011,7 @@ impl Parser {
         };
         let (path_str, resolved_path) = if let Some(nom) = versioned_name {
             self.advance(); // le nom
-            let from_tok = self.advance().clone();
+            let from_tok = self.advance();
             match &from_tok.kind {
                 TokenKind::Ident(s) if s == "from" => {}
                 other => {
@@ -791,7 +1021,7 @@ impl Parser {
                     ));
                 }
             }
-            let path_tok = self.advance().clone();
+            let path_tok = self.advance();
             let source = match path_tok.kind {
                 TokenKind::StringLit(s) => s,
                 other => {
@@ -809,7 +1039,7 @@ impl Parser {
                 .map_err(|e| format!("{e} à {}:{}", path_tok.line, path_tok.col))?;
             (source, resolved)
         } else {
-            let path_tok = self.advance().clone();
+            let path_tok = self.advance();
             let path_str = match path_tok.kind {
                 TokenKind::StringLit(s) => s,
                 other => {
@@ -829,51 +1059,31 @@ impl Parser {
             Result::Err(_) => resolved_path.clone(),
         };
 
-        // Détection d'import circulaire
-        if self.import_stack.contains(&canonical) {
-            return Err(format!(
-                "Import circulaire détecté : le fichier '{}' ({:?}) est déjà en cours d'analyse",
-                path_str, canonical
-            ));
+        // Détection d'import circulaire : le fichier est déjà en cours
+        // d'analyse dans la chaîne. L'ensemble des fichiers en cours est
+        // partagé avec les sous-parseurs (insertion/retrait, jamais de copie
+        // de toute la pile à chaque niveau : une chaîne de N imports se
+        // traite en O(N), plus en O(N²)).
+        {
+            let mut in_progress = self.import_stack.borrow_mut();
+            if in_progress.contains(&canonical) {
+                return Err(format!(
+                    "Import circulaire détecté : le fichier '{}' ({:?}) est déjà en cours d'analyse",
+                    path_str, canonical
+                ));
+            }
+            in_progress.insert(canonical.clone());
         }
-
         // Déduplication : si le fichier a déjà été importé, ignorer sans erreur
         if self.imported_files.borrow().contains(&canonical) {
+            self.import_stack.borrow_mut().remove(&canonical);
             return Ok(());
         }
         self.imported_files.borrow_mut().insert(canonical.clone());
 
-        let code = match self.overlays.get(&canonical) {
-            Some(text) => text.clone(),
-            None => std::fs::read_to_string(&resolved_path).map_err(|e| {
-                format!(
-                    "Impossible d'importer le module '{}' ({:?}): {}",
-                    path_str, resolved_path, e
-                )
-            })?,
-        };
-        let mut lexer = crate::lexer::Lexer::named(&path_str, &code);
-        let tokens = lexer.tokenize()?;
-
-        let sub_base = resolved_path.parent().map(|p| p.to_path_buf());
-        let mut sub_stack = self.import_stack.clone();
-        sub_stack.push(canonical);
-
-        let mut sub_parser = Parser {
-            tokens,
-            pos: 0,
-            base_dir: sub_base,
-            imported_files: Rc::clone(&self.imported_files),
-            import_stack: sub_stack,
-            loop_depth: 0,
-            last_stmt_was_value: false,
-            current_namespace: None,
-            pending_tok: None,
-            overlays: self.overlays.clone(),
-        };
-        // Seulement analysé : les noms sont résolus plus tard, sur le
-        // programme complet (imports compris).
-        let imported_prog = sub_parser.parse_program_unresolved()?;
+        let imported = self.parse_imported_file(&path_str, &resolved_path, &canonical);
+        self.import_stack.borrow_mut().remove(&canonical);
+        let imported_prog = imported?;
 
         structs.extend(imported_prog.structs);
         enums.extend(imported_prog.enums);
@@ -886,6 +1096,53 @@ impl Parser {
         type_aliases.extend(imported_prog.type_aliases);
 
         Ok(())
+    }
+
+    /// Lit et analyse le fichier importé `resolved_path` — ou son texte en
+    /// mémoire (buffer ouvert du LSP, indexé par chemin canonisé) ; `path_str`
+    /// est le chemin tel qu'écrit dans l'import, pour les messages.
+    fn parse_imported_file(
+        &self,
+        path_str: &str,
+        resolved_path: &Path,
+        canonical: &Path,
+    ) -> Result<Program, Diag> {
+        let code = match self.overlays.get(canonical) {
+            Some(text) => text.clone(),
+            None => match std::fs::read_to_string(resolved_path) {
+                Ok(text) => text,
+                Result::Err(e) => {
+                    return Err(format!(
+                        "Impossible d'importer le module '{}' ({:?}): {}",
+                        path_str, resolved_path, e
+                    ));
+                }
+            },
+        };
+        self.parse_imported_source(path_str, resolved_path, code)
+    }
+
+    /// Analyse le texte d'un fichier importé, dans un sous-parseur qui
+    /// partage les fichiers déjà vus, la chaîne en cours et la profondeur.
+    fn parse_imported_source(
+        &self,
+        path_str: &str,
+        resolved_path: &Path,
+        code: String,
+    ) -> Result<Program, Diag> {
+        let mut lexer = crate::lexer::Lexer::named(path_str, &code);
+        let tokens = lexer.tokenize()?;
+        let mut sub_parser = Parser::build(
+            tokens,
+            resolved_path.parent().map(|p| p.to_path_buf()),
+            Rc::clone(&self.overlays),
+            Rc::clone(&self.imported_files),
+            Rc::clone(&self.import_stack),
+        );
+        sub_parser.depth = self.depth;
+        // Seulement analysé : les noms sont résolus plus tard, sur le
+        // programme complet (imports compris).
+        sub_parser.parse_program_unresolved()
     }
 
     fn parse_struct(&mut self) -> Result<StructDef, Diag> {
@@ -909,17 +1166,23 @@ impl Parser {
         {
             self.advance();
             self.expect(&TokenKind::LParen, "attendu '(' après 'align'")?;
-            let atok = self.advance().clone();
+            let atok = self.advance();
             align = match atok.kind {
                 TokenKind::IntLit(v) if v > 0 => v as u64,
                 TokenKind::IntLitU64(v) if v > 0 => v,
                 other => {
                     return Err(format!(
-                        "Alignement invalide {:?} à {}:{} (entier strictement positif attendu)",
+                        "Alignement invalide {} à {}:{} (entier strictement positif attendu)",
                         other, atok.line, atok.col
                     ));
                 }
             };
+            if align > MAX_DECLARED_ALIGN {
+                return Err(format!(
+                    "Erreur de syntaxe à {}:{} : l'alignement {} dépasse le maximum de {} octets",
+                    atok.line, atok.col, align, MAX_DECLARED_ALIGN
+                ));
+            }
             if !align.is_power_of_two() {
                 return Err(format!(
                     "Erreur à {}:{} : l'alignement {} doit être une puissance de deux",
@@ -928,7 +1191,7 @@ impl Parser {
             }
             self.expect(&TokenKind::RParen, "attendu ')' après l'alignement")?;
         }
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
             TokenKind::Kshetram => "क्षेत्र".to_string(),
@@ -948,7 +1211,7 @@ impl Parser {
                 private: self.parse_visibility_prefix(),
                 file: origin.file,
             };
-            let f_tok = self.advance().clone();
+            let f_tok = self.advance();
             let f_name = match f_tok.kind {
                 TokenKind::Ident(n) => n,
                 other => {
@@ -995,7 +1258,7 @@ impl Parser {
         let private = self.parse_visibility_prefix();
         let origin = self.origin_here(private);
         self.expect(&TokenKind::Dharma, "attendu mot-clé 'धर्म' ou 'dharma'")?;
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
             TokenKind::Kshetram => "क्षेत्र".to_string(),
@@ -1014,7 +1277,7 @@ impl Parser {
                 &TokenKind::Karyam,
                 "attendu 'कार्यम्' pour déclarer une méthode de trait",
             )?;
-            let m_name_tok = self.advance().clone();
+            let m_name_tok = self.advance();
             let m_name = match m_name_tok.kind {
                 TokenKind::Ident(n) => n,
                 other => {
@@ -1090,7 +1353,7 @@ impl Parser {
     fn parse_impl(&mut self) -> Result<ImplBlock, Diag> {
         let (struct_name, type_params, trait_name) = if self.check(&TokenKind::Sadhayati) {
             self.advance(); // consume 'sadhayati'
-            let s_tok = self.advance().clone();
+            let s_tok = self.advance();
             let s_name = match s_tok.kind {
                 TokenKind::Ident(n) => n,
                 other => {
@@ -1110,7 +1373,7 @@ impl Parser {
             (s_name, tp, t_name)
         } else {
             // StructName[<T>] sadhayati [TraitName]
-            let s_tok = self.advance().clone();
+            let s_tok = self.advance();
             let s_name = match s_tok.kind {
                 TokenKind::Ident(n) => n,
                 other => {
@@ -1189,13 +1452,13 @@ impl Parser {
         self.expect(&TokenKind::Karyam, "attendu mot-clé 'कार्यम्' ou 'karyam'")?;
 
         // Nom de la fonction (soit un identifiant, soit 'mukhyam' / 'मुख्यम्' qui correspond à main)
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Mukhyam => "main".to_string(),
             TokenKind::Ident(n) => n,
             other => {
                 return Err(format!(
-                    "Nom de fonction invalide {:?} à {}:{}",
+                    "Nom de fonction invalide {} à {}:{}",
                     other, name_tok.line, name_tok.col
                 ));
             }
@@ -1246,13 +1509,13 @@ impl Parser {
         let private = self.parse_visibility_prefix();
         let origin = self.origin_here(private);
         self.advance(); // consume 'casefn'
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Mukhyam => "main".to_string(),
             TokenKind::Ident(n) => n,
             other => {
                 return Err(format!(
-                    "Nom de fonction 'case' invalide {:?} à {}:{}",
+                    "Nom de fonction 'case' invalide {} à {}:{}",
                     other, name_tok.line, name_tok.col
                 ));
             }
@@ -1343,13 +1606,10 @@ impl Parser {
         let block_origin = self.origin_here(private);
         self.advance(); // consume 'बाह्यम्' / 'extern'
         if let TokenKind::StringLit(lib) = self.peek_kind().clone() {
-            let lib_tok = self.advance().clone();
-            if lib.is_empty()
-                || lib.starts_with('-')
-                || !lib
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'))
-            {
+            let lib_tok = self.advance();
+            // Règle partagée avec le lieur natif et le mode JIT : un nom
+            // refusé plus tard (`+`, par exemple) ne passe pas `agnic check`.
+            if !crate::compiler::is_valid_extern_lib_name(&lib) {
                 return Err(format!(
                     "Erreur à {}:{} : nom de bibliothèque invalide {:?} pour 'extern' — attendu un nom de lien simple (ex. \"m\", \"c\", \"sqlite3\"), passé tel quel à l'éditeur de liens en '-l{}'",
                     lib_tok.line, lib_tok.col, lib, lib
@@ -1400,7 +1660,7 @@ impl Parser {
                 ));
             }
         }
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let name = match name_tok.kind {
             TokenKind::Ident(n) => n,
             // `mudraya` / `मुद्रय` et `mukhyam` sont des jetons-mots-clés :
@@ -1480,6 +1740,9 @@ impl Parser {
             return Ok(Vec::new());
         }
         let mut params = Vec::new();
+        // Ensemble des noms déjà lus : le contrôle de doublon reste en O(1)
+        // par paramètre (une signature générée peut en avoir des milliers).
+        let mut seen = HashSet::new();
         if self.check_gt() {
             let tok = self.peek().clone();
             return Err(format!(
@@ -1488,7 +1751,7 @@ impl Parser {
             ));
         }
         loop {
-            let tok = self.advance().clone();
+            let tok = self.advance();
             let name = match tok.kind {
                 TokenKind::Ident(n) => {
                     if is_reserved_type_name(&n) {
@@ -1506,7 +1769,7 @@ impl Parser {
                     ));
                 }
             };
-            if params.contains(&name) {
+            if !seen.insert(name.clone()) {
                 return Err(format!(
                     "Erreur de syntaxe à {}:{} : paramètre de type en double '{}'",
                     tok.line, tok.col, name
@@ -1576,12 +1839,12 @@ impl Parser {
             return Ok(params);
         }
         loop {
-            let p_tok = self.advance().clone();
+            let p_tok = self.advance();
             let p_name = match p_tok.kind {
                 TokenKind::Ident(n) => n,
                 other => {
                     return Err(format!(
-                        "Paramètre invalide {:?} à {}:{}",
+                        "Paramètre invalide {} à {}:{} (attendu : nom)",
                         other, p_tok.line, p_tok.col
                     ));
                 }
@@ -1600,14 +1863,11 @@ impl Parser {
                     ));
                 }
                 TokenKind::Comma | TokenKind::RParen if allow_untyped => {
-                    let mut idx = auto_type_params.len();
-                    let syn = loop {
-                        let cand = format!("$T{}", idx);
-                        if !auto_type_params.contains(&cand) {
-                            break cand;
-                        }
-                        idx += 1;
-                    };
+                    // Le nom synthétique s'incrémente avec la liste : `$`
+                    // ne peut pas apparaître dans un identifiant source, un
+                    // tel nom n'est donc jamais déjà pris par un paramètre
+                    // explicite (et la liste ne contient que des synthétiques).
+                    let syn = format!("$T{}", auto_type_params.len());
                     auto_type_params.push(syn.clone());
                     Type::TypeParam(syn)
                 }
@@ -1651,7 +1911,14 @@ impl Parser {
     /// Type avec suffixes (étapes 8-9) : `T[>..]` (croissant, alias de
     /// `श्रेणी[T]`), `T[k]` (fixe) et `T&` / `const T&` (référence).
     /// Répétables : `i32[2][3]`, `i32[>..][4]`…
+    /// Type, suffixes compris. Point de passage de tout type imbriqué
+    /// (argument générique, élément) ; chaque suffixe (`&`, `?`, `[…]`) est
+    /// un niveau de plus, compté dans la boucle et restauré ici.
     fn parse_type(&mut self) -> Result<Type, Diag> {
+        self.nested(|p| p.parse_type_suffixes())
+    }
+
+    fn parse_type_suffixes(&mut self) -> Result<Type, Diag> {
         let mut pending_const = matches!(self.peek_kind(), TokenKind::Ident(s) if s == "const");
         if pending_const {
             self.advance();
@@ -1670,7 +1937,7 @@ impl Parser {
             {
                 let saved = self.pos;
                 self.advance(); // consume '<'
-                let bits_tok = self.advance().clone();
+                let bits_tok = self.advance();
                 let (bits, signed) = match &bits_tok.kind {
                     TokenKind::Ident(n) if n == "u32" => (32, false),
                     TokenKind::Ident(n) if n == "i32" => (32, true),
@@ -1685,12 +1952,12 @@ impl Parser {
                 };
                 let pool = if matches!(self.peek_kind(), TokenKind::Ident(s) if s == "in") {
                     self.advance();
-                    let pool_tok = self.advance().clone();
+                    let pool_tok = self.advance();
                     match pool_tok.kind {
                         TokenKind::Ident(n) => n,
                         other => {
                             return Err(format!(
-                                "Nom de pool attendu dans la référence relative, trouvé {:?} à {}:{}",
+                                "Nom de pool attendu dans la référence relative, trouvé {} à {}:{}",
                                 other, pool_tok.line, pool_tok.col
                             ));
                         }
@@ -1698,10 +1965,9 @@ impl Parser {
                 } else {
                     String::new() // auto-relative au champ (P3)
                 };
-                self.expect(
-                    &TokenKind::Greater,
-                    "attendu '>' fermant la référence relative",
-                )?;
+                // `expect_gt` : la fermeture peut être la moitié d'un `>>`
+                // (`Holder<T&<u32 in pool>>`).
+                self.expect_gt("attendu '>' fermant la référence relative")?;
                 let (pointee, is_const) = match ty {
                     Type::Ref {
                         pointee, is_const, ..
@@ -1715,6 +1981,7 @@ impl Parser {
                     pool,
                     is_const,
                 };
+                self.enter_depth()?;
                 continue;
             }
             // Type d'index `u32 in conteneur` (P3) : base entière + variable conteneur.
@@ -1722,12 +1989,12 @@ impl Parser {
                 && matches!(ty, Type::Int(_))
             {
                 self.advance();
-                let ctok = self.advance().clone();
+                let ctok = self.advance();
                 let container = match ctok.kind {
                     TokenKind::Ident(n) => n,
                     other => {
                         return Err(format!(
-                            "Nom de conteneur attendu après 'in' dans le type d'index, trouvé {:?} à {}:{}",
+                            "Nom de conteneur attendu après 'in' dans le type d'index, trouvé {} à {}:{}",
                             other, ctok.line, ctok.col
                         ));
                     }
@@ -1736,6 +2003,7 @@ impl Parser {
                     container,
                     base: Box::new(ty),
                 };
+                self.enter_depth()?;
                 continue;
             }
             if self.match_token(&TokenKind::BitAnd) {
@@ -1745,6 +2013,7 @@ impl Parser {
                     optional: false,
                 };
                 pending_const = false;
+                self.enter_depth()?;
                 continue;
             }
             if self.match_token(&TokenKind::Question) {
@@ -1764,6 +2033,7 @@ impl Parser {
                     },
                 };
                 pending_const = false;
+                self.enter_depth()?;
                 continue;
             }
             let saved = self.pos;
@@ -1774,6 +2044,7 @@ impl Parser {
                 // `T[:]` (étape 10) : tranche.
                 self.expect(&TokenKind::RBracket, "attendu ']' après '[:'")?;
                 ty = Type::Slice(Box::new(ty));
+                self.enter_depth()?;
                 continue;
             }
             if self.match_token(&TokenKind::Greater) {
@@ -1786,6 +2057,7 @@ impl Parser {
                     self.expect(&TokenKind::RBracket, "attendu ']' après '[>..'")?;
                     ty = Type::Shreni(Box::new(ty));
                 }
+                self.enter_depth()?;
                 continue;
             }
             if self.match_token(&TokenKind::DotDot) {
@@ -1794,6 +2066,7 @@ impl Parser {
                     // `T[..]` (P2 vague 12) : capacité runtime fixée à la
                     // construction.
                     ty = Type::DynBoundedArray(Box::new(ty));
+                    self.enter_depth()?;
                     continue;
                 }
                 let n = match self.peek_kind().clone() {
@@ -1813,11 +2086,13 @@ impl Parser {
                     "attendu ']' après la capacité du tableau borné",
                 )?;
                 ty = Type::BoundedArray(Box::new(ty), n);
+                self.enter_depth()?;
                 continue;
             }
             if self.match_token(&TokenKind::RBracket) {
                 // `T[]` (P2 vague 10) : tableau figé à la construction.
                 ty = Type::FrozenArray(Box::new(ty));
+                self.enter_depth()?;
                 continue;
             }
             if matches!(self.peek_kind(), TokenKind::Ident(s) if s == "varint") {
@@ -1825,6 +2100,7 @@ impl Parser {
                 self.advance();
                 self.expect(&TokenKind::RBracket, "attendu ']' après '[varint'")?;
                 ty = Type::VarintArray(Box::new(ty));
+                self.enter_depth()?;
                 continue;
             }
             let n = match self.peek_kind().clone() {
@@ -1839,6 +2115,7 @@ impl Parser {
                         &TokenKind::RBracket,
                         "attendu ']' après la taille du tableau fixe",
                     )?;
+                    self.enter_depth()?;
                     ty = Type::FixedArray(Box::new(ty), n);
                 }
                 None => {
@@ -1861,7 +2138,7 @@ impl Parser {
         // `::Nom` : type de l'espace global, désigné explicitement. La marque
         // est conservée pour les noms personnalisés (résolus plus tard).
         let global = self.match_token(&TokenKind::DoubleColon);
-        let tok = self.advance().clone();
+        let tok = self.advance();
         match tok.kind {
             TokenKind::Nadi => {
                 if self.match_token(&TokenKind::Less) {
@@ -1965,7 +2242,7 @@ impl Parser {
                 other => {
                     let prefix = if global { "::" } else { "" };
                     let full_name = if self.match_token(&TokenKind::DoubleColon) {
-                        let second_tok = self.advance().clone();
+                        let second_tok = self.advance();
                         let second = match second_tok.kind {
                             TokenKind::Ident(n) => n,
                             other2 => {
@@ -2021,7 +2298,9 @@ impl Parser {
     fn parse_statement_in(&mut self, allow_value: bool) -> Result<Statement, Diag> {
         let start = self.peek_span();
         self.last_stmt_was_value = false;
-        let kind = self.parse_statement_kind(allow_value)?;
+        // Point de passage de toute instruction imbriquée (corps de bloc, de
+        // boucle, de tâche) : chaque niveau de corps descend d'un niveau.
+        let kind = self.nested(|p| p.parse_statement_kind(allow_value))?;
         let span = start.to(self.prev_span());
         Ok(Statement::new(kind, span))
     }
@@ -2095,7 +2374,7 @@ impl Parser {
             TokenKind::Asamakalika => self.parse_async(),
             TokenKind::Preshaya => self.parse_chan_send(),
             TokenKind::Tyaj => {
-                let tok = self.advance().clone();
+                let tok = self.advance();
                 self.expect(
                     &TokenKind::Semicolon,
                     "attendu ';' ou '॥' après 'त्यज' (tyaj / break)",
@@ -2109,7 +2388,7 @@ impl Parser {
                 Ok(StatementKind::Break)
             }
             TokenKind::Punah => {
-                let tok = self.advance().clone();
+                let tok = self.advance();
                 self.expect(
                     &TokenKind::Semicolon,
                     "attendu ';' ou '॥' après 'पुनः' (punah / continue)",
@@ -2143,7 +2422,7 @@ impl Parser {
     fn parse_const_for(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'const'
         self.advance(); // consume 'prati'
-        let var_tok = self.advance().clone();
+        let var_tok = self.advance();
         let var = match var_tok.kind {
             TokenKind::Ident(n) => n,
             other => {
@@ -2157,7 +2436,7 @@ impl Parser {
             &TokenKind::Anu,
             "attendu 'अनु' (anu) après la variable du 'const prati'",
         )?;
-        let src_tok = self.advance().clone();
+        let src_tok = self.advance();
         let kind = match &src_tok.kind {
             TokenKind::Ident(s) if s == "fields" => ConstForKind::Fields,
             TokenKind::Ident(s) if s == "variants" => ConstForKind::Variants,
@@ -2199,7 +2478,7 @@ impl Parser {
 
     fn parse_for(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'prati'
-        let var_tok = self.advance().clone();
+        let var_tok = self.advance();
         let var = match var_tok.kind {
             TokenKind::Ident(n) => n,
             other => {
@@ -2287,7 +2566,13 @@ impl Parser {
         }
     }
 
+    /// Atome de motif : point de passage de tout motif imbriqué (`&motif`,
+    /// champs d'une variante).
     fn parse_pattern_atom(&mut self) -> Result<Pattern, Diag> {
+        self.nested(|p| p.parse_pattern_atom_inner())
+    }
+
+    fn parse_pattern_atom_inner(&mut self) -> Result<Pattern, Diag> {
         // Motifs par référence : `&motif` / `const &motif` (P2 vague 3).
         if self.match_token(&TokenKind::BitAnd) {
             let inner = self.parse_pattern_atom()?;
@@ -2336,7 +2621,7 @@ impl Parser {
             _ => {}
         }
 
-        let first_tok = self.advance().clone();
+        let first_tok = self.advance();
         let first_name = match token_to_name(&first_tok) {
             Some(n) => n,
             None => {
@@ -2362,7 +2647,7 @@ impl Parser {
                 &TokenKind::DoubleColon,
                 "attendu '::' après '<...>' dans le motif",
             )?;
-            let e_tok = self.advance().clone();
+            let e_tok = self.advance();
             let variant = match token_to_name(&e_tok) {
                 Some(n) => n,
                 None => {
@@ -2374,7 +2659,7 @@ impl Parser {
             };
             (Some(first_name), type_args, variant)
         } else if self.match_token(&TokenKind::DoubleColon) {
-            let v_tok = self.advance().clone();
+            let v_tok = self.advance();
             let v_name = match token_to_name(&v_tok) {
                 Some(n) => n,
                 None => {
@@ -2390,7 +2675,7 @@ impl Parser {
                     &TokenKind::DoubleColon,
                     "attendu '::' après '<...>' dans le motif",
                 )?;
-                let e_tok = self.advance().clone();
+                let e_tok = self.advance();
                 let variant = match token_to_name(&e_tok) {
                     Some(n) => n,
                     None => {
@@ -2407,7 +2692,7 @@ impl Parser {
                 )
             } else if self.match_token(&TokenKind::DoubleColon) {
                 // `a::b::v` : espace de noms `a`, जाति `b`, variante `v`.
-                let e_tok = self.advance().clone();
+                let e_tok = self.advance();
                 let variant = match token_to_name(&e_tok) {
                     Some(n) => n,
                     None => {
@@ -2444,7 +2729,7 @@ impl Parser {
 
         let mut bind_var = None;
         if self.match_token(&TokenKind::LParen) {
-            let b_tok = self.advance().clone();
+            let b_tok = self.advance();
             let b_name = match b_tok.kind {
                 TokenKind::Ident(n) => n,
                 TokenKind::Underscore => "_".to_string(),
@@ -2475,7 +2760,7 @@ impl Parser {
             return Ok(fields);
         }
         loop {
-            let f_tok = self.advance().clone();
+            let f_tok = self.advance();
             let f_name = match f_tok.kind {
                 TokenKind::Ident(n) => n,
                 other => {
@@ -2515,7 +2800,7 @@ impl Parser {
             return Ok(Pattern::Int(start));
         };
         let negative = self.match_token(&TokenKind::Minus);
-        let tok = self.advance().clone();
+        let tok = self.advance();
         let end = match tok.kind {
             TokenKind::IntLit(v) => {
                 if negative {
@@ -2621,9 +2906,9 @@ impl Parser {
                     place: expr,
                     expr: rhs,
                 }),
-                other => Err(format!(
-                    "Cible de réaffectation de référence invalide (variable, champ ou élément attendu) : {:?}",
-                    other
+                other => Err(invalid_assign_target(
+                    &Expr::new(other, expr.span),
+                    "réaffectation de référence",
                 )),
             };
         }
@@ -2645,7 +2930,10 @@ impl Parser {
                     index: *index,
                     expr: rhs,
                 }),
-                other => Err(format!("Cible d'assignation invalide : {:?}", other)),
+                other => Err(invalid_assign_target(
+                    &Expr::new(other, expr.span),
+                    "assignation",
+                )),
             }
         } else if let Some(op) = self.parse_compound_op() {
             let rhs = self.parse_expr(0)?;
@@ -2700,7 +2988,10 @@ impl Parser {
                 op,
                 expr: rhs,
             }),
-            other => Err(format!("Cible d'assignation invalide : {:?}", other)),
+            other => Err(invalid_assign_target(
+                &Expr::new(other, expr.span),
+                "assignation composée",
+            )),
         }
     }
 
@@ -2738,7 +3029,7 @@ impl Parser {
     fn parse_var_decl(&mut self) -> Result<StatementKind, Diag> {
         // मान / mana : immuable ; परिवर्त्य / parivartya : réassignable.
         let mutable = self.advance().kind == TokenKind::Parivartya;
-        let name_tok = self.advance().clone();
+        let name_tok = self.advance();
         let first = match name_tok.kind {
             TokenKind::Ident(n) => Some(n),
             TokenKind::Kshetram => Some("क्षेत्र".to_string()),
@@ -2755,7 +3046,7 @@ impl Parser {
         if self.check(&TokenKind::Comma) {
             let mut names = vec![first];
             while self.match_token(&TokenKind::Comma) {
-                let tok = self.advance().clone();
+                let tok = self.advance();
                 let name = match tok.kind {
                     TokenKind::Ident(n) => Some(n),
                     TokenKind::Kshetram => Some("क्षेत्र".to_string()),
@@ -2928,7 +3219,6 @@ impl Parser {
         ))
     }
 
-    /// `रक्षा (guard) (cond) anyatha { … }` (P2 vague 3) : garde à sortie
     /// `स्थगितम् { … }` / `defer { … }` (P2 vague 4) : enregistre un bloc
     /// exécuté à la sortie de la portée englobante. Le corps est analysé
     /// hors de toute boucle (`loop_depth` remis à 0) : `त्यज`/`पुनः` n'y
@@ -2961,6 +3251,7 @@ impl Parser {
         Ok(StatementKind::Defer { body })
     }
 
+    /// `रक्षा (guard) (cond) anyatha { … }` (P2 vague 3) : garde à sortie
     /// abrupte — le bloc `else` s'exécute quand la condition est fausse.
     fn parse_guard(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'रक्षा' / 'guard'
@@ -3028,7 +3319,7 @@ impl Parser {
     /// `निश्चयम्` / `assert(cond)` : la condition doit être évaluable en
     /// vérité (`सत्यम्` ou nombre).
     fn parse_assert(&mut self) -> Result<StatementKind, Diag> {
-        let tok = self.advance().clone(); // consume 'निश्चयम्' / 'assert'
+        let tok = self.advance(); // consume 'निश्चयम्' / 'assert'
         self.expect(
             &TokenKind::LParen,
             "attendu '(' après 'निश्चयम्' (nishchayam / assert)",
@@ -3061,13 +3352,13 @@ impl Parser {
         }
         let target = if is_from(self) {
             self.advance(); // consume 'from'
-            let tok = self.advance().clone();
+            let tok = self.advance();
             let name = match tok.kind {
                 TokenKind::Mukhyam => "main".to_string(),
                 TokenKind::Ident(n) => n,
                 other => {
                     return Err(format!(
-                        "Nom de fonction cible attendu après 'from' dans 'प्रतिगच्छ', trouvé {:?} à {}:{}",
+                        "Nom de fonction cible attendu après 'from' dans 'प्रतिगच्छ', trouvé {} à {}:{}",
                         other, tok.line, tok.col
                     ));
                 }
@@ -3098,7 +3389,14 @@ impl Parser {
     //   >  comparaisons == != < <= > >= (NON associatives)  >  &&  >  ||
     /// Expression, intervalles compris : `a..b` et `a..=b` ne sont reconnus
     /// qu'au niveau le plus bas (pas dans un opérande), et ne s'enchaînent pas.
+    ///
+    /// Point de passage de toute expression imbriquée (arguments, indices,
+    /// parenthèses, bras) : chaque passage descend d'un niveau.
     fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, Diag> {
+        self.nested(|p| p.parse_expr_inner(min_bp))
+    }
+
+    fn parse_expr_inner(&mut self, min_bp: u8) -> Result<Expr, Diag> {
         let lhs = self.parse_binary_expr(min_bp)?;
         if min_bp == 0 && matches!(self.peek_kind(), TokenKind::DotDot | TokenKind::DotDotEqual) {
             let inclusive = self.advance().kind == TokenKind::DotDotEqual;
@@ -3131,7 +3429,18 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// Chaîne d'opérateurs binaires. Chaque maillon enveloppe `lhs` d'un
+    /// niveau de plus (associativité à gauche : `a + b + c` lit
+    /// `(a + b) + c`) sans récursion du parseur — d'où le comptage explicite,
+    /// restauré ici à la sortie.
     fn parse_binary_expr(&mut self, min_bp: u8) -> Result<Expr, Diag> {
+        let depth_before = self.depth;
+        let result = self.parse_binary_chain(min_bp);
+        self.depth = depth_before;
+        result
+    }
+
+    fn parse_binary_chain(&mut self, min_bp: u8) -> Result<Expr, Diag> {
         let mut lhs = self.parse_unary()?;
         // Vrai si `lhs` est une comparaison construite dans CETTE boucle :
         // `a < b < c` / `a == b == c` sont rejetés (écrire `(a < b) == c`).
@@ -3186,6 +3495,7 @@ impl Parser {
             }
 
             self.advance(); // consume operator
+            self.enter_depth()?;
             let rhs = self.parse_binary_expr(r_bp)?;
             let span = lhs.span.to(rhs.span);
             lhs = Expr::new(
@@ -3208,6 +3518,16 @@ impl Parser {
     /// littéral est plié (`-5` → Number(-5)), ce qui permet d'écrire
     /// `-9223372036854775808` (i64::MIN).
     fn parse_unary(&mut self) -> Result<Expr, Diag> {
+        let depth_before = self.depth;
+        let result = self.parse_unary_casts();
+        self.depth = depth_before;
+        result
+    }
+
+    /// Opérande unaire puis ses conversions `as` : chaque conversion emballe
+    /// l'expression d'un niveau de plus, sans récursion du parseur — le
+    /// comptage est restauré par [`Parser::parse_unary`].
+    fn parse_unary_casts(&mut self) -> Result<Expr, Diag> {
         let mut expr = self.parse_unary_operand()?;
         // Conversions explicites `as` (vérifiée en mode debug) et `as!` (jamais
         // vérifiée) : plus serrées que tout opérateur binaire (`a + b as u8`
@@ -3220,6 +3540,7 @@ impl Parser {
                 _ => break,
             };
             self.advance();
+            self.enter_depth()?;
             let ty = self.parse_type()?;
             let span = expr.span.to(self.prev_span());
             expr = Expr::new(
@@ -3234,6 +3555,8 @@ impl Parser {
         Ok(expr)
     }
 
+    /// Opérande d'un opérateur binaire : un préfixe unaire (qui imbrique son
+    /// opérande d'un niveau) ou un primaire.
     fn parse_unary_operand(&mut self) -> Result<Expr, Diag> {
         match self.peek_kind() {
             TokenKind::Minus => {
@@ -3244,7 +3567,7 @@ impl Parser {
                     self.advance();
                     return Ok(Expr::new(ExprKind::Number(i64::MIN), minus.to(lit)));
                 }
-                let inner = self.parse_unary_operand()?;
+                let inner = self.nested(|p| p.parse_unary_operand())?;
                 let span = minus.to(inner.span);
                 let kind = match inner.kind {
                     ExprKind::Number(n) if n != i64::MIN => ExprKind::Number(-n),
@@ -3268,7 +3591,7 @@ impl Parser {
             TokenKind::Bang => {
                 let bang = self.peek_span();
                 self.advance();
-                let inner = self.parse_unary_operand()?;
+                let inner = self.nested(|p| p.parse_unary_operand())?;
                 let span = bang.to(inner.span);
                 Ok(Expr::new(
                     ExprKind::Unary {
@@ -3282,14 +3605,14 @@ impl Parser {
                 // `&emplacement` (étape 9) : référence vers un stockage.
                 let amp = self.peek_span();
                 self.advance();
-                let inner = self.parse_unary_operand()?;
+                let inner = self.nested(|p| p.parse_unary_operand())?;
                 let span = amp.to(inner.span);
                 Ok(Expr::new(ExprKind::RefOf(Box::new(inner)), span))
             }
             TokenKind::BitNot => {
                 let tilde = self.peek_span();
                 self.advance();
-                let inner = self.parse_unary_operand()?;
+                let inner = self.nested(|p| p.parse_unary_operand())?;
                 let span = tilde.to(inner.span);
                 Ok(Expr::new(
                     ExprKind::Unary {
@@ -3303,13 +3626,24 @@ impl Parser {
         }
     }
 
+    /// Primaire, puis ses suffixes. Chaque suffixe (`.f`, `.m(…)`, `[i]`,
+    /// `(…)`) enveloppe l'expression d'un niveau de plus sans récursion du
+    /// parseur : compté dans la boucle, restauré ici.
     fn parse_primary(&mut self) -> Result<Expr, Diag> {
+        let depth_before = self.depth;
+        let result = self.parse_primary_postfixes();
+        self.depth = depth_before;
+        result
+    }
+
+    fn parse_primary_postfixes(&mut self) -> Result<Expr, Diag> {
         let mut expr = self.parse_base_primary()?;
 
         // Postfix loop : .field, .method(...) ou [index]
         loop {
             if self.match_token(&TokenKind::Dot) {
-                let member_tok = self.advance().clone();
+                self.enter_depth()?;
+                let member_tok = self.advance();
                 let member_name = match member_tok.kind {
                     TokenKind::Ident(n) => n,
                     other => {
@@ -3358,6 +3692,7 @@ impl Parser {
             } else if self.check(&TokenKind::LParen) {
                 // Appel indirect `(callee)(args)` (P2 vague 6) : le callee
                 // n'est pas un simple nom (déjà consommé par parse_name_tail).
+                self.enter_depth()?;
                 self.advance(); // '('
                 let mut args = Vec::new();
                 if !self.check(&TokenKind::RParen) {
@@ -3381,6 +3716,7 @@ impl Parser {
                     span,
                 );
             } else if self.match_token(&TokenKind::LBracket) {
+                self.enter_depth()?;
                 // Tranche complète ou borne de début omise (étape 10) :
                 // `arr[:]`, `arr[..b]`, `arr[..=b]`, `arr[..]`.
                 let index = if self.match_token(&TokenKind::Colon) {
@@ -3482,7 +3818,7 @@ impl Parser {
                     return Ok(self.parse_const_if()?.kind);
                 }
                 // Sinon `const` suit le chemin ordinaire (erreur d'expression).
-                let tok = self.advance().clone();
+                let tok = self.advance();
                 return Err(format!(
                     "Expression attendue, trouvé {} à {}:{}",
                     tok.kind, tok.line, tok.col
@@ -3493,7 +3829,7 @@ impl Parser {
             TokenKind::LBrace => return Ok(self.parse_block_expression("attendu '{'")?.kind),
             _ => {}
         }
-        let tok = self.advance().clone();
+        let tok = self.advance();
         match tok.kind {
             TokenKind::IntLit(val) => Ok(ExprKind::Number(val)),
             TokenKind::IntLitU64(val) => Ok(ExprKind::BigInt(val)),
@@ -3615,7 +3951,7 @@ impl Parser {
                     &TokenKind::Comma,
                     "attendu ',' après le type dans 'विस्थापनम्' (visthapanam / offsetof)",
                 )?;
-                let field_tok = self.advance().clone();
+                let field_tok = self.advance();
                 let field = match field_tok.kind {
                     TokenKind::Ident(n) => n,
                     other => {
@@ -3634,7 +3970,7 @@ impl Parser {
             TokenKind::Ident(name) => self.parse_name_tail(name, false),
             // `::nom` : déclaration de l'espace global, désignée explicitement.
             TokenKind::DoubleColon => {
-                let tok = self.advance().clone();
+                let tok = self.advance();
                 match tok.kind {
                     TokenKind::Ident(name) => self.parse_name_tail(name, true),
                     other => Err(format!(
@@ -3691,7 +4027,7 @@ impl Parser {
         enum_name: String,
         type_args: Vec<Type>,
     ) -> Result<ExprKind, Diag> {
-        let e_tok = self.advance().clone();
+        let e_tok = self.advance();
         let variant = match token_to_name(&e_tok) {
             Some(n) => n,
             None => {
@@ -3726,7 +4062,7 @@ impl Parser {
     fn parse_name_tail(&mut self, name: String, global: bool) -> Result<ExprKind, Diag> {
         let name = if global { format!("::{}", name) } else { name };
         if self.match_token(&TokenKind::DoubleColon) {
-            let v_tok = self.advance().clone();
+            let v_tok = self.advance();
             let second = match token_to_name(&v_tok) {
                 Some(n) => n,
                 None => {
@@ -3835,7 +4171,7 @@ impl Parser {
         let mut fields = Vec::new();
         if !self.check(&TokenKind::RBrace) {
             loop {
-                let f_tok = self.advance().clone();
+                let f_tok = self.advance();
                 let f_name = match f_tok.kind {
                     TokenKind::Ident(n) => n,
                     other => {
@@ -3886,6 +4222,188 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Analyse une expression sur un thread à grande pile, comme le pilote
+    /// `agnic` : en debug, quelques centaines de niveaux d'imbrication
+    /// dépassent la pile par défaut (2 Mio) des threads de test.
+    fn expr_of(code: &str) -> Result<Expr, Diag> {
+        let code = code.to_string();
+        std::thread::Builder::new()
+            .stack_size(256 * 1024 * 1024)
+            .spawn(move || {
+                let tokens = crate::lexer::Lexer::new(&code).tokenize()?;
+                Parser::new(tokens).parse_expr(0)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    /// Analyse un corps de fonction sur un thread à grande pile (cf.
+    /// [`expr_of`]) et rend l'erreur attendue avec le texte du source (le
+    /// registre des sources est local au thread qui a lexé).
+    fn body_err(body: &str) -> (Diag, String) {
+        let code = format!("karyam m() -> purnanka {{ {body} }}");
+        std::thread::Builder::new()
+            .stack_size(256 * 1024 * 1024)
+            .spawn(move || {
+                let tokens = crate::lexer::Lexer::new(&code).tokenize().unwrap();
+                let err = Parser::new(tokens)
+                    .parse_program()
+                    .expect_err("accepté à tort");
+                (err, code)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn test_empty_token_stream_does_not_panic() {
+        // Un appelant de la bibliothèque peut passer un vecteur vide ou non
+        // terminé par `Eof` : le parseur ne doit jamais paniquer.
+        let mut parser = Parser::new(Vec::new());
+        let prog = parser.parse_program().expect("programme vide");
+        assert!(prog.functions.is_empty());
+        let tokens = crate::lexer::Lexer::new("karyam").tokenize().unwrap();
+        let mut parser = Parser::new(tokens[..tokens.len() - 1].to_vec());
+        assert!(parser.parse_program().is_err());
+    }
+
+    #[test]
+    fn test_nesting_depth_is_bounded_without_stack_overflow() {
+        // Chaque forme d'imbrication profonde est rejetée par un diagnostic
+        // (et non par un débordement de pile) : parenthèses, chaîne
+        // d'opérateurs (arbre accroché à gauche), préfixes, conversions,
+        // suffixes, types, motifs et corps de blocs.
+        let expect_too_deep = |err: Diag, what: &str| {
+            assert!(
+                err.contains("imbrication trop profonde"),
+                "{what} : message inattendu : {err}"
+            );
+        };
+        expect_too_deep(
+            expr_of(&("(".repeat(1100) + "1" + &")".repeat(1100))).unwrap_err(),
+            "parenthèses",
+        );
+        expect_too_deep(
+            expr_of(&("1 + ".repeat(1100) + "1")).unwrap_err(),
+            "opérateurs",
+        );
+        expect_too_deep(expr_of(&("- ".repeat(1100) + "1")).unwrap_err(), "préfixes");
+        expect_too_deep(
+            expr_of(&format!("1{}", " as purnanka".repeat(1100))).unwrap_err(),
+            "conversions",
+        );
+        expect_too_deep(
+            expr_of(&format!("a{}", ".f".repeat(1100))).unwrap_err(),
+            "suffixes",
+        );
+        expect_too_deep(
+            body_err(&format!(
+                "mana x: {}purnanka{} = 0;",
+                "shreni[".repeat(1100),
+                "]".repeat(1100)
+            ))
+            .0,
+            "types",
+        );
+        expect_too_deep(
+            body_err(&format!(
+                "mana i = 0; pariksha i {{ {}_{} => 0, _ => 1 }}",
+                "A { f: ".repeat(1100),
+                " }".repeat(1100)
+            ))
+            .0,
+            "motifs",
+        );
+        expect_too_deep(
+            body_err(&format!("{}{}", "{".repeat(1100), "}".repeat(1100))).0,
+            "blocs",
+        );
+    }
+
+    #[test]
+    fn test_nesting_depth_allows_deep_programs_and_is_restored_on_backtrack() {
+        // Une imbrication profonde mais sous la limite passe (1 000
+        // parenthèses, soit ~1 000 unités)…
+        let ok = "(".repeat(1000) + "1" + &")".repeat(1000);
+        assert!(expr_of(&ok).is_ok());
+        // …et le compteur est bien restauré par les tentatives avortées
+        // (lambda `(a) =>` tentée puis repliée en expression parenthésée) :
+        // sinon la profondeur s'accumulerait et ce programme (600 unités)
+        // serait refusé.
+        let shallower = "(".repeat(500) + "1" + &")".repeat(500);
+        let code = "(a) + ".repeat(100) + &shallower;
+        assert!(expr_of(&code).is_ok(), "profondeur non restaurée");
+        // Le premier dépassement rend bien un diagnostic, le second aussi.
+        let too_deep = "(".repeat(1100) + "1" + &")".repeat(1100);
+        for _ in 0..2 {
+            assert!(expr_of(&too_deep).is_err());
+        }
+        assert!(expr_of(&ok).is_ok());
+    }
+
+    #[test]
+    fn test_invalid_assignment_target_is_described_and_pointed() {
+        let (err, text) = body_err("1 + 2 = x;");
+        assert!(err.message.contains("une opération binaire"), "{err}");
+        assert!(
+            !err.message.contains("ExprKind") && !err.message.contains("Span {"),
+            "{err}"
+        );
+        // L'annotation principale couvre la cible (`1 + 2`), pas le `;`.
+        let (span, _) = &err.labels[0];
+        assert_eq!(&text[span.start..span.end], "1 + 2");
+        let (err, _) = body_err("1 + 2 += 1;");
+        assert!(err.message.contains("une opération binaire"), "{err}");
+    }
+
+    #[test]
+    fn test_expected_token_is_described_by_its_text() {
+        let err = expr_of("(1").unwrap_err();
+        assert!(err.contains("attendu ')'"), "{err}");
+        assert!(!err.contains("RParen"), "{err}");
+    }
+
+    #[test]
+    fn test_split_closing_angle_bracket_points_at_its_own_character() {
+        // `>>` (ou `>=`) fermant deux niveaux d'arguments de type : la
+        // seconde fermeture, jeton synthétique, pointe sur le second
+        // caractère seul — l'en-tête du diagnostic ne doit pas être décalé.
+        for src in [">>", ">="] {
+            let tokens = crate::lexer::Lexer::new(src).tokenize().unwrap();
+            let mut p = Parser::new(tokens);
+            let whole = p.peek().span;
+            assert!(p.expect_gt("attendu '>'").is_ok(), "{src}");
+            let next = p.peek();
+            assert_eq!(
+                (next.span.start, next.span.end),
+                (whole.start + 1, whole.end),
+                "{src}"
+            );
+            assert_eq!(next.col, 2, "{src}");
+        }
+    }
+
+    #[test]
+    fn test_untyped_params_are_numbered_without_duplicates() {
+        let tokens =
+            crate::lexer::Lexer::new("karyam f(a, b, c, d, e) -> purnanka { pratigaccha 1; }")
+                .tokenize()
+                .unwrap();
+        let prog = Parser::new(tokens).parse_program().unwrap();
+        let params = &prog.functions[0].params;
+        for (i, param) in params.iter().enumerate() {
+            assert_eq!(param.ty, Type::TypeParam(format!("$T{i}")));
+        }
+    }
+
+    #[test]
+    fn test_dollar_cannot_appear_in_source_identifiers() {
+        // Invariant dont dépend la numérotation des paramètres polymorphes.
+        assert!(crate::lexer::Lexer::new("a $T0").tokenize().is_err());
+    }
 
     #[test]
     fn test_circular_import_detection() {

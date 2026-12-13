@@ -517,6 +517,20 @@ impl<'a> Lexer<'a> {
                     None => return Err(bad("\\")),
                 }
             }
+            Some('\'') => {
+                return Err(format!(
+                    "Littéral caractère vide à {}:{} : un caractère ASCII ou une séquence d'échappement est attendu entre les apostrophes (ex. 'a', '\\n')",
+                    line, col
+                ));
+            }
+            // Un saut de ligne brut n'est pas un caractère littéral : la
+            // fin de ligne termine l'instruction (écrire `'\\n'`).
+            Some('\n' | '\r') => {
+                return Err(format!(
+                    "Littéral caractère à {}:{} : un saut de ligne brut n'est pas admis — un seul caractère ASCII, ou une séquence d'échappement (écrire '\\n')",
+                    line, col
+                ));
+            }
             Some(c) if c.is_ascii() && c != '\'' => {
                 self.advance();
                 c as u8
@@ -600,7 +614,16 @@ impl<'a> Lexer<'a> {
         }
 
         if is_float {
-            let val = parse_sanskrit_float(&s)?;
+            let val = parse_sanskrit_float(&s).map_err(|e| format!("{} à {}:{}", e, line, col))?;
+            // Comme un entier au-delà de `u64`, un flottant qui ne tient pas
+            // dans un `double` est refusé : `1e9999` donnait `inf` en silence
+            // (et la valeur divergeait du texte conservé pour l'`f32`).
+            if !val.is_finite() {
+                return Err(format!(
+                    "Littéral flottant '{}' hors limites à {}:{} (au-delà du plus grand दशांशः ; pour l'infini, multipliez à l'exécution)",
+                    s, line, col
+                ));
+            }
             // Texte en chiffres ASCII : le codegen émet la constante `f32`
             // directement depuis lui, sans double arrondi.
             let text: String = s.chars().map(to_ascii_digit).collect();
@@ -635,6 +658,8 @@ impl<'a> Lexer<'a> {
                     Some('\'') => s.push('\''),
                     Some('0') => s.push('\0'),
                     Some('x') => match self.read_hex_byte() {
+                        // Point de code U+00NN (encodé en UTF-8 dans la
+                        // chaîne), pas l'octet brut : `\x80` donne C2 80.
                         Some(byte) => s.push(byte as char),
                         None => {
                             return Err(format!(
@@ -779,10 +804,18 @@ fn parse_sanskrit_float(s: &str) -> Result<f64, String> {
 }
 
 /// Normalisation NFC (sous-ensemble documenté, `docs/PLAN_P2AN.md`) :
-/// réordonnancement canonique des marques combinantes par classe,
-/// puis composition primaire (table des blocs latin/grec/cyrillique/
-/// devanāgarī + hangul algorithmique L/V/T). Appliquée aux
-/// identifiants et aux littéraux de chaînes au lexing.
+/// décomposition canonique complète, réordonnancement des marques
+/// combinantes par classe, puis composition primaire (table des blocs
+/// latin/grec/cyrillique/devanāgarī + hangul algorithmique L/V/T).
+/// Appliquée aux identifiants et aux littéraux de chaînes au lexing.
+///
+/// La décomposition précède la composition : deux écritures canoniquement
+/// équivalentes d'un même identifiant donnent toujours le même jeton. En ne
+/// décomposant que les singletons, `क़` précomposé (U+0958, dont la
+/// composition est exclue) restait tel quel alors que `क` + nukta (U+0915
+/// U+093C) le restait aussi sous forme décomposée : un même identifiant
+/// désignait deux variables selon l'éditeur. Même algorithme que le
+/// runtime (`agni_unicode_nfc`), dont le lexer auto-hébergé dépend.
 pub fn normalize_nfc(input: &str) -> String {
     if input.is_ascii() {
         return input.to_string();
@@ -804,27 +837,8 @@ pub fn normalize_nfc(input: &str) -> String {
         }
         chars = folded;
     }
-    // Décompositions canoniques singletones d'abord (ex. Å U+212B -> U+00C5).
-    for ch in chars.iter_mut() {
-        while let Some(to) = crate::unicode_nfc::canonical_singleton(*ch) {
-            *ch = to;
-        }
-    }
-    // Réordonnancement canonique : bulles adjacentes par classe :
-    for _ in 0..chars.len() {
-        let mut swapped = false;
-        for i in 1..chars.len() {
-            let a = crate::unicode_nfc::combining_class(chars[i - 1]);
-            let b = crate::unicode_nfc::combining_class(chars[i]);
-            if a > b && a != 0 && b != 0 {
-                chars.swap(i - 1, i);
-                swapped = true;
-            }
-        }
-        if !swapped {
-            break;
-        }
-    }
+    let mut chars = canonical_decompose(chars);
+    canonical_order(&mut chars);
     // Composition primaire (UAX #15) : une marque peut composer avec le
     // dernier starter si la classe de la marque précédente (last_ccc) est
     // inférieure à la sienne — même avec des marques intercalées.
@@ -855,19 +869,10 @@ pub fn normalize_nfc(input: &str) -> String {
     out.into_iter().collect()
 }
 
-/// Normalisation NFD (sous-ensemble documenté, miroir de
-/// [`normalize_nfc`]) : décompositions canoniques complètes (table) et
-/// hangul algorithmique, puis réordonnancement canonique. Aucune
-/// composition et aucun repli de ligature (compatibilité, hors NFD).
-/// Le lexing continue de normaliser en NFC ; NFD sert à l'API runtime
-/// (`unicode_nfd`) et aux tests d'équivalence des formes.
-pub fn normalize_nfd(input: &str) -> String {
-    if input.is_ascii() {
-        return input.to_string();
-    }
-    let mut chars: Vec<char> = input.chars().collect();
-    // Expansion jusqu'au point fixe : singletons canoniques, puis
-    // décompositions complètes et hangul, dans n'importe quel ordre.
+/// Décomposition canonique complète (singletons canoniques, décompositions
+/// de la table, hangul algorithmique), jusqu'au point fixe.
+fn canonical_decompose(chars: Vec<char>) -> Vec<char> {
+    let mut chars = chars;
     loop {
         let mut changed = false;
         for ch in chars.iter_mut() {
@@ -895,24 +900,43 @@ pub fn normalize_nfd(input: &str) -> String {
         }
         chars = expanded;
         if !changed {
-            break;
+            return chars;
         }
     }
-    // Réordonnancement canonique : bulles adjacentes par classe.
-    for _ in 0..chars.len() {
-        let mut swapped = false;
-        for i in 1..chars.len() {
-            let a = crate::unicode_nfc::combining_class(chars[i - 1]);
-            let b = crate::unicode_nfc::combining_class(chars[i]);
-            if a > b && a != 0 && b != 0 {
-                chars.swap(i - 1, i);
-                swapped = true;
-            }
+}
+
+/// Réordonnancement canonique : dans chaque suite de marques combinantes
+/// (classe non nulle) qui suit un starter, les marques sont triées par
+/// classe, de façon stable. Tri par suite — en O(n log n) — et non à bulles
+/// sur tout le texte, quadratique sur une longue suite de marques
+/// (50 000 marques : plusieurs secondes).
+fn canonical_order(chars: &mut [char]) {
+    let mut i = 0;
+    while i < chars.len() {
+        if crate::unicode_nfc::combining_class(chars[i]) == 0 {
+            i += 1;
+            continue;
         }
-        if !swapped {
-            break;
+        let start = i;
+        while i < chars.len() && crate::unicode_nfc::combining_class(chars[i]) != 0 {
+            i += 1;
         }
+        chars[start..i].sort_by_key(|c| crate::unicode_nfc::combining_class(*c));
     }
+}
+
+/// Normalisation NFD (sous-ensemble documenté, miroir de
+/// [`normalize_nfc`]) : décompositions canoniques complètes (table) et
+/// hangul algorithmique, puis réordonnancement canonique. Aucune
+/// composition et aucun repli de ligature (compatibilité, hors NFD).
+/// Le lexing continue de normaliser en NFC ; NFD sert à l'API runtime
+/// (`unicode_nfd`) et aux tests d'équivalence des formes.
+pub fn normalize_nfd(input: &str) -> String {
+    if input.is_ascii() {
+        return input.to_string();
+    }
+    let mut chars = canonical_decompose(input.chars().collect());
+    canonical_order(&mut chars);
     chars.into_iter().collect()
 }
 
@@ -1004,6 +1028,21 @@ const EXTRA_SCRIPT_KEYWORDS: &[(&str, TokenKind)] = &[
     ("পুনঃ", TokenKind::Punah),
 ];
 
+/// Même table, indexée par mot : la recherche linéaire (~50 entrées)
+/// coûtait un parcours par identifiant ordinaire.
+fn extra_script_keyword(ident: &str) -> Option<&'static TokenKind> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<&'static str, TokenKind>> =
+        std::sync::OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            EXTRA_SCRIPT_KEYWORDS
+                .iter()
+                .map(|(w, tok)| (*w, tok.clone()))
+                .collect()
+        })
+        .get(ident)
+}
+
 /// Mots-clés supplémentaires depuis un fichier externe (P3, extensibilité) :
 /// `$AGNI_KEYWORDS_FILE`, lignes `mot<TAB>NomDuToken` (ex. `Karyam`).
 /// Chargé une seule fois par processus ; les introspections sont ignorées en cas d'erreur.
@@ -1078,9 +1117,17 @@ fn extra_keyword_file(ident: &str) -> Option<TokenKind> {
     table.get(ident).cloned()
 }
 
+/// Mot-clé ou identifiant. Un identifiant ASCII (le cas ordinaire) est
+/// déjà en NFC : aucune allocation de normalisation avant la recherche.
 fn match_keyword_or_ident(ident: &str) -> TokenKind {
+    if ident.is_ascii() {
+        return keyword_or_ident_nfc(ident);
+    }
     let normalized = normalize_nfc(ident);
-    let ident = normalized.as_str();
+    keyword_or_ident_nfc(&normalized)
+}
+
+fn keyword_or_ident_nfc(ident: &str) -> TokenKind {
     match ident {
         // Fonctions
         "कार्यम्" | "karyam" => TokenKind::Karyam,
@@ -1176,7 +1223,7 @@ fn match_keyword_or_ident(ident: &str) -> TokenKind {
         "विस्थापनम्" | "visthapanam" => TokenKind::Visthapanam,
 
         _ => {
-            if let Some((_, tok)) = EXTRA_SCRIPT_KEYWORDS.iter().find(|(w, _)| *w == ident) {
+            if let Some(tok) = extra_script_keyword(ident) {
                 tok.clone()
             } else if let Some(tok) = extra_keyword_file(ident) {
                 tok
@@ -1448,6 +1495,26 @@ mod tests {
     }
 
     #[test]
+    fn test_float_literal_overflow_is_an_error() {
+        // Revue du 13/12 (B8) : `1e9999` donnait `inf` en silence ; un
+        // flottant hors des `double` est refusé, comme un entier hors de
+        // `u64`. Les valeurs représentables, même extrêmes, passent.
+        let e = lex_err("1e9999");
+        assert!(e.contains("hors limites") && e.contains("1:1"), "{e}");
+        let e = lex_err("-2.5E400");
+        assert!(e.contains("hors limites") && e.contains("1:2"), "{e}");
+        let ok = kinds("1e308 2.5e-300 1.7976931348623157e308");
+        assert!(
+            ok.len() == 4
+                && ok[..3]
+                    .iter()
+                    .all(|k| matches!(k, TokenKind::FloatLit { value, .. } if value.is_finite()))
+                && ok[3] == TokenKind::Eof,
+            "{ok:?}"
+        );
+    }
+
+    #[test]
     fn test_character_literals() {
         for (src, value) in [
             ("'a'", b'a'),
@@ -1476,11 +1543,24 @@ mod tests {
         assert!(e.contains("non terminé"), "{e}");
         let e = lex_err("'\\q'");
         assert!(e.contains("échappement inconnue"), "{e}");
-        // Dans une chaîne : `\'`, et `\xNN` donne l'octet.
+        // Dans une chaîne : `\'`, et `\xNN` donne le point de code U+00NN
+        // (octet brut pour NN < 0x80, encodé en UTF-8 au-delà).
         assert_eq!(
             kinds(r#""it\'s \x41\x62""#),
             vec![TokenKind::StringLit("it's Ab".to_string()), TokenKind::Eof]
         );
+        assert_eq!(
+            kinds(r#""\x7f\x80\xff""#),
+            vec![
+                TokenKind::StringLit("\u{7f}\u{80}\u{ff}".to_string()),
+                TokenKind::Eof
+            ]
+        );
+        // Littéral vide et saut de ligne brut : refusés avec leur cause.
+        let e = lex_err("''");
+        assert!(e.contains("caractère vide"), "{e}");
+        let e = lex_err("'\n'");
+        assert!(e.contains("saut de ligne brut"), "{e}");
     }
 
     #[test]
@@ -1658,6 +1738,105 @@ mod tests {
         );
         // ASCII inchangé.
         assert_eq!(normalize_nfc("abc"), "abc");
+    }
+
+    fn cps(s: &str) -> Vec<u32> {
+        s.chars().map(|c| c as u32).collect()
+    }
+
+    #[test]
+    fn test_nfc_decomposes_before_composing() {
+        // Revue du 13/12 (H4) : deux écritures canoniquement équivalentes
+        // d'un même identifiant donnent le même jeton, compositions exclues
+        // comprises. `क़` précomposé (U+0958, exclusion de composition) se
+        // décompose comme `क` + nukta : le lexer ne gardait que la forme
+        // reçue, et un même identifiant désignait deux variables selon
+        // l'éditeur.
+        for precomposed in [
+            '\u{0958}', // devanāgarī KA + nukta
+            '\u{0959}', // KHA + nukta
+            '\u{1F71}', // grec alpha avec tonos (recomposé en U+03AC)
+            '\u{00C5}', // Å (reste précomposé)
+            '\u{212B}', // Å (singleton)
+        ] {
+            let decomposed = normalize_nfd(&precomposed.to_string());
+            assert_ne!(
+                cps(&decomposed),
+                cps(&precomposed.to_string()),
+                "la décomposition complète attendue pour U+{:04X}",
+                precomposed as u32
+            );
+            let nfc = normalize_nfc(&precomposed.to_string());
+            assert_eq!(
+                cps(&normalize_nfc(&decomposed)),
+                cps(&nfc),
+                "formes non équivalentes pour U+{:04X}",
+                precomposed as u32
+            );
+            assert_eq!(
+                cps(&nfc),
+                cps(&normalize_nfc(&nfc)), // point fixe : NFC(NFC(x)) = NFC(x)
+                "NFC non idempotente pour U+{:04X}",
+                precomposed as u32
+            );
+        }
+    }
+
+    #[test]
+    fn test_nfc_matches_reference_normalization() {
+        // Valeurs de référence : NFC d'Unicode (UAX #15), pour les tables
+        // couvertes. U+0958 → U+0915 U+093C (décomposé, exclusion de
+        // composition) ; U+1F71 → U+03AC ; U+212B → U+00C5.
+        let cases: [(&str, &[u32]); 7] = [
+            ("\u{0958}", &[0x915, 0x93C]),
+            ("\u{915}\u{93C}", &[0x915, 0x93C]),
+            ("\u{1F71}", &[0x3AC]),
+            ("\u{3B1}\u{301}", &[0x3AC]),
+            ("\u{212B}", &[0xC5]),
+            ("\u{41}\u{30A}", &[0xC5]),
+            // Réordonnancement puis composition bloquée non bloquée :
+            // U+0316 (ccc 220) ne bloque pas U+0301 (ccc 230).
+            ("A\u{316}\u{301}", &[0xC1, 0x316]),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                cps(&normalize_nfc(input)),
+                expected,
+                "NFC de {:?}",
+                cps(input)
+            );
+        }
+    }
+
+    #[test]
+    fn test_canonical_order_is_linear_on_long_mark_runs() {
+        // Revue du 13/12 (M1) : le tri à bulles sur tout le texte était
+        // quadratique — 20 000 marques : plusieurs secondes en release.
+        let mut input = String::from("a");
+        for _ in 0..20_000 {
+            input.push('\u{301}'); // ccc 230
+            input.push('\u{316}'); // ccc 220
+        }
+        let started = std::time::Instant::now();
+        let out = normalize_nfc(&input);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "réordonnancement trop lent : {:?}",
+            started.elapsed()
+        );
+        // Toutes les marques U+0316 (ccc 220) précèdent les U+0301 (ccc 230),
+        // et U+0301 compose avec le starter (non bloqué par U+0316).
+        let chars: Vec<char> = out.chars().collect();
+        assert_eq!(chars.len(), 40_000);
+        assert_eq!(chars[0], '\u{E1}');
+        assert!(chars[1..20_001].iter().all(|&c| c == '\u{316}'));
+        assert!(chars[20_001..].iter().all(|&c| c == '\u{301}'));
+        // Stabilité : deux marques de même classe gardent leur ordre.
+        // (après composition de `a` avec le premier U+0301).
+        assert_eq!(
+            cps(&normalize_nfc("a\u{301}\u{301}\u{316}")),
+            vec![0xE1, 0x316, 0x301]
+        );
     }
 
     #[test]

@@ -1,9 +1,13 @@
 use agni::compiler::{Compiler, CompilerOptions, OptLevel, exit_code_for, toolchain_report};
+use agni::fetch::FetchOptions;
 use clap::{Parser as ClapParser, Subcommand};
 use std::ffi::OsString;
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::exit;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(ClapParser)]
 #[command(name = "agnic")]
@@ -85,14 +89,18 @@ enum Commands {
     /// définition, complétion) branché sur le compilateur
     Lsp,
 
-    /// Installe les paquets versionnés d'un programme depuis le registre local
+    /// Installe les paquets versionnés d'un programme (registre local ou dépôts distants verrouillés dans agni.lock)
     Fetch {
         /// Fichier source Agni (.ag)
         file: PathBuf,
 
-        /// Réinstaller même si le paquet est déjà présent
+        /// Réinstaller même si le paquet est déjà présent (sans modifier agni.lock)
         #[arg(long)]
         force: bool,
+
+        /// Accepter les nouveaux commits distants et mettre à jour agni.lock
+        #[arg(long)]
+        update_lock: bool,
     },
 
     /// Formate un fichier .ag (indentation canonique, sur place)
@@ -106,12 +114,6 @@ enum Commands {
     },
 }
 
-/// Le pilote s'exécute sur un thread à grande pile : le parser, le typeur et
-/// le codegen descendent récursivement dans l'AST, et une expression plate de
-/// quelques centaines de termes (`1 + 1 + …`) ou 2000 parenthèses dépassaient
-/// la pile principale par défaut (abort, code 134) à toutes les étapes de la
-/// chaîne. La pile virtuelle est réservée paresseusement par l'OS ; en cas
-/// d'échec de création du thread, on retombe sur le thread courant.
 /// Rendu canonique d'un jeton pour `agnic lex`, référence du lexer
 /// auto-hébergé (`selfhost/lexer.ag`) : identique au `Debug` de Rust
 /// sauf l'échappement des chaînes — seuls `"`, `\\`, les contrôles
@@ -150,19 +152,15 @@ fn format_token_kind(kind: &agni::token::TokenKind) -> String {
     }
 }
 
+/// Le pilote s'exécute sur la pile du compilateur
+/// ([`agni::compiler::run_on_compiler_stack`]) : le parseur, le typeur et le
+/// codegen descendent récursivement dans l'AST (profondeur bornée par le
+/// parseur), et chaque niveau coûte plusieurs kio de pile — la pile principale
+/// par défaut y déborde. La pile virtuelle est réservée paresseusement par
+/// l'OS ; en cas d'échec de création du thread, on retombe sur le thread
+/// courant.
 fn main() {
-    match std::thread::Builder::new()
-        .name("agnic".to_string())
-        .stack_size(512 * 1024 * 1024)
-        .spawn(run_cli)
-    {
-        Ok(handle) => {
-            if let Err(payload) = handle.join() {
-                std::panic::resume_unwind(payload);
-            }
-        }
-        Err(_) => run_cli(),
-    }
+    agni::compiler::run_on_compiler_stack(run_cli)
 }
 
 fn run_cli() {
@@ -241,7 +239,14 @@ fn run_cli() {
                 }
             }
         }
-        Commands::Fetch { file, force } => match agni::fetch::fetch_imports(&file, force) {
+        Commands::Fetch {
+            file,
+            force,
+            update_lock,
+        } => match agni::fetch::fetch_imports_with_options(
+            &file,
+            FetchOptions { force, update_lock },
+        ) {
             Ok(installed) => {
                 for label in installed {
                     println!("installé {label}");
@@ -266,8 +271,8 @@ fn run_cli() {
                     eprintln!("formatage différent : {:?}", file);
                     exit(1);
                 }
-            } else if fs::write(&file, &formatted).is_err() {
-                eprintln!("❌ Impossible d'écrire {:?}", file);
+            } else if let Err(e) = write_file_atomic(&file, &formatted) {
+                eprintln!("❌ Impossible d'écrire {:?} : {}", file, e);
                 exit(1);
             }
         }
@@ -308,4 +313,95 @@ fn run_cli() {
             }
         }
     }
+}
+
+/// Garde RAII : supprime le fichier temporaire sur tout chemin d'erreur ou de
+/// panique, sauf s'il a été désarmé après le `rename` final.
+struct TempFileGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Écrit `content` dans `file` de façon atomique :
+/// - politique symlink explicite : résout d'abord tout lien symbolique via
+///   `canonicalize` pour remplacer la cible atomiquement dans son propre
+///   répertoire, sans jamais remplacer le lien par un fichier ordinaire ;
+/// - conserve les permissions d'origine (et refuse d'écraser un fichier en
+///   lecture seule) ;
+/// - écrit dans un fichier temporaire unique (`create_new`) du même répertoire,
+///   puis remplace la cible par `rename` ; tout échec nettoie le temporaire.
+fn write_file_atomic(file: &Path, content: &str) -> io::Result<()> {
+    let target = fs::canonicalize(file)?;
+    let orig_perms = fs::metadata(&target)?.permissions();
+    if orig_perms.readonly() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "fichier en lecture seule",
+        ));
+    }
+    let parent = target.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "impossible de déterminer le répertoire parent",
+        )
+    })?;
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+
+    let (mut tmp_file, tmp_path) = {
+        let mut created = None;
+        for _ in 0..1000 {
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let cand = parent.join(format!(
+                ".agnic-fmt-{}-{nanos}-{seq}.tmp",
+                std::process::id()
+            ));
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            match opts.open(&cand) {
+                Ok(f) => {
+                    created = Some((f, cand));
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        created.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "impossible de créer un fichier temporaire unique",
+            )
+        })?
+    };
+
+    let mut guard = TempFileGuard {
+        path: tmp_path,
+        armed: true,
+    };
+    tmp_file.write_all(content.as_bytes())?;
+    tmp_file.flush()?;
+    tmp_file.set_permissions(orig_perms)?;
+    drop(tmp_file);
+
+    fs::rename(&guard.path, &target)?;
+    guard.armed = false;
+    Ok(())
 }

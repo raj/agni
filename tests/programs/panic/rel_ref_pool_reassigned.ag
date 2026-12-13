@@ -1,0 +1,13 @@
+// Revue du 13/12 (C4) — la borne d'une référence relative à pool n'est
+// prouvée qu'à sa création : après réassignation du pool à un tableau plus
+// court, l'offset périmé est contrôlé à chaque déréférencement (au lieu de
+// lire et d'écrire hors du pool courant).
+karyam mukhyam() -> purnanka {
+    parivartya pool: shreni[purnanka] = [10, 20, 30];
+    mana r: purnanka&<u32 in pool> = &pool[2];
+    pool = [77];
+    mudraya("r=%ld\n", r);
+    r = 999;
+    mudraya("pool0=%ld\n", pool[0]);
+    pratigaccha 0;
+}

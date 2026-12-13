@@ -1,0 +1,6 @@
+// Revue du 13/12 (H2) — arité fautive d'une file typée : un diagnostic du
+// typeur, pas un index hors bornes de la monomorphisation (qui précède le typage).
+karyam mukhyam() -> purnanka {
+    mana q = queue_new<purnanka>();
+    pratigaccha 0;
+}

@@ -23,6 +23,12 @@ pub struct StructInfo {
     pub field_indices: HashMap<String, usize>,
     /// Valeurs par défaut des champs, parallèles à `fields`.
     pub defaults: Vec<Option<Box<Expr>>>,
+    /// Membres du type LLVM, dans l'ordre — bourrages compris — et indice
+    /// du membre de chaque champ dans cette liste (parallèle à `fields`).
+    /// Fixés par [`CodeGen::layout_struct_types`] une fois toutes les
+    /// structures enregistrées.
+    pub llvm_members: Vec<String>,
+    pub llvm_index: Vec<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -243,11 +249,22 @@ impl CodeGen {
     /// Résout un offset de référence relative (P3) en pointeur présenté `T&` :
     /// pool nommé -> index d'éléments depuis la base du pool ;
     /// auto-relative (pool vide) -> offset en octets depuis la base hôte.
+    ///
+    /// `pool` : type et valeur du pool nommé, quand il y en a un. La borne
+    /// d'un offset n'est prouvée qu'à sa création (`&pool[i]`) ; le pool a pu
+    /// depuis être réassigné ou rétréci, et un offset périmé désignerait
+    /// hors de son stockage courant (lecture d'un voisin, écriture chez
+    /// lui) : la longueur courante est contrôlée à **chaque**
+    /// déréférencement. Les tableaux fixes n'y sont pas soumis : leur taille
+    /// ne change pas. Les références auto-relatives non plus : leur offset
+    /// est borné à la création par la taille de l'hôte, qu'aucune copie ne
+    /// change.
     fn relref_to_ptr(
         &mut self,
         rel_ty: &Type,
         offset: &str,
         base: &str,
+        pool_info: Option<(&Type, &str)>,
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
         let Type::RelRef {
@@ -284,6 +301,25 @@ impl CodeGen {
             out.push_str(&format!("  {} = bitcast i8* {} to {}*\n", typed, p, ty_str));
             typed
         } else {
+            if let Some((pool_ty, pool_val)) = pool_info
+                && matches!(
+                    pool_ty,
+                    Type::Shreni(_) | Type::FrozenArray(_) | Type::GrowShrinkArray(_)
+                )
+            {
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, pool_val
+                ));
+                // Toujours émis : la suppression BCE (`suppress_bounds`)
+                // ne concerne que l'indexation prouvée du site courant, pas
+                // un déréférencement imbriqué dans son indice.
+                let saved_suppress = self.suppress_bounds;
+                self.suppress_bounds = false;
+                self.emit_bounds_check(&off64, &len, out);
+                self.suppress_bounds = saved_suppress;
+            }
             self.emit_elem_gep(base, &off64, pointee, out)
         };
         Ok((
@@ -355,18 +391,22 @@ impl CodeGen {
 
     /// Base (pointeur du premier élément) du pool d'une référence relative,
     /// résolue depuis les locales — jamais l'adresse de la structure hôte.
-    fn relref_pool_base(
+    /// Pool nommé par une référence relative : pointeur de son premier
+    /// élément (base des offsets), type et valeur du pool. Implémentation
+    /// unique, partagée par toutes les formes de déréférencement (variable,
+    /// champ lu, champ écrit au travers).
+    fn relref_pool(
         &mut self,
         pool: &str,
         locals: &Locals,
         out: &mut String,
-    ) -> Result<String, Diag> {
+    ) -> Result<(String, Type, String), Diag> {
         let (pool_slot, pool_ty) = locals
             .get(pool)
             .cloned()
             .ok_or_else(|| format!("Pool '{}' introuvable pour la référence relative", pool))?;
         let pool_val = self.load_value(&pool_ty, &pool_slot, out);
-        Ok(match &pool_ty {
+        let base = match &pool_ty {
             Type::Shreni(e) | Type::FrozenArray(e) | Type::GrowShrinkArray(e) => {
                 self.emit_array_element_ptr_unchecked(&pool_val, "0", e, out)
             }
@@ -377,7 +417,8 @@ impl CodeGen {
                     pool, other
                 ));
             }
-        })
+        };
+        Ok((base, pool_ty, pool_val))
     }
 
     /// Ligne/colonne (1-based) d'un span, via les départs de lignes cachés.
@@ -521,10 +562,11 @@ impl CodeGen {
         idx
     }
 
-    pub fn generate(mut self, program: &Program) -> Result<String, Diag> {
-        // 1. Enregistrer toutes les structures et enums. Les clés sont les noms
-        //    qualifiés (`image::Pixel`) : ce sont eux que portent les types de
-        //    l'AST résolu, et les noms LLVM en dérivent.
+    /// Enregistre toutes les structures et enums, puis agence leurs types
+    /// LLVM ([`Self::layout_struct_types`]). Les clés sont les noms qualifiés
+    /// (`image::Pixel`) : ce sont eux que portent les types de l'AST résolu,
+    /// et les noms LLVM en dérivent.
+    fn register_types(&mut self, program: &Program) {
         for s in &program.structs {
             let mut fields = Vec::new();
             let mut field_indices = HashMap::new();
@@ -542,14 +584,143 @@ impl CodeGen {
                     root: s.root,
                     field_indices,
                     defaults: s.fields.iter().map(|f| f.default.clone()).collect(),
+                    llvm_members: Vec::new(),
+                    llvm_index: Vec::new(),
                 },
             );
         }
-
         for e in &program.enums {
             self.enum_map
                 .insert(qname(e.namespace.as_deref(), &e.name), e.clone());
         }
+        self.layout_struct_types(program);
+    }
+
+    /// Alignement que LLVM donne naturellement au type émis pour `ty` — sans
+    /// l'alignement déclaré `align(N)`, que l'IR ne peut pas imposer à un
+    /// champ. Doit refléter la *data layout* de la cible pour les types
+    /// qu'émet [`Self::llvm_type`].
+    fn llvm_natural_align(&self, ty: &Type) -> u64 {
+        match ty {
+            Type::Index { base, .. } => self.llvm_natural_align(base),
+            Type::RelRef { bits, .. } => ((bits / 8) as u64).max(1),
+            Type::Int(k) => (k.bits() as u64 / 8).max(1),
+            Type::Float(_) => 8,
+            Type::Satyam => 1,
+            Type::FixedArray(elem, _) => self.llvm_natural_align(elem),
+            Type::BoundedArray(elem, _) | Type::Slice(elem) => self.llvm_natural_align(elem).max(8),
+            Type::Tuple(ts) => ts
+                .iter()
+                .map(|t| self.llvm_natural_align(t))
+                .max()
+                .unwrap_or(1),
+            Type::Custom(name) => self
+                .struct_map
+                .get(name)
+                .map(|info| {
+                    info.fields
+                        .iter()
+                        .map(|(_, t)| self.llvm_natural_align(t))
+                        .max()
+                        .unwrap_or(1)
+                })
+                // Une जाति est `{ i64, payload }` : alignée à 8.
+                .unwrap_or(8),
+            // Pointeurs et poignées.
+            _ => 8,
+        }
+    }
+
+    /// Agence chaque structure dans son type LLVM comme le modèle de layout
+    /// (`crate::ty::layout_struct`) : tout se passe comme si `sizeof` et
+    /// `offsetof` étaient calculés par le modèle.
+    ///
+    /// LLVM place un champ à son alignement *naturel* ; il ignore l'alignement
+    /// déclaré d'un champ (`rupam align(16) Inner` est, pour lui, aligné à 8).
+    /// Le modèle arrondit en revanche l'offset d'un champ à son alignement
+    /// déclaré. Sans interversion, les deux agencements divergeaient dès
+    /// qu'une structure `align(N)` est embarquée : `offsetof` était faux, et
+    /// une copie dimensionnée par le modèle (48 octets) débordait de l'alloca
+    /// LLVM (32 octets) — à chaque `await` d'une tâche qui la capture, par
+    /// exemple. D'où un champ de bourrage `[n x i8]` devant tout champ que le
+    /// modèle place plus loin que LLVM, et un bourrage final jusqu'à la
+    /// taille du modèle.
+    fn layout_struct_types(&mut self, program: &Program) {
+        let names: Vec<String> = program
+            .structs
+            .iter()
+            .map(|s| qname(s.namespace.as_deref(), &s.name))
+            .collect();
+        for name in names {
+            let Some(info) = self.struct_map.get(&name).cloned() else {
+                continue;
+            };
+            // Offsets et tailles du modèle, champ par champ.
+            let mut model: Vec<(u64, u64)> = Vec::with_capacity(info.fields.len());
+            let mut offset = 0u64;
+            let mut known = true;
+            for (_, fty) in &info.fields {
+                match self.layout_size_and_align(fty) {
+                    Result::Ok((fsize, falign)) => {
+                        offset = offset.div_ceil(falign) * falign;
+                        model.push((offset, fsize));
+                        offset += fsize;
+                    }
+                    Result::Err(_) => {
+                        known = false;
+                        break;
+                    }
+                }
+            }
+            let declared_size = self
+                .layout_size_and_align(&Type::Custom(name.clone()))
+                .map(|(size, _)| size)
+                .ok();
+            let (members, indices) = match (known, declared_size) {
+                (true, Some(total)) => {
+                    let mut members = Vec::new();
+                    let mut indices = Vec::with_capacity(model.len());
+                    // Endroit où LLVM en est dans la structure, et
+                    // alignement qu'il lui donne (membre le plus aligné).
+                    let mut natural = 0u64;
+                    let mut natural_align = 1u64;
+                    for ((_, fty), (model_off, fsize)) in info.fields.iter().zip(&model) {
+                        let member_align = self.llvm_natural_align(fty);
+                        natural_align = natural_align.max(member_align);
+                        natural = natural.div_ceil(member_align) * member_align;
+                        if *model_off > natural {
+                            members.push(format!("[{} x i8]", model_off - natural));
+                        }
+                        indices.push(members.len());
+                        members.push(self.llvm_type(fty));
+                        natural = model_off + fsize;
+                    }
+                    // Bourrage final : seulement si la taille du modèle dépasse
+                    // celle qu'alloue LLVM (arrondie à son propre alignement) —
+                    // le cas d'un `align(N)` déclaré plus fort que l'alignement
+                    // naturel.
+                    let llvm_end = natural.div_ceil(natural_align) * natural_align;
+                    if total > llvm_end {
+                        members.push(format!("[{} x i8]", total - natural));
+                    }
+                    (members, indices)
+                }
+                // Layout inconnu (type inconnu : le typeur le signale) :
+                // champs seuls, sans bourrage.
+                _ => (
+                    info.fields.iter().map(|(_, t)| self.llvm_type(t)).collect(),
+                    (0..info.fields.len()).collect(),
+                ),
+            };
+            if let Some(info) = self.struct_map.get_mut(&name) {
+                info.llvm_members = members;
+                info.llvm_index = indices;
+            }
+        }
+    }
+
+    pub fn generate(mut self, program: &Program) -> Result<String, Diag> {
+        self.register_types(program);
 
         // 2. Enregistrer toutes les méthodes des blocs d'implémentation
         for impl_block in &program.impls {
@@ -823,43 +994,21 @@ impl CodeGen {
         }
 
         // Déclarations des types de structures : les champs रूपम् / जाति sont
-        // EMBARQUÉS par valeur (`%struct.Out = type { %struct.In, i64 }`).
-        // Une structure `align(N)` reçoit un champ de bourrage final pour que
-        // la taille LLVM égale la taille du layout déclaré : sinon les copies
-        // dimensionnées par le layout débordent de l'alloca.
+        // EMBARQUÉS par valeur (`%struct.Out = type { %struct.In, i64 }`),
+        // avec les bourrages qui reproduisent l'agencement du modèle de
+        // layout (voir `layout_struct_types`).
         for s in &program.structs {
-            let mut field_tys: Vec<String> =
-                s.fields.iter().map(|f| self.llvm_type(&f.ty)).collect();
-            if s.align > 0 {
-                let name = qname(s.namespace.as_deref(), &s.name);
-                if let Ok((declared_size, _)) =
-                    self.layout_size_and_align(&Type::Custom(name.clone()))
-                {
-                    // Taille naturelle (sans l'arrondi déclaré).
-                    let mut offset: u64 = 0;
-                    let mut max_align: u64 = 1;
-                    let mut natural_ok = true;
-                    for f in &s.fields {
-                        if let Ok((fsize, falign)) = self.layout_size_and_align(&f.ty) {
-                            offset = offset.div_ceil(falign) * falign + fsize;
-                            max_align = max_align.max(falign);
-                        } else {
-                            natural_ok = false;
-                            break;
-                        }
-                    }
-                    if natural_ok {
-                        let natural = offset.div_ceil(max_align) * max_align;
-                        if declared_size > natural {
-                            field_tys.push(format!("[{} x i8]", declared_size - natural));
-                        }
-                    }
-                }
-            }
+            let name = qname(s.namespace.as_deref(), &s.name);
+            let members = self
+                .struct_map
+                .get(&name)
+                .map(|info| info.llvm_members.clone())
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| s.fields.iter().map(|f| self.llvm_type(&f.ty)).collect());
             full_ll.push_str(&format!(
                 "{} = type {{ {} }}\n",
-                struct_type_name(&qname(s.namespace.as_deref(), &s.name)),
-                field_tys.join(", ")
+                struct_type_name(&name),
+                members.join(", ")
             ));
         }
         if !program.structs.is_empty() {
@@ -2933,11 +3082,13 @@ impl CodeGen {
             .get(field)
             .ok_or_else(|| format!("Champ inconnu '{}' sur structure '{}'", field, struct_name))?;
         let f_ty = info.fields[idx].1.clone();
+        // Indice dans le type LLVM : les bourrages intermédiaires comptent.
+        let llvm_idx = info.llvm_index.get(idx).copied().unwrap_or(idx);
         let st = struct_type_name(struct_name);
         let r = self.new_reg();
         out.push_str(&format!(
             "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
-            r, st, st, obj_ptr, idx
+            r, st, st, obj_ptr, llvm_idx
         ));
         Ok((r, f_ty))
     }
@@ -3245,6 +3396,20 @@ impl CodeGen {
         if program.globals.is_empty() {
             return Ok(String::new());
         }
+        // Une globale = un slot et un initialiseur dans le runtime, en nombre
+        // borné (`AGNI_GLOBAL_SLOTS`) : le refuser ici, pas laisser le
+        // programme paniquer à son démarrage.
+        if program.globals.len() > MAX_GLOBALS {
+            return Err(Diag::error(format!(
+                "Erreur de typage : {} globales déclarées, {} au maximum (un slot et un initialiseur par globale, en nombre borné dans le runtime)",
+                program.globals.len(),
+                MAX_GLOBALS
+            ))
+            .with_label(
+                program.globals[MAX_GLOBALS].init.span,
+                format!("la {}ᵉ globale", MAX_GLOBALS + 1),
+            ));
+        }
         let mut out = String::new();
         let mut reg = String::from("define void @agni_register_globals() {\nentry:\n");
         let saved = std::mem::replace(&mut self.ctx, FnCtx::new(FnKind::Normal, Type::Shunyam));
@@ -3449,6 +3614,7 @@ impl CodeGen {
                 FnKind::Normal,
             )
         };
+        let exported = f.exported;
         self.emit_function(
             signature,
             kind,
@@ -3456,10 +3622,18 @@ impl CodeGen {
             &f.body,
             |cg, locals, out| {
                 if kind == FnKind::Main {
-                    Ok(())
-                } else {
-                    cg.bind_params(&f.params, locals, out)
+                    return Ok(());
                 }
+                if exported {
+                    // Fonction publiable en C (`export`, `--shared`) : elle
+                    // peut être appelée depuis un thread de l'hôte qui n'a
+                    // jamais vu le runtime. `agni_init` est idempotente par
+                    // thread : elle y crée la pile de données et y lance les
+                    // initialiseurs des globales — sans cela, un thread C
+                    // étranger lisait des globales à zéro.
+                    out.push_str("  call void @agni_init()\n");
+                }
+                cg.bind_params(&f.params, locals, out)
             },
         )
     }
@@ -3797,7 +3971,8 @@ impl CodeGen {
             Type::Custom(name) => {
                 if let Some(s) = self.struct_map.get(name).cloned() {
                     for (i, (_, f_ty)) in s.fields.iter().enumerate() {
-                        self.emit_promote_member(&ty_llvm, "%arg.ptr", i, f_ty, &mut body)?;
+                        let llvm_idx = s.llvm_index.get(i).copied().unwrap_or(i);
+                        self.emit_promote_member(&ty_llvm, "%arg.ptr", llvm_idx, f_ty, &mut body)?;
                     }
                     body.push_str("  ret void\n");
                 } else if let Some(e) = self.enum_map.get(name).cloned() {
@@ -4542,12 +4717,14 @@ impl CodeGen {
                             // Base : le pool désigné, jamais l'hôte (écrire au
                             // travers d'un champ de pool visait sinon le champ
                             // voisin de la structure).
-                            let base = if pool.is_empty() {
-                                obj_ptr.clone()
+                            let (base, pool_info) = if pool.is_empty() {
+                                (obj_ptr.clone(), None)
                             } else {
-                                self.relref_pool_base(pool, locals, out)?
+                                let (base, pool_ty, pool_val) = self.relref_pool(pool, locals, out)?;
+                                (base, Some((pool_ty, pool_val)))
                             };
-                            let (ptr, _) = self.relref_to_ptr(&f_ty, &off, &base, out)?;
+                            let (ptr, _) =
+                                self.relref_to_ptr(&f_ty, &off, &base, pool_info.as_ref().map(|(t, v)| (t, v.as_str())), out)?;
                             (ptr, (**pointee).clone())
                         }
                     }
@@ -5160,6 +5337,12 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
         let (scrut_val, scrut_ty) = self.generate_expr(expr, locals, out)?;
+        // Type d'index (`u32 in a`, P3) : la valeur filtrée est sa base
+        // entière, comme au typage (`TypeChecker::check_match`).
+        let scrut_ty = match scrut_ty {
+            Type::Index { base, .. } => *base,
+            t => t,
+        };
         let merge_lbl = self.new_label("match.merge");
         let mut result: Option<(String, Type)> = None;
 
@@ -7200,27 +7383,8 @@ impl CodeGen {
                     is_const: _,
                 } = &var_ty
                 {
-                    let (pool_slot, pool_ty) = locals.get(pool).cloned().ok_or_else(|| {
-                        format!("Pool '{}' introuvable pour la référence relative", pool)
-                    })?;
-                    let pool_val = self.load_value(&pool_ty, &pool_slot, out);
-                    let base = match &pool_ty {
-                        Type::Shreni(e)
-                        | Type::FrozenArray(e)
-                        | Type::GrowShrinkArray(e) => {
-                            self.emit_array_element_ptr_unchecked(&pool_val, "0", e, out)
-                        }
-                        Type::FixedArray(_, _) => {
-                            self.emit_fixed_gep(&pool_val, &pool_ty, "0", false, out)
-                        }
-                        other => {
-                            return Err(format!(
-                                "Pool de référence relative '{}' : type conteneur non supporté '{}'",
-                                pool, other
-                            ));
-                        }
-                    };
-                    return self.relref_to_ptr(&var_ty, &v, &base, out);
+                    let (base, pool_ty, pool_val) = self.relref_pool(pool, locals, out)?;
+                    return self.relref_to_ptr(&var_ty, &v, &base, Some((&pool_ty, pool_val.as_str())), out);
                 }
                 Ok((v, var_ty))
             }
@@ -7303,29 +7467,13 @@ impl CodeGen {
                 // Référence relative en champ (P3) : offset -> pointeur présenté.
                 if let Type::RelRef { pool, .. } = &f_ty {
                     let off = self.load_value(&f_ty, &f_ptr, out);
-                    let base = if pool.is_empty() {
-                        obj_ptr.clone()
+                    let (base, pool_info) = if pool.is_empty() {
+                        (obj_ptr.clone(), None)
                     } else {
-                        let (pool_slot, pool_ty) = locals.get(pool).cloned().ok_or_else(|| {
-                            format!("Pool '{}' introuvable pour la référence relative", pool)
-                        })?;
-                        let pool_val = self.load_value(&pool_ty, &pool_slot, out);
-                        match &pool_ty {
-                            Type::Shreni(e) | Type::FrozenArray(e) | Type::GrowShrinkArray(e) => {
-                                self.emit_array_element_ptr_unchecked(&pool_val, "0", e, out)
-                            }
-                            Type::FixedArray(_, _) => {
-                                self.emit_fixed_gep(&pool_val, &pool_ty, "0", false, out)
-                            }
-                            other => {
-                                return Err(format!(
-                                    "Pool de référence relative '{}' : type conteneur non supporté '{}'",
-                                    pool, other
-                                ));
-                            }
-                        }
+                        let (base, pool_ty, pool_val) = self.relref_pool(pool, locals, out)?;
+                        (base, Some((pool_ty, pool_val)))
                     };
-                    return self.relref_to_ptr(&f_ty, &off, &base, out);
+                    return self.relref_to_ptr(&f_ty, &off, &base, pool_info.as_ref().map(|(t, v)| (t, v.as_str())), out);
                 }
                 // Champ रूपम् / जाति embarqué : son adresse est sa valeur
                 let v = self.load_value(&f_ty, &f_ptr, out);
@@ -10010,6 +10158,11 @@ fn llvm_float32_constant(value: f64, text: &str) -> String {
 const IDAM_NAMES: [&str; 2] = ["इदम्", "idam"];
 
 /// Déclarations libc et runtime Agni (contrat §3).
+/// Nombre maximal de globales par programme : une par slot et par
+/// initialiseur du runtime (`AGNI_GLOBAL_SLOTS`, `AGNI_GLOBAL_INITS_MAX` dans
+/// `runtime/runtime.c`) — gardés en cohérence par un test.
+pub(crate) const MAX_GLOBALS: usize = 128;
+
 pub(crate) const RUNTIME_DECLS: &str = "declare i32 @printf(i8*, ...)
 declare i32 @fflush(i8*)
 declare void @agni_init()
@@ -11434,6 +11587,171 @@ mod tests {
     }
 
     // --- Point 3 : champs रूपम् embarqués par valeur ---
+    /// (taille, alignement) LLVM d'un type tel qu'émis dans l'IR — miroir de
+    /// la data layout de la cible : alignement naturel seul, taille de la
+    /// structure arrondie à l'alignement de son membre le plus aligné.
+    fn llvm_size_align(ty: &str, structs: &HashMap<String, Vec<String>>) -> Option<(u64, u64)> {
+        let ty = ty.trim();
+        if ty.ends_with('*') {
+            return Some((8, 8));
+        }
+        // Les clés de `structs` sont les noms de types LLVM (`%struct.X`).
+        if ty.starts_with('%') {
+            let (_, size, align) = llvm_struct_layout(structs.get(ty)?, structs)?;
+            return Some((size, align));
+        }
+        if let Some(inner) = ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+            let (n, elem) = inner.split_once(" x ")?;
+            let (size, align) = llvm_size_align(elem, structs)?;
+            return Some((size * n.parse::<u64>().ok()?, align));
+        }
+        if ty.starts_with('{') {
+            let inner = ty.strip_prefix('{').and_then(|t| t.strip_suffix('}'))?;
+            let members: Vec<String> = split_llvm_members(inner);
+            let (_, size, align) = llvm_struct_layout(&members, structs)?;
+            return Some((size, align));
+        }
+        Some(match ty {
+            "double" => (8, 8),
+            "float" => (4, 4),
+            "i1" | "i8" => (1, 1),
+            "i16" => (2, 2),
+            "i32" => (4, 4),
+            "i64" => (8, 8),
+            _ => return None,
+        })
+    }
+
+    fn split_llvm_members(s: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut depth = 0usize;
+        let mut cur = String::new();
+        for c in s.chars() {
+            match c {
+                '{' | '[' => {
+                    depth += 1;
+                    cur.push(c);
+                }
+                '}' | ']' => {
+                    depth -= 1;
+                    cur.push(c);
+                }
+                ',' if depth == 0 => {
+                    out.push(cur.trim().to_string());
+                    cur.clear();
+                }
+                _ => cur.push(c),
+            }
+        }
+        if !cur.trim().is_empty() {
+            out.push(cur.trim().to_string());
+        }
+        out
+    }
+
+    /// (offset des membres, taille, alignement) d'un type structure LLVM.
+    fn llvm_struct_layout(
+        members: &[String],
+        structs: &HashMap<String, Vec<String>>,
+    ) -> Option<(Vec<u64>, u64, u64)> {
+        let mut offsets = Vec::new();
+        let mut offset = 0u64;
+        let mut max_align = 1u64;
+        for m in members {
+            let (size, align) = llvm_size_align(m, structs)?;
+            offset = offset.div_ceil(align) * align;
+            offsets.push(offset);
+            offset += size;
+            max_align = max_align.max(align);
+        }
+        Some((offsets, offset.div_ceil(max_align) * max_align, max_align))
+    }
+
+    #[test]
+    fn emitted_struct_types_match_the_layout_model() {
+        // Revue du 13/12 (C5) : `sizeof`, `offsetof` et les copies viennent du
+        // modèle (`ty::layout_*`), les accès aux champs de l'agencement LLVM.
+        // Les deux doivent coïncider, alignements déclarés compris.
+        let src = concat!(
+            "rupam align(16) Inner { a: purnanka }\n",
+            "rupam align(32) Wide { i: Inner, b: satyam, t: purnanka[3], c: i32 }\n",
+            "rupam Outer { x: purnanka, inner: Inner, w: Wide, y: purnanka, f: dashamsha, s: i8[3] }\n",
+            "rupam Plain { a: i32, b: i8, c: purnanka }\n",
+            "karyam mukhyam() -> purnanka { pratigaccha 0; }\n",
+        );
+        let program = parse_only(src);
+        let mut cg = CodeGen::new(false);
+        cg.register_types(&program);
+        let structs: HashMap<String, Vec<String>> = cg
+            .struct_map
+            .iter()
+            .map(|(k, info)| (struct_type_name(k), info.llvm_members.clone()))
+            .collect();
+        assert_eq!(structs.len(), 4);
+        for (key, info) in &cg.struct_map {
+            let members = &structs[&struct_type_name(key)];
+            let (offsets, llvm_size, _) = llvm_struct_layout(members, &structs)
+                .unwrap_or_else(|| panic!("membres illisibles : {members:?}"));
+            let (model_size, _) = cg
+                .layout_size_and_align(&Type::Custom(key.clone()))
+                .unwrap();
+            assert_eq!(
+                llvm_size, model_size,
+                "{key} : taille LLVM {llvm_size} ≠ taille du modèle {model_size} ({members:?})"
+            );
+            for (i, (fname, _)) in info.fields.iter().enumerate() {
+                let model_off = cg.layout_field_offset(key, fname).unwrap();
+                let llvm_idx = info.llvm_index[i];
+                assert_eq!(
+                    offsets[llvm_idx], model_off,
+                    "{key}.{fname} : offset LLVM {} ≠ offset du modèle {model_off} ({members:?})",
+                    offsets[llvm_idx]
+                );
+            }
+        }
+        // Sans alignement déclaré, l'agencement naturel suffit : pas de bourrage.
+        assert_eq!(
+            structs[&struct_type_name("Plain")],
+            vec!["i32", "i8", "i64"]
+        );
+        // Avec : un bourrage précède chaque champ que le modèle place plus
+        // loin que l'alignement naturel.
+        let outer = &structs[&struct_type_name("Outer")];
+        assert_eq!(outer[..3], ["i64", "[8 x i8]", "%struct.Inner"]);
+        // … et l'indice LLVM d'un champ compte les bourrages.
+        let outer_info = &cg.struct_map["Outer"];
+        assert_eq!(outer_info.llvm_index, vec![0, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn globals_beyond_the_runtime_capacity_are_rejected_at_compile_time() {
+        // Revue du 13/12 (B1) : le runtime n'a qu'un nombre borné de slots et
+        // d'initialiseurs ; un programme qui dépasse la borne doit être
+        // refusé par le compilateur, pas paniquer à son démarrage.
+        let program = |n: usize| {
+            let mut src = String::new();
+            for i in 0..n {
+                src.push_str(&format!("global mana g{i}: purnanka = {i};\n"));
+            }
+            src.push_str("karyam mukhyam() -> purnanka { pratigaccha 0; }\n");
+            CodeGen::new(false).generate(&parse_only(&src))
+        };
+        let ir = program(MAX_GLOBALS).expect("dans la borne du runtime");
+        assert!(ir.contains("define i32 @main"));
+        let err = program(MAX_GLOBALS + 1).expect_err("accepté à tort");
+        assert!(
+            err.contains(&format!("{} au maximum", MAX_GLOBALS)),
+            "{err}"
+        );
+        // La borne du runtime est celle du compilateur.
+        let runtime = include_str!("../runtime/runtime.c");
+        assert!(
+            runtime.contains(&format!("#define AGNI_GLOBAL_SLOTS {}", MAX_GLOBALS))
+                && runtime.contains("#define AGNI_GLOBAL_INITS_MAX AGNI_GLOBAL_SLOTS"),
+            "borne des globales incohérente entre codegen et runtime"
+        );
+    }
+
     #[test]
     fn test_nested_struct_fields_embedded_by_value() {
         let ir = ir_of(VALUES_SRC);

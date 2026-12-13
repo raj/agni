@@ -1,0 +1,11 @@
+// Revue du 13/12 (C4) — le contrôle de bornes des références relatives ne
+// change pas la sémantique : l'offset désigne l'élément courant du pool.
+karyam mukhyam() -> purnanka {
+    parivartya pool: shreni[purnanka] = [10, 20, 30];
+    mana r: purnanka&<u32 in pool> = &pool[2];
+    pool[2] = 33;
+    mudraya("r=%ld\n", r);
+    r = 44;
+    mudraya("pool2=%ld\n", pool[2]);
+    pratigaccha 0;
+}

@@ -1038,7 +1038,9 @@ mod tests {
                 "nityam X = (0 - 9223372036854775807 - 1) % -1 ;",
                 "débordement",
             ),
-            ("nityam X: f32 = 1e500 ;", "hors limites"),
+            // (`1e500` lui-même est refusé plus tôt, par le lexer : un
+            // littéral hors des `double` n'est plus accepté.)
+            ("nityam X: f32 = 1e300 ;", "hors limites"),
             (
                 "nityam A: f32 = 1e38 ; nityam X: f32 = A * 10.0 ;",
                 "débordement",

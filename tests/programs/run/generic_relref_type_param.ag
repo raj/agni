@@ -1,0 +1,12 @@
+// Revue du 13/12 (M4) — une référence relative sur un paramètre de type
+// (`T&<u32 in pool>`) est substituée à la spécialisation (le résolveur ne
+// la parcourait pas : « type inconnu 'T' »), et son pointé se déduit d'une
+// initialisation (`r: &pool[2]`).
+rupam H<T> { r: T&<u32 in pool> }
+karyam mukhyam() -> purnanka {
+    parivartya pool: shreni[purnanka] = [10, 20, 30];
+    mana explicite = H<purnanka> { r: &pool[1] };
+    mana deduit = H { r: &pool[2] };
+    mudraya("%ld %ld\n", explicite.r, deduit.r);
+    pratigaccha 0;
+}

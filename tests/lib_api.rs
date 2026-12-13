@@ -97,3 +97,56 @@ fn binary_operator_mismatch_annotates_both_operands() {
     assert!(text.contains("opérande gauche : 'u32"), "{text}");
     assert!(text.contains("opérande droit : 'i32"), "{text}");
 }
+
+#[test]
+fn deep_nesting_is_rejected_by_a_diagnostic_from_an_ordinary_thread() {
+    // Depuis un thread ordinaire (pile par défaut, 2 Mio), le frontend
+    // travaille sur la pile du compilateur : un source trop profond rend un
+    // diagnostic — avec son extrait, le registre des sources est transporté
+    // vers le thread appelant — et non un débordement de pile.
+    let deep = format!(
+        "karyam mukhyam() -> purnanka {{ mana x = {}1{} ; pratigaccha x ; }}",
+        "(".repeat(1100),
+        ")".repeat(1100)
+    );
+    let err = frontend_str(&deep, "profond.ag", None).unwrap_err();
+    assert!(err.contains("imbrication trop profonde"), "{err}");
+    let text = agni::diag::render(&err);
+    assert!(text.contains("profond.ag:1:"), "position perdue :\n{text}");
+    assert!(text.contains("imbrication trop profonde"), "{text}");
+    assert!(text.contains("┌─"), "extrait absent :\n{text}");
+}
+
+#[test]
+fn deep_but_bounded_program_compiles_in_process() {
+    // 500 niveaux de parenthèses et 500 opérations enchaînés, sous la limite
+    // du parseur : acceptés, typés et compilés jusqu'à l'IR.
+    let source = format!(
+        "karyam mukhyam() -> purnanka {{ mana x = {}1{} ; mana y = {}1 ; pratigaccha x + y ; }}",
+        "(".repeat(500),
+        ")".repeat(500),
+        "1 + ".repeat(500)
+    );
+    frontend_str(&source, "<test>", None).expect("source valide");
+    let ir = compile_to_ir(&source, "<test>", None, false).expect("IR");
+    assert!(ir.contains("define i32 @main"), "{ir}");
+}
+
+#[test]
+fn compiler_stack_helper_marks_its_thread_and_propagates_panics() {
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let result = std::panic::catch_unwind(|| {
+        agni::compiler::run_on_compiler_stack(|| {
+            assert!(agni::compiler::on_compiler_stack());
+            // Imbriqué : exécution directe, sans nouveau thread.
+            assert_eq!(agni::compiler::run_on_compiler_stack(|| 42), 42);
+            panic!("panique du worker");
+        });
+    });
+    std::panic::set_hook(previous_hook);
+    assert!(result.is_err(), "la panique du worker doit être relancée");
+    // Le thread de test n'a pas été marqué par l'appel.
+    assert!(!agni::compiler::on_compiler_stack());
+    assert_eq!(agni::compiler::run_on_compiler_stack(|| "ok"), "ok");
+}

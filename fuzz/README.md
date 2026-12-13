@@ -11,7 +11,10 @@ Trois cibles vérifient qu'aucune entrée ne fait planter le compilateur :
 Les entrées qui ne sont pas de l'UTF-8 valide sont écartées : `agnic` lit ses
 sources avec `fs::read_to_string`, qui les refuse avant le lexer. Les imports
 sont résolus depuis un répertoire vide, pour que le fuzzing ne lise aucun
-fichier du dépôt.
+fichier du dépôt. Chaque cible exécute son corps sur un thread ouvrier
+persistant doté d'une pile de 512 Mio (identique au pilote `agnic` dans
+`src/main.rs`), afin que le comportement du harnais face aux entrées
+profondément imbriquées reflète celui du compilateur CLI.
 
 ## Lancer avec guidance par la couverture (recommandé)
 

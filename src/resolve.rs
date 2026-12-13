@@ -29,7 +29,15 @@
 
 use crate::ast::*;
 use crate::diag::{Diag, Err};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+
+/// Nombre maximal de nœuds de type construits par le développement d'un
+/// alias (ou d'une annotation de type qui en cite). Des alias qui se
+/// dédoublent (`T2 = vidhi[T1, T1] -> T1`) croissent de façon
+/// exponentielle : 600 octets de source demandaient 7,7 s à la 14e
+/// génération et ne terminaient pas à la 18e.
+pub const MAX_ALIAS_EXPANSION_NODES: u64 = 100_000;
 
 /// Nom qualifié d'une déclaration : `ns::nom`, ou `nom` seul dans l'espace
 /// global.
@@ -137,6 +145,7 @@ pub fn resolve_program(program: &mut Program) -> Result<(), Diag> {
     // forme finale, et l'AST ne contient plus aucun nom d'alias.
     for a in &mut program.type_aliases {
         let mut path = vec![qname(a.namespace.as_deref(), &a.name)];
+        names.expanded.set(0);
         a.ty = names.expand(&a.ty, &a.namespace, &[], &mut path)?;
     }
     Ok(())
@@ -153,6 +162,9 @@ struct Names {
     /// comme une variante de जाति et doit être reconnue ici.
     consts: HashSet<String>,
     aliases: HashMap<String, TypeAlias>,
+    /// Nœuds construits depuis le début du développement en cours (borne
+    /// [`MAX_ALIAS_EXPANSION_NODES`], remise à zéro à chaque point d'entrée).
+    expanded: Cell<u64>,
 }
 
 impl Names {
@@ -189,6 +201,7 @@ impl Names {
                 .iter()
                 .map(|a| (qname(a.namespace.as_deref(), &a.name), a.clone()))
                 .collect(),
+            expanded: Cell::new(0),
         }
     }
 
@@ -227,6 +240,18 @@ impl Names {
         tp: &[String],
         path: &mut Vec<String>,
     ) -> Result<Type, Diag> {
+        // Borne d'expansion : comptée seulement à l'intérieur d'un alias
+        // (les annotations ordinaires ne sont pas limitées).
+        if !path.is_empty() {
+            let nodes = self.expanded.get() + 1;
+            if nodes > MAX_ALIAS_EXPANSION_NODES {
+                return Err(format!(
+                    "Erreur de typage : le développement de l'alias de type '{}' dépasse {} nœuds de type — des alias qui se dédoublent (`T2 = vidhi[T1, T1] -> T1`) croissent de façon exponentielle ; simplifiez la définition",
+                    path[0], MAX_ALIAS_EXPANSION_NODES
+                ));
+            }
+            self.expanded.set(nodes);
+        }
         Ok(match ty {
             Type::Custom(name) => {
                 if !name.contains("::") && tp.iter().any(|p| p == name) {
@@ -311,6 +336,27 @@ impl Names {
                 is_const: *is_const,
                 optional: *optional,
             },
+            // Référence relative et type d'index : le pointé (la base) est
+            // résolu comme n'importe quel type — un paramètre de type générique
+            // y devient `TypeParam`, sans quoi la monomorphisation ne le
+            // substitue pas (`rupam H<T> { r: T&<u32 in pool> }`).
+            Type::RelRef {
+                pointee,
+                bits,
+                signed,
+                pool,
+                is_const,
+            } => Type::RelRef {
+                pointee: Box::new(self.expand(pointee, ns, tp, path)?),
+                bits: *bits,
+                signed: *signed,
+                pool: pool.clone(),
+                is_const: *is_const,
+            },
+            Type::Index { container, base } => Type::Index {
+                container: container.clone(),
+                base: Box::new(self.expand(base, ns, tp, path)?),
+            },
             Type::Slice(elem) => Type::Slice(Box::new(self.expand(elem, ns, tp, path)?)),
             Type::Vidhi { params, ret } => {
                 let mut ps = Vec::with_capacity(params.len());
@@ -334,6 +380,7 @@ impl Names {
     }
 
     fn type_of(&self, ty: &Type, ns: &Option<String>, tp: &[String]) -> Result<Type, Diag> {
+        self.expanded.set(0);
         self.expand(ty, ns, tp, &mut Vec::new())
     }
 
@@ -943,6 +990,47 @@ mod tests {
             pratigaccha 0 ;
         }
     "#;
+
+    #[test]
+    fn alias_expansion_is_bounded() {
+        // Revue du 13/12 (M1) : des alias qui se dédoublent croissent de
+        // façon exponentielle (3^n feuilles ici) — 7,7 s à la 14e
+        // génération, pas de terme à la 18e. Le développement est borné et
+        // rend une erreur ; un développement raisonnable passe.
+        let doubling = |n: usize| {
+            let mut src = String::from("prakara T0 = purnanka;\n");
+            for i in 1..=n {
+                src.push_str(&format!(
+                    "prakara T{i} = vidhi[T{}, T{}] -> T{};\n",
+                    i - 1,
+                    i - 1,
+                    i - 1
+                ));
+            }
+            src.push_str(&format!("karyam f(x: T{n}) -> T{n} {{ pratigaccha x; }}\n"));
+            src
+        };
+        let started = std::time::Instant::now();
+        let mut program = parse_unresolved(&doubling(14));
+        let err = match resolve_program(&mut program) {
+            Result::Err(err) => err,
+            Result::Ok(()) => panic!("accepté à tort"),
+        };
+        assert!(err.contains("dépasse"), "{err}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "trop lent : {:?}",
+            started.elapsed()
+        );
+        let mut ok = parse_unresolved(&doubling(4));
+        resolve_program(&mut ok).expect("alias raisonnables");
+        let f = ok
+            .functions
+            .iter()
+            .find(|f| f.name == "f")
+            .expect("fonction f");
+        assert!(matches!(&f.params[0].ty, Type::Vidhi { .. }));
+    }
 
     #[test]
     fn global_marker_targets_the_global_namespace_only() {

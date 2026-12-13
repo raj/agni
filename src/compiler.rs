@@ -14,6 +14,7 @@ use crate::diag::{self, Diag, Err, Span};
 use crate::lexer::Lexer;
 use crate::parser::{Parser, std_dir};
 use crate::typechecker::TypeChecker;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -22,6 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const RUNTIME_C: &str = include_str!("../runtime/runtime.c");
@@ -35,6 +37,108 @@ fn runtime_source() -> String {
 
 /// Version du compilateur, intégrée à la clé du cache du runtime.
 const AGNIC_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Valide un nom de bibliothèque externe déclaré par `extern "<lib>"`
+/// (passé en `-l<lib>` au lieur natif et chargé via `--dlopen` en mode JIT).
+///
+/// Règle unique (la plus stricte, source de vérité partagée avec le parseur
+/// et les chemins de lien natif/JIT) :
+/// - chaîne non vide,
+/// - ne commence ni par `-` ni par `.`,
+/// - uniquement des caractères ASCII `[A-Za-z0-9_.-]` (pas de `+`, ni d'espace,
+///   ni de séparateur de chemin).
+pub fn is_valid_extern_lib_name(lib: &str) -> bool {
+    !lib.is_empty()
+        && !lib.starts_with('-')
+        && !lib.starts_with('.')
+        && lib
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+// ---------------------------------------------------------------------------
+// Pile de travail du compilateur
+// ---------------------------------------------------------------------------
+
+/// Pile dont le compilateur a besoin. Le frontend et le codegen descendent
+/// récursivement dans l'AST — profondeur bornée par
+/// [`crate::parser::MAX_NESTING_DEPTH`], mais chaque niveau coûte plusieurs
+/// kio de pile dans un build de debug : une pile de thread par défaut (2 à
+/// 8 Mio) déborde dès quelques dizaines de niveaux, là où le pilote `agnic`
+/// ([`run_on_compiler_stack`]) traite la limite entière.
+pub const COMPILER_STACK_SIZE: usize = 512 * 1024 * 1024;
+
+thread_local! {
+    /// Vrai sur un thread dont la pile fait [`COMPILER_STACK_SIZE`] : le
+    /// thread du pilote `agnic`, ou un worker ouvert par
+    /// [`run_on_compiler_stack`]. Les points d'entrée du compilateur s'y
+    /// exécutent alors directement, sans thread supplémentaire.
+    static ON_COMPILER_STACK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Le thread courant a-t-il la pile du compilateur ?
+pub fn on_compiler_stack() -> bool {
+    ON_COMPILER_STACK.with(|on| on.get())
+}
+
+/// Déclare le thread courant comme ayant la pile du compilateur
+/// ([`COMPILER_STACK_SIZE`] réservée par l'appelant) : les points d'entrée du
+/// compilateur s'y exécutent alors directement, sans worker. À n'appeler que
+/// sur un thread réellement créé avec cette pile — le pilote `agnic` et
+/// [`run_on_compiler_stack`] le font déjà.
+pub fn mark_on_compiler_stack() {
+    ON_COMPILER_STACK.with(|on| on.set(true));
+}
+
+/// Exécute `f` sur un thread à pile de [`COMPILER_STACK_SIZE`], marqué comme
+/// tel : tout le travail du compilateur déclenché depuis `f` s'y déroule. Sur
+/// un thread qui a déjà cette pile, `f` s'exécute directement.
+///
+/// L'état thread-local des diagnostics (sources internées, warnings,
+/// portion en cours) à la fin de `f` est transporté vers le thread appelant :
+/// un [`Diag`] rendu par `f` s'y imprime avec ses extraits de code.
+///
+/// Si la pile ne peut pas être réservée (mémoire virtuelle limitée), `f`
+/// s'exécute sur la pile du thread appelant. Une panique de `f` est
+/// relancée sur le thread appelant.
+pub fn run_on_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    if on_compiler_stack() {
+        return f();
+    }
+    // La fonction reste atteignable si le thread ne peut pas être créé
+    // (`Builder::spawn` abandonne sa fermeture).
+    let slot = Arc::new(Mutex::new(Some(f)));
+    let worker_slot = Arc::clone(&slot);
+    let spawned = std::thread::Builder::new()
+        .name("agni-compilateur".to_string())
+        .stack_size(COMPILER_STACK_SIZE)
+        .spawn(move || {
+            ON_COMPILER_STACK.with(|on| on.set(true));
+            let f = worker_slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+                .expect("fonction déjà récupérée");
+            (f(), diag::take_state())
+        });
+    match spawned {
+        Result::Ok(handle) => match handle.join() {
+            Result::Ok((value, state)) => {
+                diag::install_state(state);
+                value
+            }
+            Result::Err(payload) => std::panic::resume_unwind(payload),
+        },
+        Result::Err(_) => {
+            let f = slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+                .expect("fonction déjà récupérée");
+            f()
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Niveau d'optimisation
@@ -154,6 +258,10 @@ pub struct Compiler;
 impl Compiler {
     /// Compile `input_file` en exécutable natif ; renvoie le chemin du binaire.
     pub fn compile(options: CompilerOptions) -> Result<PathBuf, Diag> {
+        run_on_compiler_stack(move || Self::compile_inner(options))
+    }
+
+    fn compile_inner(options: CompilerOptions) -> Result<PathBuf, Diag> {
         // Sous Windows, échouer avant toute chasse aux outils LLVM : le
         // runtime natif n'y est pas porté (voir `ensure_runtime_portable`).
         ensure_runtime_portable()?;
@@ -206,7 +314,8 @@ impl Compiler {
 
     /// Vérifie la syntaxe et le typage sans produire de binaire.
     pub fn check(input_file: &Path) -> Result<(), Diag> {
-        frontend(input_file).map(|_| ())
+        let input_file = input_file.to_path_buf();
+        run_on_compiler_stack(move || frontend(&input_file).map(|_| ()))
     }
 
     /// Compile dans un répertoire temporaire puis exécute le programme
@@ -218,13 +327,24 @@ impl Compiler {
         debug_checks: bool,
         args: &[OsString],
     ) -> Result<ExitStatus, Diag> {
+        let (input_file, args) = (input_file.to_path_buf(), args.to_vec());
+        run_on_compiler_stack(move || Self::run_inner(&input_file, debug_checks, &args))
+    }
+
+    fn run_inner(
+        input_file: &Path,
+        debug_checks: bool,
+        args: &[OsString],
+    ) -> Result<ExitStatus, Diag> {
         // Cache de binaires (P3) : un second `agnic run` du même source
-        // (mêmes sources importées et stdlib) réutilise le binaire compilé.
+        // (mêmes sources importées, stdlib et versions d'outils) réutilise le
+        // binaire compilé.
         let cached = cached_run_bin(input_file, debug_checks);
-        if let Some(bin) = cached
-            .as_ref()
-            .filter(|p| p.is_file() && fs::metadata(p).is_ok_and(|m| m.len() > 0))
-        {
+        if let Some(bin) = cached.as_ref().filter(|p| {
+            p.is_file()
+                && fs::metadata(p).is_ok_and(|m| m.len() > 0)
+                && p.parent().is_some_and(|d| ensure_cache_dir(d).is_ok())
+        }) {
             return Command::new(bin).args(args).status().map_err(|e| {
                 Diag::error(format!("Erreur lors de l'exécution du binaire : {}", e))
             });
@@ -277,6 +397,15 @@ impl Compiler {
         debug_checks: bool,
         args: &[OsString],
     ) -> Result<ExitStatus, Diag> {
+        let (input_file, args) = (input_file.to_path_buf(), args.to_vec());
+        run_on_compiler_stack(move || Self::run_jit_inner(&input_file, debug_checks, &args))
+    }
+
+    fn run_jit_inner(
+        input_file: &Path,
+        debug_checks: bool,
+        args: &[OsString],
+    ) -> Result<ExitStatus, Diag> {
         let tmp = TempDir::new("agni-jit")
             .map_err(|e| format!("Impossible de créer le répertoire temporaire : {}", e))?;
         let (ast, bounds) = frontend_info(input_file, false)?;
@@ -319,13 +448,7 @@ impl Compiler {
             }
         }
         for lib in libs {
-            let valid_lib = !lib.is_empty()
-                && !lib.starts_with('-')
-                && !lib.starts_with('.')
-                && lib
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
-            if !valid_lib {
+            if !is_valid_extern_lib_name(lib) {
                 return Err(Diag::from(format!(
                     "Nom de bibliothèque externe invalide : '{}'",
                     lib
@@ -446,13 +569,21 @@ fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
         None
     } else {
         cache_dir().map(|d| {
-            let key = runtime_cache_key(&runtime_source(), "jit-llvm", AGNIC_VERSION);
+            let clang_ver = cached_tool_output(&clang, "--version");
+            let key = runtime_cache_key(
+                &runtime_source(),
+                "jit-llvm",
+                AGNIC_VERSION,
+                &clang_ver,
+                &host_target(),
+            );
             d.join(format!("runtime-{key:016x}.ll"))
         })
     };
     if let Some(p) = &cache_path
         && p.is_file()
         && fs::metadata(p).is_ok_and(|m| m.len() > 0)
+        && p.parent().is_some_and(|d| ensure_cache_dir(d).is_ok())
     {
         return Ok(p.clone());
     }
@@ -498,20 +629,37 @@ fn collect_run_imports(start: &Path) -> Vec<PathBuf> {
     use crate::token::TokenKind;
 
     fn versioned_candidates(dir: &Path, nom: &str, repo: &str, version: &str) -> Vec<PathBuf> {
-        let base = dir.join(".agni-packages").join(format!(
-            "{}@{}",
-            crate::fetch::sanitized_package_name(repo),
-            version
-        ));
-        let mut v = vec![base.join(format!("{}.ag", nom)), base.join("main.ag")];
-        if base.is_dir()
-            && let Ok(rd) = fs::read_dir(&base)
-        {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if p.extension().is_some_and(|e| e == "ag") {
-                    v.push(p);
+        let mut v = Vec::new();
+        // Chemin direct relatif avant le repli `.agni-packages` (même ordre
+        // que la résolution d'import versionné du parseur).
+        if repo.ends_with(".ag") {
+            v.push(dir.join(repo));
+        } else {
+            v.push(dir.join(repo).join(format!("{nom}.ag")));
+        }
+        // `.agni-packages` du dossier importeur puis de ses ancêtres, via la
+        // source de vérité unique `crate::fetch::package_install_path`.
+        for anc in dir.ancestors() {
+            let installed = crate::fetch::package_install_path(anc, repo, version);
+            if repo.ends_with(".ag") {
+                if installed.is_file() {
+                    v.push(installed);
+                    break;
                 }
+                continue;
+            }
+            if installed.is_dir() {
+                v.push(installed.join(format!("{}.ag", nom)));
+                v.push(installed.join("main.ag"));
+                if let Ok(rd) = fs::read_dir(&installed) {
+                    for entry in rd.flatten() {
+                        let p = entry.path();
+                        if p.extension().is_some_and(|e| e == "ag") {
+                            v.push(p);
+                        }
+                    }
+                }
+                break;
             }
         }
         v
@@ -525,7 +673,7 @@ fn collect_run_imports(start: &Path) -> Vec<PathBuf> {
         if path.is_absolute() {
             return vec![path.to_path_buf()];
         }
-        // Forme fichier versionnée : `aayaata "util@v2.ag";`
+        // Forme fichier versionnée : `aayaata "util.ag@v2";`
         if let Some((name, version)) = s.rsplit_once('@')
             && version
                 .trim_start_matches('v')
@@ -535,10 +683,14 @@ fn collect_run_imports(start: &Path) -> Vec<PathBuf> {
         {
             let single = name.trim_end_matches(".ag");
             let mut v = versioned_candidates(dir, single, single, version);
-            v.push(
-                dir.join(".agni-packages")
-                    .join(format!("{}@{}.ag", single, version)),
-            );
+            let ag_repo = format!("{single}.ag");
+            for anc in dir.ancestors() {
+                let installed = crate::fetch::package_install_path(anc, &ag_repo, version);
+                if installed.is_file() {
+                    v.push(installed);
+                    break;
+                }
+            }
             return v;
         }
         vec![dir.join(s)]
@@ -561,6 +713,7 @@ fn collect_run_imports(start: &Path) -> Vec<PathBuf> {
         };
         let dir = f
             .parent()
+            .filter(|p| !p.as_os_str().is_empty())
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| PathBuf::from("."));
         if let Ok(vers) = crate::fetch::collect_versioned_imports(&tokens) {
@@ -590,17 +743,30 @@ fn collect_run_imports(start: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Crée le répertoire de cache en mode `0700` (Unix) : un binaire en cache
+/// Crée le répertoire de cache en mode `0700` (Unix) et resserre les
+/// permissions d'un répertoire préexistant trop ouvert : un binaire en cache
 /// est exécuté sans vérification cryptographique, son emplacement ne doit
-/// pas être accessible en écriture à d'autres utilisateurs.
+/// pas être accessible en écriture à d'autres utilisateurs ni être un lien
+/// symbolique.
 fn ensure_cache_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(dir)
+            .create(dir)?;
+        let meta = fs::symlink_metadata(dir)?;
+        if meta.file_type().is_symlink() {
+            return Result::Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "le répertoire de cache ne peut pas être un lien symbolique",
+            ));
+        }
+        if meta.permissions().mode() & 0o7777 != 0o700 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
     }
     #[cfg(not(unix))]
     {
@@ -608,15 +774,153 @@ fn ensure_cache_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Clé du cache `agnic run` : FNV-1a sur la version, le mode debug, le runtime
-/// embarqué et le contenu des fichiers réellement importés par le programme
-/// (graphe des imports, stdlib comprise). `None` si le cache est désactivé,
-/// si le fichier d'entrée est absent ou illisible.
+/// Cible hôte compilée (`arch-os`), intégrée aux clés de cache.
+fn host_target() -> String {
+    format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
+}
+
+/// Sortie d'un outil externe (`--version`, `-dumpmachine`, …) mémoïsée par
+/// `(chemin, argument, taille, mtime)` pour éviter de relancer un sous-processus
+/// à chaque appel tout en invalidant immédiatement si le binaire change.
+fn cached_tool_output(tool: &Path, arg: &str) -> String {
+    type CacheKey = (PathBuf, String, Option<(u64, Option<SystemTime>)>);
+    static TOOL_OUTPUTS: OnceLock<Mutex<HashMap<CacheKey, String>>> = OnceLock::new();
+
+    let meta = fs::metadata(tool)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()));
+    let key = (tool.to_path_buf(), arg.to_string(), meta);
+    let cache = TOOL_OUTPUTS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(cached) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return cached.clone();
+    }
+    let output = match Command::new(tool).arg(arg).stdin(Stdio::null()).output() {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Ok(out) => format!("err:{}:{}", tool.display(), out.status.code().unwrap_or(-1)),
+        Result::Err(_) => format!("missing:{}", tool.display()),
+    };
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, output.clone());
+    output
+}
+
+/// Empreinte de `gcc` (version + cible `-dumpmachine`), mémoïsée.
+fn gcc_fingerprint() -> String {
+    match search_path(OsStr::new("gcc")) {
+        Some(gcc) => format!(
+            "{}\n{}",
+            cached_tool_output(&gcc, "--version"),
+            cached_tool_output(&gcc, "-dumpmachine")
+        ),
+        None => "missing:gcc".to_string(),
+    }
+}
+
+/// Empreinte de la chaîne d'outils native (`target`, `gcc`, `llc`, `opt`) et
+/// du compilateur lui-même (`agnic`), intégrée à la clé du cache de
+/// `agnic run`.
+#[derive(Clone)]
+struct ToolchainFingerprint {
+    target: String,
+    gcc: String,
+    llc: String,
+    opt: String,
+    agnic: String,
+}
+
+/// Empreinte du compilateur : version, chemin, taille et date de modification
+/// de l'exécutable. Deux builds de même version génèrent du code différent
+/// (développement, correctif du codegen) : ils ne doivent pas se partager
+/// les binaires mis en cache par `agnic run`, sinon un programme recompilé
+/// par un compilateur corrigé réexécute l'ancien binaire.
+fn compiler_fingerprint() -> String {
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "?".to_string());
+    let meta = std::env::current_exe()
+        .ok()
+        .and_then(|p| fs::metadata(p).ok());
+    format!(
+        "{AGNIC_VERSION}|{exe}|{:?}|{:?}",
+        meta.as_ref().map(|m| m.len()),
+        meta.as_ref().and_then(|m| m.modified().ok())
+    )
+}
+
+fn current_toolchain_fingerprint() -> Option<ToolchainFingerprint> {
+    let llc_path = find_llc().ok()?;
+    let opt_path = find_opt_tool(&llc_path).ok()?;
+    Some(ToolchainFingerprint {
+        target: host_target(),
+        gcc: gcc_fingerprint(),
+        llc: cached_tool_output(&llc_path, "--version"),
+        opt: cached_tool_output(&opt_path, "--version"),
+        agnic: compiler_fingerprint(),
+    })
+}
+
+/// Calcule le hachage FNV-1a 64 bits du cache `agnic run` pour un jeu donné
+/// de sources et une empreinte de chaîne d'outils.
+fn run_cache_key_with_toolchain(
+    input_file: &Path,
+    debug_checks: bool,
+    files: &std::collections::BTreeSet<PathBuf>,
+    toolchain: &ToolchainFingerprint,
+) -> Option<u64> {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in (bytes.len() as u64).to_le_bytes().iter().chain(bytes) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    feed(b"agni-run-v6");
+    feed(AGNIC_VERSION.as_bytes());
+    // Le code généré dépend du compilateur lui-même, pas seulement de sa
+    // version : deux builds de même version ne partagent pas le cache.
+    feed(toolchain.agnic.as_bytes());
+    feed(toolchain.target.as_bytes());
+    feed(toolchain.gcc.as_bytes());
+    feed(toolchain.llc.as_bytes());
+    feed(toolchain.opt.as_bytes());
+    // Le binaire lié embarque le runtime : tout changement de `runtime.c`
+    // doit invalider le cache (la version seule ne suffit pas en dev).
+    feed(runtime_source().as_bytes());
+    feed(&[debug_checks as u8]);
+    feed(input_file.to_string_lossy().as_bytes());
+    // Mêmes intrants que la compilation : mots-clés alternatifs et outils choisis.
+    if let Some(kw) = std::env::var_os("AGNI_KEYWORDS_FILE").filter(|v| !v.is_empty()) {
+        feed(kw.to_string_lossy().as_bytes());
+        if let Ok(bytes) = fs::read(&kw) {
+            feed(&bytes);
+        }
+    }
+    if let Some(llc) = std::env::var_os("AGNI_LLC").filter(|v| !v.is_empty()) {
+        feed(llc.to_string_lossy().as_bytes());
+    }
+    if let Some(opt) = std::env::var_os("AGNI_OPT").filter(|v| !v.is_empty()) {
+        feed(opt.to_string_lossy().as_bytes());
+    }
+    for f in files {
+        feed(f.to_string_lossy().as_bytes());
+        feed(&fs::read(f).ok()?);
+    }
+    Some(h)
+}
+
+/// Clé du cache `agnic run` : FNV-1a sur la version, la cible, les versions
+/// de `gcc`/`llc`/`opt`, le mode debug, le runtime embarqué et le contenu des
+/// fichiers réellement importés par le programme (graphe des imports, stdlib
+/// comprise). `None` si le cache est désactivé, si le fichier d'entrée est
+/// absent ou illisible, ou si un outil requis est introuvable.
 fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
     if cache_disabled() || !input_file.is_file() {
         return None;
     }
     let dir = cache_dir()?;
+    let toolchain = current_toolchain_fingerprint()?;
     fn collect_ag(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
         if depth > 4 {
             return;
@@ -642,38 +946,7 @@ fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
     collect_ag(&std_dir(), &mut std_files, 0);
     files.extend(std_files);
 
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut feed = |bytes: &[u8]| {
-        for &b in (bytes.len() as u64).to_le_bytes().iter().chain(bytes) {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
-    feed(b"agni-run-v4");
-    feed(AGNIC_VERSION.as_bytes());
-    // Le binaire lié embarque le runtime : tout changement de `runtime.c`
-    // doit invalider le cache (la version seule ne suffit pas en dev).
-    feed(runtime_source().as_bytes());
-    feed(&[debug_checks as u8]);
-    feed(input_file.to_string_lossy().as_bytes());
-    // Mêmes intrants que la compilation : mots-clés alternatifs et llc choisi.
-    if let Some(kw) = std::env::var_os("AGNI_KEYWORDS_FILE").filter(|v| !v.is_empty()) {
-        feed(kw.to_string_lossy().as_bytes());
-        if let Ok(bytes) = fs::read(&kw) {
-            feed(&bytes);
-        }
-    }
-    if let Some(llc) = std::env::var_os("AGNI_LLC").filter(|v| !v.is_empty()) {
-        feed(llc.to_string_lossy().as_bytes());
-    }
-    // Le choix de la passe IR (`opt`) change le binaire produit.
-    if let Some(opt) = std::env::var_os("AGNI_OPT").filter(|v| !v.is_empty()) {
-        feed(opt.to_string_lossy().as_bytes());
-    }
-    for f in &files {
-        feed(f.to_string_lossy().as_bytes());
-        feed(&fs::read(f).ok()?);
-    }
+    let h = run_cache_key_with_toolchain(input_file, debug_checks, &files, &toolchain)?;
     let name = if cfg!(windows) {
         format!("run-{h:016x}.exe")
     } else {
@@ -718,6 +991,24 @@ pub(crate) fn frontend_with_info(
     allow_no_main: bool,
     overlays: HashMap<PathBuf, String>,
 ) -> Result<FrontendInfo, Diag> {
+    // Sur la pile du compilateur, directement ; sinon (appelant de la
+    // bibliothèque sur un thread ordinaire) sur un worker à grande pile.
+    if on_compiler_stack() {
+        return frontend_with_info_inner(source, name, base_dir, allow_no_main, overlays);
+    }
+    let (source, name) = (source.to_string(), name.to_string());
+    run_on_compiler_stack(move || {
+        frontend_with_info_inner(&source, &name, base_dir, allow_no_main, overlays)
+    })
+}
+
+fn frontend_with_info_inner(
+    source: &str,
+    name: &str,
+    base_dir: Option<PathBuf>,
+    allow_no_main: bool,
+    overlays: HashMap<PathBuf, String>,
+) -> Result<FrontendInfo, Diag> {
     // Nouvelle compilation : oublier les sources de la précédente.
     diag::reset();
     // 1. Analyse lexicale
@@ -749,6 +1040,21 @@ pub(crate) fn frontend_with_info(
 /// fichier intermédiaire, aucun appel à `llc` ni `gcc`. Prévu pour les outils
 /// qui ne veulent que le compilateur (fuzzing, serveur LSP).
 pub fn compile_to_ir(
+    source: &str,
+    name: &str,
+    base_dir: Option<PathBuf>,
+    debug_checks: bool,
+) -> Result<String, Diag> {
+    // Frontend et codegen ensemble sur la pile du compilateur (les deux
+    // descendent récursivement dans l'AST).
+    if on_compiler_stack() {
+        return compile_to_ir_inner(source, name, base_dir, debug_checks);
+    }
+    let (source, name) = (source.to_string(), name.to_string());
+    run_on_compiler_stack(move || compile_to_ir_inner(&source, &name, base_dir, debug_checks))
+}
+
+fn compile_to_ir_inner(
     source: &str,
     name: &str,
     base_dir: Option<PathBuf>,
@@ -908,13 +1214,7 @@ fn build(
         }
     }
     for lib in libs {
-        let valid_lib = !lib.is_empty()
-            && !lib.starts_with('-')
-            && !lib.starts_with('.')
-            && lib
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
-        if !valid_lib {
+        if !is_valid_extern_lib_name(lib) {
             return Err(Diag::from(format!(
                 "Nom de bibliothèque externe invalide : '{}'",
                 lib
@@ -1213,11 +1513,18 @@ fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, Diag> {
         return compile_runtime(tmp, gcc_flag);
     };
 
-    let key = runtime_cache_key(&runtime_source(), gcc_flag, AGNIC_VERSION);
+    let key = runtime_cache_key(
+        &runtime_source(),
+        gcc_flag,
+        AGNIC_VERSION,
+        &gcc_fingerprint(),
+        &host_target(),
+    );
     let cached = dir.join(format!("runtime-{:016x}.o", key));
     if fs::metadata(&cached)
         .map(|m| m.is_file() && m.len() > 0)
         .unwrap_or(false)
+        && ensure_cache_dir(&dir).is_ok()
     {
         return Ok(cached);
     }
@@ -1286,8 +1593,16 @@ fn cache_dir_from(xdg: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> 
 }
 
 /// Clé du cache du runtime : FNV-1a 64 bits (stable entre versions de Rust,
-/// contrairement à `DefaultHasher`) sur les champs préfixés par leur longueur.
-fn runtime_cache_key(runtime_src: &str, gcc_flag: &str, version: &str) -> u64 {
+/// contrairement à `DefaultHasher`) sur les champs préfixés par leur longueur
+/// (source du runtime, drapeaux, version d'`agnic`, empreinte du compilateur
+/// `gcc`/`clang` et cible).
+fn runtime_cache_key(
+    runtime_src: &str,
+    gcc_flag: &str,
+    version: &str,
+    tool_version: &str,
+    target: &str,
+) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
         for &b in (bytes.len() as u64).to_le_bytes().iter().chain(bytes) {
@@ -1295,11 +1610,13 @@ fn runtime_cache_key(runtime_src: &str, gcc_flag: &str, version: &str) -> u64 {
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
-    feed(b"agni-runtime-v1");
+    feed(b"agni-runtime-v2");
     feed(runtime_src.as_bytes());
     feed(gcc_flag.as_bytes());
     feed(RUNTIME_CFLAGS.join(" ").as_bytes());
     feed(version.as_bytes());
+    feed(tool_version.as_bytes());
+    feed(target.as_bytes());
     h
 }
 
@@ -1800,15 +2117,156 @@ mod tests {
         );
         assert_eq!(cache_dir_from(None, None), None);
 
-        let k = runtime_cache_key("src", "-O2", "0.1.0");
-        assert_eq!(k, runtime_cache_key("src", "-O2", "0.1.0"));
-        assert_ne!(k, runtime_cache_key("src2", "-O2", "0.1.0"));
-        assert_ne!(k, runtime_cache_key("src", "-O0", "0.1.0"));
-        assert_ne!(k, runtime_cache_key("src", "-O2", "0.1.1"));
+        let k = runtime_cache_key("src", "-O2", "0.1.0", "gcc 14.2", "x86_64-linux");
+        assert_eq!(
+            k,
+            runtime_cache_key("src", "-O2", "0.1.0", "gcc 14.2", "x86_64-linux")
+        );
+        assert_ne!(
+            k,
+            runtime_cache_key("src2", "-O2", "0.1.0", "gcc 14.2", "x86_64-linux")
+        );
+        assert_ne!(
+            k,
+            runtime_cache_key("src", "-O0", "0.1.0", "gcc 14.2", "x86_64-linux")
+        );
+        assert_ne!(
+            k,
+            runtime_cache_key("src", "-O2", "0.1.1", "gcc 14.2", "x86_64-linux")
+        );
+        // Changement de version d'outil ou de cible : clé distincte (B4).
+        assert_ne!(
+            k,
+            runtime_cache_key("src", "-O2", "0.1.0", "gcc 15.2", "x86_64-linux")
+        );
+        assert_ne!(
+            k,
+            runtime_cache_key("src", "-O2", "0.1.0", "gcc 14.2", "aarch64-linux")
+        );
         // Préfixe de longueur : pas d'ambiguïté de concaténation.
         assert_ne!(
-            runtime_cache_key("ab", "-O2", "1"),
-            runtime_cache_key("a", "b-O2", "1")
+            runtime_cache_key("ab", "-O2", "1", "g", "t"),
+            runtime_cache_key("a", "b-O2", "1", "g", "t")
         );
+    }
+
+    #[test]
+    fn run_cache_key_changes_with_toolchain_and_target() {
+        let tmp = TempDir::new("agni-run-key").unwrap();
+        let src = tmp.path().join("p.ag");
+        fs::write(&src, "karyam mukhyam() -> purnanka { pratigaccha 0; }\n").unwrap();
+        let mut files = std::collections::BTreeSet::new();
+        files.insert(src.clone());
+
+        let base = ToolchainFingerprint {
+            target: "x86_64-linux".to_string(),
+            gcc: "gcc 15.2".to_string(),
+            llc: "LLVM 22.1".to_string(),
+            opt: "LLVM 22.1".to_string(),
+            agnic: compiler_fingerprint(),
+        };
+        let k0 = run_cache_key_with_toolchain(&src, false, &files, &base).unwrap();
+        assert_eq!(
+            k0,
+            run_cache_key_with_toolchain(&src, false, &files, &base).unwrap()
+        );
+        for alt in [
+            ToolchainFingerprint {
+                target: "aarch64-linux".to_string(),
+                ..base.clone()
+            },
+            ToolchainFingerprint {
+                gcc: "gcc 14.0".to_string(),
+                ..base.clone()
+            },
+            ToolchainFingerprint {
+                llc: "LLVM 21.0".to_string(),
+                ..base.clone()
+            },
+            ToolchainFingerprint {
+                opt: "LLVM 21.0".to_string(),
+                ..base.clone()
+            },
+            // Même version, autre build du compilateur.
+            ToolchainFingerprint {
+                agnic: format!("{}|autre-build", base.agnic),
+                ..base.clone()
+            },
+        ] {
+            assert_ne!(
+                k0,
+                run_cache_key_with_toolchain(&src, false, &files, &alt).unwrap()
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cached_tool_output_memoizes_subprocess_calls() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new("agni-tool-memo").unwrap();
+        let counter = tmp.path().join("count.txt");
+        let tool = tmp.path().join("fake-tool");
+        fs::write(
+            &tool,
+            format!(
+                "#!/bin/sh\nprintf x >> \"{}\"\necho \"fake-tool 1.0\"\n",
+                counter.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let v1 = cached_tool_output(&tool, "--version");
+        let v2 = cached_tool_output(&tool, "--version");
+        let v3 = cached_tool_output(&tool, "--version");
+        assert_eq!(v1.trim(), "fake-tool 1.0");
+        assert_eq!(v1, v2);
+        assert_eq!(v2, v3);
+        assert_eq!(
+            fs::read_to_string(&counter).unwrap().len(),
+            1,
+            "l'outil ne doit être exécuté qu'une seule fois (mémoïsation)"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_cache_dir_tightens_existing_open_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let tmp = TempDir::new("agni-cache-perm").unwrap();
+        let dir = tmp.path().join("cache");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_cache_dir(&dir).unwrap();
+        let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o700,
+            "le dossier préexistant doit être resserré à 0700"
+        );
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        ensure_cache_dir(&dir).unwrap();
+        let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+
+        let link = tmp.path().join("cache_link");
+        symlink(&dir, &link).unwrap();
+        assert!(
+            ensure_cache_dir(&link).is_err(),
+            "un lien symbolique ne doit pas être accepté comme répertoire de cache"
+        );
+    }
+
+    #[test]
+    fn extern_lib_name_validation_rule() {
+        for ok in ["m", "c", "sqlite3", "SDL3", "foo-bar_1.2", "z"] {
+            assert!(is_valid_extern_lib_name(ok), "rejeté à tort : {ok:?}");
+        }
+        for bad in [
+            "", "-lm", "-m", ".hidden", ".", "..", "stdc++", "a+b", "a/b", "a\\b", "a b", "libé",
+        ] {
+            assert!(!is_valid_extern_lib_name(bad), "accepté à tort : {bad:?}");
+        }
     }
 }

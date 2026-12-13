@@ -13,13 +13,18 @@ use libfuzzer_sys::fuzz_target;
 // `unreachable!` qui supposent un programme bien typé : un programme
 // accepté par le typechecker ne doit jamais y tomber, en mode release
 // comme en mode debug.
+//
+// Le corps est exécuté sur un thread à grande pile (512 Mio, identique au
+// pilote `agnic` dans `src/main.rs`) afin qu'un débordement de pile dans le
+// harnais reflète le comportement réel du pilote.
 fuzz_target!(|data: &[u8]| {
-    // Chaque itération est une compilation : ne pas garder les sources des précédentes.
-    agni::diag::reset();
     let Ok(source) = std::str::from_utf8(data) else {
         return;
     };
+    let source = source.to_owned();
     let base_dir = support::empty_dir().clone();
-    let _ = agni::compile_to_ir(source, "fuzz.ag", Some(base_dir.clone()), false);
-    let _ = agni::compile_to_ir(source, "fuzz.ag", Some(base_dir), true);
+    support::run_with_large_stack(move || {
+        let _ = agni::compile_to_ir(&source, "fuzz.ag", Some(base_dir.clone()), false);
+        let _ = agni::compile_to_ir(&source, "fuzz.ag", Some(base_dir), true);
+    });
 });

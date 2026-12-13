@@ -14,11 +14,51 @@ use crate::diag::Span;
 use crate::ty::{FloatKind, IntKind};
 use crate::typechecker::{SymbolInfo, SymbolRoot};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write, stdin, stdout};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write, stderr, stdin, stdout};
+use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 
-/// État du serveur : textes ouverts par URI, drapeau `shutdown`.
+/// Taille maximale cumulée des en-têtes d'un message LSP (64 Kio).
+/// Les en-têtes usuels (`Content-Length`, `Content-Type`) tiennent sur quelques
+/// dizaines d'octets ; cette borne empêche une ligne géante sans `\n` de
+/// provoquer une lecture ou une allocation non bornée.
+const MAX_LSP_HEADER_BYTES: usize = 64 * 1024;
+
+/// Taille maximale du corps d'un message JSON-RPC LSP (4 Mio).
+/// Abaissée depuis l'ancien plafond de 64 Mio : les documents Agni réels sont
+/// très inférieurs au Mio (quelques Kio à quelques dizaines de Kio) et 4 Mio
+/// laissent une large marge pour l'échappement JSON d'un `didOpen` volumineux.
+/// Le corps est lu par morceaux ([`LSP_READ_CHUNK_BYTES`]) avec allocation
+/// croissante, sans réserver d'emblée la taille annoncée par `Content-Length`.
+const MAX_LSP_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Taille d'un morceau de lecture du corps d'un message LSP (8 Kio).
+const LSP_READ_CHUNK_BYTES: usize = 8 * 1024;
+
+/// Plafond de fichiers traversés lors du calcul des dépendances d'import
+/// transitives d'un document (cohérent avec `compiler::collect_run_imports`).
+const MAX_IMPORT_WALK_FILES: usize = 512;
+
+/// Capacité du canal borné entre le thread lecteur de `stdin` et la boucle
+/// principale (permet la coalescence des `didChange` en attente sans tampon
+/// mémoire non borné).
+const LSP_QUEUE_CAPACITY: usize = 32;
+
+/// Dépendances d'import (transitives) connues pour un document ouvert.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct DocDeps {
+    /// Chemins cibles (canonisés et normalisés lexicalement) atteignables par
+    /// `aayaata` depuis ce document (directement ou transitivement).
+    targets: HashSet<PathBuf>,
+    /// `true` si l'extraction des imports n'a pas pu prouver l'exhaustivité
+    /// (erreur lexicale dans le document ou un import, ou dépassement du
+    /// plafond de traversée) : le document est alors recalculé par prudence.
+    unknown: bool,
+}
+
+/// État du serveur : textes ouverts par URI, drapeau `shutdown`, caches
+/// par document et graphe d'imports pour l'invalidation sélective.
 #[derive(Default)]
 pub struct LspState {
     docs: HashMap<String, String>,
@@ -27,81 +67,375 @@ pub struct LspState {
     /// (`p.`, `ns::`) que `parse_only` ne peut pas analyser.
     programs: HashMap<String, Program>,
     /// Registre de sources figé juste après la vérification de chaque
-    /// document : les spans des symboles en cache n'y sont valides que
-    /// jusqu'à la compilation du document suivant.
+    /// document : reste appairé avec [`Self::symbols`] afin que les spans
+    /// inter-fichiers en cache demeurent toujours résolubles.
     doc_sources: HashMap<String, Vec<(String, String)>>,
+    /// Derniers diagnostics calculés par document (conservés pour les
+    /// documents indépendants non recompilés).
+    diagnostics: HashMap<String, Vec<Value>>,
+    /// Dépendances d'import transitives de chaque document ouvert : limite
+    /// les recalculs aux documents réellement impactés.
+    doc_deps: HashMap<String, DocDeps>,
     initialized: bool,
     /// Symboles du typeur par document (types inférés / racines exportés,
     /// vague P2) : remplis à chaque diagnostic calculé, consommés par
     /// hover/définition/références/rename/complétion.
     symbols: HashMap<String, Vec<SymbolInfo>>,
     shutdown: bool,
+    /// Compteur de recompilations par URI (tests unitaires uniquement).
+    #[cfg(test)]
+    compile_counts: HashMap<String, usize>,
+}
+
+/// Résultat de la lecture d'une trame JSON-RPC sur le flux d'entrée.
+#[derive(Debug, PartialEq, Eq)]
+enum ReadOutcome {
+    /// Fin de flux propre entre deux messages (0 octet lu avant en-tête).
+    Eof,
+    /// Corps UTF-8 complet prêt à être désérialisé en JSON.
+    Message(String),
+    /// Corps de longueur connue mais invalide (ex. UTF-8 invalide) : le flux
+    /// reste synchronisé sur la trame suivante ; répondre `-32700` et continuer.
+    RecoverableError(String),
+    /// Erreur de cadrage irrécupérable (en-tête trop long, `Content-Length`
+    /// absent/invalide/au-delà du plafond, trame tronquée, erreur d'E/S) :
+    /// resynchronisation impossible ; émettre `-32700` si possible, écrire
+    /// sur stderr et terminer avec un code non nul.
+    Fatal(String),
+}
+
+/// Source de trames JSON-RPC pour [`serve_loop`] (canal asynchrone permettant
+/// la coalescence des `didChange`, ou lecture synchrone en repli).
+trait FrameSource {
+    fn recv(&mut self) -> ReadOutcome;
+    fn try_recv(&mut self) -> Option<ReadOutcome>;
+}
+
+impl FrameSource for Receiver<ReadOutcome> {
+    fn recv(&mut self) -> ReadOutcome {
+        Receiver::recv(self).unwrap_or(ReadOutcome::Eof)
+    }
+
+    fn try_recv(&mut self) -> Option<ReadOutcome> {
+        Receiver::try_recv(self).ok()
+    }
+}
+
+struct SyncFrameSource<R>(R);
+
+impl<R: BufRead> FrameSource for SyncFrameSource<R> {
+    fn recv(&mut self) -> ReadOutcome {
+        read_message(&mut self.0)
+    }
+
+    fn try_recv(&mut self) -> Option<ReadOutcome> {
+        None
+    }
+}
+
+/// Message pré-lu lors de la coalescence des `didChange`, à traiter au tour suivant.
+enum PendingInput {
+    Outcome(ReadOutcome),
+    Parsed(Value),
+}
+
+fn parse_error_response(message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {"code": -32700, "message": message}
+    })
+}
+
+fn invalid_request_response(id: Value, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {"code": -32600, "message": message}
+    })
+}
+
+fn is_valid_jsonrpc_id(v: &Value) -> bool {
+    matches!(v, Value::Null | Value::Number(_) | Value::String(_))
+}
+
+fn is_valid_jsonrpc_version(msg: &Value) -> bool {
+    msg.get("jsonrpc").is_none_or(|v| v.as_str() == Some("2.0"))
+}
+
+fn is_valid_exit_message(msg: &Value) -> bool {
+    msg.is_object()
+        && is_valid_jsonrpc_version(msg)
+        && msg.get("id").is_none_or(is_valid_jsonrpc_id)
+        && msg.get("method").and_then(Value::as_str) == Some("exit")
+}
+
+fn is_did_change_notification(msg: &Value) -> bool {
+    msg.is_object()
+        && is_valid_jsonrpc_version(msg)
+        && msg.get("id").is_none()
+        && msg.get("method").and_then(Value::as_str) == Some("textDocument/didChange")
 }
 
 /// Boucle principale : lit les messages framés jusqu'à `exit` ou EOF.
 /// Renvoie le code de sortie (0 si `shutdown` a précédé `exit`/EOF).
 pub fn serve() -> i32 {
-    let stdin = stdin();
-    let mut input = BufReader::new(stdin.lock());
     let mut output = stdout().lock();
+    let mut err = stderr().lock();
+    // Un thread lecteur dédié alimente un canal borné afin de pouvoir
+    // coalescer les `didChange` déjà arrivés sur `stdin` pendant une
+    // compilation, sans jamais bloquer la lecture ni dépasser le plafond.
+    let (tx, rx) = mpsc::sync_channel::<ReadOutcome>(LSP_QUEUE_CAPACITY);
+    let spawned = std::thread::Builder::new()
+        .name("agnic-lsp-reader".to_string())
+        .spawn(move || {
+            let stdin = stdin();
+            let mut input = BufReader::new(stdin.lock());
+            loop {
+                let outcome = read_message(&mut input);
+                let stop = matches!(outcome, ReadOutcome::Eof | ReadOutcome::Fatal(_));
+                if tx.send(outcome).is_err() || stop {
+                    break;
+                }
+            }
+        });
+    if spawned.is_ok() {
+        serve_loop(rx, &mut output, &mut err)
+    } else {
+        // Repli synchrone si l'OS refuse la création du thread lecteur.
+        let stdin = stdin();
+        let input = BufReader::new(stdin.lock());
+        serve_loop(SyncFrameSource(input), &mut output, &mut err)
+    }
+}
+
+/// Cœur de la boucle LSP, injectable sur n'importe quelle source de trames
+/// et flux de sortie/erreur (testable déterministiquement).
+fn serve_loop<S: FrameSource, W: Write, E: Write>(
+    mut source: S,
+    output: &mut W,
+    err: &mut E,
+) -> i32 {
     let mut state = LspState::default();
+    let mut pending: Option<PendingInput> = None;
+
     loop {
-        let Some(raw) = read_message(&mut input) else {
-            return if state.shutdown { 0 } else { 1 };
+        let next_input = match pending.take() {
+            Some(PendingInput::Parsed(v)) => Ok(v),
+            Some(PendingInput::Outcome(o)) => Err(o),
+            None => Err(source.recv()),
         };
-        let msg: Value = match serde_json::from_str(&raw) {
+        let msg: Value = match next_input {
             Ok(v) => v,
-            Err(_) => {
-                let _ = write_message(
-                    &mut output,
-                    &json!({"jsonrpc": "2.0", "id": null,
-                            "error": {"code": -32700, "message": "JSON invalide"}}),
-                );
-                continue;
+            Err(outcome) => {
+                let raw = match outcome {
+                    ReadOutcome::Eof => {
+                        if state.shutdown {
+                            return 0;
+                        }
+                        let _ = writeln!(err, "agnic lsp : fin d'entrée avant shutdown");
+                        return 1;
+                    }
+                    ReadOutcome::RecoverableError(reason) => {
+                        if let Err(e) = write_message(output, &parse_error_response(&reason)) {
+                            let _ = writeln!(err, "agnic lsp : erreur d'écriture sur stdout : {e}");
+                            return 1;
+                        }
+                        continue;
+                    }
+                    ReadOutcome::Fatal(reason) => {
+                        // Resynchronisation impossible : tenter d'émettre `-32700`
+                        // avant de sortir avec un message explicite sur stderr.
+                        let _ = write_message(output, &parse_error_response(&reason));
+                        let _ = writeln!(err, "agnic lsp : erreur fatale de cadrage : {reason}");
+                        return 1;
+                    }
+                    ReadOutcome::Message(raw) => raw,
+                };
+                match serde_json::from_str(&raw) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        if let Err(e) =
+                            write_message(output, &parse_error_response("JSON invalide"))
+                        {
+                            let _ = writeln!(err, "agnic lsp : erreur d'écriture sur stdout : {e}");
+                            return 1;
+                        }
+                        continue;
+                    }
+                }
             }
         };
-        if msg.get("method").and_then(Value::as_str) == Some("exit") {
-            return if state.shutdown { 0 } else { 1 };
+
+        if is_valid_exit_message(&msg) {
+            if state.shutdown {
+                return 0;
+            }
+            let _ = writeln!(err, "agnic lsp : notification exit reçue avant shutdown");
+            return 1;
         }
+
+        // Coalescence des `didChange` consécutifs déjà en attente : applique
+        // toutes les éditions puis ne recompile qu'une seule fois l'ensemble
+        // des documents réellement impactés.
+        if !state.shutdown && is_did_change_notification(&msg) {
+            let mut dirty: Vec<String> = Vec::new();
+            if let Some(uri) = state.apply_did_change(msg.get("params")) {
+                dirty.push(uri);
+            }
+            while let Some(next) = source.try_recv() {
+                match next {
+                    ReadOutcome::Message(next_raw) => {
+                        match serde_json::from_str::<Value>(&next_raw) {
+                            Ok(next_msg) if is_did_change_notification(&next_msg) => {
+                                if let Some(uri) = state.apply_did_change(next_msg.get("params"))
+                                    && !dirty.contains(&uri)
+                                {
+                                    dirty.push(uri);
+                                }
+                            }
+                            Ok(next_msg) => {
+                                pending = Some(PendingInput::Parsed(next_msg));
+                                break;
+                            }
+                            Err(_) => {
+                                pending =
+                                    Some(PendingInput::Outcome(ReadOutcome::Message(next_raw)));
+                                break;
+                            }
+                        }
+                    }
+                    other => {
+                        pending = Some(PendingInput::Outcome(other));
+                        break;
+                    }
+                }
+            }
+            for response in state.refresh_diagnostics_for(&dirty) {
+                if let Err(e) = write_message(output, &response) {
+                    let _ = writeln!(err, "agnic lsp : erreur d'écriture sur stdout : {e}");
+                    return 1;
+                }
+            }
+            continue;
+        }
+
         for response in state.handle(&msg) {
-            if write_message(&mut output, &response).is_err() {
+            if let Err(e) = write_message(output, &response) {
+                let _ = writeln!(err, "agnic lsp : erreur d'écriture sur stdout : {e}");
                 return 1;
             }
         }
     }
 }
 
-/// Lit un message framé (`Content-Length`) ; `None` sur EOF propre.
-fn read_message<R: BufRead>(input: &mut R) -> Option<String> {
+/// Lit au plus `max_bytes` octets jusqu'au prochain `\n` inclus.
+/// Empêche toute allocation non bornée sur une ligne d'en-tête malformée.
+fn read_line_bounded<R: BufRead>(
+    input: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    input.by_ref().take(max_bytes as u64).read_until(b'\n', buf)
+}
+
+/// Lit un message framé (`Content-Length`) avec en-tête borné et lecture du
+/// corps par morceaux. Distingue EOF propre, erreur récupérable (longueur
+/// connue, corps non UTF-8) et erreur fatale (resynchronisation impossible).
+fn read_message<R: BufRead>(input: &mut R) -> ReadOutcome {
     let mut len: Option<usize> = None;
     let mut header_bytes = 0usize;
+    let mut line_buf: Vec<u8> = Vec::new();
     loop {
-        let mut line = String::new();
-        if input.read_line(&mut line).ok()? == 0 {
-            return None;
+        line_buf.clear();
+        let remaining = MAX_LSP_HEADER_BYTES.saturating_sub(header_bytes);
+        let n = match read_line_bounded(input, &mut line_buf, remaining.saturating_add(1)) {
+            Ok(n) => n,
+            Err(e) => {
+                return ReadOutcome::Fatal(format!(
+                    "erreur d'entrée lors de la lecture des en-têtes LSP : {e}"
+                ));
+            }
+        };
+        if n == 0 {
+            if header_bytes == 0 {
+                return ReadOutcome::Eof;
+            }
+            return ReadOutcome::Fatal(
+                "en-tête LSP tronqué (fin de flux avant la ligne vide)".to_string(),
+            );
         }
-        header_bytes += line.len();
-        if header_bytes > 64 * 1024 {
-            return None;
+        header_bytes += n;
+        if header_bytes > MAX_LSP_HEADER_BYTES {
+            return ReadOutcome::Fatal(format!(
+                "en-tête LSP dépassant la limite de {MAX_LSP_HEADER_BYTES} octets"
+            ));
         }
+        if line_buf.last() != Some(&b'\n') {
+            return ReadOutcome::Fatal(
+                "en-tête LSP tronqué (fin de flux avant fin de ligne)".to_string(),
+            );
+        }
+        let Ok(line) = std::str::from_utf8(&line_buf) else {
+            return ReadOutcome::Fatal("en-tête LSP non UTF-8".to_string());
+        };
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
         }
-        if let Some((name, value)) = trimmed.split_once(':')
-            && name.trim().eq_ignore_ascii_case("Content-Length")
-        {
-            len = value.trim().parse().ok();
+        let Some((name, value)) = trimmed.split_once(':') else {
+            return ReadOutcome::Fatal(format!(
+                "ligne d'en-tête LSP invalide (':' absent) : '{trimmed}'"
+            ));
+        };
+        if name.trim().eq_ignore_ascii_case("Content-Length") {
+            let val = value.trim();
+            if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+                return ReadOutcome::Fatal(format!("en-tête Content-Length invalide : '{val}'"));
+            }
+            let Ok(parsed) = val.parse::<usize>() else {
+                return ReadOutcome::Fatal(format!("en-tête Content-Length hors plage : '{val}'"));
+            };
+            if len.is_some() {
+                return ReadOutcome::Fatal("en-tête Content-Length dupliqué".to_string());
+            }
+            if parsed > MAX_LSP_MESSAGE_BYTES {
+                return ReadOutcome::Fatal(format!(
+                    "corps LSP trop volumineux : {parsed} octets (maximum {MAX_LSP_MESSAGE_BYTES})"
+                ));
+            }
+            len = Some(parsed);
         }
     }
-    const MAX_LSP_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
-    let len = len?;
-    if len > MAX_LSP_MESSAGE_BYTES {
-        return None;
+    let Some(len) = len else {
+        return ReadOutcome::Fatal("en-tête Content-Length absent".to_string());
+    };
+    // Lecture par morceaux sans allouer d'emblée `vec![0u8; len]` : un
+    // `Content-Length` surestimé suivi d'un EOF n'alloue que les octets reçus.
+    let mut buf = Vec::with_capacity(len.min(LSP_READ_CHUNK_BYTES));
+    let mut chunk = [0u8; LSP_READ_CHUNK_BYTES];
+    while buf.len() < len {
+        let want = (len - buf.len()).min(chunk.len());
+        match input.read(&mut chunk[..want]) {
+            Ok(0) => {
+                return ReadOutcome::Fatal(format!(
+                    "corps LSP tronqué : {}/{len} octets reçus avant EOF",
+                    buf.len()
+                ));
+            }
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                return ReadOutcome::Fatal(format!(
+                    "erreur d'entrée lors de la lecture du corps LSP : {e}"
+                ));
+            }
+        }
     }
-    let mut buf = vec![0u8; len];
-    input.read_exact(&mut buf).ok()?;
-    String::from_utf8(buf).ok()
+    match String::from_utf8(buf) {
+        Ok(s) => ReadOutcome::Message(s),
+        Err(_) => ReadOutcome::RecoverableError("corps du message LSP non UTF-8".to_string()),
+    }
 }
 
 /// Écrit un message framé sur la sortie.
@@ -114,8 +448,39 @@ fn write_message<W: Write>(output: &mut W, msg: &Value) -> std::io::Result<()> {
 impl LspState {
     /// Traite un message JSON-RPC et rend les réponses/notifications à émettre.
     pub fn handle(&mut self, msg: &Value) -> Vec<Value> {
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-        let id = msg.get("id").cloned();
+        if !msg.is_object() {
+            return vec![invalid_request_response(
+                Value::Null,
+                "requête JSON-RPC invalide : objet JSON attendu",
+            )];
+        }
+        let id = match msg.get("id") {
+            None => None,
+            Some(v) if is_valid_jsonrpc_id(v) => Some(v.clone()),
+            Some(_) => {
+                return vec![invalid_request_response(
+                    Value::Null,
+                    "requête JSON-RPC invalide : 'id' doit être une chaîne, un nombre ou null",
+                )];
+            }
+        };
+        if !is_valid_jsonrpc_version(msg) {
+            return vec![invalid_request_response(
+                id.unwrap_or(Value::Null),
+                "version JSON-RPC invalide : \"2.0\" attendu",
+            )];
+        }
+        let Some(method) = msg.get("method").and_then(Value::as_str) else {
+            // Réponse envoyée par le client (sans `method`, avec `result` ou
+            // `error`) : ignorée ; sinon requête JSON-RPC invalide (-32600).
+            if id.is_some() && (msg.get("result").is_some() || msg.get("error").is_some()) {
+                return Vec::new();
+            }
+            return vec![invalid_request_response(
+                id.unwrap_or(Value::Null),
+                "requête JSON-RPC invalide : champ 'method' chaîne attendu",
+            )];
+        };
         let params = msg.get("params");
         let respond = |result: Value| -> Vec<Value> {
             match &id {
@@ -124,9 +489,10 @@ impl LspState {
             }
         };
         if self.shutdown && id.is_some() {
-            return vec![
-                json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32600, "message": "requête après shutdown"}}),
-            ];
+            return vec![invalid_request_response(
+                id.unwrap_or(Value::Null),
+                "requête après shutdown",
+            )];
         }
         if !self.initialized && method != "initialize" && id.is_some() {
             return vec![
@@ -153,43 +519,17 @@ impl LspState {
             }
             "textDocument/didOpen" => {
                 if let Some((uri, text)) = doc_opened(params) {
-                    self.docs.insert(uri.clone(), text.clone());
-                    // Multi-documents : l'ouverture peut changer les
-                    // diagnostics des autres documents ouverts l'importe.
-                    return self.refresh_all_diagnostics();
+                    self.docs.insert(uri.clone(), text);
+                    // Recalcule uniquement ce document et les documents ouverts
+                    // qui l'importent (transitivement).
+                    return self.refresh_diagnostics_for(&[uri]);
                 }
                 Vec::new()
             }
             "textDocument/didChange" => {
-                let uri = params
-                    .and_then(|p| p.get("textDocument"))
-                    .and_then(|t| t.get("uri"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                let Some(uri) = uri else {
-                    return Vec::new();
-                };
-                // Changements appliqués séquentiellement (les positions
-                // de chaque changement visent le texte produit par le
-                // précédent) ; sans `range`, remplacement complet.
-                let mut text = self.docs.get(&uri).cloned().unwrap_or_default();
-                let mut known = self.docs.contains_key(&uri);
-                if let Some(changes) = params
-                    .and_then(|p| p.get("contentChanges"))
-                    .and_then(Value::as_array)
-                {
-                    for change in changes {
-                        if !known && change.get("range").is_some_and(|r| !r.is_null()) {
-                            continue;
-                        }
-                        text = apply_change(&text, change);
-                        known = true;
-                    }
-                }
-                if known {
-                    self.docs.insert(uri.clone(), text.clone());
-                    // Rafraîchit aussi les documents qui importent celui-ci.
-                    self.refresh_all_diagnostics()
+                if let Some(uri) = self.apply_did_change(params) {
+                    // Rafraîchit ce document et ses importeurs transitifs.
+                    self.refresh_diagnostics_for(&[uri])
                 } else {
                     Vec::new()
                 }
@@ -202,17 +542,18 @@ impl LspState {
                     .map(str::to_string);
                 match uri {
                     Some(uri) => {
-                        self.docs.remove(&uri);
+                        let closed_keys = uri_path_keys(&uri);
+                        let was_open = self.docs.remove(&uri).is_some();
                         self.symbols.remove(&uri);
                         self.programs.remove(&uri);
                         self.doc_sources.remove(&uri);
-                        let mut out = vec![json!({
-                            "jsonrpc": "2.0",
-                            "method": "textDocument/publishDiagnostics",
-                            "params": {"uri": uri, "diagnostics": []}
-                        })];
-                        // Les importeurs relisent le disque : diagnostics à jour.
-                        out.extend(self.refresh_all_diagnostics());
+                        self.doc_deps.remove(&uri);
+                        self.diagnostics.remove(&uri);
+                        let mut out = vec![publish_diagnostics_notification(&uri, Vec::new())];
+                        if was_open {
+                            // Seuls les importeurs ouverts de ce fichier relisent le disque.
+                            out.extend(self.refresh_affected(&[], &closed_keys));
+                        }
                         out
                     }
                     None => Vec::new(),
@@ -249,14 +590,48 @@ impl LspState {
         }
     }
 
+    /// Applique les `contentChanges` d'un `didChange` au buffer en mémoire
+    /// sans déclencher immédiatement la recompilation (partagé entre
+    /// [`Self::handle`] et la coalescence dans [`serve_loop`]).
+    fn apply_did_change(&mut self, params: Option<&Value>) -> Option<String> {
+        let uri = params
+            .and_then(|p| p.get("textDocument"))
+            .and_then(|t| t.get("uri"))
+            .and_then(Value::as_str)
+            .map(str::to_string)?;
+        // Changements appliqués séquentiellement (les positions de chaque
+        // changement visent le texte produit par le précédent) ; sans `range`,
+        // remplacement complet.
+        let mut text = self.docs.get(&uri).cloned().unwrap_or_default();
+        let mut known = self.docs.contains_key(&uri);
+        if let Some(changes) = params
+            .and_then(|p| p.get("contentChanges"))
+            .and_then(Value::as_array)
+        {
+            for change in changes {
+                if !known && change.get("range").is_some_and(|r| !r.is_null()) {
+                    continue;
+                }
+                text = apply_change(&text, change);
+                known = true;
+            }
+        }
+        if known {
+            self.docs.insert(uri.clone(), text);
+            Some(uri)
+        } else {
+            None
+        }
+    }
+
     fn doc_at(&self, params: Option<&Value>) -> Option<(String, String, usize)> {
         // (uri, texte, offset curseur) d'une demande portant une position.
         let td = params?.get("textDocument")?;
         let uri = td.get("uri")?.as_str()?.to_string();
         let text = self.docs.get(&uri)?.clone();
         let pos = params?.get("position")?;
-        let line = pos.get("line")?.as_u64()? as usize;
-        let character = pos.get("character")?.as_u64()? as usize;
+        let line = usize::try_from(pos.get("line")?.as_u64()?).unwrap_or(usize::MAX);
+        let character = usize::try_from(pos.get("character")?.as_u64()?).unwrap_or(usize::MAX);
         let offset = offset_at(&text, line, character);
         Some((uri, text, offset))
     }
@@ -268,36 +643,195 @@ impl LspState {
         for (uri, text) in &self.docs {
             let (rest, _) = uri_path(uri);
             let path = PathBuf::from(&rest);
-            let canonical = std::fs::canonicalize(&path).unwrap_or(path);
-            map.insert(canonical, text.clone());
+            map.insert(canonical_or_raw(&path), text.clone());
         }
         map
     }
 
-    /// Recalcule les diagnostics de tous les documents ouverts (l'édition
-    /// d'un module change les diagnostics de ses importeurs ouverts).
-    /// En cas d'erreur temporaire de saisie, les symboles précédents du
-    /// document sont conservés pour la complétion.
-    fn refresh_all_diagnostics(&mut self) -> Vec<Value> {
-        let uris: Vec<String> = self.docs.keys().cloned().collect();
-        let overlays = self.virtual_files();
-        let mut out = Vec::new();
-        for uri in uris {
-            let text = self.docs[&uri].clone();
-            let (notif, syms, program) =
-                diagnostics_notification_with_symbols(&uri, &text, overlays.clone());
-            // Figer le registre de sources de CETTE compilation : la
-            // suivante l'écrase (`diag::reset`), et les spans en cache
-            // doivent rester résolubles par document.
-            self.doc_sources
-                .insert(uri.clone(), crate::diag::sources_snapshot());
+    /// Overlays restreints aux seuls documents ouverts atteignables par `deps`
+    /// (évite de cloner tous les buffers indépendants lors d'une compilation).
+    fn overlays_for(&self, deps: &DocDeps) -> HashMap<PathBuf, String> {
+        if deps.unknown {
+            return self.virtual_files();
+        }
+        if deps.targets.is_empty() {
+            return HashMap::new();
+        }
+        let mut map = HashMap::new();
+        for (uri, text) in &self.docs {
+            let (rest, _) = uri_path(uri);
+            let path = PathBuf::from(&rest);
+            let canon = canonical_or_raw(&path);
+            let clean = lexical_clean(&path);
+            if deps.targets.contains(&canon) || deps.targets.contains(&clean) {
+                map.insert(canon, text.clone());
+            }
+        }
+        map
+    }
+
+    /// Calcule les dépendances d'import transitives d'un document ouvert en
+    /// traversant les buffers ouverts (prioritaires) et les fichiers sur disque.
+    fn compute_doc_deps(&self, uri: &str) -> DocDeps {
+        let Some(root_text) = self.docs.get(uri) else {
+            return DocDeps::default();
+        };
+        let mut open_by_key: HashMap<PathBuf, (&str, Option<PathBuf>)> =
+            HashMap::with_capacity(self.docs.len() * 2);
+        for (doc_uri, text) in &self.docs {
+            let (rest, base) = uri_path(doc_uri);
+            let path = PathBuf::from(&rest);
+            let canon = canonical_or_raw(&path);
+            let clean = lexical_clean(&path);
+            open_by_key.insert(canon, (text.as_str(), base.clone()));
+            open_by_key.entry(clean).or_insert((text.as_str(), base));
+        }
+
+        let (_, root_base) = uri_path(uri);
+        let mut deps = DocDeps::default();
+        let mut visited: HashSet<PathBuf> = uri_path_keys(uri);
+        let mut visited_files = 0usize;
+        let Some(mut stack) = extract_direct_imports(root_text, root_base.as_deref()) else {
+            deps.unknown = true;
+            return deps;
+        };
+
+        while let Some(cand) = stack.pop() {
+            insert_path_keys(&mut deps.targets, &cand);
+            let canon = canonical_or_raw(&cand);
+            let clean = lexical_clean(&cand);
+            if visited.contains(&canon) || visited.contains(&clean) {
+                continue;
+            }
+            visited_files += 1;
+            if visited_files > MAX_IMPORT_WALK_FILES {
+                deps.unknown = true;
+                break;
+            }
+            visited.insert(canon.clone());
+            visited.insert(clean.clone());
+
+            let next_imports = if let Some((open_src, open_base)) =
+                open_by_key.get(&canon).or_else(|| open_by_key.get(&clean))
+            {
+                extract_direct_imports(open_src, open_base.as_deref())
+            } else if let Ok(disk_src) = std::fs::read_to_string(&cand) {
+                let disk_base = cand.parent();
+                extract_direct_imports(&disk_src, disk_base)
+            } else {
+                // Fichier absent (pas encore ouvert ni écrit sur disque) : sa
+                // cible reste dans `deps.targets` pour déclencher un recalcul
+                // dès son ouverture.
+                continue;
+            };
+            match next_imports {
+                Some(sub) => stack.extend(sub),
+                None => deps.unknown = true,
+            }
+        }
+        deps
+    }
+
+    /// Recalcule uniquement les documents de `direct_dirty` et les documents
+    /// ouverts qui les importent (transitivement). Les diagnostics, symboles
+    /// et programmes des documents indépendants sont conservés tels quels.
+    fn refresh_diagnostics_for(&mut self, direct_dirty: &[String]) -> Vec<Value> {
+        if direct_dirty.is_empty() {
+            return Vec::new();
+        }
+        let mut changed_keys: HashSet<PathBuf> = HashSet::new();
+        for uri in direct_dirty {
+            changed_keys.extend(uri_path_keys(uri));
+        }
+        self.refresh_affected(direct_dirty, &changed_keys)
+    }
+
+    fn refresh_affected(
+        &mut self,
+        direct_dirty: &[String],
+        changed_keys: &HashSet<PathBuf>,
+    ) -> Vec<Value> {
+        let direct_set: HashSet<&str> = direct_dirty.iter().map(String::as_str).collect();
+
+        // 1. Documents impactés : documents directement modifiés encore ouverts,
+        //    puis importeurs transitifs (triés pour un ordre déterministe).
+        let mut affected: Vec<String> = Vec::new();
+        for uri in direct_dirty {
+            if self.docs.contains_key(uri) && !affected.contains(uri) {
+                affected.push(uri.clone());
+            }
+        }
+        let mut importers: Vec<String> = self
+            .docs
+            .keys()
+            .filter(|uri| !direct_set.contains(uri.as_str()))
+            .filter(|uri| match self.doc_deps.get(uri.as_str()) {
+                None => true,
+                Some(deps) => deps.unknown || deps.targets.iter().any(|k| changed_keys.contains(k)),
+            })
+            .cloned()
+            .collect();
+        importers.sort();
+        affected.extend(importers);
+
+        // 2. Mise à jour du graphe d'imports des documents impactés avant les
+        //    compilations (`extract_direct_imports` appelle `diag::reset()`).
+        let mut deps_changed: HashMap<String, bool> = HashMap::with_capacity(affected.len());
+        for uri in &affected {
+            let new_deps = self.compute_doc_deps(uri);
+            let changed = self.doc_deps.get(uri).is_none_or(|old| old != &new_deps);
+            deps_changed.insert(uri.clone(), changed);
+            self.doc_deps.insert(uri.clone(), new_deps);
+        }
+
+        // 3. Compilation sélective des seuls documents impactés.
+        let mut out = Vec::with_capacity(affected.len());
+        for uri in affected {
+            let Some(text) = self.docs.get(&uri).cloned() else {
+                continue;
+            };
+            let (overlays, dep_in_changed) = match self.doc_deps.get(&uri) {
+                Some(deps) => (
+                    self.overlays_for(deps),
+                    deps.unknown || deps.targets.iter().any(|k| changed_keys.contains(k)),
+                ),
+                None => (self.virtual_files(), true),
+            };
+            #[cfg(test)]
+            {
+                *self.compile_counts.entry(uri.clone()).or_insert(0) += 1;
+            }
+            let (diags, syms, program) = diagnostics_with_symbols(&uri, &text, overlays);
+            let snapshot = crate::diag::sources_snapshot();
+            self.diagnostics.insert(uri.clone(), diags.clone());
+
+            let is_direct = direct_set.contains(uri.as_str());
+            let imports_changed = deps_changed.get(&uri).copied().unwrap_or(true);
             if let Some(program) = program {
+                // Compilation réussie : remplacer systématiquement programme,
+                // symboles (même vides) et registre de sources.
                 self.programs.insert(uri.clone(), program);
+                self.symbols.insert(uri.clone(), syms);
+                self.doc_sources.insert(uri.clone(), snapshot);
+            } else if !is_direct
+                || imports_changed
+                || dep_in_changed
+                || !self.symbols.contains_key(&uri)
+            {
+                // Échec provoqué par une dépendance modifiée/fermée, par un
+                // changement d'imports, ou première compilation en erreur :
+                // purger le cache afin d'éviter des spans inter-fichiers
+                // périmés ou non résolubles.
+                self.programs.remove(&uri);
+                self.symbols.insert(uri.clone(), Vec::new());
+                self.doc_sources.insert(uri.clone(), snapshot);
+            } else {
+                // Échec temporaire en cours de saisie sur le document lui-même
+                // à imports inchangés (ex. `p.`, `ns::`) : conserver ensemble
+                // le trio cohérent (programs, symbols, doc_sources) pour la
+                // complétion sans écraser `doc_sources`.
             }
-            if !syms.is_empty() || !self.symbols.contains_key(&uri) {
-                self.symbols.insert(uri, syms);
-            }
-            out.push(notif);
+            out.push(publish_diagnostics_notification(&uri, diags));
         }
         out
     }
@@ -306,10 +840,10 @@ impl LspState {
         if let Some(syms) = self.symbols.get(uri) {
             return syms.clone();
         }
-        let (_, syms, program) =
-            diagnostics_notification_with_symbols(uri, text, self.virtual_files());
+        let (diags, syms, program) = diagnostics_with_symbols(uri, text, self.virtual_files());
         self.doc_sources
             .insert(uri.to_string(), crate::diag::sources_snapshot());
+        self.diagnostics.insert(uri.to_string(), diags);
         if let Some(program) = program {
             self.programs.insert(uri.to_string(), program);
         }
@@ -662,8 +1196,10 @@ fn apply_change(text: &str, change: &Value) -> String {
     let pos = |v: Option<&Value>| -> (usize, usize) {
         match v {
             Some(p) => (
-                p.get("line").and_then(Value::as_u64).unwrap_or(0) as usize,
-                p.get("character").and_then(Value::as_u64).unwrap_or(0) as usize,
+                usize::try_from(p.get("line").and_then(Value::as_u64).unwrap_or(0))
+                    .unwrap_or(usize::MAX),
+                usize::try_from(p.get("character").and_then(Value::as_u64).unwrap_or(0))
+                    .unwrap_or(usize::MAX),
             ),
             None => (0, 0),
         }
@@ -677,7 +1213,7 @@ fn apply_change(text: &str, change: &Value) -> String {
     } else {
         (start, end)
     };
-    let mut out = String::with_capacity(text.len() + new_text.len());
+    let mut out = String::with_capacity(text.len().saturating_add(new_text.len()));
     out.push_str(&text[..start]);
     out.push_str(new_text);
     out.push_str(&text[end..]);
@@ -687,8 +1223,8 @@ fn apply_change(text: &str, change: &Value) -> String {
 /// Toutes les occurrences complètes (plages octet) d'un mot dans le texte.
 fn word_occurrences(text: &str, word: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
-    for (start, _) in text.char_indices() {
-        if !is_word_char(text[start..].chars().next().unwrap()) {
+    for (start, ch) in text.char_indices() {
+        if !is_word_char(ch) {
             continue;
         }
         // Frontière gauche : un mot ne commence pas au milieu d'un autre
@@ -1013,14 +1549,120 @@ fn doc_opened(params: Option<&Value>) -> Option<(String, String)> {
     ))
 }
 
-/// Notification `publishDiagnostics` calculée par le vrai frontend, avec
-/// les symboles du typeur (types inférés / racines) pour les requêtes LSP.
+/// Construit une notification `textDocument/publishDiagnostics`.
+fn publish_diagnostics_notification(uri: &str, diagnostics: Vec<Value>) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {"uri": uri, "diagnostics": diagnostics}
+    })
+}
+
+/// Chemin canonisé sur disque, ou chemin brut si le fichier n'existe pas encore.
+fn canonical_or_raw(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Normalisation purement lexicale (`.` / `..`) sans accès disque : permet
+/// d'apparier `aayaata "./lib.ag"` ou `aayaata "sub/../lib.ag"` avec un buffer
+/// ouvert non encore enregistré sur disque.
+fn lexical_clean(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !out.has_root() {
+                    out.push(comp);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn insert_path_keys(set: &mut HashSet<PathBuf>, path: &Path) {
+    set.insert(canonical_or_raw(path));
+    set.insert(lexical_clean(path));
+}
+
+fn uri_path_keys(uri: &str) -> HashSet<PathBuf> {
+    let (rest, _) = uri_path(uri);
+    let path = PathBuf::from(&rest);
+    let mut keys = HashSet::with_capacity(2);
+    insert_path_keys(&mut keys, &path);
+    keys
+}
+
+/// Résolution d'un chemin d'import simple (`aayaata "chemin.ag"`), miroir
+/// exact de `parser::resolve_import_path_in`.
+fn resolve_import_path_lsp(path_str: &str, base_dir: Option<&Path>, std_dir: &Path) -> PathBuf {
+    crate::parser::resolve_import_path_in(path_str, base_dir, std_dir)
+}
+
+/// Candidats possibles d'un import versionné `aayaata <nom> from "<source>@<v>"`,
+/// fournis par le parseur (chemin direct, puis `.agni-packages` des ancêtres) :
+/// le LSP doit désigner exactement les fichiers que `agnic` compile.
+fn resolve_versioned_candidates_lsp(
+    source: &str,
+    nom: &str,
+    base_dir: Option<&Path>,
+    std_dir: &Path,
+) -> Vec<PathBuf> {
+    crate::parser::versioned_import_candidates_in(source, nom, base_dir, std_dir)
+        .unwrap_or_default()
+}
+
+/// Extrait les chemins cibles directs des directives `aayaata` d'un source via
+/// le vrai lexer (ignore commentaires et chaînes). Renvoie `None` si le source
+/// échoue au lexing (l'appelant marque alors les dépendances comme inconnues).
+fn extract_direct_imports(source: &str, base_dir: Option<&Path>) -> Option<Vec<PathBuf>> {
+    use crate::token::TokenKind;
+    crate::diag::reset();
+    let tokens = crate::lexer::Lexer::new(source).tokenize().ok()?;
+    let std_dir = crate::parser::std_dir();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if matches!(tokens[i].kind, TokenKind::Ayaata) {
+            if let Some(TokenKind::StringLit(path_str)) = tokens.get(i + 1).map(|t| &t.kind) {
+                out.push(resolve_import_path_lsp(path_str, base_dir, &std_dir));
+                i += 2;
+                continue;
+            }
+            if let (
+                Some(TokenKind::Ident(nom)),
+                Some(TokenKind::Ident(from_kw)),
+                Some(TokenKind::StringLit(source_str)),
+            ) = (
+                tokens.get(i + 1).map(|t| &t.kind),
+                tokens.get(i + 2).map(|t| &t.kind),
+                tokens.get(i + 3).map(|t| &t.kind),
+            ) && from_kw == "from"
+            {
+                out.extend(resolve_versioned_candidates_lsp(
+                    source_str, nom, base_dir, &std_dir,
+                ));
+                i += 4;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
+/// Diagnostics calculés par le vrai frontend, avec les symboles du typeur
+/// (types inférés / racines) et le programme vérifié pour les requêtes LSP.
 /// Sur document en erreur, les symboles sont vides (repli textuel).
-fn diagnostics_notification_with_symbols(
+fn diagnostics_with_symbols(
     uri: &str,
     text: &str,
     overlays: HashMap<PathBuf, String>,
-) -> (Value, Vec<SymbolInfo>, Option<Program>) {
+) -> (Vec<Value>, Vec<SymbolInfo>, Option<Program>) {
     let (name, base_dir) = uri_path(uri);
     let mut first =
         crate::compiler::frontend_with_info(text, &name, base_dir.clone(), false, overlays.clone());
@@ -1048,7 +1690,7 @@ fn diagnostics_notification_with_symbols(
             let (range, message) = match usable {
                 Some((span, _)) => {
                     let (sl, sc) = byte_to_pos(text, span.start);
-                    let (el, ec) = byte_to_pos(text, span.end.max(span.start + 1));
+                    let (el, ec) = byte_to_pos(text, span.end.max(span.start.saturating_add(1)));
                     (
                         json!({"start": {"line": sl, "character": sc},
                                "end": {"line": el, "character": ec}}),
@@ -1088,15 +1730,7 @@ fn diagnostics_notification_with_symbols(
             }));
         }
     }
-    (
-        json!({
-            "jsonrpc": "2.0",
-            "method": "textDocument/publishDiagnostics",
-            "params": {"uri": uri, "diagnostics": diagnostics}
-        }),
-        symbols,
-        program,
-    )
+    (diagnostics, symbols, program)
 }
 
 /// Décodage `%XX` d'un chemin d'URI.
@@ -1534,9 +2168,11 @@ mod tests {
         let mut buf: Vec<u8> = Vec::new();
         write_message(&mut buf, &msg).unwrap();
         let mut reader = BufReader::new(std::io::Cursor::new(buf));
-        let raw = read_message(&mut reader).unwrap();
+        let ReadOutcome::Message(raw) = read_message(&mut reader) else {
+            panic!("message attendu");
+        };
         assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), msg);
-        assert!(read_message(&mut reader).is_none());
+        assert_eq!(read_message(&mut reader), ReadOutcome::Eof);
     }
 
     #[test]
@@ -2063,5 +2699,688 @@ mod tests {
         })));
         assert_eq!(def["uri"], lib_uri, "definition inter-fichiers : {def}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_message_bounded_header_never_overreads() {
+        /// Lecteur `BufRead` comptabilisant exactement les octets consommés,
+        /// livrés par petits blocs sans jamais produire de `\n`.
+        struct GiantNoNewlineReader {
+            remaining: usize,
+            consumed: usize,
+            chunk: [u8; 64],
+        }
+        impl Read for GiantNoNewlineReader {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let n = out.len().min(self.remaining).min(self.chunk.len());
+                out[..n].fill(b'A');
+                self.remaining -= n;
+                self.consumed += n;
+                Ok(n)
+            }
+        }
+        impl BufRead for GiantNoNewlineReader {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                let n = self.remaining.min(self.chunk.len());
+                Ok(&self.chunk[..n])
+            }
+            fn consume(&mut self, amt: usize) {
+                let amt = amt.min(self.remaining);
+                self.remaining -= amt;
+                self.consumed += amt;
+            }
+        }
+
+        let mut reader = GiantNoNewlineReader {
+            remaining: 256 * 1024,
+            consumed: 0,
+            chunk: [b'A'; 64],
+        };
+        let outcome = read_message(&mut reader);
+        assert!(
+            matches!(outcome, ReadOutcome::Fatal(ref m) if m.contains("limite")),
+            "en-tête géant attendu Fatal : {outcome:?}"
+        );
+        assert!(
+            reader.consumed <= MAX_LSP_HEADER_BYTES + 1,
+            "lecture non bornée : {} octets consommés (max {})",
+            reader.consumed,
+            MAX_LSP_HEADER_BYTES + 1
+        );
+    }
+
+    #[test]
+    fn read_message_chunked_body_and_error_classification() {
+        // 1. Corps tronqué avec grand Content-Length annoncé : Fatal sans
+        //    pré-allocation de 4 Mio.
+        let truncated = b"Content-Length: 4000000\r\n\r\nhello";
+        let mut r = BufReader::new(std::io::Cursor::new(truncated));
+        let outcome = read_message(&mut r);
+        assert!(
+            matches!(outcome, ReadOutcome::Fatal(ref m) if m.contains("5/4000000")),
+            "{outcome:?}"
+        );
+
+        // 2. Corps valide > LSP_READ_CHUNK_BYTES lu par petits morceaux (137 o).
+        struct SlowChunkReader<'a> {
+            data: &'a [u8],
+            pos: usize,
+        }
+        impl Read for SlowChunkReader<'_> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let n = out.len().min(137).min(self.data.len() - self.pos);
+                out[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+                self.pos += n;
+                Ok(n)
+            }
+        }
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"pad": "x".repeat(LSP_READ_CHUNK_BYTES * 3 + 500)}
+        })
+        .to_string();
+        let framed = format!("Content-Length: {}\r\n\r\n{payload}", payload.len()).into_bytes();
+        let mut slow = BufReader::new(SlowChunkReader {
+            data: &framed,
+            pos: 0,
+        });
+        assert_eq!(read_message(&mut slow), ReadOutcome::Message(payload));
+        assert_eq!(read_message(&mut slow), ReadOutcome::Eof);
+
+        // 3. UTF-8 invalide de longueur connue → RecoverableError puis poursuite.
+        let mut stream = Vec::new();
+        stream.extend_from_slice(b"Content-Length: 4\r\n\r\n\xff\xfe\xfd\x80");
+        stream.extend_from_slice(b"Content-Length: 2\r\n\r\n{}");
+        let mut r = BufReader::new(std::io::Cursor::new(stream));
+        assert!(matches!(
+            read_message(&mut r),
+            ReadOutcome::RecoverableError(_)
+        ));
+        assert_eq!(read_message(&mut r), ReadOutcome::Message("{}".to_string()));
+        assert_eq!(read_message(&mut r), ReadOutcome::Eof);
+
+        // 4. Trames irrécupérables : toutes classées Fatal.
+        let oversized = format!("Content-Length: {}\r\n\r\n", MAX_LSP_MESSAGE_BYTES + 1);
+        for raw in [
+            "X-Other: 1\r\n\r\n{}".as_bytes(),
+            b"Content-Length: abc\r\n\r\n{}",
+            b"Content-Length: -1\r\n\r\n{}",
+            b"Content-Length: +2\r\n\r\n{}",
+            b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+            b"pas-de-deux-points\r\n\r\n{}",
+            b"Content-Length: 2\r\n",
+            oversized.as_bytes(),
+        ] {
+            let mut r = BufReader::new(std::io::Cursor::new(raw));
+            assert!(
+                matches!(read_message(&mut r), ReadOutcome::Fatal(_)),
+                "trame invalide aurait dû être Fatal : {:?}",
+                String::from_utf8_lossy(raw)
+            );
+        }
+    }
+
+    #[test]
+    fn handle_rejects_malformed_json_values_and_weird_ids_without_panic() {
+        let mut st = LspState::default();
+        for (payload, expected_id) in [
+            (Value::Null, Value::Null),
+            (json!([]), Value::Null),
+            (json!([1, 2, 3]), Value::Null),
+            (json!(42), Value::Null),
+            (json!("texte"), Value::Null),
+            (json!(true), Value::Null),
+            (json!({}), Value::Null),
+            (json!({"jsonrpc": "2.0", "id": 5, "method": 99}), json!(5)),
+            (
+                json!({"jsonrpc": "1.0", "id": "s", "method": "initialize"}),
+                json!("s"),
+            ),
+            (
+                json!({"jsonrpc": "2.0", "id": true, "method": "initialize"}),
+                Value::Null,
+            ),
+            (
+                json!({"jsonrpc": "2.0", "id": [1, 2], "method": "initialize"}),
+                Value::Null,
+            ),
+            (
+                json!({"jsonrpc": "2.0", "id": {"k": 1}, "method": "initialize"}),
+                Value::Null,
+            ),
+        ] {
+            let out = st.handle(&payload);
+            assert_eq!(out.len(), 1, "{payload} -> {out:?}");
+            assert_eq!(out[0]["error"]["code"], -32600, "{payload} -> {out:?}");
+            assert_eq!(out[0]["id"], expected_id, "{payload} -> {out:?}");
+        }
+    }
+
+    fn did_open_msg(uri: &str, text: &str) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": text}}
+        })
+    }
+
+    fn did_change_msg(uri: &str, text: &str) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": uri}, "contentChanges": [{"text": text}]}
+        })
+    }
+
+    fn did_close_msg(uri: &str) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": {"textDocument": {"uri": uri}}
+        })
+    }
+
+    /// Vérifie que `st.diagnostics` coïncide exactement avec une recompilation
+    /// complète de tous les documents ouverts (oracle de référence).
+    fn assert_diagnostics_match_oracle(st: &LspState, step: &str) {
+        let overlays = st.virtual_files();
+        assert_eq!(
+            st.diagnostics.len(),
+            st.docs.len(),
+            "{step}: clés diagnostics != docs ouverts"
+        );
+        for (uri, text) in &st.docs {
+            let (expected, _, _) = diagnostics_with_symbols(uri, text, overlays.clone());
+            let actual = st
+                .diagnostics
+                .get(uri)
+                .expect("diagnostics en cache pour document ouvert");
+            assert_eq!(actual, &expected, "{step}: divergence pour {uri}");
+        }
+    }
+
+    #[test]
+    fn selective_refresh_skips_independent_documents_and_preserves_diagnostics() {
+        let dir = format!("/tmp/opencode/lsp_sel_{}", std::process::id());
+        let indep_uri = format!("file://{dir}/indep.ag");
+        let lib_uri = format!("file://{dir}/lib.ag");
+        let main_uri = format!("file://{dir}/main.ag");
+
+        let mut st = LspState::default();
+        // 1. Ouvre un document indépendant en erreur : 1 diagnostic conservé.
+        let out = st.handle(&did_open_msg(
+            &indep_uri,
+            "karyam mukhyam() -> purnanka { mana x: purnanka = \"err\"; pratigaccha 0; }\n",
+        ));
+        assert_eq!(out.len(), 1);
+        assert_eq!(st.compile_counts[&indep_uri], 1);
+        assert_eq!(st.diagnostics[&indep_uri].len(), 1);
+
+        // 2. Ouvre `lib.ag` et `main.ag` (qui importe `lib.ag`).
+        let out = st.handle(&did_open_msg(
+            &lib_uri,
+            "karyam valeur() -> purnanka { pratigaccha 1; }\n",
+        ));
+        assert_eq!(out.len(), 1, "indep ne doit pas être recalculé : {out:?}");
+        assert_eq!(st.compile_counts[&indep_uri], 1);
+
+        let out = st.handle(&did_open_msg(
+            &main_uri,
+            "aayaata \"lib.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha valeur(); }\n",
+        ));
+        assert_eq!(
+            out.len(),
+            1,
+            "seul main est calculé à son ouverture : {out:?}"
+        );
+        assert_eq!(st.compile_counts[&indep_uri], 1);
+        assert_eq!(st.compile_counts[&lib_uri], 1);
+        assert_eq!(st.compile_counts[&main_uri], 1);
+        assert_diagnostics_match_oracle(&st, "après ouverture initiale");
+
+        // 3. Modifie `lib.ag` (casse le type de retour) : seuls `lib` et `main`
+        //    sont recalculés ; `indep` garde son diagnostic sans être recompilé.
+        let out = st.handle(&did_change_msg(
+            &lib_uri,
+            "karyam valeur() -> satyam { pratigaccha satyam; }\n",
+        ));
+        let uris: Vec<&str> = out
+            .iter()
+            .filter_map(|n| n["params"]["uri"].as_str())
+            .collect();
+        assert_eq!(uris, vec![lib_uri.as_str(), main_uri.as_str()]);
+        assert_eq!(st.compile_counts[&indep_uri], 1);
+        assert_eq!(st.compile_counts[&lib_uri], 2);
+        assert_eq!(st.compile_counts[&main_uri], 2);
+        assert_eq!(st.diagnostics[&indep_uri].len(), 1);
+        assert!(!st.diagnostics[&main_uri].is_empty());
+        assert_diagnostics_match_oracle(&st, "après édition de lib");
+
+        // 4. Modifie `indep.ag` : ni `lib` ni `main` ne sont recalculés.
+        let out = st.handle(&did_change_msg(
+            &indep_uri,
+            "karyam mukhyam() -> purnanka { pratigaccha 7; }\n",
+        ));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["params"]["uri"], indep_uri);
+        assert_eq!(st.compile_counts[&indep_uri], 2);
+        assert_eq!(st.compile_counts[&lib_uri], 2);
+        assert_eq!(st.compile_counts[&main_uri], 2);
+        assert!(st.diagnostics[&indep_uri].is_empty());
+        assert_diagnostics_match_oracle(&st, "après correction de indep");
+    }
+
+    #[test]
+    fn selective_refresh_handles_transitive_imports_and_on_disk_intermediate() {
+        let dir = std::env::temp_dir().join(format!("agnic-lsp-trans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // `mid.ag` existe UNIQUEMENT sur disque (pas ouvert dans le LSP) et
+        // importe `leaf.ag` ; `top.ag` importe `mid.ag` ; `other.ag` est indépendant.
+        std::fs::write(
+            dir.join("mid.ag"),
+            "aayaata \"leaf.ag\";\nkaryam relai() -> purnanka { pratigaccha base(); }\n",
+        )
+        .unwrap();
+
+        let top_uri = format!("file://{}/top.ag", dir.display());
+        let leaf_uri = format!("file://{}/leaf.ag", dir.display());
+        let other_uri = format!("file://{}/other.ag", dir.display());
+
+        let mut st = LspState::default();
+        st.handle(&did_open_msg(
+            &other_uri,
+            "karyam mukhyam() -> purnanka { pratigaccha 0; }\n",
+        ));
+        st.handle(&did_open_msg(
+            &top_uri,
+            "aayaata \"mid.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha relai(); }\n",
+        ));
+        assert!(
+            !st.diagnostics[&top_uri].is_empty(),
+            "leaf absent -> top en erreur"
+        );
+        assert_eq!(st.compile_counts[&other_uri], 1);
+
+        // L'ouverture de `leaf.ag` doit rafraîchir `top.ag` transitivement via
+        // `mid.ag` sur disque, sans toucher `other.ag`.
+        let out = st.handle(&did_open_msg(
+            &leaf_uri,
+            "karyam base() -> purnanka { pratigaccha 42; }\n",
+        ));
+        let uris: Vec<&str> = out
+            .iter()
+            .filter_map(|n| n["params"]["uri"].as_str())
+            .collect();
+        assert_eq!(uris, vec![leaf_uri.as_str(), top_uri.as_str()]);
+        assert!(st.diagnostics[&top_uri].is_empty());
+        assert_eq!(st.compile_counts[&other_uri], 1);
+        assert_diagnostics_match_oracle(&st, "import transitif via disque");
+
+        // Chaîne 3 niveaux entièrement ouverte : `a -> b -> c` + `other`.
+        let a_uri = format!("file://{}/a.ag", dir.display());
+        let b_uri = format!("file://{}/b.ag", dir.display());
+        let c_uri = format!("file://{}/c.ag", dir.display());
+        st.handle(&did_open_msg(
+            &a_uri,
+            "aayaata \"b.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha fb(); }\n",
+        ));
+        st.handle(&did_open_msg(
+            &b_uri,
+            "aayaata \"c.ag\";\nkaryam fb() -> purnanka { pratigaccha fc(); }\n",
+        ));
+        let out = st.handle(&did_open_msg(
+            &c_uri,
+            "karyam fc() -> purnanka { pratigaccha 9; }\n",
+        ));
+        let uris: Vec<&str> = out
+            .iter()
+            .filter_map(|n| n["params"]["uri"].as_str())
+            .collect();
+        assert_eq!(uris, vec![c_uri.as_str(), a_uri.as_str(), b_uri.as_str()]);
+        assert!(st.diagnostics[&a_uri].is_empty());
+        assert_eq!(st.compile_counts[&other_uri], 1);
+        assert_diagnostics_match_oracle(&st, "chaîne 3 niveaux ouverte");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selective_refresh_document_ceases_to_import_another() {
+        let dir = format!("/tmp/opencode/lsp_unimp_{}", std::process::id());
+        let lib_uri = format!("file://{dir}/lib.ag");
+        let main_uri = format!("file://{dir}/main.ag");
+
+        let mut st = LspState::default();
+        st.handle(&did_open_msg(
+            &lib_uri,
+            "global mana compteur: purnanka = 41;\n",
+        ));
+        st.handle(&did_open_msg(
+            &main_uri,
+            "aayaata \"lib.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha compteur; }\n",
+        ));
+        assert!(st.diagnostics[&main_uri].is_empty());
+        let before_main = st.compile_counts[&main_uri];
+
+        // 1. `main` retire `aayaata "lib.ag";` mais garde `compteur` (erreur) :
+        //    ses symboles/sources inter-fichiers obsolètes doivent être purgés.
+        st.handle(&did_change_msg(
+            &main_uri,
+            "karyam mukhyam() -> purnanka { pratigaccha compteur; }\n",
+        ));
+        assert!(!st.diagnostics[&main_uri].is_empty());
+        let def = st.definition(Some(&json!({
+            "textDocument": {"uri": main_uri},
+            "position": pos_of(
+                "karyam mukhyam() -> purnanka { pratigaccha compteur; }\n",
+                "compteur",
+                0
+            )
+        })));
+        assert!(
+            def.is_null(),
+            "après suppression de l'import, definition ne doit plus pointer dans lib : {def}"
+        );
+        assert_eq!(st.compile_counts[&main_uri], before_main + 1);
+
+        // 2. `main` redevient valide sans import.
+        st.handle(&did_change_msg(
+            &main_uri,
+            "karyam mukhyam() -> purnanka { pratigaccha 0; }\n",
+        ));
+        let main_after_unlink = st.compile_counts[&main_uri];
+
+        // 3. Modifier `lib.ag` ne doit PLUS recompiler `main.ag`.
+        let out = st.handle(&did_change_msg(
+            &lib_uri,
+            "global mana compteur: purnanka = 99;\n",
+        ));
+        assert_eq!(out.len(), 1, "seul lib doit être recalculé : {out:?}");
+        assert_eq!(out[0]["params"]["uri"], lib_uri);
+        assert_eq!(st.compile_counts[&main_uri], main_after_unlink);
+        assert_diagnostics_match_oracle(&st, "après suppression d'import");
+    }
+
+    #[test]
+    fn selective_refresh_did_close_refreshes_importers_only() {
+        let dir = format!("/tmp/opencode/lsp_close_{}", std::process::id());
+        let lib_uri = format!("file://{dir}/lib.ag");
+        let main_uri = format!("file://{dir}/main.ag");
+        let indep_uri = format!("file://{dir}/indep.ag");
+
+        let mut st = LspState::default();
+        st.handle(&did_open_msg(
+            &indep_uri,
+            "karyam mukhyam() -> purnanka { pratigaccha 1; }\n",
+        ));
+        st.handle(&did_open_msg(
+            &lib_uri,
+            "global mana compteur: purnanka = 5;\n",
+        ));
+        st.handle(&did_open_msg(
+            &main_uri,
+            "aayaata \"lib.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha compteur; }\n",
+        ));
+        assert!(st.diagnostics[&main_uri].is_empty());
+        assert_eq!(st.compile_counts[&indep_uri], 1);
+
+        // Fermeture de `lib.ag` (absent du disque) : vide les diagnostics de
+        // `lib.ag`, recalcule `main.ag` (qui passe en erreur et purge son cache
+        // inter-fichiers), et ne touche pas `indep.ag`.
+        let out = st.handle(&did_close_msg(&lib_uri));
+        let uris: Vec<&str> = out
+            .iter()
+            .filter_map(|n| n["params"]["uri"].as_str())
+            .collect();
+        assert_eq!(uris, vec![lib_uri.as_str(), main_uri.as_str()]);
+        assert!(
+            out[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!st.diagnostics[&main_uri].is_empty());
+        assert_eq!(st.compile_counts[&indep_uri], 1);
+        assert!(
+            st.symbols[&main_uri].is_empty(),
+            "cache de symboles périmés non purgé après didClose"
+        );
+        assert_diagnostics_match_oracle(&st, "après didClose");
+    }
+
+    #[test]
+    fn zero_symbol_compile_clears_stale_symbols_and_temp_edit_keeps_sources() {
+        let dir = format!("/tmp/opencode/lsp_zero_{}", std::process::id());
+        let lib_uri = format!("file://{dir}/lib.ag");
+        let main_uri = format!("file://{dir}/main.ag");
+
+        let mut st = LspState::default();
+        // 1. Document valide avec symboles puis remplacé par un document valide
+        //    ne produisant aucun symbole (uniquement une déclaration de struct).
+        st.handle(&did_open_msg(
+            &main_uri,
+            "karyam mukhyam() -> purnanka { mana ancien = 1; pratigaccha ancien; }\n",
+        ));
+        assert!(!st.symbols[&main_uri].is_empty());
+        st.handle(&did_change_msg(&main_uri, "rupam Vide { x: purnanka }\n"));
+        assert!(st.diagnostics[&main_uri].is_empty());
+        assert!(
+            st.symbols[&main_uri].is_empty(),
+            "symboles obsolètes conservés après compilation valide sans symbole : {:?}",
+            st.symbols[&main_uri]
+        );
+
+        // 2. Import inter-fichiers suivi d'une erreur temporaire de saisie à
+        //    imports inchangés : `doc_sources` ne doit pas être écrasé tant que
+        //    les symboles précédents sont conservés, sinon les spans inter-fichiers
+        //    deviennent non résolubles.
+        st.handle(&did_open_msg(
+            &lib_uri,
+            "global mana compteur: purnanka = 7;\n",
+        ));
+        let valid_main = "aayaata \"lib.ag\";\n\
+                          karyam mukhyam() -> purnanka {\n\
+                              mana v = compteur;\n\
+                              pratigaccha v;\n\
+                          }\n";
+        st.handle(&did_change_msg(&main_uri, valid_main));
+        assert!(st.diagnostics[&main_uri].is_empty());
+
+        let broken_main = "aayaata \"lib.ag\";\n\
+                           karyam mukhyam() -> purnanka {\n\
+                               mana v = compteur;\n\
+                               mana incomplete =\n\
+                           }\n";
+        st.handle(&did_change_msg(&main_uri, broken_main));
+        assert!(
+            !st.diagnostics[&main_uri].is_empty(),
+            "les diagnostics d'erreur de saisie doivent être mis à jour"
+        );
+        let def = st.definition(Some(&json!({
+            "textDocument": {"uri": main_uri},
+            "position": pos_of(broken_main, "compteur", 0)
+        })));
+        assert_eq!(
+            def["uri"], lib_uri,
+            "span inter-fichiers doit rester résoluble pendant une erreur temporaire : {def}"
+        );
+    }
+
+    #[test]
+    fn multi_document_session_matches_full_recompute_oracle() {
+        let dir = format!("/tmp/opencode/lsp_oracle_{}", std::process::id());
+        let a_uri = format!("file://{dir}/a.ag");
+        let b_uri = format!("file://{dir}/b.ag");
+        let c_uri = format!("file://{dir}/c.ag");
+        let d_uri = format!("file://{dir}/d.ag");
+
+        let mut st = LspState::default();
+        st.handle(&did_open_msg(
+            &d_uri,
+            "karyam mukhyam() -> purnanka { pratigaccha 10; }\n",
+        ));
+        assert_diagnostics_match_oracle(&st, "step 1");
+
+        st.handle(&did_open_msg(
+            &a_uri,
+            "aayaata \"b.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha fb(); }\n",
+        ));
+        assert_diagnostics_match_oracle(&st, "step 2");
+
+        // Erreur lexicale dans `b.ag` (chaîne non fermée) : dépendances inconnues.
+        st.handle(&did_open_msg(
+            &b_uri,
+            "aayaata \"c.ag\";\nkaryam fb() -> purnanka { mana s = \"non fermee; pratigaccha fc(); }\n",
+        ));
+        assert_diagnostics_match_oracle(&st, "step 3");
+
+        st.handle(&did_open_msg(
+            &c_uri,
+            "karyam fc() -> purnanka { pratigaccha 3; }\n",
+        ));
+        assert_diagnostics_match_oracle(&st, "step 4");
+
+        // Correction de l'erreur lexicale dans `b.ag`.
+        st.handle(&did_change_msg(
+            &b_uri,
+            "aayaata \"c.ag\";\nkaryam fb() -> purnanka { pratigaccha fc(); }\n",
+        ));
+        assert_diagnostics_match_oracle(&st, "step 5");
+
+        // Modification de `c.ag` qui propage une erreur de type jusqu'à `a.ag`.
+        st.handle(&did_change_msg(
+            &c_uri,
+            "karyam fc() -> satyam { pratigaccha satyam; }\n",
+        ));
+        assert_diagnostics_match_oracle(&st, "step 6");
+
+        // `b.ag` cesse d'importer `c.ag`.
+        st.handle(&did_change_msg(
+            &b_uri,
+            "karyam fb() -> purnanka { pratigaccha 99; }\n",
+        ));
+        assert_diagnostics_match_oracle(&st, "step 7");
+
+        // Fermeture de `c.ag` puis de `b.ag`.
+        st.handle(&did_close_msg(&c_uri));
+        assert_diagnostics_match_oracle(&st, "step 8");
+        st.handle(&did_close_msg(&b_uri));
+        assert_diagnostics_match_oracle(&st, "step 9");
+    }
+
+    #[test]
+    fn serve_loop_coalesces_queued_did_change_deterministically() {
+        let uri = "file:///tmp/opencode/lsp_loop_coalesce.ag";
+        let (tx, rx) = mpsc::sync_channel::<ReadOutcome>(32);
+        let send_json = |v: Value| tx.send(ReadOutcome::Message(v.to_string())).unwrap();
+
+        send_json(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}));
+        send_json(did_open_msg(
+            uri,
+            "karyam mukhyam() -> purnanka { pratigaccha 0; }\n",
+        ));
+        // Cinq `didChange` déjà en file : les 4 premiers invalides, le 5e valide.
+        for i in 1..5 {
+            send_json(did_change_msg(
+                uri,
+                &format!(
+                    "karyam mukhyam() -> purnanka {{ mana x: purnanka = \"e{i}\"; pratigaccha 0; }}\n"
+                ),
+            ));
+        }
+        send_json(did_change_msg(
+            uri,
+            "karyam mukhyam() -> purnanka { mana final_val: purnanka = 42; pratigaccha final_val; }\n",
+        ));
+        send_json(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 38}}
+        }));
+        send_json(json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}));
+        send_json(json!({"jsonrpc": "2.0", "method": "exit"}));
+        drop(tx);
+
+        let mut out_bytes = Vec::new();
+        let mut err_bytes = Vec::new();
+        let code = serve_loop(rx, &mut out_bytes, &mut err_bytes);
+        assert_eq!(code, 0);
+        assert!(
+            err_bytes.is_empty(),
+            "stderr inattendu : {}",
+            String::from_utf8_lossy(&err_bytes)
+        );
+
+        let mut reader = BufReader::new(std::io::Cursor::new(out_bytes));
+        let mut messages = Vec::new();
+        while let ReadOutcome::Message(raw) = read_message(&mut reader) {
+            messages.push(serde_json::from_str::<Value>(&raw).unwrap());
+        }
+        let diag_notifs: Vec<&Value> = messages
+            .iter()
+            .filter(|m| {
+                m.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
+            })
+            .collect();
+        // Exactement 2 notifications : 1 pour didOpen, 1 seule pour les 5 didChange coalescés.
+        assert_eq!(
+            diag_notifs.len(),
+            2,
+            "les 5 didChange auraient dû être coalescés en 1 publication : {diag_notifs:?}"
+        );
+        assert!(
+            diag_notifs[1]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let hover = messages
+            .iter()
+            .find(|m| m.get("id") == Some(&json!(2)))
+            .unwrap();
+        assert!(
+            hover["result"]["contents"]["value"]
+                .as_str()
+                .unwrap_or("")
+                .contains("final_val"),
+            "{hover}"
+        );
+
+        // Vérification directe des chemins RecoverableError puis Fatal dans serve_loop.
+        let (tx2, rx2) = mpsc::sync_channel::<ReadOutcome>(8);
+        tx2.send(ReadOutcome::RecoverableError("utf8 invalide".to_string()))
+            .unwrap();
+        tx2.send(ReadOutcome::Fatal("Content-Length absent".to_string()))
+            .unwrap();
+        drop(tx2);
+        let mut out2 = Vec::new();
+        let mut err2 = Vec::new();
+        let code2 = serve_loop(rx2, &mut out2, &mut err2);
+        assert_eq!(code2, 1);
+        assert!(
+            String::from_utf8_lossy(&err2).contains("Content-Length absent"),
+            "{}",
+            String::from_utf8_lossy(&err2)
+        );
+        let mut r2 = BufReader::new(std::io::Cursor::new(out2));
+        let ReadOutcome::Message(m1) = read_message(&mut r2) else {
+            panic!("réponse -32700 attendue pour RecoverableError");
+        };
+        let ReadOutcome::Message(m2) = read_message(&mut r2) else {
+            panic!("réponse -32700 attendue pour Fatal");
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&m1).unwrap()["error"]["code"],
+            -32700
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&m2).unwrap()["error"]["code"],
+            -32700
+        );
     }
 }

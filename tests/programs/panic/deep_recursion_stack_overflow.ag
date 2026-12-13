@@ -1,0 +1,12 @@
+// Revue du 13/12 (B2) — un débordement de la pile d'appels (récursion trop
+// profonde) se termine par un message Agni et le code 1, et non par un
+// SIGSEGV brut avec image mémoire (core dump). La récursion ne peut pas être
+// transformée en boucle par l'optimiseur (`(r + n) / 2`).
+recursive karyam descend(n: purnanka) -> purnanka {
+    mana x = n + 1;
+    mana r = descend(x);
+    pratigaccha (r + n) / 2;
+}
+karyam mukhyam() -> purnanka {
+    pratigaccha descend(0);
+}

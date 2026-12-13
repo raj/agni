@@ -1,0 +1,6 @@
+// Revue du 13/12 (C1) — le conteneur nommé par un type d'index doit être un
+// paramètre de la même signature.
+checkfree karyam f(a: shreni[purnanka], i: u32 in fantome) -> purnanka {
+    pratigaccha a[i];
+}
+karyam mukhyam() -> purnanka { pratigaccha 0; }

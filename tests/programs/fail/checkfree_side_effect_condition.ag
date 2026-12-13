@@ -1,0 +1,12 @@
+// Revue du 13/12 (C3) — même défaut en `checkfree` : le contrôle de bornes
+// subsiste, la fonction est refusée.
+checkfree karyam lecture(a: purnanka[>..<], i: purnanka) -> purnanka {
+    pratigaccha a[i];
+}
+karyam mukhyam() -> purnanka {
+    mana a: purnanka[>..<] = [10, 20, 30];
+    mana i: purnanka = 2;
+    nishchayam(i >= 0 && i < a.dairghyam() && a.pop() >= 0);
+    mudraya("%ld %ld\n", lecture(a, i), a.dairghyam());
+    pratigaccha 0;
+}

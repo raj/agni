@@ -342,21 +342,46 @@ fn runtime_object_is_cached() {
 #[test]
 fn run_reports_death_by_signal() {
     let w = Work::new("signal");
-    // Récursion infinie non terminale (soustraction : pas d'élimination
-    // d'appel terminal par accumulateur) => débordement de pile, SIGSEGV.
+    // Mort par signal, hors de la pile d'appels : `raise(SIGTERM)` par FFI.
+    // (Le débordement de pile, qui servait de cas, est maintenant un message
+    // Agni propre : voir `run_reports_stack_overflow_as_a_panic`.)
     let src = w.write(
-        "seg.ag",
-        "karyam r(n: purnanka) -> purnanka { pratigaccha r(n + 1) - n; }\n\
-         karyam mukhyam() -> purnanka { mudraya(\"%ld\\n\", r(0)); pratigaccha 0; }\n",
+        "signal.ag",
+        "extern fn raise(sig: purnanka) -> purnanka;\n\
+         karyam mukhyam() -> purnanka { mana r = raise(15); mudraya(\"%ld\n\", r); pratigaccha 0; }\n",
     );
     let o = w.agnic().arg("run").arg(&src).output().unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr);
-    assert_eq!(o.status.code(), Some(128 + 11), "{}", text(&o));
+    assert_eq!(o.status.code(), Some(128 + 15), "{}", text(&o));
     assert!(
-        stderr.contains("signal 11") && stderr.contains("SIGSEGV"),
+        stderr.contains("signal 15") && stderr.contains("SIGTERM"),
         "{}",
         text(&o)
     );
+}
+
+/// Revue du 13/12 (B2) — un débordement de la pile d'appels (récursion
+/// infinie) se termine par un message Agni et le code 1 : plus de SIGSEGV
+/// brut ni d'image mémoire. Soustraction : pas d'élimination de récursion
+/// par accumulateur dans l'optimiseur.
+#[cfg(target_os = "linux")]
+#[test]
+fn run_reports_stack_overflow_as_a_panic() {
+    let w = Work::new("stack_overflow");
+    let src = w.write(
+        "seg.ag",
+        "karyam r(n: purnanka) -> purnanka { pratigaccha r(n + 1) - n; }\n\
+         karyam mukhyam() -> purnanka { mudraya(\"%ld\n\", r(0)); pratigaccha 0; }\n",
+    );
+    let o = w.agnic().arg("run").arg(&src).output().unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(
+        stderr.contains("Dépassement de la pile d'appels"),
+        "{}",
+        text(&o)
+    );
+    assert!(!stderr.contains("SIGSEGV"), "{}", text(&o));
 }
 
 #[cfg(target_os = "linux")]
@@ -920,6 +945,86 @@ fn shared_library_registers_global_initializers() {
     assert!(
         ll.contains("@agni_ctor") && ll.contains("@agni_register_global"),
         "initialiseurs de globales absents du constructeur :\n{ll}"
+    );
+}
+
+/// Revue du 13/12 (M6) — une fonction `export` appelée depuis un thread de
+/// l'hôte C (que ni `main` ni le constructeur de la bibliothèque n'a vus)
+/// initialise le runtime pour ce thread : les globales y sont initialisées
+/// (et restent propres à chaque thread, par modèle). Un pilote C charge la
+/// bibliothèque et l'appelle depuis deux threads.
+#[test]
+fn shared_library_export_sees_globals_from_foreign_threads() {
+    let w = Work::new("shared_foreign_thread");
+    let src = w.write(
+        "sh.ag",
+        "global parivartya g: purnanka = 42;\n\
+         export karyam get_g() -> purnanka { pratigaccha g; }\n\
+         export karyam set_g(v: purnanka) -> purnanka { g = v; pratigaccha g; }\n",
+    );
+    let libname = if cfg!(target_os = "macos") {
+        "libsh.dylib"
+    } else {
+        "libsh.so"
+    };
+    let lib = w.path().join(libname);
+    let out = w
+        .agnic()
+        .args(["compile", "--shared", "-o"])
+        .arg(&lib)
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let host_c = w.write(
+        "host.c",
+        r#"
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+typedef long long (*get_fn)(void);
+typedef long long (*set_fn)(long long);
+static get_fn get_g;
+static set_fn set_g;
+static long long before, set, after;
+static void* worker(void* unused) {
+    (void)unused;
+    before = get_g();
+    set = set_g(7);
+    after = get_g();
+    return NULL;
+}
+int main(void) {
+    void* h = dlopen("./LIBNAME", RTLD_NOW);
+    if (!h) { fprintf(stderr, "dlopen : %s\n", dlerror()); return 2; }
+    get_g = (get_fn)dlsym(h, "get_g");
+    set_g = (set_fn)dlsym(h, "set_g");
+    if (!get_g || !set_g) { fprintf(stderr, "dlsym\n"); return 2; }
+    long long main_before = get_g();
+    pthread_t t;
+    if (pthread_create(&t, NULL, worker, NULL) != 0) { fprintf(stderr, "pthread_create\n"); return 2; }
+    pthread_join(t, NULL);
+    printf("main=%lld other=%lld other_set=%lld other_after=%lld main_after=%lld\n",
+           main_before, before, set, after, get_g());
+    return 0;
+}
+"#
+        .replace("LIBNAME", libname).as_str(),
+    );
+    let host = w.path().join("host");
+    let out = Command::new("gcc")
+        .arg("-o")
+        .arg(&host)
+        .arg(&host_c)
+        .args(["-ldl", "-lpthread"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "gcc : {}", text(&out));
+    let out = Command::new(&host).current_dir(w.path()).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "main=42 other=42 other_set=7 other_after=7 main_after=42"
     );
 }
 

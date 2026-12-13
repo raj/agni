@@ -1,0 +1,8 @@
+// Revue du 13/12 (B3) — `os_run` d'un chemin absolu (cherche dans le PATH
+// dans le parent, puis `execve` seul dans l'enfant).
+aayaata "std/os.ag";
+karyam mukhyam() -> purnanka {
+    mana code: purnanka = os_run("/bin/echo", ["absolu"]);
+    mudraya("code=%ld\n", code);
+    pratigaccha 0;
+}

@@ -5,13 +5,36 @@
 //! `<dir>/.agni-packages/`, où la résolution d'import versionné les retrouve
 //! en repli. Les dépendances transitives (imports versionnés des paquets
 //! installés et des modules locaux) sont suivies.
+//!
+//! Intégrité des dépôts distants : le commit résolu (`git rev-parse HEAD`)
+//! de chaque dépendance distante est épinglé dans `<dir>/agni.lock`. Toute
+//! dérive ultérieure est refusée (y compris avec `--force`) tant que
+//! l'utilisateur ne demande pas explicitement `--update-lock`.
 
 use crate::lexer::Lexer;
 use crate::token::{Token, TokenKind};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Nom du répertoire local recevant les paquets installés.
+const PACKAGES_DIR: &str = ".agni-packages";
+
+/// Nom du fichier de verrouillage des commits distants, placé dans le dossier
+/// du fichier source racine.
+pub const LOCKFILE_NAME: &str = "agni.lock";
+
+/// Options de `agnic fetch`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FetchOptions {
+    /// Réinstaller même si le paquet est déjà présent ; ne modifie pas
+    /// `agni.lock` et refuse tout changement de commit distant.
+    pub force: bool,
+    /// Accepter les nouveaux commits distants et réécrire `agni.lock`.
+    pub update_lock: bool,
+}
 
 /// Un import versionné relevé dans un source.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +143,24 @@ pub fn sanitized_package_name(repo: &str) -> String {
     format!("{base}-{:08x}", (h >> 32) as u32)
 }
 
+/// Chemin d'installation d'un paquet versionné sous `<root>/.agni-packages/`.
+///
+/// Source de vérité unique partagée entre `agnic fetch` (installation),
+/// le cache de `agnic run` et la résolution d'imports du parseur :
+/// - si `repo` se termine par `.ag` (paquet mono-fichier), renvoie
+///   `<root>/.agni-packages/<sanitized_package_name(tige)>@<version>.ag`
+///   où `tige` est `repo` privé du suffixe `.ag` ;
+/// - sinon (paquet répertoire), renvoie
+///   `<root>/.agni-packages/<sanitized_package_name(repo)>@<version>`.
+pub fn package_install_path(root: &Path, repo: &str, version: &str) -> PathBuf {
+    let packages_dir = root.join(PACKAGES_DIR);
+    if let Some(stem) = repo.strip_suffix(".ag") {
+        packages_dir.join(format!("{}@{version}.ag", sanitized_package_name(stem)))
+    } else {
+        packages_dir.join(format!("{}@{version}", sanitized_package_name(repo)))
+    }
+}
+
 /// Releve les suites de jetons `aayaata <nom> from "<repo>@<version>"`.
 /// La version est validée (`v?N(.N)*`) ; erreur sinon.
 pub fn collect_versioned_imports(tokens: &[Token]) -> Result<Vec<VersionedImport>, String> {
@@ -168,7 +209,10 @@ pub fn registry_root(file: &Path) -> PathBuf {
     if let Some(root) = std::env::var_os("AGNI_PACKAGES_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(root);
     }
-    file.parent().unwrap_or(Path::new(".")).join("packages")
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .join("packages")
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -271,60 +315,207 @@ fn is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
+fn has_symlink_component(base: &Path, rel: &str) -> bool {
+    let mut cur = base.to_path_buf();
+    for comp in Path::new(rel).components() {
+        cur.push(comp);
+        if is_symlink(&cur) {
+            return true;
+        }
+    }
+    false
+}
+
+/// SHA git complet (40 chiffres hexadécimaux pour SHA-1, 64 pour SHA-256).
+fn is_valid_commit_sha(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Commande `git` durcie : aucune invite interactive, configuration système et
+/// globale neutralisée (pas de `insteadOf`, pas de filtres smudge), protocoles
+/// restreints à `https`/`ssh`, symlinks, hooks et redirections HTTP désactivés.
+fn hardened_git() -> Command {
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let mut cmd = Command::new("git");
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_ALLOW_PROTOCOL", "https:ssh")
+        .args([
+            "-c",
+            "core.symlinks=false",
+            "-c",
+            &format!("core.hooksPath={null}"),
+            "-c",
+            "http.followRedirects=false",
+        ]);
+    cmd
+}
+
+/// Relit le commit résolu (`git rev-parse HEAD`) dans `clone_dir`, avec le
+/// même environnement git neutralisé que le clonage.
+fn read_clone_head_sha(clone_dir: &Path, label: &str) -> Result<String, String> {
+    let out = hardened_git()
+        .current_dir(clone_dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .map_err(|e| format!("lancement de `git rev-parse HEAD` impossible pour {label} : {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "lecture du commit résolu (`git rev-parse HEAD`) échouée pour {label} : {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let sha = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .to_ascii_lowercase();
+    if !is_valid_commit_sha(&sha) {
+        return Err(format!(
+            "commit résolu invalide pour {label} : '{sha}' (attendu un SHA hexadécimal complet)"
+        ));
+    }
+    Ok(sha)
+}
+
+/// Charge un fichier `agni.lock` existant (objet JSON `"<repo>@<version>" -> "<sha>"`).
+/// Retourne une table vide si le fichier n'existe pas encore.
+fn load_lockfile(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(format!("Impossible de lire le verrou {path:?} : {e}")),
+    };
+    let val: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Verrou {path:?} invalide (JSON malformé) : {e}"))?;
+    let Some(obj) = val.as_object() else {
+        return Err(format!(
+            "Verrou {path:?} invalide : attendu un objet JSON associant \"<repo>@<version>\" à un SHA de commit"
+        ));
+    };
+    let mut entries = BTreeMap::new();
+    for (k, v) in obj {
+        let Some(sha) = v.as_str() else {
+            return Err(format!(
+                "Verrou {path:?} invalide : la valeur pour '{k}' doit être une chaîne SHA"
+            ));
+        };
+        if !is_valid_commit_sha(sha) {
+            return Err(format!(
+                "Verrou {path:?} invalide : SHA non valide '{sha}' pour '{k}'"
+            ));
+        }
+        entries.insert(k.clone(), sha.to_ascii_lowercase());
+    }
+    Ok(entries)
+}
+
+/// Sérialise `agni.lock` de façon déterministe : clés triées, indentation
+/// stable (2 espaces), saut de ligne final.
+fn format_lockfile(entries: &BTreeMap<String, String>) -> Result<String, String> {
+    let mut map = serde_json::Map::new();
+    for (k, v) in entries {
+        map.insert(k.clone(), serde_json::Value::String(v.clone()));
+    }
+    let mut json = serde_json::to_string_pretty(&serde_json::Value::Object(map))
+        .map_err(|e| format!("sérialisation du verrou impossible : {e}"))?;
+    json.push('\n');
+    Ok(json)
+}
+
+/// Écrit `agni.lock` de façon atomique (fichier d'étape dans le même dossier +
+/// `rename`) afin qu'une interruption ne laisse jamais de verrou tronqué.
+fn write_lockfile(path: &Path, entries: &BTreeMap<String, String>) -> Result<(), String> {
+    let content = format_lockfile(entries)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("création de {parent:?} : {e}"))?;
+    let stage = stage_path(parent, LOCKFILE_NAME);
+    if let Err(e) = fs::write(&stage, &content) {
+        let _ = fs::remove_file(&stage);
+        return Err(format!("écriture du verrou temporaire {stage:?} : {e}"));
+    }
+    fs::rename(&stage, path).map_err(|e| {
+        let _ = fs::remove_file(&stage);
+        format!("écriture du verrou {path:?} : {e}")
+    })
+}
+
+/// État en mémoire du fichier `agni.lock`, chargé paresseusement à la première
+/// dépendance distante (un projet purement local ne lit ni ne crée de verrou).
+struct LockState {
+    path: PathBuf,
+    entries: Option<BTreeMap<String, String>>,
+    dirty: bool,
+}
+
+impl LockState {
+    fn new(file_dir: &Path) -> Self {
+        Self {
+            path: file_dir.join(LOCKFILE_NAME),
+            entries: None,
+            dirty: false,
+        }
+    }
+
+    fn entries_mut(&mut self) -> Result<&mut BTreeMap<String, String>, String> {
+        if self.entries.is_none() {
+            self.entries = Some(load_lockfile(&self.path)?);
+        }
+        Ok(self.entries.get_or_insert_with(BTreeMap::new))
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        if self.dirty
+            && let Some(entries) = &self.entries
+        {
+            write_lockfile(&self.path, entries)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LockChange {
+    Unchanged,
+    Added,
+    Updated,
+}
+
 /// Installe un paquet (distant cloné, dossier local ou fichier `.ag` unique).
-/// Rend le chemin installé (dossier ou fichier) pour le suivi transitif.
+/// Rend le chemin installé (dossier ou fichier) pour le suivi transitif et
+/// l'évolution éventuelle de `agni.lock`.
 fn install_one(
     imp: &VersionedImport,
     file_dir: &Path,
     registry: &Path,
-    force: bool,
-) -> Result<PathBuf, String> {
+    options: FetchOptions,
+    lock: &mut LockState,
+) -> Result<(PathBuf, LockChange), String> {
     let label = format!("{}@{}", imp.repo, imp.version);
-    let dest = file_dir.join(".agni-packages").join(format!(
-        "{}@{}",
-        sanitized_package_name(&imp.repo),
-        imp.version
-    ));
+    let dest = package_install_path(file_dir, &imp.repo, &imp.version);
     if is_remote_repo(&imp.repo) {
         if imp.repo.ends_with(".ag") {
             return Err(format!(
                 "paquet fichier distant non supporté : {label} (utilisez un dépôt distant)"
             ));
         }
-        if dest.is_dir() && !force {
-            return Ok(dest);
+        let locked_sha = lock.entries_mut()?.get(&label).cloned();
+        let needs_clone =
+            options.force || options.update_lock || !dest.is_dir() || locked_sha.is_none();
+        if !needs_clone {
+            return Ok((dest, LockChange::Unchanged));
         }
-        let tmp = file_dir.join(".agni-packages").join(format!(
-            "{}@{}.tmp{}",
-            sanitized_package_name(&imp.repo),
-            imp.version,
-            std::process::id()
-        ));
-        if let Some(parent) = tmp.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("création de {parent:?} : {e}"))?;
-        }
-        if tmp.exists() {
+        let packages_dir = dest.parent().unwrap_or(file_dir);
+        fs::create_dir_all(packages_dir)
+            .map_err(|e| format!("création de {packages_dir:?} : {e}"))?;
+        let tmp = stage_path(packages_dir, "clone");
+        if fs::symlink_metadata(&tmp).is_ok() {
             let _ = fs::remove_dir_all(&tmp);
         }
-        // Clonage durci : configuration utilisateur neutralisée (pas de
-        // `insteadOf`, de sous-modules récursifs ni de filtres smudge), seuls
-        // https/ssh, pas de redirection automatique, pas de symlinks.
-        let hooks = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        let out = Command::new("git")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env(
-                "GIT_CONFIG_GLOBAL",
-                if cfg!(windows) { "NUL" } else { "/dev/null" },
-            )
-            .env("GIT_ALLOW_PROTOCOL", "https:ssh")
+        let out = hardened_git()
             .args([
-                "-c",
-                "core.symlinks=false",
-                "-c",
-                &format!("core.hooksPath={hooks}"),
-                "-c",
-                "http.followRedirects=false",
                 "clone",
                 "--depth",
                 "1",
@@ -344,24 +535,48 @@ fn install_one(
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
+        let resolved_sha = match read_clone_head_sha(&tmp, &label) {
+            Ok(sha) => sha,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&tmp);
+                return Err(e);
+            }
+        };
+        if let Some(expected_sha) = &locked_sha
+            && expected_sha != &resolved_sha
+            && !options.update_lock
+        {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(format!(
+                "intégrité rompue pour {label} : commit verrouillé dans {LOCKFILE_NAME} = {expected_sha}, commit distant trouvé = {resolved_sha} — installation refusée. Si ce changement est attendu, acceptez-le explicitement avec `agnic fetch --update-lock`"
+            ));
+        }
         let installed = install_dir(&tmp, &dest);
         let _ = fs::remove_dir_all(&tmp);
         installed?;
-        return Ok(dest);
+        let change = match locked_sha {
+            None => {
+                lock.entries_mut()?.insert(label, resolved_sha);
+                lock.dirty = true;
+                LockChange::Added
+            }
+            Some(ref expected_sha) if expected_sha != &resolved_sha => {
+                lock.entries_mut()?.insert(label, resolved_sha);
+                lock.dirty = true;
+                LockChange::Updated
+            }
+            Some(_) => LockChange::Unchanged,
+        };
+        return Ok((dest, change));
     }
     if imp.repo.ends_with(".ag") {
-        // Source fichier unique : copie atomique vers
-        // .agni-packages/<repo-sans-.ag>@<version>.ag
+        // Source fichier unique : copie atomique vers le chemin assaini
+        // `.agni-packages/<sanitized(tige)>@<version>.ag`.
         let src_file = registry.join(&imp.repo);
-        let dest_file = file_dir.join(".agni-packages").join(format!(
-            "{}@{}.ag",
-            &imp.repo[..imp.repo.len() - 3],
-            imp.version
-        ));
-        if dest_file.exists() && !force {
-            return Ok(dest_file);
+        if dest.is_file() && !options.force {
+            return Ok((dest, LockChange::Unchanged));
         }
-        if is_symlink(&src_file) {
+        if has_symlink_component(registry, &imp.repo) {
             return Err(format!(
                 "paquet refusé (lien symbolique) : {label} (cherché : {src_file:?})"
             ));
@@ -372,14 +587,14 @@ fn install_one(
                 src_file
             ));
         }
-        install_file(&src_file, &dest_file)?;
-        return Ok(dest_file);
+        install_file(&src_file, &dest)?;
+        return Ok((dest, LockChange::Unchanged));
     }
-    if dest.is_dir() && !force {
-        return Ok(dest);
+    if dest.is_dir() && !options.force {
+        return Ok((dest, LockChange::Unchanged));
     }
     let src_pkg = registry.join(&imp.repo);
-    if is_symlink(&src_pkg) {
+    if has_symlink_component(registry, &imp.repo) {
         return Err(format!(
             "paquet refusé (lien symbolique) : {label} (cherché : {src_pkg:?})"
         ));
@@ -391,11 +606,11 @@ fn install_one(
         ));
     }
     install_dir(&src_pkg, &dest)?;
-    Ok(dest)
+    Ok((dest, LockChange::Unchanged))
 }
 
 /// Fichiers `.ag` d'un paquet installé (suivi transitif, profondeur bornée,
-/// sans suivre les liens symboliques).
+/// sans suivre les liens symboliques, ordre déterministe).
 fn package_ag_files(dest: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if dest.is_file() {
@@ -417,6 +632,7 @@ fn package_ag_files(dest: &Path) -> Vec<PathBuf> {
         }
     }
     walk(dest, &mut out, 0);
+    out.sort();
     out
 }
 
@@ -425,13 +641,35 @@ fn package_ag_files(dest: &Path) -> Vec<PathBuf> {
 /// installés. Chaque `(repo, version)` n'est installé qu'une fois.
 /// Rend les étiquettes installées (`repo@version`).
 pub fn fetch_imports(file: &Path, force: bool) -> Result<Vec<String>, String> {
-    let file_dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+    fetch_imports_with_options(
+        file,
+        FetchOptions {
+            force,
+            update_lock: false,
+        },
+    )
+}
+
+/// Comme [`fetch_imports`], avec gestion explicite des options (`--force` et
+/// `--update-lock`) et verrouillage des dépôts distants dans `agni.lock`.
+pub fn fetch_imports_with_options(
+    file: &Path,
+    options: FetchOptions,
+) -> Result<Vec<String>, String> {
+    let file_dir = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
     let registry = registry_root(file);
+    let mut lock = LockState::new(&file_dir);
     let mut installed: Vec<String> = Vec::new();
     let mut seen_pkgs: HashSet<(String, String)> = HashSet::new();
     let mut seen_files: HashSet<PathBuf> = HashSet::new();
-    let mut queue: Vec<PathBuf> = vec![file.to_path_buf()];
-    while let Some(f) = queue.pop() {
+    // File FIFO : la racine (`is_root = true`) est toujours traitée en premier,
+    // puis les paquets installés et les modules locaux (`is_root = false`).
+    let mut queue: VecDeque<(PathBuf, bool)> = VecDeque::from([(file.to_path_buf(), true)]);
+    while let Some((f, is_root)) = queue.pop_front() {
         let key = fs::canonicalize(&f).unwrap_or_else(|_| f.clone());
         if !seen_files.insert(key) {
             continue;
@@ -446,14 +684,34 @@ pub fn fetch_imports(file: &Path, force: bool) -> Result<Vec<String>, String> {
             if !seen_pkgs.insert((imp.repo.clone(), imp.version.clone())) {
                 continue;
             }
-            let dest = install_one(imp, &file_dir, &registry, force)?;
-            installed.push(format!("{}@{}", imp.repo, imp.version));
+            let label = format!("{}@{}", imp.repo, imp.version);
+            let (dest, change) = install_one(imp, &file_dir, &registry, options, &mut lock)?;
+            if !is_root && is_remote_repo(&imp.repo) {
+                match change {
+                    LockChange::Added => {
+                        eprintln!(
+                            "⚠ dépendance distante non déclarée dans la racine : {label} (ajoutée au verrou)"
+                        );
+                    }
+                    LockChange::Updated => {
+                        eprintln!(
+                            "⚠ dépendance distante non déclarée dans la racine : {label} (verrou mis à jour)"
+                        );
+                    }
+                    LockChange::Unchanged => {}
+                }
+            }
+            installed.push(label);
             for pf in package_ag_files(&dest) {
-                queue.push(pf);
+                queue.push_back((pf, false));
             }
         }
         // Modules locaux importés : leurs imports versionnés sont suivis.
-        let dir = f.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let dir = f
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
         for w in tokens.windows(2) {
             if matches!(w[0].kind, TokenKind::Ayaata)
                 && let TokenKind::StringLit(s) = &w[1].kind
@@ -463,11 +721,12 @@ pub fn fetch_imports(file: &Path, force: bool) -> Result<Vec<String>, String> {
             {
                 let cand = dir.join(s);
                 if cand.is_file() {
-                    queue.push(cand);
+                    queue.push_back((cand, false));
                 }
             }
         }
     }
+    lock.flush()?;
     Ok(installed)
 }
 
@@ -547,5 +806,44 @@ mod tests {
         let b = sanitized_package_name("https://a_b");
         assert_ne!(a, b, "{a} vs {b}");
         assert_eq!(a.len(), b.len());
+    }
+
+    #[test]
+    fn package_install_path_sanitizes_dirs_and_single_files_without_collision() {
+        let root = Path::new("/proj");
+        assert_eq!(
+            package_install_path(root, "verlib", "v1"),
+            root.join(".agni-packages")
+                .join(format!("{}@v1", sanitized_package_name("verlib")))
+        );
+        let f1 = package_install_path(root, "sous/util.ag", "v1");
+        let f2 = package_install_path(root, "sous_util.ag", "v1");
+        let dir = package_install_path(root, "sous/util", "v1");
+        assert_eq!(f1.parent(), Some(root.join(".agni-packages").as_path()));
+        assert_eq!(f2.parent(), Some(root.join(".agni-packages").as_path()));
+        assert_ne!(f1, f2);
+        assert_ne!(f1, dir);
+        assert!(f1.to_string_lossy().ends_with("@v1.ag"));
+        assert!(!dir.to_string_lossy().ends_with(".ag"));
+    }
+
+    #[test]
+    fn lockfile_roundtrip_is_deterministic_and_validates_shas() {
+        let mut entries = BTreeMap::new();
+        let sha1 = "a".repeat(40);
+        let sha2 = "b".repeat(64);
+        entries.insert("https://example.com/z@v1".to_string(), sha1.clone());
+        entries.insert("https://example.com/a@v2".to_string(), sha2.clone());
+        let formatted = format_lockfile(&entries).unwrap();
+        assert_eq!(
+            formatted,
+            format!(
+                "{{\n  \"https://example.com/a@v2\": \"{sha2}\",\n  \"https://example.com/z@v1\": \"{sha1}\"\n}}\n"
+            )
+        );
+        assert!(is_valid_commit_sha(&sha1));
+        assert!(is_valid_commit_sha(&sha2));
+        assert!(!is_valid_commit_sha("abc123"));
+        assert!(!is_valid_commit_sha(&"z".repeat(40)));
     }
 }

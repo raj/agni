@@ -19,6 +19,7 @@
 #include <sys/wait.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/resource.h>
 #include <stdatomic.h>
 #include <stdarg.h>
 #if defined(__linux__) || defined(__APPLE__)
@@ -55,6 +56,12 @@ typedef struct {
     agni_scope_mark_t marks[AGNI_MAX_SCOPE_MARKS];
     int64_t scope_depth;
 } AgniStack;
+
+static void agni_stack_release(void);
+static void agni_stacks_cleanup(void* unused);
+static void agni_stacks_cleanup_init(void);
+static pthread_key_t agni_stacks_cleanup_key;
+static pthread_once_t agni_stacks_cleanup_once = PTHREAD_ONCE_INIT;
 
 static __thread AgniStack* agni_stacks = NULL;      // piles du thread, par identifiant
 static __thread uint64_t agni_stacks_count = 0;      // nombre de piles créées
@@ -106,28 +113,68 @@ void agni_set_loc(const char* loc) {
     }
 }
 
+/* Écrit tout `s` (longueur `n`) sur stderr, en reprenant après EINTR et
+ * sur les écritures partielles. */
+static void agni_write_all(const char* s, size_t n) {
+    while (n > 0) {
+        ssize_t w = write(STDERR_FILENO, s, n);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return;
+        }
+        s += w;
+        n -= (size_t)w;
+    }
+}
+
 __attribute__((noreturn)) void agni_panic(const char* msg) {
     if (atomic_exchange(&agni_panicking, 1) != 0) {
-        // Un autre thread est déjà en train de terminer le processus : attendre.
-        for (;;) {
-            pause();
+        // Un autre thread termine le processus : l'attendre, au plus ~10 s —
+        // si lui-même s'était bloqué (écriture sur un tube plein), le
+        // processus finit quand même au lieu de rester là.
+        struct timespec pause10ms;
+        pause10ms.tv_sec = 0;
+        pause10ms.tv_nsec = 10 * 1000 * 1000L;
+        for (int i = 0; i < 1000; i++) {
+            (void)nanosleep(&pause10ms, NULL);
         }
+        _exit(1);
     }
-    fprintf(stderr, "\n🔥 [अग्नि-प्रमाद / Agni Panic] : %s\n", msg ? msg : "(null)");
+    // Message et trace par `write(2)` sur un tampon local, jamais par
+    // `fprintf` : un autre thread arrêté au milieu d'une écriture stdio en
+    // tiendrait le verrou, et le message de panique se bloquerait à son
+    // tour. `_exit` saute les handlers de sortie et les vidages de flux
+    // (le compilateur vide stdout après chaque मुद्रय).
+    char buf[4096];
+    int len = snprintf(buf, sizeof(buf),
+                       "\n🔥 [अग्नि-प्रमाद / Agni Panic] : %s\n", msg ? msg : "(null)");
+    if (len > 0) {
+        agni_write_all(buf, (size_t)len < sizeof(buf) ? (size_t)len : sizeof(buf) - 1);
+    }
     if (agni_frame_depth > 0) {
         /* Seuls les AGNI_MAX_FRAMES cadres les plus externes sont mémorisés. */
         int64_t shown = agni_frame_depth < AGNI_MAX_FRAMES ? agni_frame_depth : AGNI_MAX_FRAMES;
-        fprintf(stderr, "  Trace Agni (%lld cadre(s)%s) :\n", (long long)agni_frame_depth,
-                agni_frame_depth > AGNI_MAX_FRAMES
-                    ? ", les cadres plus profonds n'ont pas été mémorisés"
-                    : "");
+        len = snprintf(buf, sizeof(buf), "  Trace Agni (%lld cadre(s)%s) :\n",
+                       (long long)agni_frame_depth,
+                       agni_frame_depth > AGNI_MAX_FRAMES
+                           ? ", les cadres plus profonds n'ont pas été mémorisés"
+                           : "");
+        if (len > 0) {
+            agni_write_all(buf, (size_t)len < sizeof(buf) ? (size_t)len : sizeof(buf) - 1);
+        }
         for (int64_t i = 0; i < shown; i++) {
             const AgniFrame* f = &agni_frames[shown - 1 - i];
-            fprintf(stderr, "    #%lld %s (%s)\n", (long long)i,
-                    f->fn ? f->fn : "?", f->loc ? f->loc : "position inconnue");
+            len = snprintf(buf, sizeof(buf), "    #%lld %s (%s)\n", (long long)i,
+                           f->fn ? f->fn : "?", f->loc ? f->loc : "position inconnue");
+            if (len > 0) {
+                agni_write_all(buf, (size_t)len < sizeof(buf) ? (size_t)len : sizeof(buf) - 1);
+            }
         }
     } else if (agni_cur_loc) {
-        fprintf(stderr, "  (%s)\n", agni_cur_loc);
+        len = snprintf(buf, sizeof(buf), "  (%s)\n", agni_cur_loc);
+        if (len > 0) {
+            agni_write_all(buf, (size_t)len < sizeof(buf) ? (size_t)len : sizeof(buf) - 1);
+        }
     }
 #if defined(__linux__) || defined(__APPLE__)
     {
@@ -135,14 +182,13 @@ __attribute__((noreturn)) void agni_panic(const char* msg) {
         void* frames[32];
         int nframes = backtrace(frames, 32);
         if (nframes > 0) {
-            const char* header = "Stack trace (Agni) :\n";
-            ssize_t ignored = write(STDERR_FILENO, header, strlen(header));
-            (void)ignored;
+            static const char header[] = "Stack trace (Agni) :\n";
+            agni_write_all(header, sizeof(header) - 1);
             backtrace_symbols_fd(frames, nframes, STDERR_FILENO);
         }
     }
 #endif
-    exit(1);
+    _exit(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -164,7 +210,18 @@ void agni_set_args(int argc, char** argv) {
 // PROT_NONE qui suit la zone utile. Le handler avorte proprement si l'adresse
 // fautive tombe dans la garde d'une pile du thread courant ; sinon, panne
 // mémoire ordinaire (comportement par défaut du processus).
+static void* agni_mmap_zero(uint64_t bytes, const char* what);
+static void agni_mmap_release(void* ptr, uint64_t bytes);
+
 static atomic_int agni_guard_handler_installed = 0;
+
+// Borne basse de la pile d'appels native du thread courant (voir
+// agni_prepare_overflow_detection).
+static __thread uintptr_t agni_native_lo = 0;
+static __thread uintptr_t agni_native_min = 0;
+static __thread int agni_native_known = 0;
+// Fenêtre, au-dessus du bas de la pile, où une faute est un débordement.
+#define AGNI_STACK_OVERFLOW_WINDOW (256u * 1024u)
 
 static void agni_guardsegv_handler(int sig, siginfo_t* info, void* ctx) {
     (void)ctx;
@@ -181,21 +238,110 @@ static void agni_guardsegv_handler(int sig, siginfo_t* info, void* ctx) {
             _exit(1);
         }
     }
+    // Pile d'appels native : la faute tombe tout en bas de la pile du thread
+    // (récursion trop profonde, variable locale trop grande). Sans cela :
+    // SIGSEGV brut et image mémoire (core dump).
+    if (agni_native_known) {
+        uintptr_t a = (uintptr_t)addr;
+        if (a >= agni_native_min && a < agni_native_lo + AGNI_STACK_OVERFLOW_WINDOW) {
+            static const char msg[] =
+                "\n🔥 [अग्नि-प्रमाद / Agni Panic] : Dépassement de la pile d'appels — récursion trop profonde, ou variable locale trop grande\n";
+            ssize_t ignored = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+            (void)ignored;
+            _exit(1);
+        }
+    }
     // Pas notre garde : restaurer le comportement par défaut et se re-déclencher.
     signal(sig, SIG_DFL);
     raise(sig);
 }
 
-static void agni_install_guard_handler(void) {
-    if (atomic_exchange(&agni_guard_handler_installed, 1) != 0) {
+// Mémorise les bornes de la pile native du thread courant et pose une pile
+// de signal alternative : le gestionnaire SIGSEGV peut s'exécuter alors que
+// la pile du thread est épuisée (SA_ONSTACK), et y reconnaître le
+// débordement. La pile alternative est rendue à la sortie du thread
+// (destructeur de clé spécifique au thread).
+#define AGNI_ALTSTACK_BYTES (64u * 1024u)
+static pthread_key_t agni_altstack_key;
+static pthread_once_t agni_altstack_once = PTHREAD_ONCE_INIT;
+
+static void agni_release_altstack(void* alt) {
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_flags = SS_DISABLE;
+    sigaltstack(&ss, NULL);
+    agni_mmap_release(alt, AGNI_ALTSTACK_BYTES);
+}
+
+static void agni_altstack_key_init(void) {
+    (void)pthread_key_create(&agni_altstack_key, agni_release_altstack);
+}
+
+static void agni_prepare_overflow_detection(void) {
+    if (agni_native_known) {
         return;
     }
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_sigaction = agni_guardsegv_handler;
-    sa.sa_flags = SA_SIGINFO;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGSEGV, &sa, NULL);
+    agni_native_known = 1;
+    uintptr_t lo = 0;
+#if defined(__APPLE__)
+    uintptr_t high = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+    uintptr_t size = (uintptr_t)pthread_get_stacksize_np(pthread_self());
+    lo = high > size ? high - size : 0;
+#elif defined(__linux__)
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+        void* addr = NULL;
+        size_t size = 0;
+        if (pthread_attr_getstack(&attr, &addr, &size) == 0 && addr != NULL) {
+            lo = (uintptr_t)addr;
+        }
+        pthread_attr_destroy(&attr);
+    }
+#endif
+    if (lo == 0) {
+        return;
+    }
+    agni_native_lo = lo;
+    // La pile principale du processus croît vers le bas, jusqu'à sa limite :
+    // tout ce qui est au-dessus de cette limite possible compte comme pile.
+    uintptr_t growth = 1u << 30;
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY
+        && rl.rlim_cur < growth) {
+        growth = (uintptr_t)rl.rlim_cur;
+    }
+    agni_native_min = lo > growth ? lo - growth : 0;
+
+    void* alt = agni_mmap_zero(AGNI_ALTSTACK_BYTES, "Impossible de réserver la pile de signal");
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = alt;
+    ss.ss_size = AGNI_ALTSTACK_BYTES;
+    ss.ss_flags = 0;
+    if (sigaltstack(&ss, NULL) != 0) {
+        agni_mmap_release(alt, AGNI_ALTSTACK_BYTES);
+        return;
+    }
+    (void)pthread_once(&agni_altstack_once, agni_altstack_key_init);
+    (void)pthread_setspecific(agni_altstack_key, alt);
+}
+
+static void agni_install_guard_handler(void) {
+    // Le gestionnaire est posé AVANT de marquer l'installation : échanger le
+    // marqueur d'abord laissait une fenêtre où un second thread qui faute
+    // retombait sur le comportement par défaut. Deux installations
+    // concurrentes posent le même gestionnaire : inoffensif.
+    if (atomic_load(&agni_guard_handler_installed) == 0) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = agni_guardsegv_handler;
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&sa.sa_mask);
+        if (sigaction(SIGSEGV, &sa, NULL) == 0) {
+            atomic_store(&agni_guard_handler_installed, 1);
+        }
+    }
+    agni_prepare_overflow_detection();
 }
 
 static uint64_t agni_page_size(void) {
@@ -258,6 +404,11 @@ static AgniStack* agni_stack_get(int64_t id) {
         AgniStack* grown = (AgniStack*)agni_mmap_zero(
             (uint64_t)nc * sizeof(AgniStack),
             "Impossible d'allouer la liste des piles de données");
+        // Première pile de ce thread : sa réservation sera rendue à sa sortie.
+        if (old == 0) {
+            (void)pthread_once(&agni_stacks_cleanup_once, agni_stacks_cleanup_init);
+            (void)pthread_setspecific(agni_stacks_cleanup_key, (void*)1);
+        }
         if (agni_stacks) {
             memcpy(grown, agni_stacks, (size_t)old * sizeof(AgniStack));
             agni_mmap_release(agni_stacks, agni_stacks_map_len);
@@ -278,7 +429,10 @@ static AgniStack* agni_stack_get(int64_t id) {
 // thread (TLS), une initialisation une fois par thread au premier
 // agni_init (main comme tâches, via l'entrée du worker).
 #define AGNI_GLOBAL_SLOTS 128
-#define AGNI_GLOBAL_INITS_MAX 64
+// Un initialiseur par globale, comme un slot par globale : le compilateur
+// (`codegen::MAX_GLOBALS`) refuse au-delà, le programme ne doit pas pouvoir
+// démarrer pour paniquer ici.
+#define AGNI_GLOBAL_INITS_MAX AGNI_GLOBAL_SLOTS
 static __thread void* agni_global_slots[AGNI_GLOBAL_SLOTS];
 static __thread uint64_t agni_global_slot_map_len[AGNI_GLOBAL_SLOTS];
 static __thread int agni_globals_ran = 0;
@@ -359,6 +513,21 @@ static void agni_stack_release(void) {
     agni_stacks = NULL;
     agni_stacks_count = 0;
     agni_stacks_map_len = 0;
+}
+
+// Réservation virtuelle des piles rendue à la sortie de TOUT thread : un
+// thread de l'hôte C qui appelle une fonction `export` (voir `agni_init`)
+// prend la pile commune du runtime (1 Gio d'adresse virtuelle, pages à la
+// demande) ; sans destructeur, chaque thread étranger terminé l'aurait
+// gardée jusqu'à la fin du processus. Idempotent : les tâches libèrent déjà
+// la leur à leur fin.
+static void agni_stacks_cleanup(void* unused) {
+    (void)unused;
+    agni_stack_release();
+}
+
+static void agni_stacks_cleanup_init(void) {
+    (void)pthread_key_create(&agni_stacks_cleanup_key, agni_stacks_cleanup);
 }
 
 static uint64_t agni_stack_save_on(AgniStack* st) {
@@ -1618,7 +1787,13 @@ void* agni_tqueue_new(int64_t cap, int64_t elem_size) {
     if ((uint64_t)cap > SIZE_MAX / esz) {
         agni_panic("queue_new : taille de tampon hors limites");
     }
-    // Structure et tampon dans un seul mmap (jamais libérés explicitement).
+    // Structure et tampon dans un seul mmap. Limite connue : un canal ou une
+    // file n'est jamais rendu au système — `close` ne pose qu'un drapeau,
+    // car un lecteur peut encore vider la file après la fermeture et qu'aucun
+    // décompte de références ne dit quand le dernier utilisateur a fini. Un
+    // programme qui en crée à tour de bras (un par connexion…) accumule au
+    // moins une page par canal ; le retrait sûr demande une règle de
+    // possession côté compilateur (voir TODO.md).
     uint64_t buf_off =
         (sizeof(agni_tqueue_t) + 15ULL) & ~15ULL;
     if ((uint64_t)cap * esz > UINT64_MAX - buf_off) {
@@ -1633,9 +1808,11 @@ void* agni_tqueue_new(int64_t cap, int64_t elem_size) {
     q->tail = 0;
     q->count = 0;
     q->closed = 0;
-    pthread_mutex_init(&q->mutex, NULL);
-    pthread_cond_init(&q->not_empty, NULL);
-    pthread_cond_init(&q->not_full, NULL);
+    if (pthread_mutex_init(&q->mutex, NULL) != 0
+        || pthread_cond_init(&q->not_empty, NULL) != 0
+        || pthread_cond_init(&q->not_full, NULL) != 0) {
+        agni_panic("Échec d'initialisation des primitives de synchronisation de la file (queue_new)");
+    }
     return q;
 }
 
@@ -1716,7 +1893,8 @@ agni_nadi_t* agni_nadi_new(int64_t cap) {
     if ((uint64_t)cap > SIZE_MAX / sizeof(int64_t)) {
         agni_panic("Capacité de canal (नाडी) trop grande");
     }
-    // Structure et tampon dans un seul mmap (jamais libérés explicitement).
+    // Structure et tampon dans un seul mmap (même limite que les files
+    // typées : jamais rendu explicitement, voir agni_tqueue_new).
     uint64_t buf_off = (sizeof(agni_nadi_t) + 15ULL) & ~15ULL;
     if ((uint64_t)cap * sizeof(int64_t) > UINT64_MAX - buf_off) {
         agni_panic("Capacité de canal (नाडी) trop grande");
@@ -1929,10 +2107,48 @@ int64_t* agni_os_read_bytes(const char* path) {
 // Sous-processus (P3) : fork/execvp + attente ; renvoie le code de sortie,
 // 128+signal si tué, -1 si l'exécution n'a pas pu démarrer. `args` est une
 // श्रेणी[vakyam] ([len][pointeurs…]) ; chaque élément est copié en chaîne C.
+extern char** environ;
+
+/* Chemin à lancer pour `path` : tel quel s'il contient '/' ; sinon le
+ * premier `<élément du PATH>/path` exécutable. À défaut, `path` lui-même :
+ * l'`execve` de l'enfant rendra l'erreur (ENOENT), que le parent relit.
+ * Écrit au plus `cap` octets dans `out`. */
+static void agni_find_in_path(const char* path, const char* search, char* out, uint64_t cap) {
+    size_t plen = strlen(path);
+    if (cap == 0) return;
+    out[0] = '\0';
+    if (plen + 1 > cap) return;
+    memcpy(out, path, plen + 1);
+    if (strchr(path, '/') || !search) return;
+    const char* p = search;
+    while (*p) {
+        const char* end = strchr(p, ':');
+        size_t dlen = end ? (size_t)(end - p) : strlen(p);
+        /* Un élément vide du PATH désigne le répertoire courant. */
+        if (dlen == 0 && access(path, X_OK) == 0) {
+            memcpy(out, path, plen + 1);
+            return;
+        }
+        if (dlen > 0 && dlen + 1 + plen + 1 <= cap) {
+            memcpy(out, p, dlen);
+            out[dlen] = '/';
+            memcpy(out + dlen + 1, path, plen + 1);
+            if (access(out, X_OK) == 0) return;
+        }
+        if (!end) break;
+        p = end + 1;
+    }
+    /* Introuvable : le nom seul, l'exec rendra ENOENT. */
+    memcpy(out, path, plen + 1);
+}
+
 int64_t agni_os_spawn(const char* path, int64_t* args) {
     if (!path || !args) return -1;
     int64_t n = args[0];
     if (n < 0) return -1;
+    // Taille du `argv` (pointeurs) : un décompte déraisonnable est refusé
+    // avant la multiplication, qui déborderait.
+    if ((uint64_t)n > (UINT64_MAX / sizeof(char*)) - 2) return -1;
     uint64_t saved = agni_stack_save();
     char** argv = (char**)agni_stack_alloc((uint64_t)(n + 2) * sizeof(char*));
     argv[0] = (char*)path;
@@ -1968,6 +2184,17 @@ int64_t agni_os_spawn(const char* path, int64_t* args) {
         agni_stack_restore(saved);
         return -1;
     }
+    // L'exécutable est cherché dans le PATH ICI, dans le parent : entre
+    // `fork` et `exec`, l'enfant d'un processus multithreadé n'a le droit
+    // d'appeler que des fonctions sûres vis-à-vis des signaux. `execvp`
+    // ne l'est pas (il lit l'environnement et alloue) : un autre thread
+    // tenant le verrou de l'allocateur au moment du `fork` figeait l'enfant
+    // sur un exec qui ne vient jamais. `execve`, `close`, `write` et
+    // `_exit` le sont.
+    const char* search = getenv("PATH");
+    uint64_t cap = (uint64_t)strlen(path) + (search ? strlen(search) : 0) + 2;
+    char* resolved = (char*)agni_stack_alloc(cap);
+    agni_find_in_path(path, search, resolved, cap);
     pid_t pid = fork();
     if (pid < 0) {
         close(pipefd[0]);
@@ -1977,7 +2204,7 @@ int64_t agni_os_spawn(const char* path, int64_t* args) {
     }
     if (pid == 0) {
         close(pipefd[0]);
-        execvp(path, argv);
+        execve(resolved, argv, environ);
         int e = errno;
         ssize_t ignored = write(pipefd[1], &e, sizeof(e));
         (void)ignored;
@@ -1985,7 +2212,11 @@ int64_t agni_os_spawn(const char* path, int64_t* args) {
     }
     close(pipefd[1]);
     int child_errno = 0;
-    ssize_t got = read(pipefd[0], &child_errno, sizeof(child_errno));
+    ssize_t got;
+    // Un signal au moment de la lecture ne doit pas reclasser l'échec.
+    do {
+        got = read(pipefd[0], &child_errno, sizeof(child_errno));
+    } while (got < 0 && errno == EINTR);
     close(pipefd[0]);
     int status = 0;
     pid_t w;
@@ -2189,6 +2420,32 @@ static char* agni_unicode_normalize_impl(const char* s, int64_t len, int64_t* ou
         cps[n++] = agni_utf8_decode(bytes, len, i, &used);
         i += used;
     }
+    /* Repli des ligatures latines (ﬁ -> fi…), comme le lexer Rust : même
+     * jeton que la séquence. NFC seulement — la ligature est une
+     * décomposition de compatibilité, hors NFD. Sans lui, le lexer
+     * auto-hébergé (qui normalise par ici) divergeait du lexer Rust sur
+     * un littéral contenant une ligature. */
+    if (compose) {
+        int64_t w = 0;
+        for (int64_t i = 0; i < n; i++) {
+            uint32_t cp = cps[i];
+            const char* rep = cp == 0xFB00u ? "ff"
+                            : cp == 0xFB01u ? "fi"
+                            : cp == 0xFB02u ? "fl"
+                            : cp == 0xFB03u ? "ffi"
+                            : cp == 0xFB04u ? "ffl"
+                            : (cp == 0xFB05u || cp == 0xFB06u) ? "st" : NULL;
+            if (rep) {
+                for (const char* q = rep; *q; q++) nxt[w++] = (uint32_t)(unsigned char)*q;
+            } else {
+                nxt[w++] = cp;
+            }
+        }
+        n = w;
+        uint32_t* swap_tmp = cps;
+        cps = nxt;
+        nxt = swap_tmp;
+    }
     /* Singletons canoniques d'abord, dans les deux formes : NFD doit aussi
      * les décomposer (sinon Å, Ω, K… restent inchangés en NFD). */
     {
@@ -2235,20 +2492,48 @@ static char* agni_unicode_normalize_impl(const char* s, int64_t len, int64_t* ou
             nxt = swap_tmp;
         }
     }
-    /* Réordonnancement canonique (bulles par classe combinante). */
-    for (int64_t pass = 0; pass < n; pass++) {
-        int swapped = 0;
-        for (int64_t i = 1; i < n; i++) {
-            uint8_t a = agni_ccc_of(cps[i - 1]);
-            uint8_t b = agni_ccc_of(cps[i]);
-            if (a > b && a != 0 && b != 0) {
-                uint32_t tmp = cps[i - 1];
-                cps[i - 1] = cps[i];
-                cps[i] = tmp;
-                swapped = 1;
+    /* Réordonnancement canonique : chaque suite de marques combinantes
+     * (classe non nulle) qui suit un starter est triée par classe, de façon
+     * stable (UAX #15). Tri par suite — et non à bulles sur tout le texte,
+     * quadratique sur une longue suite de marques : le lexer auto-hébergé
+     * normalise un fichier entier. Insertion pour les suites courantes,
+     * comptage stable (256 classes) au-delà de 32 marques : jamais
+     * quadratique. Même résultat que le tri à bulles d'avant. */
+    {
+        int64_t i = 0;
+        while (i < n) {
+            if (agni_ccc_of(cps[i]) == 0) { i++; continue; }
+            int64_t start = i;
+            while (i < n && agni_ccc_of(cps[i]) != 0) i++;
+            int64_t run = i - start;
+            if (run <= 1) continue;
+            if (run <= 32) {
+                for (int64_t a = start + 1; a < i; a++) {
+                    uint32_t cp = cps[a];
+                    uint8_t cc = agni_ccc_of(cp);
+                    int64_t b = a - 1;
+                    while (b >= start && agni_ccc_of(cps[b]) > cc) {
+                        cps[b + 1] = cps[b];
+                        b--;
+                    }
+                    cps[b + 1] = cp;
+                }
+            } else {
+                uint32_t counts[256];
+                uint32_t offsets[256];
+                memset(counts, 0, sizeof(counts));
+                for (int64_t k = start; k < i; k++) counts[agni_ccc_of(cps[k])]++;
+                uint32_t running = 0;
+                for (int c = 0; c < 256; c++) {
+                    offsets[c] = running;
+                    running += counts[c];
+                }
+                for (int64_t k = start; k < i; k++) {
+                    nxt[start + offsets[agni_ccc_of(cps[k])]++] = cps[k];
+                }
+                memcpy(cps + start, nxt + start, (size_t)run * sizeof(uint32_t));
             }
         }
-        if (!swapped) break;
     }
     if (compose) {
         /* Composition primaire avec blocage (miroir du lexer Rust), dans l'autre tampon. */
