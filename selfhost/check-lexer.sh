@@ -10,30 +10,55 @@
 # Tout autre écart fait échouer le script (code 1).
 set -eu
 cd "$(dirname "$0")/.."
-cargo build -q
+if [ -z "${AGNIC:-}" ]; then
+    cargo build --locked -q
+    AGNIC="./target/debug/agnic"
+fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+
+# Compiler une seule fois le lexer auto-hébergé dans le répertoire temporaire.
+"$AGNIC" compile selfhost/lexer.ag -o "$WORK/lexer-selfhost" > /dev/null
+
+# Lister sans expansion ni découpage sur les espaces (POSIX sh : fichier + read -r).
+find examples std lsp tests/programs tests/selfhost -type f -name '*.ag' > "$WORK/files.raw"
+LC_ALL=C sort "$WORK/files.raw" > "$WORK/files.txt"
 
 failures=""
 lex_errors=""
 count=0
-for f in $(find examples std lsp tests/programs tests/selfhost -name '*.ag' | sort); do
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
     count=$((count + 1))
-    if ! ./target/debug/agnic lex "$f" > "$WORK/rust.txt" 2> "$WORK/rust.err"; then
-        lex_errors="$lex_errors $f"
+    if ! "$AGNIC" lex "$f" > "$WORK/rust.txt" 2> "$WORK/rust.err"; then
+        lex_errors="${lex_errors}
+  $f"
         continue
     fi
-    ./target/debug/agnic run selfhost/lexer.ag -- "$f" > "$WORK/agni.txt" 2> "$WORK/agni.err" \
-        || { failures="$failures $f(erreur-selfhost)"; continue; }
-    if ! diff -q "$WORK/rust.txt" "$WORK/agni.txt" > /dev/null; then
-        failures="$failures $f"
+    if ! "$WORK/lexer-selfhost" "$f" > "$WORK/agni.txt" 2> "$WORK/agni.err"; then
+        failures="${failures}
+  $f (erreur-selfhost)"
+        continue
     fi
-done
+    if ! diff -q "$WORK/rust.txt" "$WORK/agni.txt" > /dev/null; then
+        failures="${failures}
+  $f"
+    fi
+done < "$WORK/files.txt"
+
+if [ "$count" -eq 0 ]; then
+    echo "aucun fichier .ag trouvé" >&2
+    exit 1
+fi
 
 echo "fichiers balayés : $count"
-echo "erreurs lexicales Rust (hors comparaison) :$lex_errors"
+if [ -n "$lex_errors" ]; then
+    printf 'erreurs lexicales Rust (hors comparaison) :%s\n' "$lex_errors"
+else
+    echo "erreurs lexicales Rust (hors comparaison) : aucune"
+fi
 if [ -n "$failures" ]; then
-    echo "DIVERGENCES :$failures" >&2
+    printf 'DIVERGENCES :%s\n' "$failures" >&2
     exit 1
 fi
 echo "lexer selfhost : équivalence OK sur les fichiers lexables"

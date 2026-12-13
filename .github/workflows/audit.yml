@@ -1,0 +1,35 @@
+name: Audit
+
+on:
+  schedule:
+    # Audit hebdomadaire des dépendances Rust : chaque lundi à 06:00 UTC.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Actions tierces déjà épinglées par SHA complet dans ci.yml ; aucune action
+# tierce supplémentaire n'est introduite pour cargo-audit.
+jobs:
+  audit:
+    name: Audit des dépendances (cargo-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Installer cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Auditer les dépendances (Cargo.lock)
+        run: cargo audit
+
+      - name: Auditer les dépendances de fuzzing (fuzz/Cargo.lock)
+        run: cargo audit --file fuzz/Cargo.lock

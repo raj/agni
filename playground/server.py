@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -34,12 +35,105 @@ SOCKET_TIMEOUT = 10.0                 # seconds for a client to send its request
 # be able to reach it, and the Host header must name this machine.
 ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _extra = os.environ.get("AGNI_PLAYGROUND_ALLOWED_HOSTS", "")
-ALLOWED_HOSTS.update(h.strip() for h in _extra.split(",") if h.strip())
+ALLOWED_HOSTS.update(h.strip().lower() for h in _extra.split(",") if h.strip())
+
+# Liste blanche des variables d'environnement transmises à `agnic` et, par
+# héritage (`agnic run`), au binaire compilé exécuté. Tout le reste de
+# `os.environ` est filtré afin qu'un programme soumis ne puisse pas lire de
+# secrets du serveur via `os_env(nom)` (`std/os.ag`).
+ALLOWED_CHILD_ENV_VARS = (
+    "PATH",
+    "TMPDIR",
+    "HOME",
+    "XDG_CACHE_HOME",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "AGNI_STD_DIR",
+    "AGNI_LLC",
+    "AGNI_OPT",
+    "AGNI_CLANG",
+    "AGNI_LLVM_LINK",
+    "AGNI_LLI",
+    "AGNI_KEYWORDS_FILE",
+)
 
 COMPILE_SLOTS = threading.Semaphore(MAX_CONCURRENT)
 
 HERE = Path(__file__).resolve().parent
 INDEX_HTML = HERE / "index.html"
+
+
+def child_env(source_env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Construit l'environnement minimal en allowlist pour `agnic` et le binaire."""
+    base = os.environ if source_env is None else source_env
+    env = {
+        k: base[k]
+        for k in ALLOWED_CHILD_ENV_VARS
+        if k in base and base[k] != ""
+    }
+    # Forcées : diagnostics sans séquences ANSI et désactivation du cache
+    # (`agnic run` laisserait sinon un binaire par source distincte dans le
+    # cache utilisateur du serveur).
+    env["NO_COLOR"] = "1"
+    env["AGNI_NO_CACHE"] = "1"
+    return env
+
+
+def _parse_host_header(host_header: str) -> tuple[str, int] | None:
+    """Extrait (hostname, port) d'un en-tête HTTP Host (port 80 par défaut)."""
+    raw = host_header.strip()
+    if not raw or any(c in raw for c in "/\\@?# \t\r\n"):
+        return None
+    try:
+        parsed = urlparse(f"//{raw}")
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.netloc.endswith(":")
+        or (port is not None and port == 0)
+        or parsed.path
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    return (parsed.hostname.lower(), 80 if port is None else port)
+
+
+def _parse_origin(origin_header: str) -> tuple[str, str, int] | None:
+    """Extrait (scheme, hostname, port) d'un en-tête Origin (RFC 6454)."""
+    raw = origin_header.strip()
+    if not raw or raw == "null" or any(c in raw for c in " \t\r\n"):
+        return None
+    try:
+        parsed = urlparse(raw)
+        port = parsed.port
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.netloc.endswith(":")
+        or (port is not None and port == 0)
+        or parsed.path
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    default_port = 80 if scheme == "http" else 443
+    return (scheme, parsed.hostname.lower(), default_port if port is None else port)
 
 
 def find_agnic() -> str:
@@ -97,9 +191,10 @@ def run_stage(stage: str, source_path: Path) -> dict:
             cwd=str(source_path.parent),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            # AGNI_NO_CACHE: `agnic run` would otherwise leave one cached
-            # binary per distinct source in the server user's cache dir.
-            env={**os.environ, "NO_COLOR": "1", "AGNI_NO_CACHE": "1"},
+            # Environnement minimal en allowlist : ni `agnic` ni le binaire
+            # exécuté n'héritent des secrets présents dans l'environnement du
+            # serveur (NO_COLOR=1 et AGNI_NO_CACHE=1 forcés).
+            env=child_env(),
             start_new_session=True,
         )
     except OSError as exc:
@@ -209,23 +304,24 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._request_error(404, f"not found: {self.path}")
 
-    def _host_name(self) -> str:
-        host = (self.headers.get("Host") or "").strip()
-        return urlparse(f"//{host}").hostname or ""
-
     def _check_post_headers(self) -> bool:
         """Content-Type / Host / Origin gate for POST /compile."""
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if ctype != "application/json":
             self._request_error(415, "Content-Type must be application/json")
             return False
-        if self._host_name() not in ALLOWED_HOSTS:
+        parsed_host = _parse_host_header(self.headers.get("Host") or "")
+        if parsed_host is None or parsed_host[0] not in ALLOWED_HOSTS:
             self._request_error(403, "Host not allowed")
             return False
         origin = self.headers.get("Origin")
         if origin is not None:
-            origin_host = urlparse(origin).hostname or ""
-            if origin_host != self._host_name():
+            parsed_origin = _parse_origin(origin)
+            # Comparer l'origine complète (schéma + hôte + port) à celle ciblée
+            # par Host : une page locale sur un autre port ou un autre schéma
+            # (ex. https:// ou http://localhost:3000) est refusée.
+            expected_origin = ("http", parsed_host[0], parsed_host[1])
+            if parsed_origin != expected_origin:
                 self._request_error(403, "cross-origin request refused")
                 return False
         return True
@@ -237,45 +333,56 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(SOCKET_TIMEOUT)
         if not self._check_post_headers():
             return
+        # Lire et valider le corps avant d'acquérir un slot de compilation :
+        # un client lent ou une requête invalide ne monopolise pas le sémaphore.
+        source = self._read_source()
+        if source is None:
+            return
         if not COMPILE_SLOTS.acquire(blocking=False):
             self._request_error(503, "playground busy (too many concurrent compilations)")
             return
         try:
-            self._handle_compile()
+            status, result = compile_and_run(source)
         finally:
             COMPILE_SLOTS.release()
+        self._send_json(status, result)
 
-    def _handle_compile(self) -> None:
-
+    def _read_source(self) -> str | None:
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             self._request_error(400, "invalid Content-Length")
-            return
+            return None
         if length < 0:
             self._request_error(400, "invalid Content-Length")
-            return
+            return None
         if length > MAX_BODY_BYTES:
             self._request_error(413, f"request body too large (max {MAX_BODY_BYTES} bytes)")
-            return
+            return None
 
-        raw = self.rfile.read(length) if length else b""
+        try:
+            raw = self.rfile.read(length) if length else b""
+        except TimeoutError:
+            self._request_error(408, "request body timed out")
+            return None
+        if len(raw) < length:
+            self._request_error(400, "incomplete request body")
+            return None
+
         try:
             request = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             self._request_error(400, f"invalid JSON body: {exc}")
-            return
+            return None
 
         source = request.get("source") if isinstance(request, dict) else None
         if not isinstance(source, str):
             self._request_error(400, 'expected JSON object with a string "source" field')
-            return
+            return None
         if len(source.encode("utf-8")) > MAX_SOURCE_BYTES:
             self._request_error(413, f"source too large (max {MAX_SOURCE_BYTES} bytes)")
-            return
-
-        status, result = compile_and_run(source)
-        self._send_json(status, result)
+            return None
+        return source
 
 
 def main() -> int:
@@ -283,7 +390,7 @@ def main() -> int:
     port = int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer((host, port), Handler)
     print(f"Agni playground on http://{host}:{server.server_address[1]}/  (agnic: {AGNIC})",
-          file=sys.stderr)
+          file=sys.stderr, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

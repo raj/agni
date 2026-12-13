@@ -1,8 +1,18 @@
-# Les actions GitHub sont épinglées par SHA dans les workflows ;
-# Dependabot propose les montées de version (SHA + commentaire de tag).
+# Les actions GitHub et les images Docker sont épinglées par SHA/digest ;
+# Dependabot propose les montées de version (actions, crates Cargo, Dockerfile).
 version: 2
 updates:
   - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"

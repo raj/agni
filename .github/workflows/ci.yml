@@ -63,6 +63,40 @@ jobs:
       - name: Essai
         run: target/release/agnic run examples/namaste.ag
 
+      - name: Lexer auto-hébergé (équivalence)
+        run: AGNIC=./target/release/agnic ./selfhost/check-lexer.sh
+
+      - name: Tests du playground
+        run: python3 playground/test_server.py
+
+  docker:
+    name: Image Docker (build et smoke test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Construire l'image
+        run: docker build -t agni .
+
+      - name: Smoke test (toolchain + examples/namaste.ag)
+        run: |
+          set -euo pipefail
+          docker run --rm agni toolchain
+          # Le conteneur tourne sous l'uid 1000 (`agni`) alors que le runner
+          # GitHub utilise l'uid 1001 : on prépare un répertoire temporaire
+          # accessible en écriture par l'uid 1000 pour monter /work.
+          WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/agni-docker-XXXXXX")"
+          trap 'rm -rf "$WORK"' EXIT
+          cp examples/namaste.ag "$WORK/namaste.ag"
+          chmod 0777 "$WORK"
+          chmod 0644 "$WORK/namaste.ag"
+          docker run --rm -v "$WORK:/work" -w /work agni check namaste.ag
+          OUT="$(docker run --rm -v "$WORK:/work" -w /work agni run namaste.ag)"
+          echo "$OUT"
+          echo "$OUT" | grep -q '35'
+          docker run --rm -v "$WORK:/work" -w /work agni compile namaste.ag -o namaste
+          test -x "$WORK/namaste"
+
   fuzz:
     name: Fuzzing (nocturne ou lancement manuel)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
