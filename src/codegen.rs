@@ -10837,10 +10837,10 @@ mod tests {
             program = crate::monomorph::monomorphize(&program).unwrap();
         }
         let typechecker = TypeChecker::new();
-        let (_syms, bounds, hints) = typechecker.check_concrete_with_info(&program).unwrap();
+        let info = typechecker.check_concrete_with_info(&program).unwrap();
         let mut codegen = CodeGen::new(debug_checks);
-        codegen.set_proven_bounds(bounds);
-        codegen.set_reclaim_hints(hints);
+        codegen.set_proven_bounds(info.proven_bounds);
+        codegen.set_reclaim_hints(info.reclaim_hints);
         codegen.generate(&program).unwrap()
     }
 

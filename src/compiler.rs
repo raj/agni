@@ -408,12 +408,12 @@ impl Compiler {
     ) -> Result<ExitStatus, Diag> {
         let tmp = TempDir::new("agni-jit")
             .map_err(|e| format!("Impossible de créer le répertoire temporaire : {}", e))?;
-        let (ast, bounds, hints) = frontend_info(input_file, false)?;
+        let info = frontend_info(input_file, false)?;
         diag::set_current(Span::NONE);
         let mut cg = CodeGen::new(debug_checks);
-        cg.set_proven_bounds(bounds);
-        cg.set_reclaim_hints(hints);
-        let ir = cg.generate(&ast)?;
+        cg.set_proven_bounds(info.proven_bounds);
+        cg.set_reclaim_hints(info.reclaim_hints);
+        let ir = cg.generate(&info.program)?;
         let ll_path = tmp.path().join("module.ll");
         fs::write(&ll_path, &ir).map_err(|e| {
             format!(
@@ -441,7 +441,7 @@ impl Compiler {
         // Bibliothèques des blocs `extern "lib"` : chargées avant le module,
         // comme `-l<lib>` au lien natif (validation identique à `build`).
         let mut libs: Vec<&str> = Vec::new();
-        for e in &ast.extern_fns {
+        for e in &info.program.extern_fns {
             if let Some(lib) = e.lib.as_deref()
                 && !libs.contains(&lib)
             {
@@ -974,17 +974,18 @@ pub fn frontend_str_with_symbols(
     base_dir: Option<PathBuf>,
 ) -> Result<(Program, Vec<crate::typechecker::SymbolInfo>), Diag> {
     frontend_with_info(source, name, base_dir, false, HashMap::new())
-        .map(|(program, syms, _, _)| (program, syms))
+        .map(|info| (info.program, info.symbols))
 }
 
 /// Programme vérifié, symboles LSP, spans BCE prouvés (P3) et hints de
-/// récupération de Data Stack (PLAN_CORR_PILE_PAR_APPEL).
-pub(crate) type FrontendInfo = (
-    Program,
-    Vec<crate::typechecker::SymbolInfo>,
-    HashSet<(String, Span)>,
-    crate::typechecker::ReclaimHints,
-);
+/// récupération de Data Stack (PLAN_CORR_PILE_PAR_APPEL). Struct nommée :
+/// ajouter un champ ne casse pas les appelants.
+pub(crate) struct FrontendInfo {
+    pub(crate) program: Program,
+    pub(crate) symbols: Vec<crate::typechecker::SymbolInfo>,
+    pub(crate) proven_bounds: HashSet<(String, Span)>,
+    pub(crate) reclaim_hints: crate::typechecker::ReclaimHints,
+}
 
 /// Frontend complet : programme, symboles LSP et spans BCE prouvés (P3).
 pub(crate) fn frontend_with_info(
@@ -1032,11 +1033,16 @@ fn frontend_with_info_inner(
     if crate::monomorph::has_generics(&ast) {
         ast = crate::monomorph::monomorphize(&ast)?;
     }
-    let (symbols, bounds, hints) = TypeChecker::new()
+    let info = TypeChecker::new()
         .allow_no_main(allow_no_main)
         .check_concrete_with_info(&ast)?;
 
-    Ok((ast, symbols, bounds, hints))
+    Ok(FrontendInfo {
+        program: ast,
+        symbols: info.symbols,
+        proven_bounds: info.proven_bounds,
+        reclaim_hints: info.reclaim_hints,
+    })
 }
 
 /// Module LLVM IR complet d'un source, produit entièrement en mémoire : aucun
@@ -1063,16 +1069,15 @@ fn compile_to_ir_inner(
     base_dir: Option<PathBuf>,
     debug_checks: bool,
 ) -> Result<String, Diag> {
-    let (ast, _symbols, bounds, hints) =
-        frontend_with_info(source, name, base_dir, false, HashMap::new())?;
+    let info = frontend_with_info(source, name, base_dir, false, HashMap::new())?;
     for w in diag::take_warnings() {
         eprintln!("{w}");
     }
     diag::set_current(Span::NONE);
     let mut cg = CodeGen::new(debug_checks);
-    cg.set_proven_bounds(bounds);
-    cg.set_reclaim_hints(hints);
-    cg.generate(&ast)
+    cg.set_proven_bounds(info.proven_bounds);
+    cg.set_reclaim_hints(info.reclaim_hints);
+    cg.generate(&info.program)
 }
 
 /// Frontend commun à `compile`, `check` et `run` : lecture du fichier, puis
@@ -1096,18 +1101,7 @@ fn frontend(input_file: &Path) -> Result<Program, Diag> {
 
 /// Comme [`frontend`], avec les spans BCE (P3) et les hints de
 /// récupération pour le codegen.
-#[allow(clippy::type_complexity)]
-fn frontend_info(
-    input_file: &Path,
-    allow_no_main: bool,
-) -> Result<
-    (
-        Program,
-        HashSet<(String, Span)>,
-        crate::typechecker::ReclaimHints,
-    ),
-    Diag,
-> {
+fn frontend_info(input_file: &Path, allow_no_main: bool) -> Result<FrontendInfo, Diag> {
     let source = fs::read_to_string(input_file)
         .map_err(|e| format!("Impossible de lire le fichier {:?}: {}", input_file, e))?;
 
@@ -1117,7 +1111,7 @@ fn frontend_info(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let (program, _symbols, bounds, hints) = frontend_with_info(
+    let info = frontend_with_info(
         &source,
         &input_file.to_string_lossy(),
         Some(parent_dir),
@@ -1127,7 +1121,7 @@ fn frontend_info(
     for w in diag::take_warnings() {
         eprintln!("{w}");
     }
-    Ok((program, bounds, hints))
+    Ok(info)
 }
 
 /// Chaîne complète : frontend → LLVM IR → llc → gcc. Les intermédiaires sont
@@ -1142,7 +1136,7 @@ fn build(
     ll_dest: Option<&Path>,
     tmp: &TempDir,
 ) -> Result<(), Diag> {
-    let (ast, bounds, hints) = frontend_info(input_file, shared)?;
+    let info = frontend_info(input_file, shared)?;
 
     // 4. Génération du code LLVM IR
     // Mode debug : les contrôles d'overflow arithmétique sont émis si
@@ -1151,9 +1145,9 @@ fn build(
     let debug_checks = debug_checks || opt == OptLevel::O0;
     diag::set_current(Span::NONE);
     let mut codegen = CodeGen::new(debug_checks);
-    codegen.set_proven_bounds(bounds);
-    codegen.set_reclaim_hints(hints);
-    let llvm_ir = codegen.generate(&ast)?;
+    codegen.set_proven_bounds(info.proven_bounds);
+    codegen.set_reclaim_hints(info.reclaim_hints);
+    let llvm_ir = codegen.generate(&info.program)?;
 
     let ll_path = tmp.path().join("module.ll");
     fs::write(&ll_path, &llvm_ir).map_err(|e| {
@@ -1220,7 +1214,7 @@ fn build(
         .arg("-lm")
         .arg("-pthread");
     let mut libs: Vec<&str> = Vec::new();
-    for e in &ast.extern_fns {
+    for e in &info.program.extern_fns {
         if let Some(lib) = e.lib.as_deref()
             && !libs.contains(&lib)
         {

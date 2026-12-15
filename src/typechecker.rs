@@ -849,14 +849,38 @@ pub struct SymbolInfo {
 pub struct ReclaimHints {
     /// `(clé de fonction concrète, span du stmt de boucle)` récupérables.
     pub loops: HashSet<(String, Span)>,
-    /// Clés codegen des fonctions/méthodes au résumé propre
-    /// (`!fresh && !leak_fresh && !leak_args && !unknown_mut`).
+    /// Clés codegen des fonctions/méthodes à épilogue récupérant :
+    /// résumé propre (`!fresh`, `!leak_fresh`, `!leak_args`,
+    /// `!unknown_mut`, ni `push_fields` ni `shrink_fields` — un appelé
+    /// qui étend un conteneur de l'appelant range un backing neuf dans
+    /// son objet) ET qui peut allouer (`may_allocate`, pour ne pas payer
+    /// un épilogue sur une fonction scalaire pure).
     pub functions: HashSet<String>,
 }
 
 /// Symboles vérifiés, spans BCE prouvés et hints de récupération,
-/// rendus par le typage complet.
-pub type CheckedInfo = (Vec<SymbolInfo>, HashSet<(String, Span)>, ReclaimHints);
+/// rendus par le typage complet. Struct nommée : ajouter un champ ne
+/// casse pas les destructurations des appelants.
+pub struct CheckedInfo {
+    /// Symboles collectés pour les outils (export LSP).
+    pub symbols: Vec<SymbolInfo>,
+    /// Spans d'indexation prouvés en bornes (BCE), pour le codegen.
+    pub proven_bounds: HashSet<(String, Span)>,
+    /// Boucles récupérables par itération et fonctions propres à épilogue.
+    pub reclaim_hints: ReclaimHints,
+}
+
+/// Résultat du balayage d'une expression ou d'un corps pour la sonde de
+/// récupération (PLAN_CORR_PILE_PAR_APPEL).
+#[derive(Default)]
+struct AllocScan {
+    /// Allocation directe possible sur la pile commune, sans suivre les
+    /// appels utilisateur.
+    direct: bool,
+    /// Clés (`reclaim_call_keys` / `methods_by_name`) des fonctions et
+    /// méthodes utilisateur appelées : bords du graphe « peut allouer ».
+    callees: Vec<String>,
+}
 
 #[derive(Debug, Clone)]
 struct VarInfo {
@@ -1303,50 +1327,57 @@ fn container_path(expr: &Expr) -> Option<FieldPath> {
     }
 }
 
+/// Le bloc d'instructions lance-t-il une tâche `असमकालिक` (bloc ou await) ?
+/// Sert au refus des tâches dans les valeurs par défaut de champs, et à la
+/// sonde de récupération par itération (PLAN_CORR_PILE_PAR_APPEL) pour
+/// exclure une boucle dont le corps en lance une — sans cloner le corps.
+fn stmts_have_task_launch(stmts: &[Statement]) -> bool {
+    stmts.iter().any(|s| match s.kind() {
+        StatementKind::Async { .. } => true,
+        StatementKind::Scope(b) | StatementKind::Defer { body: b } => stmts_have_task_launch(b),
+        StatementKind::ConstFor { body, .. } => stmts_have_task_launch(body),
+        StatementKind::While { cond, body } => {
+            expr_has_task_launch(cond) || stmts_have_task_launch(body)
+        }
+        StatementKind::For { iter, body, .. } => {
+            expr_has_task_launch(iter) || stmts_have_task_launch(body)
+        }
+        StatementKind::Guard { cond, else_body } => {
+            expr_has_task_launch(cond) || stmts_have_task_launch(else_body)
+        }
+        StatementKind::VarDecl { init, .. }
+        | StatementKind::TupleDecl { init, .. }
+        | StatementKind::Assign { expr: init, .. }
+        | StatementKind::RefAssign { expr: init, .. }
+        | StatementKind::AssignOp { expr: init, .. }
+        | StatementKind::ChanSend { expr: init, .. } => expr_has_task_launch(init),
+        StatementKind::FieldAssign { object, expr, .. }
+        | StatementKind::FieldAssignOp { object, expr, .. } => {
+            expr_has_task_launch(object) || expr_has_task_launch(expr)
+        }
+        StatementKind::IndexAssign { array, index, expr }
+        | StatementKind::IndexAssignOp {
+            array, index, expr, ..
+        } => {
+            expr_has_task_launch(array) || expr_has_task_launch(index) || expr_has_task_launch(expr)
+        }
+        StatementKind::Return(Some(e))
+        | StatementKind::ReturnFrom { expr: Some(e), .. }
+        | StatementKind::Expr(e) => expr_has_task_launch(e),
+        StatementKind::Assert { cond, .. } => expr_has_task_launch(cond),
+        StatementKind::Return(None)
+        | StatementKind::ReturnFrom { expr: None, .. }
+        | StatementKind::Break
+        | StatementKind::Continue => false,
+    })
+}
+
 /// L'expression lance-t-elle une tâche `असमकालिक` (bloc ou await) ?
 /// Sert au refus des tâches dans les valeurs par défaut de champs.
 fn expr_has_task_launch(e: &Expr) -> bool {
-    fn stmts_have(stmts: &[Statement]) -> bool {
-        stmts.iter().any(|s| match s.kind() {
-            StatementKind::Async { .. } => true,
-            StatementKind::Scope(b) | StatementKind::Defer { body: b } => stmts_have(b),
-            StatementKind::ConstFor { body, .. } => stmts_have(body),
-            StatementKind::While { cond, body } => expr_has_task_launch(cond) || stmts_have(body),
-            StatementKind::For { iter, body, .. } => expr_has_task_launch(iter) || stmts_have(body),
-            StatementKind::Guard { cond, else_body } => {
-                expr_has_task_launch(cond) || stmts_have(else_body)
-            }
-            StatementKind::VarDecl { init, .. }
-            | StatementKind::TupleDecl { init, .. }
-            | StatementKind::Assign { expr: init, .. }
-            | StatementKind::RefAssign { expr: init, .. }
-            | StatementKind::AssignOp { expr: init, .. }
-            | StatementKind::ChanSend { expr: init, .. } => expr_has_task_launch(init),
-            StatementKind::FieldAssign { object, expr, .. }
-            | StatementKind::FieldAssignOp { object, expr, .. } => {
-                expr_has_task_launch(object) || expr_has_task_launch(expr)
-            }
-            StatementKind::IndexAssign { array, index, expr }
-            | StatementKind::IndexAssignOp {
-                array, index, expr, ..
-            } => {
-                expr_has_task_launch(array)
-                    || expr_has_task_launch(index)
-                    || expr_has_task_launch(expr)
-            }
-            StatementKind::Return(Some(e))
-            | StatementKind::ReturnFrom { expr: Some(e), .. }
-            | StatementKind::Expr(e) => expr_has_task_launch(e),
-            StatementKind::Assert { cond, .. } => expr_has_task_launch(cond),
-            StatementKind::Return(None)
-            | StatementKind::ReturnFrom { expr: None, .. }
-            | StatementKind::Break
-            | StatementKind::Continue => false,
-        })
-    }
     match e.kind() {
         ExprKind::Await(_) => true,
-        ExprKind::Block { stmts, .. } => stmts_have(stmts),
+        ExprKind::Block { stmts, .. } => stmts_have_task_launch(stmts),
         ExprKind::Call { args, .. } => args.iter().any(expr_has_task_launch),
         ExprKind::MethodCall { object, args, .. } => {
             expr_has_task_launch(object) || args.iter().any(expr_has_task_launch)
@@ -1713,12 +1744,15 @@ pub struct TypeChecker {
     /// (PLAN_CORR_PILE_PAR_APPEL) : `(fonction concrète, span du stmt)`.
     /// Vidée à chaque tour du point fixe, comme `symbols`/`proven_bounds`.
     reclaim_loops: std::cell::RefCell<HashSet<(String, Span)>>,
-    /// « Peut allouer sur la pile commune » par fonction/méthode,
-    /// calculé en point fixe avant les corps (PLAN_CORR_PILE_PAR_APPEL) :
-    /// filtre fin de la sonde et des épilogues — un wrapper autour d'un
-    /// allocateur (ex. `regex_find`, qui rend un scalaire) compte,
-    /// une fonction scalaire pure (`calc`) non.
+    /// « Peut allouer sur la pile commune » par fonction/méthode
+    /// (PLAN_CORR_PILE_PAR_APPEL) : ne contient que les clés qui allouent.
+    /// Filtre fin de la sonde et des épilogues — un wrapper autour d'un
+    /// allocateur (ex. `regex_find`, qui rend un scalaire) compte, une
+    /// fonction scalaire pure (`calc`) non.
     may_allocate: HashMap<String, bool>,
+    /// Méthodes utilisateur par nom (clé `Structure::méthode`) : résolution
+    /// des appels de méthodes sans les types, pour `may_allocate`.
+    methods_by_name: HashMap<String, Vec<String>>,
     /// Compilation `--shared` (P3) : `main` devient optionnel.
     allow_no_main: bool,
 }
@@ -1778,6 +1812,7 @@ impl TypeChecker {
             proven_bounds: std::cell::RefCell::new(HashSet::new()),
             reclaim_loops: std::cell::RefCell::new(HashSet::new()),
             may_allocate: HashMap::new(),
+            methods_by_name: HashMap::new(),
             allow_no_main: false,
         }
     }
@@ -1807,7 +1842,7 @@ impl TypeChecker {
     /// par point fixe revérifie les corps, seul le dernier passage compte.
     pub fn check_concrete_with_symbols(self, program: &Program) -> Result<Vec<SymbolInfo>, Diag> {
         self.check_concrete_with_info(program)
-            .map(|(syms, _, _)| syms)
+            .map(|info| info.symbols)
     }
 
     /// Comme [`TypeChecker::check_concrete_with_symbols`], mais rend en plus
@@ -1877,7 +1912,11 @@ impl TypeChecker {
                 }
             }
         }
-        Ok((syms, bounds, ReclaimHints { loops, functions }))
+        Ok(CheckedInfo {
+            symbols: syms,
+            proven_bounds: bounds,
+            reclaim_hints: ReclaimHints { loops, functions },
+        })
     }
 
     // ---------------------------------------------------------------------
@@ -3123,15 +3162,27 @@ impl TypeChecker {
         }
     }
 
-    /// Vérifie tous les corps en calculant les résumés (fraîcheur, fuite)
-    /// par point fixe. Les résumés ne font que croître (monotones) : au plus
-    /// 3 bits par fonction/méthode, d'où la borne sur le nombre de tours.
-    /// Point fixe « peut allouer sur la pile commune » (transitif) :
-    /// une fonction compte dès que son corps alloue directement
-    /// (builtin allouant, littéral composé, concaténation, méthode non
-    /// accessoire, déclaration DS) ou appelle (par nom résolu) une
-    /// fonction qui alloue. Monotone : au plus un tour par fonction.
+    /// « Peut allouer sur la pile commune » (transitif), par
+    /// fonction/méthode (PLAN_CORR_PILE_PAR_APPEL) : filtre fin de la sonde
+    /// et des épilogues — un wrapper autour d'un allocateur (ex.
+    /// `regex_find`, qui rend un scalaire) compte, une fonction scalaire
+    /// pure (`calc`) non. Un seul balayage par corps relève les allocations
+    /// directes et les bords du graphe d'appels (fonctions par nom résolu,
+    /// méthodes par nom) ; une worklist propage ensuite le flot des appelés
+    /// vers les appelants — linéaire dans la taille du graphe.
     fn compute_may_allocate(&mut self, program: &Program) {
+        // Index des méthodes par nom : sans les types, `obj.m()` se
+        // résout en « toute méthode nommée `m` » (précis sauf homonymes).
+        self.methods_by_name.clear();
+        for impl_block in &program.impls {
+            let s_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
+            for m in &impl_block.methods {
+                self.methods_by_name
+                    .entry(m.name.clone())
+                    .or_default()
+                    .push(format!("{s_key}::{}", m.name));
+            }
+        }
         let mut entries: Vec<(String, &Vec<Statement>, Option<String>)> = Vec::new();
         for f in &program.functions {
             entries.push((fn_key(f), &f.body, f.namespace.clone()));
@@ -3146,26 +3197,34 @@ impl TypeChecker {
                 ));
             }
         }
-        self.may_allocate = entries.iter().map(|(k, _, _)| (k.clone(), false)).collect();
-        let rounds = entries.len() + 2;
-        for _ in 0..rounds {
-            let mut changed = false;
-            for (key, body, ns) in &entries {
-                if self.may_allocate.get(key).copied().unwrap_or(false) {
-                    continue;
-                }
-                self.current_namespace = ns.clone();
-                if self.reclaim_allocating_stmts(body) {
-                    self.may_allocate.insert(key.clone(), true);
-                    changed = true;
-                }
+        self.may_allocate.clear();
+        // Appelé → appelants, pour remonter le flot.
+        let mut callers: HashMap<String, Vec<String>> = HashMap::new();
+        let mut pending: Vec<String> = Vec::new();
+        for (key, body, ns) in &entries {
+            self.current_namespace = ns.clone();
+            let mut out = AllocScan::default();
+            self.reclaim_scan_stmts(body, None, &mut out);
+            for callee in &out.callees {
+                callers.entry(callee.clone()).or_default().push(key.clone());
             }
-            if !changed {
-                break;
+            if out.direct {
+                pending.push(key.clone());
+            }
+        }
+        while let Some(key) = pending.pop() {
+            if self.may_allocate.insert(key.clone(), true).is_some() {
+                continue;
+            }
+            if let Some(cs) = callers.get(&key) {
+                pending.extend(cs.iter().cloned());
             }
         }
     }
 
+    /// Vérifie tous les corps en calculant les résumés (fraîcheur, fuite)
+    /// par point fixe. Les résumés ne font que croître (monotones) : au plus
+    /// 3 bits par fonction/méthode, d'où la borne sur le nombre de tours.
     fn check_bodies_fixpoint(&mut self, program: &Program) -> Result<(), Diag> {
         self.compute_may_allocate(program);
         // Capacité du treillis : chaque résumé porte trois drapeaux et au plus
@@ -5267,6 +5326,10 @@ impl TypeChecker {
         // réel) alors que les octets vivent au-dessus de la marque et
         // seraient libérés à la fin du tour. Les scalaires (`NONE`)
         // restent libres — ce sont les compteurs et accumulateurs.
+        // Conservateur assumé : la règle refuse aussi une valeur DS qui
+        // pointe déjà hors de l'itération (`outer = param`), faute de
+        // distinguer son stockage de la conversion au stockage — c'est une
+        // récupération perdue, jamais un danger.
         if cx.probing && c < env.level && v != Prov::NONE {
             return Err(format!(
                 "Incohérence d'échappement : dans la sonde de récupération, un stockage de Data Stack dans {} survivrait à l'itération",
@@ -5375,6 +5438,10 @@ impl TypeChecker {
         // la marque d'itération. Les drapeaux `leak_*` ne voient pas ces
         // allocations quand les valeurs rangées sont scalaires
         // (`Dictionary.update`) : refuser la sonde ici.
+        // Conservateur assumé : le refus vaut même quand le receveur et
+        // les arguments sont tous locaux à l'itération (ils meurent en fin
+        // de tour) et pour tout appel indirect — récupération perdue,
+        // jamais un danger.
         if cx.probing
             && (summary.unknown_mut
                 || !summary.push_fields.is_empty()
@@ -5470,45 +5537,113 @@ impl TypeChecker {
         Ok(())
     }
 
-    /// Un appel peut-il allouer sur la pile commune chez l'appelé ?
-    /// Builtins : le drapeau `allocates` de leur signature (`copy`
-    /// inclus, spécialisé hors table). Utilisateur : résumé `fresh`
-    /// ou retour porteur de Data Stack (résolution par l'espace de
-    /// noms courant, puis nom nu). Faux négatif = récupération perdue
-    /// (sûr) ; utilisé par le filtre de coût de la sonde et par
-    /// l'éligibilité des épilogues (une fonction scalaire pure comme
-    /// `calc` de `benches/loop_arith.ag` ne paie ni sonde ni appel
-    /// d'épilogue par invocation).
-    fn reclaim_call_allocates(&self, func: &str) -> bool {
-        if let Some((b, _)) = lookup_builtin(func) {
-            return builtin_sig(b).allocates || matches!(b, Builtin::Copy);
-        }
+    /// Clés possibles d'un appel `func(...)` écrit par nom : nom nu, puis
+    /// qualifié par l'espace de noms courant.
+    fn reclaim_call_keys(&self, func: &str) -> Vec<String> {
         let mut keys = vec![func.to_string()];
         if let Some(ns) = &self.current_namespace {
-            keys.push(qname(Some(ns), func));
+            let qualified = qname(Some(ns), func);
+            if qualified != func {
+                keys.push(qualified);
+            }
         }
-        keys.iter().any(|k| {
-            self.may_allocate.get(k).copied().unwrap_or(false)
-                || self.summary_of(&Callee::Func(k.clone())).fresh
-                || self
-                    .functions
-                    .get(k)
-                    .is_some_and(|s| self.holds_ds(&s.return_type))
-        })
+        keys
     }
 
-    /// Filtre de coût de la sonde de récupération (PLAN_CORR_PILE_PAR_APPEL,
-    /// étape 2) : cette expression/un corps de boucle peut-il allouer sur
-    /// la pile commune au-dessus d'une marque d'itération ? Sans
-    /// allocation possible, inutile de sonder ni de payer un
-    /// `agni_stack_reclaim` par tour. Les accesseurs scalaires purs
-    /// (`len`/`cap`/`is_some`) ne comptent pas ; toute autre méthode
-    /// compte (conservateur : son type de retour est inconnu ici).
-    fn reclaim_allocating_expr(&self, e: &Expr) -> bool {
+    /// La fonction/méthode `key` peut-elle allouer sur la pile commune ?
+    /// Source de vérité : `may_allocate` (point fixe du graphe d'appels,
+    /// `compute_may_allocate`). Par prudence, un résumé `fresh` (rend une
+    /// allocation fraîche) ou un retour porteur de Data Stack compte
+    /// aussi. Une sur-approximation coûte un épilogue inutile, une
+    /// sous-approximation une récupération perdue — jamais la sûreté.
+    fn reclaim_key_allocates(&self, key: &str) -> bool {
+        self.may_allocate.get(key).copied().unwrap_or(false)
+            || self.summary_of(&Callee::Func(key.to_string())).fresh
+            || self
+                .functions
+                .get(key)
+                .is_some_and(|s| self.holds_ds(&s.return_type))
+    }
+
+    /// Méthode builtin dont l'appel peut allouer sur la pile commune :
+    /// extension d'une श्रेणी hors de sa pile propre (`yojaya`), croissance
+    /// (`resize`). `pop`/`clear`/`len`/`cap` n'allouent pas. Toute autre
+    /// méthode est définie par l'utilisateur — la table des méthodes
+    /// builtin est fermée (le typeur refuse « Méthode inconnue ») — et se
+    /// résout par son nom dans `methods_by_name`.
+    fn is_allocating_builtin_method(method: &str) -> bool {
+        is_push_method(method) || is_resize_method(method)
+    }
+
+    /// Type statique d'une expression quand il se lit sans inférence :
+    /// variable visible, champ de structure, élément d'un tableau, cast.
+    /// `None` sinon (appel, calcul…) : une sous-approximation ne fait que
+    /// perdre une récupération.
+    fn reclaim_static_type(&self, e: &Expr, env: &Env) -> Option<Type> {
+        match e.kind() {
+            ExprKind::Variable(n) => env.vars.get(n).map(|i| i.ty.clone()),
+            ExprKind::FieldAccess { object, field } => {
+                let ty = self.reclaim_static_type(object, env)?;
+                let name = match &ty {
+                    Type::Ref { pointee, .. } => match &**pointee {
+                        Type::Custom(name) => Some(name.clone()),
+                        _ => None,
+                    },
+                    Type::Custom(name) => Some(name.clone()),
+                    _ => None,
+                }?;
+                self.structs
+                    .get(explicit_global(&name))?
+                    .fields
+                    .iter()
+                    .find(|(f, _)| f == field)
+                    .map(|(_, t)| t.clone())
+            }
+            ExprKind::IndexAccess { array, index } => {
+                if matches!(index.kind(), ExprKind::Range { .. }) {
+                    return None;
+                }
+                match self.reclaim_static_type(array, env)? {
+                    Type::Shreni(e)
+                    | Type::FrozenArray(e)
+                    | Type::DynBoundedArray(e)
+                    | Type::VarintArray(e)
+                    | Type::GrowShrinkArray(e)
+                    | Type::FixedArray(e, _)
+                    | Type::BoundedArray(e, _)
+                    | Type::Slice(e) => Some(*e),
+                    _ => None,
+                }
+            }
+            ExprKind::Cast { ty, .. } => Some(ty.clone()),
+            _ => None,
+        }
+    }
+
+    /// L'opérande est-il une chaîne (famille `u8`) ? Littéral toujours ;
+    /// sinon par type statique quand l'environnement est disponible.
+    fn reclaim_is_string(&self, e: &Expr, env: Option<&Env>) -> bool {
+        matches!(e.kind(), ExprKind::StringLit(_))
+            || env
+                .and_then(|env| self.reclaim_static_type(e, env))
+                .is_some_and(|t| crate::ty::is_u8_family(&t))
+    }
+
+    /// Balayage d'une expression (miroir de `collect_names_in_expr`) :
+    /// relève les allocations directes possibles et les clés des
+    /// fonctions/méthodes utilisateur appelées. `env` permet de typer les
+    /// opérandes de concaténation ; `None` au niveau fonction
+    /// (`compute_may_allocate`, avant toute vérification).
+    fn reclaim_scan_expr(&self, e: &Expr, env: Option<&Env>, out: &mut AllocScan) {
         match e.kind() {
             ExprKind::Call { func, args, .. } => {
-                self.reclaim_call_allocates(func)
-                    || args.iter().any(|a| self.reclaim_allocating_expr(a))
+                if let Some((b, _)) = lookup_builtin(func) {
+                    out.direct |= builtin_sig(b).allocates || matches!(b, Builtin::Copy);
+                } else {
+                    out.callees.extend(self.reclaim_call_keys(func));
+                }
+                args.iter()
+                    .for_each(|a| self.reclaim_scan_expr(a, env, out));
             }
             ExprKind::MethodCall {
                 object,
@@ -5516,82 +5651,113 @@ impl TypeChecker {
                 args,
                 ..
             } => {
-                let scalar_accessor = matches!(
-                    method.as_str(),
-                    "dairghyam"
-                        | "दीर्घता"
-                        | "len"
-                        | "cap"
-                        | "kshamata"
-                        | "क्षमता"
-                        | "is_some"
-                        | "अस्ति_किम्"
-                );
-                !scalar_accessor
-                    || self.reclaim_allocating_expr(object)
-                    || args.iter().any(|a| self.reclaim_allocating_expr(a))
+                if Self::is_allocating_builtin_method(method) {
+                    out.direct = true;
+                }
+                if let Some(keys) = self.methods_by_name.get(method) {
+                    out.callees.extend(keys.iter().cloned());
+                }
+                self.reclaim_scan_expr(object, env, out);
+                args.iter()
+                    .for_each(|a| self.reclaim_scan_expr(a, env, out));
             }
-            ExprKind::CallValue { .. }
-            | ExprKind::ArrayLit(_)
-            | ExprKind::RepeatLit { .. }
-            | ExprKind::StructInit { .. }
-            | ExprKind::Await(_) => true,
-            ExprKind::EnumVariant { payload, .. } => payload.is_some(),
+            ExprKind::CallValue { callee, args } => {
+                // Appel indirect : cible inconnue, conservateur.
+                out.direct = true;
+                self.reclaim_scan_expr(callee, env, out);
+                args.iter()
+                    .for_each(|a| self.reclaim_scan_expr(a, env, out));
+            }
+            ExprKind::ArrayLit(items) => {
+                out.direct = true;
+                items
+                    .iter()
+                    .for_each(|a| self.reclaim_scan_expr(a, env, out));
+            }
+            ExprKind::RepeatLit { value, count } => {
+                out.direct = true;
+                self.reclaim_scan_expr(value, env, out);
+                self.reclaim_scan_expr(count, env, out);
+            }
+            ExprKind::StructInit { fields, .. } => {
+                out.direct = true;
+                fields
+                    .iter()
+                    .for_each(|(_, f)| self.reclaim_scan_expr(f, env, out));
+            }
+            ExprKind::Await(inner) => {
+                out.direct = true;
+                self.reclaim_scan_expr(inner, env, out);
+            }
+            ExprKind::EnumVariant { payload, .. } => {
+                if payload.is_some() {
+                    out.direct = true;
+                }
+                if let Some(p) = payload {
+                    self.reclaim_scan_expr(p, env, out);
+                }
+            }
             ExprKind::Cast { expr, ty, .. } => {
-                self.holds_ds(ty) || self.reclaim_allocating_expr(expr)
+                if self.holds_ds(ty) {
+                    out.direct = true;
+                }
+                self.reclaim_scan_expr(expr, env, out);
             }
-            ExprKind::Binary { left, right, .. } => {
-                // Concaténation de littéraux : allocation fraîche avérée.
-                matches!(left.kind(), ExprKind::StringLit(_))
-                    && matches!(right.kind(), ExprKind::StringLit(_))
-                    || self.reclaim_allocating_expr(left)
-                    || self.reclaim_allocating_expr(right)
+            ExprKind::Binary { op, left, right } => {
+                // Concaténation : `+` dont un opérande est une chaîne.
+                if matches!(op, BinOp::Add)
+                    && (self.reclaim_is_string(left, env) || self.reclaim_is_string(right, env))
+                {
+                    out.direct = true;
+                }
+                self.reclaim_scan_expr(left, env, out);
+                self.reclaim_scan_expr(right, env, out);
             }
             ExprKind::Unary { expr, .. } | ExprKind::RefOf(expr) | ExprKind::ChanRecv(expr) => {
-                self.reclaim_allocating_expr(expr)
+                self.reclaim_scan_expr(expr, env, out)
             }
-            ExprKind::FieldAccess { object, .. } => self.reclaim_allocating_expr(object),
+            ExprKind::FieldAccess { object, .. } => self.reclaim_scan_expr(object, env, out),
             ExprKind::IndexAccess { array, index } => {
-                self.reclaim_allocating_expr(array) || self.reclaim_allocating_expr(index)
+                self.reclaim_scan_expr(array, env, out);
+                self.reclaim_scan_expr(index, env, out);
             }
-            ExprKind::TupleLit(items) => items.iter().any(|a| self.reclaim_allocating_expr(a)),
-            ExprKind::Block { stmts, .. } => self.reclaim_allocating_stmts(stmts),
-            ExprKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                self.reclaim_allocating_expr(cond)
-                    || self.reclaim_allocating_expr(then_branch)
-                    || else_branch
-                        .as_deref()
-                        .is_some_and(|b| self.reclaim_allocating_expr(b))
+            ExprKind::TupleLit(items) => {
+                items
+                    .iter()
+                    .for_each(|a| self.reclaim_scan_expr(a, env, out));
             }
+            ExprKind::Block { stmts, .. } => self.reclaim_scan_stmts(stmts, env, out),
+            ExprKind::Lambda { body, .. } => self.reclaim_scan_expr(body, env, out),
             ExprKind::ConstIf {
                 cond,
                 then_branch,
                 else_branch,
+            }
+            | ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
             } => {
-                self.reclaim_allocating_expr(cond)
-                    || self.reclaim_allocating_expr(then_branch)
-                    || else_branch
-                        .as_deref()
-                        .is_some_and(|b| self.reclaim_allocating_expr(b))
+                self.reclaim_scan_expr(cond, env, out);
+                self.reclaim_scan_expr(then_branch, env, out);
+                if let Some(b) = else_branch {
+                    self.reclaim_scan_expr(b, env, out);
+                }
             }
             ExprKind::Match { expr, arms } => {
-                self.reclaim_allocating_expr(expr)
-                    || arms.iter().any(|a| self.reclaim_allocating_expr(&a.body))
+                self.reclaim_scan_expr(expr, env, out);
+                arms.iter()
+                    .for_each(|a| self.reclaim_scan_expr(&a.body, env, out));
             }
             ExprKind::Range { start, end, .. } => {
-                start
-                    .as_deref()
-                    .is_some_and(|s| self.reclaim_allocating_expr(s))
-                    || end
-                        .as_deref()
-                        .is_some_and(|s| self.reclaim_allocating_expr(s))
+                if let Some(s) = start {
+                    self.reclaim_scan_expr(s, env, out);
+                }
+                if let Some(s) = end {
+                    self.reclaim_scan_expr(s, env, out);
+                }
             }
-            ExprKind::Lambda { .. }
-            | ExprKind::Number(_)
+            ExprKind::Number(_)
             | ExprKind::BigInt(_)
             | ExprKind::FloatLit { .. }
             | ExprKind::StringLit(_)
@@ -5600,59 +5766,109 @@ impl TypeChecker {
             | ExprKind::Variable(_)
             | ExprKind::Idam
             | ExprKind::SizeOf { .. }
-            | ExprKind::OffsetOf { .. } => false,
+            | ExprKind::OffsetOf { .. } => {}
         }
     }
 
-    fn reclaim_allocating_stmts(&self, stmts: &[Statement]) -> bool {
-        stmts.iter().any(|s| match s.kind() {
-            StatementKind::VarDecl { ty, init, .. } => {
-                ty.as_ref().is_some_and(|t| self.holds_ds(t)) || self.reclaim_allocating_expr(init)
+    fn reclaim_scan_stmts(&self, stmts: &[Statement], env: Option<&Env>, out: &mut AllocScan) {
+        for s in stmts {
+            match s.kind() {
+                StatementKind::VarDecl { ty, init, .. } => {
+                    // Déclaration annotée d'un type porteur de Data Stack :
+                    // conservateur (recopie possible à l'initialisation).
+                    if ty.as_ref().is_some_and(|t| self.holds_ds(t)) {
+                        out.direct = true;
+                    }
+                    self.reclaim_scan_expr(init, env, out);
+                }
+                StatementKind::TupleDecl { init, .. } => self.reclaim_scan_expr(init, env, out),
+                StatementKind::Assign { expr, .. } | StatementKind::AssignOp { expr, .. } => {
+                    self.reclaim_scan_expr(expr, env, out)
+                }
+                StatementKind::RefAssign { place, expr }
+                | StatementKind::FieldAssign {
+                    object: place,
+                    expr,
+                    ..
+                }
+                | StatementKind::FieldAssignOp {
+                    object: place,
+                    expr,
+                    ..
+                } => {
+                    self.reclaim_scan_expr(place, env, out);
+                    self.reclaim_scan_expr(expr, env, out);
+                }
+                StatementKind::IndexAssign { array, index, expr }
+                | StatementKind::IndexAssignOp {
+                    array, index, expr, ..
+                } => {
+                    self.reclaim_scan_expr(array, env, out);
+                    self.reclaim_scan_expr(index, env, out);
+                    self.reclaim_scan_expr(expr, env, out);
+                }
+                StatementKind::Scope(b)
+                | StatementKind::Async { body: b, .. }
+                | StatementKind::Defer { body: b }
+                | StatementKind::ConstFor { body: b, .. } => self.reclaim_scan_stmts(b, env, out),
+                StatementKind::While { cond, body } => {
+                    self.reclaim_scan_expr(cond, env, out);
+                    self.reclaim_scan_stmts(body, env, out);
+                }
+                StatementKind::For { iter, body, .. } => {
+                    self.reclaim_scan_expr(iter, env, out);
+                    self.reclaim_scan_stmts(body, env, out);
+                }
+                StatementKind::Guard { cond, else_body } => {
+                    self.reclaim_scan_expr(cond, env, out);
+                    self.reclaim_scan_stmts(else_body, env, out);
+                }
+                StatementKind::ChanSend { channel, expr } => {
+                    self.reclaim_scan_expr(channel, env, out);
+                    self.reclaim_scan_expr(expr, env, out);
+                }
+                StatementKind::Assert { cond, .. } => self.reclaim_scan_expr(cond, env, out),
+                StatementKind::Return(Some(e))
+                | StatementKind::ReturnFrom { expr: Some(e), .. }
+                | StatementKind::Expr(e) => self.reclaim_scan_expr(e, env, out),
+                StatementKind::Return(None)
+                | StatementKind::ReturnFrom { expr: None, .. }
+                | StatementKind::Break
+                | StatementKind::Continue => {}
             }
-            StatementKind::TupleDecl { init, .. } => self.reclaim_allocating_expr(init),
-            StatementKind::Assign { expr, .. }
-            | StatementKind::AssignOp { expr, .. }
-            | StatementKind::ChanSend { expr, .. } => self.reclaim_allocating_expr(expr),
-            StatementKind::RefAssign { place, expr }
-            | StatementKind::FieldAssign {
-                object: place,
-                expr,
-                ..
-            }
-            | StatementKind::FieldAssignOp {
-                object: place,
-                expr,
-                ..
-            } => self.reclaim_allocating_expr(place) || self.reclaim_allocating_expr(expr),
-            StatementKind::IndexAssign { array, index, expr }
-            | StatementKind::IndexAssignOp {
-                array, index, expr, ..
-            } => {
-                self.reclaim_allocating_expr(array)
-                    || self.reclaim_allocating_expr(index)
-                    || self.reclaim_allocating_expr(expr)
-            }
-            StatementKind::Scope(b)
-            | StatementKind::Defer { body: b }
-            | StatementKind::ConstFor { body: b, .. } => self.reclaim_allocating_stmts(b),
-            StatementKind::Async { body: b, .. } => self.reclaim_allocating_stmts(b),
-            StatementKind::While { cond, body } => {
-                self.reclaim_allocating_expr(cond) || self.reclaim_allocating_stmts(body)
-            }
-            StatementKind::For { iter, body, .. } => {
-                self.reclaim_allocating_expr(iter) || self.reclaim_allocating_stmts(body)
-            }
-            StatementKind::Guard { cond, else_body } => {
-                self.reclaim_allocating_expr(cond) || self.reclaim_allocating_stmts(else_body)
-            }
-            StatementKind::Assert { cond, .. } => self.reclaim_allocating_expr(cond),
-            StatementKind::Return(Some(e))
-            | StatementKind::ReturnFrom { expr: Some(e), .. }
-            | StatementKind::Expr(e) => self.reclaim_allocating_expr(e),
-            StatementKind::Return(None)
-            | StatementKind::ReturnFrom { expr: None, .. }
-            | StatementKind::Break
-            | StatementKind::Continue => false,
+        }
+    }
+
+    fn reclaim_scan_allocates(&self, out: &AllocScan) -> bool {
+        out.direct || out.callees.iter().any(|k| self.reclaim_key_allocates(k))
+    }
+
+    /// Cette expression / ce corps peut-il allouer sur la pile commune
+    /// au-dessus d'une marque (itération ou entrée de fonction) ? Filtre
+    /// de coût de la sonde (PLAN_CORR_PILE_PAR_APPEL, étape 2) : sans
+    /// allocation possible, inutile de sonder ni de payer un
+    /// `agni_stack_reclaim` par tour.
+    fn reclaim_allocating_expr(&self, e: &Expr, env: Option<&Env>) -> bool {
+        let mut out = AllocScan::default();
+        self.reclaim_scan_expr(e, env, &mut out);
+        self.reclaim_scan_allocates(&out)
+    }
+
+    fn reclaim_allocating_stmts(&self, stmts: &[Statement], env: Option<&Env>) -> bool {
+        let mut out = AllocScan::default();
+        self.reclaim_scan_stmts(stmts, env, &mut out);
+        self.reclaim_scan_allocates(&out)
+    }
+
+    /// Le corps de boucle a-t-il besoin d'une marque d'itération ? Les
+    /// allocations enfermées dans un `क्षेत्र` (instruction) n'en ont pas
+    /// besoin : sa sortie ramène déjà le sommet commun à sa marque, une
+    /// récupération en fin de tour serait un appel redondant. Tout le
+    /// reste (declarations, appels, boucles imbriquées, `defer`) compte.
+    fn reclaim_body_needs_mark(&self, body: &[Statement], env: &Env) -> bool {
+        body.iter().any(|s| {
+            !matches!(s.kind(), StatementKind::Scope(_))
+                && self.reclaim_allocating_stmts(std::slice::from_ref(s), Some(env))
         })
     }
 
@@ -7290,17 +7506,12 @@ impl TypeChecker {
                 // vérification réelle, sur ce clone non élargi.
                 let reclaim_probe = !cx.probing
                     && !cx.is_task()
-                    && (self.reclaim_allocating_expr(cond) || self.reclaim_allocating_stmts(body))
+                    && (self.reclaim_allocating_expr(cond, Some(env))
+                        || self.reclaim_body_needs_mark(body, env))
                     && !self.reclaim_outside_growable_op_expr(cond, env)
                     && !self.reclaim_outside_growable_op_stmts(body, env)
                     && !expr_has_task_launch(cond)
-                    && !expr_has_task_launch(&Expr::new(
-                        ExprKind::Block {
-                            stmts: body.clone(),
-                            has_value: false,
-                        },
-                        stmt.span,
-                    ));
+                    && !stmts_have_task_launch(body);
                 let reclaim_before = reclaim_probe.then(|| env.clone());
                 let saved_proven = self.proven_bounds.borrow().clone();
                 let mut rounds = 0;
@@ -7356,16 +7567,10 @@ impl TypeChecker {
                 // dans le corps exclut la boucle.
                 let reclaim_probe = !cx.probing
                     && !cx.is_task()
-                    && self.reclaim_allocating_stmts(body)
+                    && self.reclaim_body_needs_mark(body, env)
                     && !self.reclaim_outside_growable_op_stmts(body, env)
                     && !expr_has_task_launch(iter)
-                    && !expr_has_task_launch(&Expr::new(
-                        ExprKind::Block {
-                            stmts: body.clone(),
-                            has_value: false,
-                        },
-                        stmt.span,
-                    ));
+                    && !stmts_have_task_launch(body);
                 let reclaim_before = reclaim_probe.then(|| env.clone());
                 // Type de la variable de boucle, et provenance des valeurs
                 // qu'elle reçoit (un élément de श्रेणी hérite de la श्रेणी).
@@ -16430,7 +16635,7 @@ mod tests {
             .allow_no_main(true)
             .check_concrete_with_info(&program)
             .expect("vérification")
-            .2
+            .reclaim_hints
     }
 
     #[test]
@@ -16461,7 +16666,10 @@ mod tests {
             escaped.loops.is_empty(),
             "boucle échappante marquée : {escaped:?}"
         );
-        // Un `kshetra` dans le corps reste acceptable pour la sonde.
+        // Corps entièrement enfermé dans un `kshetra` : sa sortie ramène déjà
+        // le sommet, une marque d'itération serait un appel redondant — la
+        // boucle n'est pas marquée (le témoin `reclaim_loop_kshetra.ag`
+        // reste à 0 par le क्षेत्र lui-même).
         let kshetra = reclaim_hints_of(
             "karyam mukhyam() -> purnanka {
                 parivartya i: purnanka = 0;
@@ -16470,8 +16678,52 @@ mod tests {
             }",
         );
         assert!(
-            !kshetra.loops.is_empty(),
-            "boucle kshetra non marquée : {kshetra:?}"
+            kshetra.loops.is_empty(),
+            "boucle entièrement en kshetra marquée à tort : {kshetra:?}"
+        );
+        // `kshetra` plus une allocation hors du क्षेत्र : marquée.
+        let mixed = reclaim_hints_of(
+            "karyam mukhyam() -> purnanka {
+                parivartya i: purnanka = 0;
+                yavat (i < 10) { kshetram { mana s = vakya_sankhya(i); } mana t = vakya_sankhya(i); i = i + 1; }
+                pratigaccha 0;
+            }",
+        );
+        assert!(
+            !mixed.loops.is_empty(),
+            "boucle mixte non marquée : {mixed:?}"
+        );
+        // Concaténation `variable + variable` (chaînes) : alloue, marquée.
+        let concat = reclaim_hints_of(
+            "karyam mukhyam() -> purnanka {
+                mana a: vakyam = \"a\";
+                mana b: vakyam = \"b\";
+                parivartya i: purnanka = 0;
+                yavat (i < 10) { mana s = a + b; i = i + 1; }
+                pratigaccha 0;
+            }",
+        );
+        assert!(
+            !concat.loops.is_empty(),
+            "boucle de concaténation non marquée : {concat:?}"
+        );
+        // Corps arithmétique pur : ni sonde ni marque (coût nul).
+        let arith = reclaim_hints_of(
+            "karyam calc(a: purnanka, b: purnanka) -> purnanka { pratigaccha (a * 3 + b) % 7; }
+             karyam mukhyam() -> purnanka {
+                parivartya acc: purnanka = 0;
+                parivartya i: purnanka = 0;
+                yavat (i < 10) { acc = (acc + calc(i, i / 7)) % 1000000007; i = i + 1; }
+                pratigaccha 0;
+            }",
+        );
+        assert!(
+            arith.loops.is_empty(),
+            "boucle arithmétique marquée : {arith:?}"
+        );
+        assert!(
+            arith.functions.is_empty(),
+            "épilogue sur une fonction scalaire : {arith:?}"
         );
     }
 
@@ -16494,6 +16746,29 @@ mod tests {
         assert!(
             !hints.functions.contains("remplir"),
             "fonction fuyante (leak_fresh) présente dans les hints"
+        );
+        // Fonction scalaire appelant une méthode utilisateur triviale
+        // (nom hors des accesseurs) : résolue par nom, rien n'alloue — pas
+        // d'épilogue, sinon chaque appel paierait deux appels runtime.
+        let hints = reclaim_hints_of(
+            "rupam Pt { x: purnanka, y: purnanka }
+             sadhayati Pt { karyam somme() -> purnanka { pratigaccha idam.x + idam.y; } }
+             karyam calc2(p: Pt) -> purnanka { pratigaccha p.somme(); }
+             karyam mukhyam() -> purnanka { mana p = Pt { x: 1, y: 2 }; pratigaccha calc2(p); }",
+        );
+        assert!(
+            !hints.functions.contains("calc2") && !hints.functions.contains("mukhyam"),
+            "épilogue sur une fonction scalaire : {hints:?}"
+        );
+        // Wrapper autour d'un allocateur (retour scalaire) : transitif.
+        let hints = reclaim_hints_of(
+            "karyam inner() -> purnanka { mana s = vakya_sankhya(3); pratigaccha 0; }
+             karyam outer() -> purnanka { inner(); pratigaccha 0; }
+             karyam mukhyam() -> purnanka { outer(); }",
+        );
+        assert!(
+            hints.functions.contains("outer") && hints.functions.contains("inner"),
+            "wrapper autour d'un allocateur absent des hints : {hints:?}"
         );
     }
 }
