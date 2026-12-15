@@ -335,8 +335,9 @@ karyam lx_float_str(txt: vakyam) -> vakyam {
 //   - `lx_lex_table` : même analyse, rend une table de jetons
 //     (PLAN_SELFHOST_PARSER, étape 2) — `kind/start/end/line/col/val/strs`
 //     en piles propres, positions ligne/colonne en caractères.
-// Erreurs lexicales : non reproduites (même comportement que le flux) ;
-// les fichiers rejetés par le lexer Rust sont écartés des deux tests.
+// Erreurs lexicales : le mode table reproduit les rejets du lexer Rust
+// ('_' mal placé, flottant hors limites) via Jetons.err_* ; le flux reste
+// historique (les fichiers rejetés par le Rust sont écartés de check-lexer).
 
 rupam Jetons {
     kind: shreni[purnanka],
@@ -347,6 +348,9 @@ rupam Jetons {
     val: shreni[purnanka],
     strs: shreni[purnanka],  // offsets de début dans la source (aucune chaîne allouée par tour)
     n: purnanka,
+    err_msg: vakyam,         // erreur lexicale éventuelle (mode table seulement)
+    err_line: purnanka,
+    err_col: purnanka,
 }
 
 // Le corps historique ci-dessus reste en mode flux pour check-lexer.sh ;
@@ -359,6 +363,72 @@ karyam lx_char_len(b: u8) -> purnanka {
     pratigaccha 4;
 }
 
+karyam lx_is_digit_at(data: shreni[u8], i: purnanka) -> satyam {
+    yadi (i >= data.dairghyam()) { pratigaccha mithya; }
+    mana b: u8 = data[i];
+    yadi (lx_digit(b)) { pratigaccha satyam; }
+    yadi (b == 224 && i + 2 < data.dairghyam() && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175) { pratigaccha satyam; }
+    pratigaccha mithya;
+}
+
+karyam lx_is_hex_at(data: shreni[u8], i: purnanka) -> satyam {
+    yadi (i >= data.dairghyam()) { pratigaccha mithya; }
+    mana b: u8 = data[i];
+    pratigaccha (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70);
+}
+
+// Dépassement d'un littéral flottant (miroir de read_number : valeur non finie).
+karyam lx_float_overflow(txt: shreni[u8]) -> satyam {
+    parivartya i: purnanka = 0;
+    parivartya point_pos: purnanka = 0;
+    parivartya seen_point: satyam = mithya;
+    parivartya exp_val: purnanka = 0;
+    parivartya exp_neg: satyam = mithya;
+    parivartya sig: shreni[u8] = [];
+    parivartya lead_zeros: purnanka = 0;
+    parivartya started: satyam = mithya;
+    parivartya cont: satyam = satyam;
+    yavat (cont && i < txt.dairghyam()) {
+        mana c: u8 = txt[i];
+        yadi (c == 46) { seen_point = satyam; }
+        anyatha yadi (c == 101 || c == 69) {
+            i = i + 1;
+            yadi (i < txt.dairghyam() && (txt[i] == 45 || txt[i] == 43)) {
+                yadi (txt[i] == 45) { exp_neg = satyam; }
+                i = i + 1;
+            }
+            yavat (i < txt.dairghyam()) {
+                mana ed: purnanka = (txt[i] - 48) as purnanka;
+                yadi (exp_val < 100000) { exp_val = exp_val * 10 + ed; }
+                i = i + 1;
+            }
+            cont = mithya;
+        }
+        anyatha yadi (c >= 48 && c <= 57) {
+            yadi (!seen_point) { point_pos = point_pos + 1; }
+            yadi (started) {
+                yadi (c == 48) { lead_zeros = lead_zeros + 1; }
+                anyatha { started = satyam; sig.yojaya(c); }
+            } anyatha { sig.yojaya(c); }
+        }
+        i = i + 1;
+    }
+    yadi (sig.dairghyam() == 0) { pratigaccha mithya; }
+    parivartya e10: purnanka = exp_val;
+    yadi (exp_neg) { e10 = -exp_val; }
+    parivartya sci: purnanka = e10 + point_pos - lead_zeros - 1;
+    yadi (sci > 308) { pratigaccha satyam; }
+    yadi (sci < 308) { pratigaccha mithya; }
+    mana maxd: vakyam = "17976931348623157";
+    parivartya j: purnanka = 0;
+    yavat (j < sig.dairghyam() && j < maxd.dairghyam()) {
+        yadi (sig[j] > maxd[j]) { pratigaccha satyam; }
+        yadi (sig[j] < maxd[j]) { pratigaccha mithya; }
+        j = j + 1;
+    }
+    pratigaccha mithya;
+}
+
 karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     mana n: purnanka = data.dairghyam();
     mana kind: shreni[purnanka] = [];
@@ -368,6 +438,9 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     mana tcol: shreni[purnanka] = [];
     mana tval: shreni[purnanka] = [];
     mana strs: shreni[purnanka] = [];
+    parivartya lex_err_msg: vakyam = "";
+    parivartya lex_err_line: purnanka = 0;
+    parivartya lex_err_col: purnanka = 0;
     parivartya i: purnanka = 0;
     parivartya ln: purnanka = 1;
     parivartya cl: purnanka = 1;
@@ -457,19 +530,26 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 parivartya acc_h: u64 = 0;
                 parivartya ovf_h: satyam = mithya;
                 parivartya done_h: satyam = mithya;
+                parivartya ndig_h: purnanka = 0;
                 yavat (!done_h && i < n) {
                     mana hb: u8 = data[i];
                     parivartya hv: purnanka = -1;
                     yadi (hb >= 48 && hb <= 57) { hv = (hb - 48) as purnanka; }
                     anyatha yadi (hb >= 97 && hb <= 102) { hv = (hb - 87) as purnanka; }
                     anyatha yadi (hb >= 65 && hb <= 70) { hv = (hb - 55) as purnanka; }
-                    anyatha yadi (hb == 95) { hv = -2; }
+                    anyatha yadi (hb == 95) {
+                        yadi (ndig_h == 0 || !lx_is_hex_at(data, i + 1)) {
+                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                            hv = -1;
+                        } anyatha { hv = -2; }
+                    }
                     yadi (hv == -1) { done_h = satyam; } anyatha {
                         yadi (hv >= 0 && !ovf_h) {
                             yadi (acc_h > (1152921504606846975 as u64)) { ovf_h = satyam; } anyatha {
                                 acc_h = (acc_h * (16 as u64)) + (hv as u64);
                             }
                         }
+                        yadi (hv >= 0) { ndig_h = ndig_h + 1; }
                         i = i + 1; cl = cl + 1;
                     }
                 }
@@ -506,13 +586,19 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         }
                         i = i + 3; cl = cl + 1;
                     }
-                    anyatha yadi (db == 95) { i = i + 1; cl = cl + 1; }
+                    anyatha yadi (db == 95) {
+                        yadi (txt.dairghyam() == 0 || !lx_is_digit_at(data, i + 1)) {
+                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                            i = n;
+                        } anyatha { i = i + 1; cl = cl + 1; }
+                    }
                     anyatha { done_d = satyam; }
                 }
                 yadi (i < n && data[i] == 46 && i + 1 < n && (lx_digit(data[i + 1]) || (data[i + 1] == 224 && i + 3 < n && data[i + 2] == 165 && data[i + 3] >= 166 && data[i + 3] <= 175))) {
                     isfloat = satyam;
                     txt.yojaya(46);
                     i = i + 1; cl = cl + 1;
+                    mana snap_f: purnanka = txt.dairghyam();
                     parivartya done_f: satyam = mithya;
                     yavat (!done_f && i < n) {
                         mana fb: u8 = data[i];
@@ -521,7 +607,12 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                             txt.yojaya((48 + (data[i + 2] - 166)) as u8);
                             i = i + 3; cl = cl + 1;
                         }
-                        anyatha yadi (fb == 95) { i = i + 1; cl = cl + 1; }
+                        anyatha yadi (fb == 95) {
+                            yadi (txt.dairghyam() - snap_f == 0 || !lx_is_digit_at(data, i + 1)) {
+                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                                i = n;
+                            } anyatha { i = i + 1; cl = cl + 1; }
+                        }
                         anyatha { done_f = satyam; }
                     }
                 }
@@ -533,6 +624,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         txt.yojaya(data[i]);
                         i = i + 1; cl = cl + 1;
                     }
+                    mana snap_e: purnanka = txt.dairghyam();
                     parivartya done_e: satyam = mithya;
                     yavat (!done_e && i < n) {
                         mana eb: u8 = data[i];
@@ -541,11 +633,21 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                             txt.yojaya((48 + (data[i + 2] - 166)) as u8);
                             i = i + 3; cl = cl + 1;
                         }
-                        anyatha yadi (eb == 95) { i = i + 1; cl = cl + 1; }
+                        anyatha yadi (eb == 95) {
+                            yadi (txt.dairghyam() - snap_e == 0 || !lx_is_digit_at(data, i + 1)) {
+                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                                i = n;
+                            } anyatha { i = i + 1; cl = cl + 1; }
+                        }
                         anyatha { done_e = satyam; }
                     }
                 }
                 yadi (isfloat) {
+                    yadi (lex_err_msg.dairghyam() == 0 && lx_float_overflow(txt)) {
+                        mana tstr: vakyam = txt[0..txt.dairghyam()];
+                        lex_err_msg = "Littéral flottant '" + tstr + "' hors limites à " + vakya_sankhya(l0) + ":" + vakya_sankhya(c0) + " (au-delà du plus grand दशांशः ; pour l'infini, multipliez à l'exécution)";
+                        lex_err_line = l0; lex_err_col = c0;
+                    }
                     kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
                     tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 } anyatha {
@@ -661,7 +763,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     }
     kind.yojaya(7); start.yojaya(i); end.yojaya(i);
     tline.yojaya(ln); tcol.yojaya(cl); tval.yojaya(-1); strs.yojaya(i);
-    pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam() };
+    pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam(), err_msg: lex_err_msg, err_line: lex_err_line, err_col: lex_err_col };
 }
 
 // Nom de jeton imprimé par le flux (`lx_keyword`) → code. 0 si humain.
