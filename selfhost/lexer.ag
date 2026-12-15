@@ -329,6 +329,396 @@ karyam lx_float_str(txt: vakyam) -> vakyam {
     pratigaccha out;
 }
 
+// Lexer Agni (amorçage selfhost) : deux formes du même analyseur.
+//   - `mukhyam` : mode flux historique (imprime les jetons) — filet de
+//     `selfhost/check-lexer.sh`, inchangé.
+//   - `lx_lex_table` : même analyse, rend une table de jetons
+//     (PLAN_SELFHOST_PARSER, étape 2) — `kind/start/end/line/col/val/strs`
+//     en piles propres, positions ligne/colonne en caractères.
+// Erreurs lexicales : non reproduites (même comportement que le flux) ;
+// les fichiers rejetés par le lexer Rust sont écartés des deux tests.
+
+rupam Jetons {
+    kind: shreni[purnanka],
+    start: shreni[purnanka],
+    end: shreni[purnanka],
+    line: shreni[purnanka],
+    col: shreni[purnanka],
+    val: shreni[purnanka],
+    strs: shreni[vakyam],
+    n: purnanka,
+}
+
+// Le corps historique ci-dessus reste en mode flux pour check-lexer.sh ;
+// ci-dessous, la même analyse range les jetons dans des piles propres.
+// Position : ligne/colonne suivies octet par octet (colonne en caractères).
+karyam lx_char_len(b: u8) -> purnanka {
+    yadi (b < 128) { pratigaccha 1; }
+    yadi (b < 224) { pratigaccha 2; }
+    yadi (b < 240) { pratigaccha 3; }
+    pratigaccha 4;
+}
+
+karyam lx_lex_table(data: shreni[u8]) -> Jetons {
+    mana n: purnanka = data.dairghyam();
+    mana kind: shreni[purnanka] = [];
+    mana start: shreni[purnanka] = [];
+    mana end: shreni[purnanka] = [];
+    mana tline: shreni[purnanka] = [];
+    mana tcol: shreni[purnanka] = [];
+    mana tval: shreni[purnanka] = [];
+    mana strs: shreni[vakyam] = [];
+    parivartya i: purnanka = 0;
+    parivartya ln: purnanka = 1;
+    parivartya cl: purnanka = 1;
+    yavat (i < n) {
+        mana b: u8 = data[i];
+        mana s0: purnanka = i;
+        mana l0: purnanka = ln;
+        mana c0: purnanka = cl;
+        yadi (b == 32 || b == 9 || b == 13 || b == 10) {
+            yadi (b == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
+            i = i + 1;
+        }
+        anyatha yadi (b == 47 && i + 1 < n && data[i + 1] == 47) {
+            // Commentaire de ligne : jusqu'au '\n' inclus (le lexer Rust
+            // consomme le '\n' puis continue).
+            yavat (i < n) {
+                mana cb: u8 = data[i];
+                i = i + lx_char_len(cb);
+                yadi (cb == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
+                yadi (cb == 10) { break; }
+            }
+        }
+        anyatha yadi (b == 47 && i + 1 < n && data[i + 1] == 42) {
+            i = i + 2; cl = cl + 2;
+            parivartya closed: satyam = mithya;
+            yavat (i < n && !closed) {
+                yadi (data[i] == 42 && i + 1 < n && data[i + 1] == 47) {
+                    i = i + 2; cl = cl + 2; closed = satyam;
+                } anyatha {
+                    mana cb2: u8 = data[i];
+                    i = i + lx_char_len(cb2);
+                    yadi (cb2 == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
+                }
+            }
+        }
+        anyatha yadi (b == 34) {
+            i = i + 1; cl = cl + 1;
+            mana sv: shreni[u8] = [];
+            parivartya done_s: satyam = mithya;
+            yavat (!done_s && i < n) {
+                yadi (data[i] == 34) { done_s = satyam; i = i + 1; cl = cl + 1; }
+                anyatha yadi (data[i] == 92 && i + 1 < n) {
+                    mana e: u8 = data[i + 1];
+                    yadi (e == 110) { sv.yojaya(10); i = i + 2; cl = cl + 2; }
+                    anyatha yadi (e == 116) { sv.yojaya(9); i = i + 2; cl = cl + 2; }
+                    anyatha yadi (e == 114) { sv.yojaya(13); i = i + 2; cl = cl + 2; }
+                    anyatha yadi (e == 48) { sv.yojaya(0); i = i + 2; cl = cl + 2; }
+                    anyatha yadi (e == 120 && i + 3 < n) {
+                        sv.yojaya(((lx_hex(data[i + 2]) * 16) + lx_hex(data[i + 3])) as u8);
+                        i = i + 4; cl = cl + 4;
+                    }
+                    anyatha { sv.yojaya(e); i = i + 2; cl = cl + 2; }
+                }
+                anyatha {
+                    mana sb: u8 = data[i];
+                    sv.yojaya(sb);
+                    i = i + lx_char_len(sb);
+                    yadi (sb == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
+                }
+            }
+            kind.yojaya(6); start.yojaya(s0); end.yojaya(i);
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(sv);
+        }
+        anyatha yadi (b == 39) {
+            i = i + 1; cl = cl + 1;
+            parivartya v: purnanka = 0;
+            yadi (i < n && data[i] == 92 && i + 1 < n) {
+                mana e2: u8 = data[i + 1];
+                yadi (e2 == 110) { v = 10; i = i + 2; cl = cl + 2; }
+                anyatha yadi (e2 == 116) { v = 9; i = i + 2; cl = cl + 2; }
+                anyatha yadi (e2 == 114) { v = 13; i = i + 2; cl = cl + 2; }
+                anyatha yadi (e2 == 48) { v = 0; i = i + 2; cl = cl + 2; }
+                anyatha yadi (e2 == 120 && i + 3 < n) {
+                    v = (lx_hex(data[i + 2]) * 16) + lx_hex(data[i + 3]);
+                    i = i + 4; cl = cl + 4;
+                }
+                anyatha { v = e2 as purnanka; i = i + 2; cl = cl + 2; }
+            }
+            anyatha yadi (i < n) { v = data[i] as purnanka; i = i + 1; cl = cl + 1; }
+            yadi (i < n && data[i] == 39) { i = i + 1; cl = cl + 1; }
+            kind.yojaya(2); start.yojaya(s0); end.yojaya(i);
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(v); strs.yojaya("");
+        }
+        anyatha yadi (lx_digit(b) || (b == 224 && i + 2 < n && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175)) {
+            yadi (b == 48 && i + 1 < n && (data[i + 1] == 120 || data[i + 1] == 88)) {
+                i = i + 2; cl = cl + 2;
+                parivartya acc_h: u64 = 0;
+                parivartya ovf_h: satyam = mithya;
+                parivartya done_h: satyam = mithya;
+                yavat (!done_h && i < n) {
+                    mana hb: u8 = data[i];
+                    parivartya hv: purnanka = -1;
+                    yadi (hb >= 48 && hb <= 57) { hv = (hb - 48) as purnanka; }
+                    anyatha yadi (hb >= 97 && hb <= 102) { hv = (hb - 87) as purnanka; }
+                    anyatha yadi (hb >= 65 && hb <= 70) { hv = (hb - 55) as purnanka; }
+                    anyatha yadi (hb == 95) { hv = -2; }
+                    yadi (hv == -1) { done_h = satyam; } anyatha {
+                        yadi (hv >= 0 && !ovf_h) {
+                            yadi (acc_h > (1152921504606846975 as u64)) { ovf_h = satyam; } anyatha {
+                                acc_h = (acc_h * (16 as u64)) + (hv as u64);
+                            }
+                        }
+                        i = i + 1; cl = cl + 1;
+                    }
+                }
+                parivartya vk_h: purnanka = 2;
+                yadi (ovf_h || acc_h > (9223372036854775807 as u64)) { vk_h = 3; }
+                yadi (acc_h == (9223372036854775807 as u64) + (1 as u64) && !ovf_h) { vk_h = 4; }
+                kind.yojaya(vk_h); start.yojaya(s0); end.yojaya(i);
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc_h as purnanka); strs.yojaya("");
+            } anyatha {
+                mana txt: shreni[u8] = [];
+                parivartya acc: u64 = 0;
+                parivartya ovf: satyam = mithya;
+                parivartya isfloat: satyam = mithya;
+                parivartya done_d: satyam = mithya;
+                yavat (!done_d && i < n) {
+                    mana db: u8 = data[i];
+                    yadi (lx_digit(db)) {
+                        mana dv: purnanka = (db - 48) as purnanka;
+                        txt.yojaya(db);
+                        yadi (!ovf && !isfloat) {
+                            yadi (acc > (1844674407370955161 as u64) || (acc == (1844674407370955161 as u64) && dv > 5)) { ovf = satyam; } anyatha {
+                                acc = (acc * (10 as u64)) + (dv as u64);
+                            }
+                        }
+                        i = i + 1; cl = cl + 1;
+                    }
+                    anyatha yadi (db == 224 && i + 2 < n && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175) {
+                        mana dv2: purnanka = (data[i + 2] - 166) as purnanka;
+                        txt.yojaya((48 + dv2) as u8);
+                        yadi (!ovf && !isfloat) {
+                            yadi (acc > (1844674407370955161 as u64) || (acc == (1844674407370955161 as u64) && dv2 > 5)) { ovf = satyam; } anyatha {
+                                acc = (acc * (10 as u64)) + (dv2 as u64);
+                            }
+                        }
+                        i = i + 3; cl = cl + 1;
+                    }
+                    anyatha yadi (db == 95) { i = i + 1; cl = cl + 1; }
+                    anyatha { done_d = satyam; }
+                }
+                yadi (i < n && data[i] == 46 && i + 1 < n && (lx_digit(data[i + 1]) || (data[i + 1] == 224 && i + 3 < n && data[i + 2] == 165 && data[i + 3] >= 166 && data[i + 3] <= 175))) {
+                    isfloat = satyam;
+                    txt.yojaya(46);
+                    i = i + 1; cl = cl + 1;
+                    parivartya done_f: satyam = mithya;
+                    yavat (!done_f && i < n) {
+                        mana fb: u8 = data[i];
+                        yadi (lx_digit(fb)) { txt.yojaya(fb); i = i + 1; cl = cl + 1; }
+                        anyatha yadi (fb == 224 && i + 2 < n && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175) {
+                            txt.yojaya((48 + (data[i + 2] - 166)) as u8);
+                            i = i + 3; cl = cl + 1;
+                        }
+                        anyatha yadi (fb == 95) { i = i + 1; cl = cl + 1; }
+                        anyatha { done_f = satyam; }
+                    }
+                }
+                yadi (i < n && (data[i] == 101 || data[i] == 69)) {
+                    isfloat = satyam;
+                    txt.yojaya(data[i]);
+                    i = i + 1; cl = cl + 1;
+                    yadi (i < n && (data[i] == 43 || data[i] == 45)) {
+                        txt.yojaya(data[i]);
+                        i = i + 1; cl = cl + 1;
+                    }
+                    parivartya done_e: satyam = mithya;
+                    yavat (!done_e && i < n) {
+                        mana eb: u8 = data[i];
+                        yadi (lx_digit(eb)) { txt.yojaya(eb); i = i + 1; cl = cl + 1; }
+                        anyatha yadi (eb == 224 && i + 2 < n && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175) {
+                            txt.yojaya((48 + (data[i + 2] - 166)) as u8);
+                            i = i + 3; cl = cl + 1;
+                        }
+                        anyatha yadi (eb == 95) { i = i + 1; cl = cl + 1; }
+                        anyatha { done_e = satyam; }
+                    }
+                }
+                yadi (isfloat) {
+                    kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(txt);
+                } anyatha {
+                    parivartya vk2: purnanka = 2;
+                    yadi (ovf || acc > (9223372036854775807 as u64)) { vk2 = 3; }
+                    yadi (acc == (9223372036854775807 as u64) + (1 as u64) && !ovf) { vk2 = 4; }
+                    kind.yojaya(vk2); start.yojaya(s0); end.yojaya(i);
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc as purnanka); strs.yojaya("");
+                }
+            }
+        }
+        anyatha yadi (b == 224 && i + 2 < n && data[i + 1] == 165 && (data[i + 2] == 164 || data[i + 2] == 165)) {
+            i = i + 3; cl = cl + 1;
+            kind.yojaya(102); start.yojaya(s0); end.yojaya(i);
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+        }
+        anyatha yadi (lx_alpha(b)) {
+            parivartya start2: purnanka = i;
+            yavat (i < n && (lx_alpha(data[i]) || lx_digit(data[i])) && !(data[i] == 224 && i + 2 < n && data[i + 1] == 165 && (data[i + 2] == 164 || data[i + 2] == 165))) {
+                mana wb: u8 = data[i];
+                i = i + lx_char_len(wb);
+                cl = cl + 1;
+            }
+            mana word: vakyam = data[start2..i];
+            yadi (word.dairghyam() == 1 && word[0] == 95) {
+                kind.yojaya(64); start.yojaya(s0); end.yojaya(i);
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+            }
+            anyatha yadi (word == "as" && i < n && data[i] == 33) {
+                i = i + 1; cl = cl + 1;
+                kind.yojaya(75); start.yojaya(s0); end.yojaya(i);
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+            }
+            anyatha {
+                mana kname: vakyam = lx_keyword(word);
+                mana code: purnanka = lx_kind_code(kname);
+                yadi (code == 0) {
+                    kind.yojaya(1); start.yojaya(s0); end.yojaya(i);
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(word);
+                } anyatha {
+                    kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                }
+            }
+        }
+        anyatha {
+            // Opérateurs multi-caractères d'abord, puis simples.
+            parivartya adv: purnanka = 0;
+            parivartya code: purnanka = 0;
+            yadi (b == 61 && i + 1 < n && data[i + 1] == 61) { code = 56; adv = 2; }
+            anyatha yadi (b == 33 && i + 1 < n && data[i + 1] == 61) { code = 57; adv = 2; }
+            anyatha yadi (b == 60 && i + 1 < n && data[i + 1] == 61) { code = 59; adv = 2; }
+            anyatha yadi (b == 62 && i + 1 < n && data[i + 1] == 61) { code = 61; adv = 2; }
+            anyatha yadi (b == 60 && i + 2 < n && data[i + 1] == 60 && data[i + 2] == 61) { code = 84; adv = 3; }
+            anyatha yadi (b == 62 && i + 2 < n && data[i + 1] == 62 && data[i + 2] == 61) { code = 85; adv = 3; }
+            anyatha yadi (b == 60 && i + 1 < n && data[i + 1] == 60) { code = 72; adv = 2; }
+            anyatha yadi (b == 62 && i + 1 < n && data[i + 1] == 62) { code = 73; adv = 2; }
+            anyatha yadi (b == 38 && i + 1 < n && data[i + 1] == 38) { code = 66; adv = 2; }
+            anyatha yadi (b == 124 && i + 1 < n && data[i + 1] == 124) { code = 65; adv = 2; }
+            anyatha yadi (b == 61 && i + 1 < n && data[i + 1] == 62) { code = 62; adv = 2; }
+            anyatha yadi (b == 58 && i + 1 < n && data[i + 1] == 58) { code = 63; adv = 2; }
+            anyatha yadi (b == 46 && i + 2 < n && data[i + 1] == 46 && data[i + 2] == 61) { code = 98; adv = 3; }
+            anyatha yadi (b == 46 && i + 1 < n && data[i + 1] == 46) { code = 97; adv = 2; }
+            anyatha yadi (b == 43 && i + 1 < n && data[i + 1] == 61) { code = 76; adv = 2; }
+            anyatha yadi (b == 45 && i + 1 < n && data[i + 1] == 61) { code = 77; adv = 2; }
+            anyatha yadi (b == 42 && i + 1 < n && data[i + 1] == 61) { code = 78; adv = 2; }
+            anyatha yadi (b == 47 && i + 1 < n && data[i + 1] == 61) { code = 79; adv = 2; }
+            anyatha yadi (b == 37 && i + 1 < n && data[i + 1] == 61) { code = 80; adv = 2; }
+            anyatha yadi (b == 38 && i + 1 < n && data[i + 1] == 61) { code = 81; adv = 2; }
+            anyatha yadi (b == 124 && i + 1 < n && data[i + 1] == 61) { code = 82; adv = 2; }
+            anyatha yadi (b == 94 && i + 1 < n && data[i + 1] == 61) { code = 83; adv = 2; }
+            anyatha yadi (b == 43 && i + 1 < n && data[i + 1] == 43) { code = 86; adv = 2; }
+            anyatha yadi (b == 45 && i + 1 < n && data[i + 1] == 45) { code = 87; adv = 2; }
+            anyatha yadi (b == 45 && i + 1 < n && data[i + 1] == 62) { code = 103; adv = 2; }
+            anyatha yadi (b == 46 && i + 2 < n && data[i + 1] == 61 && data[i + 2] == 61) { code = 100; adv = 3; }
+            anyatha yadi (b == 46 && i + 2 < n && data[i + 1] == 61 && data[i + 2] == 33 && data[i + 3] == 61) { code = 101; adv = 3; }
+            anyatha yadi (b == 46 && i + 1 < n && data[i + 1] == 61) { code = 99; adv = 2; }
+            anyatha yadi (b == 43) { code = 50; adv = 1; }
+            anyatha yadi (b == 45) { code = 51; adv = 1; }
+            anyatha yadi (b == 42) { code = 52; adv = 1; }
+            anyatha yadi (b == 47) { code = 53; adv = 1; }
+            anyatha yadi (b == 37) { code = 54; adv = 1; }
+            anyatha yadi (b == 61) { code = 55; adv = 1; }
+            anyatha yadi (b == 60) { code = 58; adv = 1; }
+            anyatha yadi (b == 62) { code = 60; adv = 1; }
+            anyatha yadi (b == 38) { code = 67; adv = 1; }
+            anyatha yadi (b == 124) { code = 68; adv = 1; }
+            anyatha yadi (b == 61) { code = 55; adv = 1; }
+            anyatha yadi (b == 94) { code = 69; adv = 1; }
+            anyatha yadi (b == 126) { code = 70; adv = 1; }
+            anyatha yadi (b == 33) { code = 71; adv = 1; }
+            anyatha yadi (b == 63) { code = 104; adv = 1; }
+            anyatha yadi (b == 46) { code = 96; adv = 1; }
+            anyatha yadi (b == 40) { code = 88; adv = 1; }
+            anyatha yadi (b == 41) { code = 89; adv = 1; }
+            anyatha yadi (b == 91) { code = 92; adv = 1; }
+            anyatha yadi (b == 93) { code = 93; adv = 1; }
+            anyatha yadi (b == 123) { code = 90; adv = 1; }
+            anyatha yadi (b == 125) { code = 91; adv = 1; }
+            anyatha yadi (b == 44) { code = 94; adv = 1; }
+            anyatha yadi (b == 58) { code = 95; adv = 1; }
+            anyatha yadi (b == 59) { code = 102; adv = 1; }
+            anyatha yadi (b == 35) { code = 0; adv = 1; }
+            anyatha yadi (b == 64) { code = 0; adv = 1; }
+            yadi (code > 0) {
+                i = i + adv; cl = cl + adv;
+                kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+            } anyatha {
+                i = i + lx_char_len(b); cl = cl + 1;
+            }
+        }
+    }
+    kind.yojaya(7); start.yojaya(i); end.yojaya(i);
+    tline.yojaya(ln); tcol.yojaya(cl); tval.yojaya(-1); strs.yojaya("");
+    pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam() };
+}
+
+// Nom de jeton imprimé par le flux (`lx_keyword`) → code. 0 si humain.
+karyam lx_kind_code(name: vakyam) -> purnanka {
+    yadi (name == "Karyam") { pratigaccha 8; }
+    yadi (name == "Mukhyam") { pratigaccha 9; }
+    yadi (name == "Bahyam") { pratigaccha 10; }
+    yadi (name == "Purnanka") { pratigaccha 11; }
+    yadi (name == "Dashamsha") { pratigaccha 12; }
+    yadi (name == "Vakya") { pratigaccha 13; }
+    yadi (name == "Shunyam") { pratigaccha 14; }
+    yadi (name == "Mana") { pratigaccha 15; }
+    yadi (name == "Parivartya") { pratigaccha 16; }
+    yadi (name == "Yadi") { pratigaccha 17; }
+    yadi (name == "Tarhi") { pratigaccha 18; }
+    yadi (name == "Anyatha") { pratigaccha 19; }
+    yadi (name == "Yavat") { pratigaccha 20; }
+    yadi (name == "Prati") { pratigaccha 21; }
+    yadi (name == "Anu") { pratigaccha 22; }
+    yadi (name == "Pratigaccha") { pratigaccha 23; }
+    yadi (name == "Mudraya") { pratigaccha 24; }
+    yadi (name == "Tyaj") { pratigaccha 25; }
+    yadi (name == "Punah") { pratigaccha 26; }
+    yadi (name == "Satyam") { pratigaccha 27; }
+    yadi (name == "Mithya") { pratigaccha 28; }
+    yadi (name == "Rupam") { pratigaccha 29; }
+    yadi (name == "Dharma") { pratigaccha 30; }
+    yadi (name == "Sadhayati") { pratigaccha 31; }
+    yadi (name == "Idam") { pratigaccha 32; }
+    yadi (name == "Jati") { pratigaccha 33; }
+    yadi (name == "Pariksha") { pratigaccha 34; }
+    yadi (name == "Kshetram") { pratigaccha 35; }
+    yadi (name == "Shreni") { pratigaccha 36; }
+    yadi (name == "Asamakalika") { pratigaccha 37; }
+    yadi (name == "Pratikshasva") { pratigaccha 38; }
+    yadi (name == "Nadi") { pratigaccha 39; }
+    yadi (name == "Preshaya") { pratigaccha 40; }
+    yadi (name == "Svikuru") { pratigaccha 41; }
+    yadi (name == "Samarpana") { pratigaccha 42; }
+    yadi (name == "Ayaata") { pratigaccha 43; }
+    yadi (name == "Namespace") { pratigaccha 44; }
+    yadi (name == "Nityam") { pratigaccha 45; }
+    yadi (name == "Prakara") { pratigaccha 46; }
+    yadi (name == "Nishchayam") { pratigaccha 47; }
+    yadi (name == "Matra") { pratigaccha 48; }
+    yadi (name == "Visthapanam") { pratigaccha 49; }
+    yadi (name == "As") { pratigaccha 74; }
+    yadi (name == "Guard") { pratigaccha 105; }
+    yadi (name == "Defer") { pratigaccha 106; }
+    yadi (name == "Gupta") { pratigaccha 107; }
+    yadi (name == "Vidhi") { pratigaccha 108; }
+    yadi (name == "Global") { pratigaccha 109; }
+    yadi (name == "Prakata") { pratigaccha 110; }
+    yadi (name == "Null") { pratigaccha 111; }
+    pratigaccha 0;
+}
+
 karyam mukhyam() -> purnanka {
     mana argv: shreni[vakyam] = args();
     yadi (argv.dairghyam() < 2) {
