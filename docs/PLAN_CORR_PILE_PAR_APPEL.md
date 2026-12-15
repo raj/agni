@@ -25,7 +25,7 @@
 | **D2. Runtime** | `agni_stack_reclaim(mark)` : ramène le sommet commun à `mark`, sans dépiler les marques de `क्षेत्र` ni joindre les tâches. | `agni_stack_restore` dépile les marques et joint les tâches (`runtime/runtime.c:546-575`), ce qui change la concurrence à chaque tour. `agni_stack_set_top_id(0, mark)` est correct mais son contrat est celui des piles croissantes ; un helper nommé est plus lisible. |
 | **D3. Sûreté** | Sonde statique : re-vérifier le corps à `env.level + 1` dans un `Env` cloné et un `FnCtx` jetable, comme `क्षेत्र` (`typechecker.rs:6938-6945`). Si elle passe, marquer ; sinon, ignorer **silencieusement**. | Analyse instruction par instruction, ou annotation source. La sonde réutilise l'échappement existant, ne change aucun diagnostic et peut refuser des boucles sûres, jamais accepter une boucle dangereuse. |
 | **D4. Boucles** | `यावत्` : marque avant la première condition. `प्रति` : marque après l'itérable (évalué une fois), avant le premier test. Récupérer au retour au test (`पुनः`, fin de corps) et dans le bloc de sortie (condition fausse, `त्यज`). | Seulement en fin de corps : la dernière condition et `त्यज` gardent leurs allocations. Le mark unique par boucle couvre tous les chemins ; `end_lbl` rend l'appel idempotent. |
-| **D5. Épilogue** | Mémoriser le sommet d'entrée des fonctions **`FnKind::Normal` uniquement** (`ctx.reclaim_top`), puis récupérer avant chaque `ret` si `!ty_holds_ds(ret)` et si le résumé est propre (`!fresh && !leak_fresh && !leak_args`). Exclure `FnKind::Task` (corps généré au milieu de la fonction parente, `current_fn_key` hérité de l'enclosing — un lookup de hint y matcherait à tort) et `FnKind::Main` (le processus sort, aucun gain). | Sans condition, une fonction qui rend une `श्रेणी` ou range une allocation fraîche dans un argument de l'appelant libérerait une valeur vivante. La promotion DS (`codegen.rs:3810-3873`) ramène déjà le résultat à `entry_top` et tronque le reste : ne jamais récupérer dans ces chemins. |
+| **D5. Épilogue** | Mémoriser le sommet d'entrée des fonctions **`FnKind::Normal` uniquement** (`ctx.reclaim_top`, lu **après** le prologue — une fonction `export` y lance `agni_init()` et les globales du thread), puis récupérer avant chaque `ret` si `!ty_holds_ds(ret)` et si le résumé est propre : `!fresh && !leak_fresh && !leak_args && !unknown_mut`, ni `push_fields` ni `shrink_fields` (un appelé qui étend un conteneur de l'appelant range un backing neuf dans son objet), et `may_allocate` (une fonction scalaire pure ne paie aucun appel). Exclure `FnKind::Task` (corps généré au milieu de la fonction parente, `current_fn_key` hérité de l'enclosing — un lookup de hint y matcherait à tort) et `FnKind::Main` (le processus sort, aucun gain). | Sans condition, une fonction qui rend une `श्रेणी` ou range une allocation fraîche dans un argument de l'appelant libérerait une valeur vivante. La promotion DS (`codegen.rs:3810-3873`) ramène déjà le résultat à `entry_top` et tronque le reste : ne jamais récupérer dans ces chemins. |
 | **D6. `regex_find(var, var)`** | Vague 1 : ne pas toucher aux résumés. La boucle avec `pat`/`txt` locaux reste non récupérée (2,04 Mo), car `regex_find` a `leak_fresh` et `leak_args` à vrai. Consigner la limite dans `CORRECTIONS.md`. | Raffiner `Summary` en distinguant fuite vers `इदम्` et fuite vers un argument : bon correctif de fond, mais il touche tous les sites de `store_check` et les diagnostics. À ouvrir dans un plan séparé. |
 | **D7. `TODO.md`** | Ne pas ajouter ni supprimer de ligne : les plans `docs/PLAN_P2*.md` citent ses numéros. Clore dans `CORRECTIONS.md` §7 et le « Bilan ». | Ajouter une case décale les lignes 246/247/270/272/306/316/317/384-387 citées ailleurs. Si indispensable, modifier le texte d'une ligne existante sans changer le nombre de lignes. |
 
@@ -200,10 +200,17 @@ dans un contexte jetable.
   `:1795`, hors `check_block`), mais si un futur `warn_at` devient
   atteignable depuis `check_block`/`check_condition`, drainer/supprimer
   les warnings émis pendant la sonde (file globale `diag.rs:58-66`).
-- [x] Filtre de coût recommandé : ne pas marquer une boucle sans appel,
-  sans littéral de `श्रेणी`/`वाक्यम्`, sans `yojaya` et sans déclaration
-  d'un type qui porte du DS. Une boucle arithmétique chaude ne doit pas
-  payer un appel par tour.
+- [x] Filtre de coût : ne pas marquer une boucle qui n'alloue pas sur la
+  pile commune au-dessus d'une marque. Une boucle arithmétique chaude ne
+  doit pas payer un appel par tour. Implémenté par un balayage unique par
+  corps (`AllocScan`) qui relève les allocations directes (builtin
+  allouant, littéral composé, concaténation `+` dont un opérande est une
+  chaîne — littéral, ou variable/champ/élément typé quand l'`Env` est
+  disponible, déclaration DS) et les bords du graphe d'appels (fonctions
+  par nom résolu, méthodes par nom : la table des méthodes builtin est
+  fermée), puis une worklist « peut allouer » (`may_allocate`), linéaire.
+  Une boucle dont toutes les allocations sont enfermées dans des
+  `क्षेत्र` n'est pas marquée : leur sortie ramène déjà le sommet.
 - [x] Après le point fixe (`typechecker.rs:3059-3153`), collecter les
   fonctions dont le résumé vérifie `!fresh && !leak_fresh &&
   !leak_args`, avec la clé codegen (`fn_key` ou
@@ -448,6 +455,18 @@ fichiers attendus.
   d'échappement. C'est le contrat actuel des `extern fn`
   (`TODO.md:316-317`) ; le plan ne le change pas, mais le noter si un cas
   concret apparaît.
+- **Conservatisme assumé (récupérations perdues, jamais un danger).**
+  La sonde refuse : (1) toute valeur DS rangée dans un emplacement
+  extérieur à l'itération, même quand elle pointe déjà dehors
+  (`outer = param`) — faute de distinguer son stockage de la conversion
+  tranche→`vakyam` au stockage ; (2) tout appel à un appelé aux
+  `push_fields`/`shrink_fields` non vides ou `unknown_mut` (appel
+  indirect), même quand le receveur et les arguments sont locaux à
+  l'itération ; (3) toute boucle contenant `असमकालिक` ou un
+  `yojaya`/`resize` direct sur une racine extérieure. Au niveau
+  fonction, la concaténation `variable + variable` n'est vue que pour
+  les boucles (l'`Env` y est disponible) : une fonction dont c'est la
+  seule allocation n'a pas d'épilogue.
 
 ## Critères de clôture
 
@@ -480,18 +499,22 @@ fichiers attendus.
 > - **Mesures** : `vakya.ag` 479 998 → 0 ; `regex.ag` 2 360 000 → 0 ;
 >   `once.ag` 22 → 0 (O0 et O2) ; témoins `क्षेत्र` toujours 0 ;
 >   `regex_var.ag` 2 040 000 inchangé (D6), refus `क्षेत्र` inchangé.
->   A/B `benches/` (binaire release, min de 7) : `loop_arith`
->   266 → 265 ms, `string_concat` 68 → 25 ms, `array_push` 134 → 132 ms,
->   `scope_alloc` 91 → 100 ms (+10 %, une récupération de boucle en
->   plus des restaurations `क्षेत्र` existantes ; accepté).
+>   A/B `benches/` (binaire release, min de 9 lancements entrelacés,
+>   après revue) : `loop_arith` 288 → 275 ms, `string_concat` 80 → 27 ms,
+>   `array_push` 143 → 144 ms, `scope_alloc` 96 → 98 ms ; motif
+>   « fonction scalaire appelant une méthode triviale » : 246 → 251 ms
+>   (le commit initial régressait à 617 ms, voir Revue).
 > - **Tests ajoutés** : 9 programmes `tests/programs/run/reclaim_*.ag`
 >   (+ `.stdout`, O0 et O2 via e2e) ; 2 tests typeur
 >   (`test_reclaim_probe_marks_safe_loop_only`,
->   `test_reclaim_function_hints_follow_summaries`) ; 1 test codegen
+>   `test_reclaim_function_hints_follow_summaries`) ; 2 tests codegen
 >   (`test_reclaim_loop_and_epilogue_ir` : boucle marquée/non marquée,
->   épilogue propre vs retour DS, corps de tâche sans récupération).
->   `cargo test` vert (381 tests unitaires + e2e), `cargo fmt --check`
->   et `cargo clippy --all-targets -- -D warnings` propres.
+>   épilogue propre vs retour DS, corps de tâche sans récupération ;
+>   `test_reclaim_export_reads_entry_top_after_init`) ; 1 test CLI
+>   (`shared_library_export_epilogue_keeps_thread_globals`).
+>   `cargo test` vert (382 tests unitaires + 23 CLI + e2e),
+>   `cargo fmt --check` et `cargo clippy --all-targets -- -D warnings`
+>   propres.
 > - **Inattendus** : deux trous de sûreté trouvés par les tests
 >   existants (`dictionary`, `dictionary_str` en O2) et couverts dans
 >   la sonde : (1) la conversion tranche→`vakyam` au moment d'un
@@ -507,6 +530,26 @@ fichiers attendus.
 >   `loop_arith` payait un épilogue par appel scalaire (+130 %) et
 >   `regex_find` (retour scalaire, temporaires internes) n'était plus
 >   récupérée.
+> - **Revue des quatre commits initiaux** (`f899f51`…`ed96bf9`), corrigée
+>   dans un cinquième : (1) **régression de sûreté** — le sommet d'entrée
+>   d'une fonction `export` était lu avant son prologue, donc avant
+>   `agni_init()` et les initialiseurs de globales du thread hôte : sur
+>   un thread C neuf, l'épilogue libérait la globale au premier retour
+>   (mesuré : `11033 1033 1033` au lieu de `11033 ×3`) ; lu maintenant
+>   après le prologue, test CLI de non-régression. (2) **Régression de
+>   performance** — toute méthode utilisateur hors de la liste des
+>   accesseurs était supposée allouer, donc un épilogue (deux appels
+>   runtime) sur toute fonction scalaire en appelant une, inliné dans
+>   les boucles chaudes : +150 % sur le motif ; les méthodes se résolvent
+>   maintenant par nom dans le graphe d'appels. (3) **Précision** — la
+>   concaténation avec une variable n'était pas reconnue comme
+>   allocation (640 001 octets pour 40 000 tours) ; reconnue via le type
+>   des opérandes. (4) Récupération redondante quand toutes les
+>   allocations du corps sont dans des `क्षेत्र` (`scope_alloc` +19 %
+>   → neutre). (5) `compute_may_allocate` en worklist linéaire, plus de
+>   clone du corps pour détecter `असमकालिक`, `CheckedInfo`/
+>   `FrontendInfo` en structs nommées, docs rattachées à la bonne
+>   fonction.
 > - **Reste** : raffinement des résumés `इदम्`/arguments pour
 >   `regex_var.ag` (plan séparé, D6) ; cas `rupam` + `yojaya` à
->   vérifier ; `scope_alloc` +10 % de benchmark à surveiller.
+>   vérifier ; conservatisme listé ci-dessus (« Risques »).
