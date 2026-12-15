@@ -822,7 +822,9 @@ pub enum SymbolRoot {
 /// point du programme concerné. Les spans sont des offsets octets `diag::Span`
 /// valides pour le source juste vérifié (`file == 0` pour le document principal).
 /// `decl_span == Span::NONE` : déclaration sans span source exploitable
-/// (paramètre, liaison de motif, globale…) — l'usage seul reste utilisable.
+/// (`इदम्`, liaison de motif `परीक्ष`, poignée de tâche, variable capturée
+/// par une tâche…) — l'usage seul reste utilisable. Paramètres, locales et
+/// globales portent le span de leur déclaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SymbolInfo {
     pub name: String,

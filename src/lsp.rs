@@ -983,9 +983,12 @@ impl LspState {
     }
 
     /// Renommage exact (refactoring) : ne renomme que les occurrences du
-    /// groupe du typeur (même déclaration, même portée). Refusé (null) pour
-    /// les déclarations sans span source (paramètres, motifs) plutôt que de
-    /// renommer textuellement au risque de toucher une homonyme.
+    /// groupe du typeur (même déclaration, même portée) : locales et
+    /// paramètres, déclaration comprise. Refusé (null) pour les déclarations
+    /// sans span source exploitable (liaisons de motif `परीक्ष`, `इदम्`,
+    /// poignée de tâche…) et pour celles déclarées dans un autre fichier
+    /// (globales importées), plutôt que de renommer textuellement au risque
+    /// de toucher une homonyme.
     fn rename(&mut self, params: Option<&Value>) -> Value {
         let Some((uri, text, offset)) = self.doc_at(params) else {
             return Value::Null;
