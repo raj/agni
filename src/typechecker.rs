@@ -841,8 +841,22 @@ pub struct SymbolInfo {
     pub scope: String,
 }
 
-/// Symboles vérifiés et spans BCE prouvés, rendus par le typage complet.
-pub type CheckedInfo = (Vec<SymbolInfo>, HashSet<(String, Span)>);
+/// Hints de récupération de Data Stack (PLAN_CORR_PILE_PAR_APPEL) :
+/// boucles dont le corps sondé ne laisse échapper aucune allocation
+/// au-delà de l'itération, et fonctions propres (résumé non fuyant)
+/// dont l'épilogue peut rendre la pile commune au sommet d'entrée.
+#[derive(Debug, Clone, Default)]
+pub struct ReclaimHints {
+    /// `(clé de fonction concrète, span du stmt de boucle)` récupérables.
+    pub loops: HashSet<(String, Span)>,
+    /// Clés codegen des fonctions/méthodes au résumé propre
+    /// (`!fresh && !leak_fresh && !leak_args && !unknown_mut`).
+    pub functions: HashSet<String>,
+}
+
+/// Symboles vérifiés, spans BCE prouvés et hints de récupération,
+/// rendus par le typage complet.
+pub type CheckedInfo = (Vec<SymbolInfo>, HashSet<(String, Span)>, ReclaimHints);
 
 #[derive(Debug, Clone)]
 struct VarInfo {
@@ -1580,6 +1594,7 @@ fn collect_container_views(stmts: &[Statement]) -> Vec<(FieldPath, usize)> {
 }
 
 /// Contexte du corps en cours de vérification (fonction, méthode ou tâche).
+#[derive(Clone)]
 struct FnCtx {
     kind: CtxKind,
     ret_type: Type,
@@ -1600,6 +1615,10 @@ struct FnCtx {
     param_index: HashMap<String, usize>,
     /// Dans un corps `स्थगितम्` (defer) : `प्रतिगच्छ` y est interdit.
     in_defer: bool,
+    /// Vérification jetable de la sonde de récupération par itération
+    /// (PLAN_CORR_PILE_PAR_APPEL) : aucun hint n'est enregistré, les
+    /// effets `symbols`/`proven_bounds` sont restaurés par l'appelant.
+    probing: bool,
     /// Fichier du corps en cours de vérification (visibilité).
     file: u32,
     /// Marqueur `recursive` (P3) de la fonction courante.
@@ -1690,6 +1709,16 @@ pub struct TypeChecker {
     /// Spans d'indexation prouvés en bornes par le flot (BCE) : transmis au
     /// codegen qui supprime le contrôle correspondant.
     proven_bounds: std::cell::RefCell<HashSet<(String, Span)>>,
+    /// Boucles récupérables par itération prouvées par la sonde
+    /// (PLAN_CORR_PILE_PAR_APPEL) : `(fonction concrète, span du stmt)`.
+    /// Vidée à chaque tour du point fixe, comme `symbols`/`proven_bounds`.
+    reclaim_loops: std::cell::RefCell<HashSet<(String, Span)>>,
+    /// « Peut allouer sur la pile commune » par fonction/méthode,
+    /// calculé en point fixe avant les corps (PLAN_CORR_PILE_PAR_APPEL) :
+    /// filtre fin de la sonde et des épilogues — un wrapper autour d'un
+    /// allocateur (ex. `regex_find`, qui rend un scalaire) compte,
+    /// une fonction scalaire pure (`calc`) non.
+    may_allocate: HashMap<String, bool>,
     /// Compilation `--shared` (P3) : `main` devient optionnel.
     allow_no_main: bool,
 }
@@ -1747,6 +1776,8 @@ impl TypeChecker {
             summaries: HashMap::new(),
             symbols: std::cell::RefCell::new(Vec::new()),
             proven_bounds: std::cell::RefCell::new(HashSet::new()),
+            reclaim_loops: std::cell::RefCell::new(HashSet::new()),
+            may_allocate: HashMap::new(),
             allow_no_main: false,
         }
     }
@@ -1775,7 +1806,8 @@ impl TypeChecker {
     /// LSP). Les occurrences sont triées et dédoublonnées : la vérification
     /// par point fixe revérifie les corps, seul le dernier passage compte.
     pub fn check_concrete_with_symbols(self, program: &Program) -> Result<Vec<SymbolInfo>, Diag> {
-        self.check_concrete_with_info(program).map(|(syms, _)| syms)
+        self.check_concrete_with_info(program)
+            .map(|(syms, _, _)| syms)
     }
 
     /// Comme [`TypeChecker::check_concrete_with_symbols`], mais rend en plus
@@ -1808,7 +1840,44 @@ impl TypeChecker {
             later.span == earlier.span && later.name == earlier.name && later.scope == earlier.scope
         });
         let bounds = std::mem::take(&mut *self.proven_bounds.borrow_mut());
-        Ok((syms, bounds))
+        let loops = std::mem::take(&mut *self.reclaim_loops.borrow_mut());
+        // Fonctions propres pour l'épilogue (PLAN_CORR_PILE_PAR_APPEL,
+        // D5) : itérer tout le programme — un résumé propre est absent
+        // de `self.summaries` (rangé seulement si != défaut, point fixe),
+        // `summary_of` rend alors le défaut, ce qui est le cas propre.
+        let mut functions = HashSet::new();
+        // `push_fields`/`shrink_fields` non vides excluent aussi
+        // l'épilogue : étendre un champ croissant de l'appelant range
+        // un backing neuf (pile commune) dans son objet, même quand les
+        // valeurs poussées sont scalaires (`Dictionary.update`).
+        let clean = |s: &Summary| {
+            !s.fresh
+                && !s.leak_fresh
+                && !s.leak_args
+                && !s.unknown_mut
+                && s.push_fields.is_empty()
+                && s.shrink_fields.is_empty()
+        };
+        for f in &program.functions {
+            let key = fn_key(f);
+            if clean(&self.summary_of(&Callee::Func(key.clone())))
+                && self.may_allocate.get(&key).copied().unwrap_or(false)
+            {
+                functions.insert(key);
+            }
+        }
+        for impl_block in &program.impls {
+            let s_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
+            for m in &impl_block.methods {
+                let key = format!("{s_key}::{}", m.name);
+                if clean(&self.summary_of(&Callee::Method(s_key.clone(), m.name.clone())))
+                    && self.may_allocate.get(&key).copied().unwrap_or(false)
+                {
+                    functions.insert(key);
+                }
+            }
+        }
+        Ok((syms, bounds, ReclaimHints { loops, functions }))
     }
 
     // ---------------------------------------------------------------------
@@ -2888,6 +2957,7 @@ impl TypeChecker {
             container_views: Vec::new(),
             param_index: HashMap::new(),
             in_defer: false,
+            probing: false,
             file: 0,
             fn_key: String::new(),
         };
@@ -3056,7 +3126,48 @@ impl TypeChecker {
     /// Vérifie tous les corps en calculant les résumés (fraîcheur, fuite)
     /// par point fixe. Les résumés ne font que croître (monotones) : au plus
     /// 3 bits par fonction/méthode, d'où la borne sur le nombre de tours.
+    /// Point fixe « peut allouer sur la pile commune » (transitif) :
+    /// une fonction compte dès que son corps alloue directement
+    /// (builtin allouant, littéral composé, concaténation, méthode non
+    /// accessoire, déclaration DS) ou appelle (par nom résolu) une
+    /// fonction qui alloue. Monotone : au plus un tour par fonction.
+    fn compute_may_allocate(&mut self, program: &Program) {
+        let mut entries: Vec<(String, &Vec<Statement>, Option<String>)> = Vec::new();
+        for f in &program.functions {
+            entries.push((fn_key(f), &f.body, f.namespace.clone()));
+        }
+        for impl_block in &program.impls {
+            let s_key = qname(impl_block.namespace.as_deref(), &impl_block.struct_name);
+            for m in &impl_block.methods {
+                entries.push((
+                    format!("{s_key}::{}", m.name),
+                    &m.body,
+                    impl_block.namespace.clone(),
+                ));
+            }
+        }
+        self.may_allocate = entries.iter().map(|(k, _, _)| (k.clone(), false)).collect();
+        let rounds = entries.len() + 2;
+        for _ in 0..rounds {
+            let mut changed = false;
+            for (key, body, ns) in &entries {
+                if self.may_allocate.get(key).copied().unwrap_or(false) {
+                    continue;
+                }
+                self.current_namespace = ns.clone();
+                if self.reclaim_allocating_stmts(body) {
+                    self.may_allocate.insert(key.clone(), true);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
     fn check_bodies_fixpoint(&mut self, program: &Program) -> Result<(), Diag> {
+        self.compute_may_allocate(program);
         // Capacité du treillis : chaque résumé porte trois drapeaux et au plus
         // `paramètres + 2` racines rendues (une par argument, इदम्, locale).
         // Tant qu'il n'est pas stable, un tour ajoute au moins un élément.
@@ -3073,6 +3184,9 @@ impl TypeChecker {
             // Ne garder que les symboles du dernier passage stable.
             self.symbols.borrow_mut().clear();
             self.proven_bounds.borrow_mut().clear();
+            // Idem pour les hints de récupération : un tour précoce,
+            // avec des résumés encore incomplets, peut sonder à tort.
+            self.reclaim_loops.borrow_mut().clear();
             // Point fixe monotone : on repart des résumés accumulés et on
             // absorbe le calcul du tour. Une erreur de typage n'est relevée
             // qu'au passage stable : avant, un résumé encore incomplet peut
@@ -3295,6 +3409,7 @@ impl TypeChecker {
             container_views,
             param_index,
             in_defer: false,
+            probing: false,
             file,
             recursive_marked,
             checkfree,
@@ -5141,6 +5256,23 @@ impl TypeChecker {
         value_root: Option<&Root>,
         dest: &StoreDest,
     ) -> Result<(), Diag> {
+        // Sonde de récupération par itération (PLAN_CORR_PILE_PAR_APPEL) :
+        // un stockage d'une valeur porteuse de Data Stack dans un
+        // emplacement survivant à l'itération (niveau de stockage
+        // inférieur au niveau courant de la sonde) interdit la marque.
+        // Les contrôles `hi`/`all` ci-dessous ne suffisent pas seuls :
+        // la conversion d'une tranche externe en `vakyam` allouée au
+        // moment du stockage (ex. `idam.cles[j] = cur_k`) a une
+        // provenance externe (`all == 0`, juste `leak_args` en mode
+        // réel) alors que les octets vivent au-dessus de la marque et
+        // seraient libérés à la fin du tour. Les scalaires (`NONE`)
+        // restent libres — ce sont les compteurs et accumulateurs.
+        if cx.probing && c < env.level && v != Prov::NONE {
+            return Err(format!(
+                "Incohérence d'échappement : dans la sonde de récupération, un stockage de Data Stack dans {} survivrait à l'itération",
+                dest.label
+            ));
+        }
         let task_err = || match &dest.call {
             Some(f) => format!(
                 "Incohérence d'échappement : dans une tâche असमकालिक, l'appel à '{}' peut stocker une valeur pointant vers la Data Stack dans un objet capturé (visible hors de la tâche)",
@@ -5235,6 +5367,24 @@ impl TypeChecker {
         label: &str,
         call_span: Span,
     ) -> Result<(), Diag> {
+        // Sonde de récupération (PLAN_CORR_PILE_PAR_APPEL) : un appelé qui
+        // pousse/rétrécit (`yojaya`/`pop`/`clear`/`resize`) des champs
+        // croissants de son receveur ou de ses arguments — ou un appelé
+        // indirect inconnu — peut allouer un nouveau backing sur la pile
+        // commune et le ranger dans l'objet de l'appelant, au-dessus de
+        // la marque d'itération. Les drapeaux `leak_*` ne voient pas ces
+        // allocations quand les valeurs rangées sont scalaires
+        // (`Dictionary.update`) : refuser la sonde ici.
+        if cx.probing
+            && (summary.unknown_mut
+                || !summary.push_fields.is_empty()
+                || !summary.shrink_fields.is_empty())
+        {
+            return Err(format!(
+                "Incohérence d'échappement : dans la sonde de récupération, l'appel à '{}' peut étendre ou rétrécir un conteneur croissant de l'appelant",
+                label
+            ));
+        }
         if !(summary.leak_fresh || summary.leak_args) {
             return Ok(());
         }
@@ -5318,6 +5468,425 @@ impl TypeChecker {
             ));
         }
         Ok(())
+    }
+
+    /// Un appel peut-il allouer sur la pile commune chez l'appelé ?
+    /// Builtins : le drapeau `allocates` de leur signature (`copy`
+    /// inclus, spécialisé hors table). Utilisateur : résumé `fresh`
+    /// ou retour porteur de Data Stack (résolution par l'espace de
+    /// noms courant, puis nom nu). Faux négatif = récupération perdue
+    /// (sûr) ; utilisé par le filtre de coût de la sonde et par
+    /// l'éligibilité des épilogues (une fonction scalaire pure comme
+    /// `calc` de `benches/loop_arith.ag` ne paie ni sonde ni appel
+    /// d'épilogue par invocation).
+    fn reclaim_call_allocates(&self, func: &str) -> bool {
+        if let Some((b, _)) = lookup_builtin(func) {
+            return builtin_sig(b).allocates || matches!(b, Builtin::Copy);
+        }
+        let mut keys = vec![func.to_string()];
+        if let Some(ns) = &self.current_namespace {
+            keys.push(qname(Some(ns), func));
+        }
+        keys.iter().any(|k| {
+            self.may_allocate.get(k).copied().unwrap_or(false)
+                || self.summary_of(&Callee::Func(k.clone())).fresh
+                || self
+                    .functions
+                    .get(k)
+                    .is_some_and(|s| self.holds_ds(&s.return_type))
+        })
+    }
+
+    /// Filtre de coût de la sonde de récupération (PLAN_CORR_PILE_PAR_APPEL,
+    /// étape 2) : cette expression/un corps de boucle peut-il allouer sur
+    /// la pile commune au-dessus d'une marque d'itération ? Sans
+    /// allocation possible, inutile de sonder ni de payer un
+    /// `agni_stack_reclaim` par tour. Les accesseurs scalaires purs
+    /// (`len`/`cap`/`is_some`) ne comptent pas ; toute autre méthode
+    /// compte (conservateur : son type de retour est inconnu ici).
+    fn reclaim_allocating_expr(&self, e: &Expr) -> bool {
+        match e.kind() {
+            ExprKind::Call { func, args, .. } => {
+                self.reclaim_call_allocates(func)
+                    || args.iter().any(|a| self.reclaim_allocating_expr(a))
+            }
+            ExprKind::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
+                let scalar_accessor = matches!(
+                    method.as_str(),
+                    "dairghyam"
+                        | "दीर्घता"
+                        | "len"
+                        | "cap"
+                        | "kshamata"
+                        | "क्षमता"
+                        | "is_some"
+                        | "अस्ति_किम्"
+                );
+                !scalar_accessor
+                    || self.reclaim_allocating_expr(object)
+                    || args.iter().any(|a| self.reclaim_allocating_expr(a))
+            }
+            ExprKind::CallValue { .. }
+            | ExprKind::ArrayLit(_)
+            | ExprKind::RepeatLit { .. }
+            | ExprKind::StructInit { .. }
+            | ExprKind::Await(_) => true,
+            ExprKind::EnumVariant { payload, .. } => payload.is_some(),
+            ExprKind::Cast { expr, ty, .. } => {
+                self.holds_ds(ty) || self.reclaim_allocating_expr(expr)
+            }
+            ExprKind::Binary { left, right, .. } => {
+                // Concaténation de littéraux : allocation fraîche avérée.
+                matches!(left.kind(), ExprKind::StringLit(_))
+                    && matches!(right.kind(), ExprKind::StringLit(_))
+                    || self.reclaim_allocating_expr(left)
+                    || self.reclaim_allocating_expr(right)
+            }
+            ExprKind::Unary { expr, .. } | ExprKind::RefOf(expr) | ExprKind::ChanRecv(expr) => {
+                self.reclaim_allocating_expr(expr)
+            }
+            ExprKind::FieldAccess { object, .. } => self.reclaim_allocating_expr(object),
+            ExprKind::IndexAccess { array, index } => {
+                self.reclaim_allocating_expr(array) || self.reclaim_allocating_expr(index)
+            }
+            ExprKind::TupleLit(items) => items.iter().any(|a| self.reclaim_allocating_expr(a)),
+            ExprKind::Block { stmts, .. } => self.reclaim_allocating_stmts(stmts),
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.reclaim_allocating_expr(cond)
+                    || self.reclaim_allocating_expr(then_branch)
+                    || else_branch
+                        .as_deref()
+                        .is_some_and(|b| self.reclaim_allocating_expr(b))
+            }
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.reclaim_allocating_expr(cond)
+                    || self.reclaim_allocating_expr(then_branch)
+                    || else_branch
+                        .as_deref()
+                        .is_some_and(|b| self.reclaim_allocating_expr(b))
+            }
+            ExprKind::Match { expr, arms } => {
+                self.reclaim_allocating_expr(expr)
+                    || arms.iter().any(|a| self.reclaim_allocating_expr(&a.body))
+            }
+            ExprKind::Range { start, end, .. } => {
+                start
+                    .as_deref()
+                    .is_some_and(|s| self.reclaim_allocating_expr(s))
+                    || end
+                        .as_deref()
+                        .is_some_and(|s| self.reclaim_allocating_expr(s))
+            }
+            ExprKind::Lambda { .. }
+            | ExprKind::Number(_)
+            | ExprKind::BigInt(_)
+            | ExprKind::FloatLit { .. }
+            | ExprKind::StringLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Variable(_)
+            | ExprKind::Idam
+            | ExprKind::SizeOf { .. }
+            | ExprKind::OffsetOf { .. } => false,
+        }
+    }
+
+    fn reclaim_allocating_stmts(&self, stmts: &[Statement]) -> bool {
+        stmts.iter().any(|s| match s.kind() {
+            StatementKind::VarDecl { ty, init, .. } => {
+                ty.as_ref().is_some_and(|t| self.holds_ds(t)) || self.reclaim_allocating_expr(init)
+            }
+            StatementKind::TupleDecl { init, .. } => self.reclaim_allocating_expr(init),
+            StatementKind::Assign { expr, .. }
+            | StatementKind::AssignOp { expr, .. }
+            | StatementKind::ChanSend { expr, .. } => self.reclaim_allocating_expr(expr),
+            StatementKind::RefAssign { place, expr }
+            | StatementKind::FieldAssign {
+                object: place,
+                expr,
+                ..
+            }
+            | StatementKind::FieldAssignOp {
+                object: place,
+                expr,
+                ..
+            } => self.reclaim_allocating_expr(place) || self.reclaim_allocating_expr(expr),
+            StatementKind::IndexAssign { array, index, expr }
+            | StatementKind::IndexAssignOp {
+                array, index, expr, ..
+            } => {
+                self.reclaim_allocating_expr(array)
+                    || self.reclaim_allocating_expr(index)
+                    || self.reclaim_allocating_expr(expr)
+            }
+            StatementKind::Scope(b)
+            | StatementKind::Defer { body: b }
+            | StatementKind::ConstFor { body: b, .. } => self.reclaim_allocating_stmts(b),
+            StatementKind::Async { body: b, .. } => self.reclaim_allocating_stmts(b),
+            StatementKind::While { cond, body } => {
+                self.reclaim_allocating_expr(cond) || self.reclaim_allocating_stmts(body)
+            }
+            StatementKind::For { iter, body, .. } => {
+                self.reclaim_allocating_expr(iter) || self.reclaim_allocating_stmts(body)
+            }
+            StatementKind::Guard { cond, else_body } => {
+                self.reclaim_allocating_expr(cond) || self.reclaim_allocating_stmts(else_body)
+            }
+            StatementKind::Assert { cond, .. } => self.reclaim_allocating_expr(cond),
+            StatementKind::Return(Some(e))
+            | StatementKind::ReturnFrom { expr: Some(e), .. }
+            | StatementKind::Expr(e) => self.reclaim_allocating_expr(e),
+            StatementKind::Return(None)
+            | StatementKind::ReturnFrom { expr: None, .. }
+            | StatementKind::Break
+            | StatementKind::Continue => false,
+        })
+    }
+
+    /// Racine lexicale d'une place (variable/paramètre/`idam` de départ),
+    /// pour la garde anti-`yojaya`/`resize` de la sonde ci-dessous.
+    fn reclaim_root_name(e: &Expr) -> Option<String> {
+        match e.kind() {
+            ExprKind::Variable(n) => Some(n.clone()),
+            ExprKind::Idam => Some(IDAM.to_string()),
+            ExprKind::FieldAccess { object, .. } => Self::reclaim_root_name(object),
+            ExprKind::IndexAccess { array, .. } => Self::reclaim_root_name(array),
+            ExprKind::Cast { expr, .. } | ExprKind::RefOf(expr) | ExprKind::Unary { expr, .. } => {
+                Self::reclaim_root_name(expr)
+            }
+            ExprKind::MethodCall { object, .. } => Self::reclaim_root_name(object),
+            _ => None,
+        }
+    }
+
+    /// Garde anti-extension directe pour la sonde : un `yojaya`/`pop`/
+    /// `clear`/`resize` builtin dont le receveur est enraciné dans une
+    /// variable visible AVANT la boucle (locale extérieure, paramètre,
+    /// `idam`, globale) peut ranger un backing neuf alloué sur la pile
+    /// commune dans cet objet — la récupération d'itération le
+    /// libérerait. Racine absente de `before` = déclarée dans le corps,
+    /// donc morte en fin de tour : sans danger. Balayage AST complet
+    /// (miroir de `collect_names_in_expr`) des expressions et
+    /// instructions données.
+    fn reclaim_outside_growable_op_expr(&self, e: &Expr, before: &Env) -> bool {
+        match e.kind() {
+            ExprKind::MethodCall {
+                object,
+                method,
+                args,
+                ..
+            } => {
+                let growable_op = is_push_method(method)
+                    || is_pop_method(method)
+                    || is_clear_method(method)
+                    || is_resize_method(method);
+                (growable_op
+                    && Self::reclaim_root_name(object)
+                        .is_some_and(|n| before.vars.contains_key(&n)))
+                    || self.reclaim_outside_growable_op_expr(object, before)
+                    || args
+                        .iter()
+                        .any(|a| self.reclaim_outside_growable_op_expr(a, before))
+            }
+            ExprKind::Call { args, .. } | ExprKind::TupleLit(args) => args
+                .iter()
+                .any(|a| self.reclaim_outside_growable_op_expr(a, before)),
+            ExprKind::CallValue { callee, args } => {
+                self.reclaim_outside_growable_op_expr(callee, before)
+                    || args
+                        .iter()
+                        .any(|a| self.reclaim_outside_growable_op_expr(a, before))
+            }
+            ExprKind::Cast { expr, .. }
+            | ExprKind::Unary { expr, .. }
+            | ExprKind::RefOf(expr)
+            | ExprKind::Await(expr)
+            | ExprKind::ChanRecv(expr) => self.reclaim_outside_growable_op_expr(expr, before),
+            ExprKind::StructInit { fields, .. } => fields
+                .iter()
+                .any(|(_, f)| self.reclaim_outside_growable_op_expr(f, before)),
+            ExprKind::FieldAccess { object, .. } => {
+                self.reclaim_outside_growable_op_expr(object, before)
+            }
+            ExprKind::ArrayLit(items) => items
+                .iter()
+                .any(|a| self.reclaim_outside_growable_op_expr(a, before)),
+            ExprKind::RepeatLit { value, count } => {
+                self.reclaim_outside_growable_op_expr(value, before)
+                    || self.reclaim_outside_growable_op_expr(count, before)
+            }
+            ExprKind::IndexAccess { array, index } => {
+                self.reclaim_outside_growable_op_expr(array, before)
+                    || self.reclaim_outside_growable_op_expr(index, before)
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.reclaim_outside_growable_op_expr(left, before)
+                    || self.reclaim_outside_growable_op_expr(right, before)
+            }
+            ExprKind::EnumVariant { payload, .. } => payload
+                .as_deref()
+                .is_some_and(|p| self.reclaim_outside_growable_op_expr(p, before)),
+            ExprKind::Block { stmts, .. } => self.reclaim_outside_growable_op_stmts(stmts, before),
+            ExprKind::Lambda { body, .. } => self.reclaim_outside_growable_op_expr(body, before),
+            ExprKind::ConstIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.reclaim_outside_growable_op_expr(cond, before)
+                    || self.reclaim_outside_growable_op_expr(then_branch, before)
+                    || else_branch
+                        .as_deref()
+                        .is_some_and(|b| self.reclaim_outside_growable_op_expr(b, before))
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.reclaim_outside_growable_op_expr(cond, before)
+                    || self.reclaim_outside_growable_op_expr(then_branch, before)
+                    || else_branch
+                        .as_deref()
+                        .is_some_and(|b| self.reclaim_outside_growable_op_expr(b, before))
+            }
+            ExprKind::Match { expr, arms } => {
+                self.reclaim_outside_growable_op_expr(expr, before)
+                    || arms
+                        .iter()
+                        .any(|a| self.reclaim_outside_growable_op_expr(&a.body, before))
+            }
+            ExprKind::Range { start, end, .. } => {
+                start
+                    .as_deref()
+                    .is_some_and(|s| self.reclaim_outside_growable_op_expr(s, before))
+                    || end
+                        .as_deref()
+                        .is_some_and(|s| self.reclaim_outside_growable_op_expr(s, before))
+            }
+            ExprKind::Number(_)
+            | ExprKind::BigInt(_)
+            | ExprKind::FloatLit { .. }
+            | ExprKind::StringLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::Null
+            | ExprKind::Variable(_)
+            | ExprKind::Idam
+            | ExprKind::SizeOf { .. }
+            | ExprKind::OffsetOf { .. } => false,
+        }
+    }
+
+    fn reclaim_outside_growable_op_stmts(&self, stmts: &[Statement], before: &Env) -> bool {
+        stmts.iter().any(|s| match s.kind() {
+            StatementKind::VarDecl { init, .. } | StatementKind::TupleDecl { init, .. } => {
+                self.reclaim_outside_growable_op_expr(init, before)
+            }
+            StatementKind::Assign { expr, .. } | StatementKind::AssignOp { expr, .. } => {
+                self.reclaim_outside_growable_op_expr(expr, before)
+            }
+            StatementKind::RefAssign { place, expr } => {
+                self.reclaim_outside_growable_op_expr(place, before)
+                    || self.reclaim_outside_growable_op_expr(expr, before)
+            }
+            StatementKind::FieldAssign { object, expr, .. }
+            | StatementKind::FieldAssignOp { object, expr, .. } => {
+                self.reclaim_outside_growable_op_expr(object, before)
+                    || self.reclaim_outside_growable_op_expr(expr, before)
+            }
+            StatementKind::IndexAssign { array, index, expr }
+            | StatementKind::IndexAssignOp {
+                array, index, expr, ..
+            } => {
+                self.reclaim_outside_growable_op_expr(array, before)
+                    || self.reclaim_outside_growable_op_expr(index, before)
+                    || self.reclaim_outside_growable_op_expr(expr, before)
+            }
+            StatementKind::Scope(b)
+            | StatementKind::Async { body: b, .. }
+            | StatementKind::Defer { body: b }
+            | StatementKind::ConstFor { body: b, .. } => {
+                self.reclaim_outside_growable_op_stmts(b, before)
+            }
+            StatementKind::While { cond, body } => {
+                self.reclaim_outside_growable_op_expr(cond, before)
+                    || self.reclaim_outside_growable_op_stmts(body, before)
+            }
+            StatementKind::For { iter, body, .. } => {
+                self.reclaim_outside_growable_op_expr(iter, before)
+                    || self.reclaim_outside_growable_op_stmts(body, before)
+            }
+            StatementKind::Guard { cond, else_body } => {
+                self.reclaim_outside_growable_op_expr(cond, before)
+                    || self.reclaim_outside_growable_op_stmts(else_body, before)
+            }
+            StatementKind::ChanSend { channel, expr } => {
+                self.reclaim_outside_growable_op_expr(channel, before)
+                    || self.reclaim_outside_growable_op_expr(expr, before)
+            }
+            StatementKind::Assert { cond, .. } => {
+                self.reclaim_outside_growable_op_expr(cond, before)
+            }
+            StatementKind::Return(Some(e))
+            | StatementKind::ReturnFrom { expr: Some(e), .. }
+            | StatementKind::Expr(e) => self.reclaim_outside_growable_op_expr(e, before),
+            StatementKind::Return(None)
+            | StatementKind::ReturnFrom { expr: None, .. }
+            | StatementKind::Break
+            | StatementKind::Continue => false,
+        })
+    }
+
+    /// Sonde de récupération par itération (PLAN_CORR_PILE_PAR_APPEL, D3) :
+    /// rejoue la vérification de l'itération dans un `Env` cloné relevé
+    /// d'un niveau (`before.level + 1`, comme un `क्षेत्र`,
+    /// `StatementKind::Scope`) et un `FnCtx` jetable. Toute allocation
+    /// fraîche du corps qui atteindrait un stockage survivant (variable
+    /// extérieure, argument, `idam`) y est refusée par `store_check` —
+    /// la sonde échoue alors et la boucle n'est simplement pas marquée,
+    /// sans aucun diagnostic. Les effets `symbols`/`proven_bounds` sont
+    /// restaurés ; aucun `warn_at` n'est atteignable depuis
+    /// `check_block`/`check_condition` (seul `check_dead_code` en émet,
+    /// passe séparée), donc rien ne s'échappe vers la file de warnings.
+    /// `probe` reçoit l'`Env` de sonde déjà relevé et le contexte jetable.
+    fn run_reclaim_probe(
+        &self,
+        span: Span,
+        cx: &FnCtx,
+        before: &Env,
+        probe: &dyn Fn(&Self, &mut Env, &mut FnCtx) -> Result<(), Diag>,
+    ) {
+        if cx.probing || cx.is_task() {
+            return;
+        }
+        let symbols_len = self.symbols.borrow().len();
+        let saved_bounds = self.proven_bounds.borrow().clone();
+        let mut probe_env = before.clone();
+        probe_env.level += 1;
+        let mut probe_cx = cx.clone();
+        probe_cx.summary = Summary::default();
+        probe_cx.probing = true;
+        let ok = probe(self, &mut probe_env, &mut probe_cx).is_ok();
+        self.symbols.borrow_mut().truncate(symbols_len);
+        *self.proven_bounds.borrow_mut() = saved_bounds;
+        if ok {
+            self.reclaim_loops
+                .borrow_mut()
+                .insert((cx.fn_key.clone(), span));
+        }
     }
 
     fn check_statement(&self, stmt: &Statement, env: &mut Env, cx: &mut FnCtx) -> Result<(), Diag> {
@@ -6716,6 +7285,23 @@ impl TypeChecker {
                 // Itération jusqu'au point fixe des provenances (l'itération
                 // suivante voit l'état de fin de corps). Treillis fini : la
                 // borne n'est qu'un garde-fou.
+                // Sonde de récupération (PLAN_CORR_PILE_PAR_APPEL) : capturer
+                // l'environnement d'avant boucle, la sonde jouera après la
+                // vérification réelle, sur ce clone non élargi.
+                let reclaim_probe = !cx.probing
+                    && !cx.is_task()
+                    && (self.reclaim_allocating_expr(cond) || self.reclaim_allocating_stmts(body))
+                    && !self.reclaim_outside_growable_op_expr(cond, env)
+                    && !self.reclaim_outside_growable_op_stmts(body, env)
+                    && !expr_has_task_launch(cond)
+                    && !expr_has_task_launch(&Expr::new(
+                        ExprKind::Block {
+                            stmts: body.clone(),
+                            has_value: false,
+                        },
+                        stmt.span,
+                    ));
+                let reclaim_before = reclaim_probe.then(|| env.clone());
                 let saved_proven = self.proven_bounds.borrow().clone();
                 let mut rounds = 0;
                 loop {
@@ -6753,9 +7339,34 @@ impl TypeChecker {
                         break;
                     }
                 }
+                if let Some(before) = &reclaim_before {
+                    self.run_reclaim_probe(stmt.span, cx, before, &|checker, probe_env, probe_cx| {
+                        checker.check_condition(cond, probe_env, probe_cx, "'यावत्' (tant que)")?;
+                        Self::refine_null(probe_env, cond, true);
+                        checker.refine_bounds(probe_env, cond);
+                        checker.check_block(body, probe_env, probe_cx)
+                    });
+                }
                 Ok(())
             }
             StatementKind::For { var, iter, body } => {
+                // Sonde de récupération (PLAN_CORR_PILE_PAR_APPEL) : même
+                // garde que `While` ; l'itérable est évalué une fois, sous
+                // la marque runtime, mais un lancement de tâche dedans ou
+                // dans le corps exclut la boucle.
+                let reclaim_probe = !cx.probing
+                    && !cx.is_task()
+                    && self.reclaim_allocating_stmts(body)
+                    && !self.reclaim_outside_growable_op_stmts(body, env)
+                    && !expr_has_task_launch(iter)
+                    && !expr_has_task_launch(&Expr::new(
+                        ExprKind::Block {
+                            stmts: body.clone(),
+                            has_value: false,
+                        },
+                        stmt.span,
+                    ));
+                let reclaim_before = reclaim_probe.then(|| env.clone());
                 // Type de la variable de boucle, et provenance des valeurs
                 // qu'elle reçoit (un élément de श्रेणी hérite de la श्रेणी).
                 let (loop_ty, loop_prov) = match iter.kind() {
@@ -6859,6 +7470,33 @@ impl TypeChecker {
                     if env.provs() == before {
                         break;
                     }
+                }
+                if let Some(before) = &reclaim_before {
+                    // Ne pas re-vérifier l'itérable : réutiliser le type et
+                    // la provenance réels, variable liée au niveau de sonde.
+                    self.run_reclaim_probe(stmt.span, cx, before, &|checker, probe_env, probe_cx| {
+                        probe_env.vars.insert(
+                            var.clone(),
+                            VarInfo {
+                                ty: loop_ty.clone(),
+                                decl: probe_env.level,
+                                prov: loop_prov,
+                                captured: false,
+                                mutable: false,
+                                growable: false,
+                                decl_span: iter.span,
+                                root: None,
+                                nonnull: matches!(
+                                    loop_ty,
+                                    Type::Ref {
+                                        optional: false,
+                                        ..
+                                    }
+                                ),
+                            },
+                        );
+                        checker.check_block(body, probe_env, probe_cx)
+                    });
                 }
                 Ok(())
             }
@@ -7037,6 +7675,7 @@ impl TypeChecker {
                     container_views: cx.container_views.clone(),
                     param_index: HashMap::new(),
                     in_defer: false,
+                    probing: false,
                     file: cx.file,
                     fn_key: cx.fn_key.clone(),
                 };
@@ -15778,5 +16417,83 @@ mod tests {
         )
         .unwrap_err();
         assert!(bad.to_string().contains("varint"), "{bad}");
+    }
+
+    // ----- PLAN_CORR_PILE_PAR_APPEL : sonde de récupération -----
+
+    fn reclaim_hints_of(code: &str) -> ReclaimHints {
+        let mut lexer = Lexer::new(code);
+        let tokens = lexer.tokenize().expect("lexage");
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program().expect("analyse");
+        TypeChecker::new()
+            .allow_no_main(true)
+            .check_concrete_with_info(&program)
+            .expect("vérification")
+            .2
+    }
+
+    #[test]
+    fn test_reclaim_probe_marks_safe_loop_only() {
+        // Corps qui ne range rien hors de l'itération : marqué.
+        let marked = reclaim_hints_of(
+            "karyam mukhyam() -> purnanka {
+                parivartya i: purnanka = 0;
+                yavat (i < 10) { mana s = vakya_sankhya(i); i = i + 1; }
+                pratigaccha 0;
+            }",
+        );
+        assert!(
+            !marked.loops.is_empty(),
+            "boucle sûre non marquée : {marked:?}"
+        );
+        // Affectation d'une allocation fraîche à une variable extérieure :
+        // la sonde refuse (store_check au niveau relevé).
+        let escaped = reclaim_hints_of(
+            "karyam mukhyam() -> purnanka {
+                parivartya outer: vakyam = [];
+                parivartya i: purnanka = 0;
+                yavat (i < 10) { outer = vakya_sankhya(i); i = i + 1; }
+                pratigaccha 0;
+            }",
+        );
+        assert!(
+            escaped.loops.is_empty(),
+            "boucle échappante marquée : {escaped:?}"
+        );
+        // Un `kshetra` dans le corps reste acceptable pour la sonde.
+        let kshetra = reclaim_hints_of(
+            "karyam mukhyam() -> purnanka {
+                parivartya i: purnanka = 0;
+                yavat (i < 10) { kshetram { mana s = vakya_sankhya(i); } i = i + 1; }
+                pratigaccha 0;
+            }",
+        );
+        assert!(
+            !kshetra.loops.is_empty(),
+            "boucle kshetra non marquée : {kshetra:?}"
+        );
+    }
+
+    #[test]
+    fn test_reclaim_function_hints_follow_summaries() {
+        let hints = reclaim_hints_of(
+            "karyam propre() -> purnanka { mana s = vakya_sankhya(1); pratigaccha 0; }
+             karyam rend_ds() -> vakyam { pratigaccha vakya_sankhya(2); }
+             karyam remplir(a: shreni[vakyam]) -> shunyam { a[0] = \"x\" + \"y\"; }
+             karyam mukhyam() -> purnanka { pratigaccha propre(); }",
+        );
+        assert!(
+            hints.functions.contains("propre"),
+            "fonction propre absente des hints : {hints:?}"
+        );
+        assert!(
+            !hints.functions.contains("rend_ds"),
+            "fonction rendant du DS présente dans les hints"
+        );
+        assert!(
+            !hints.functions.contains("remplir"),
+            "fonction fuyante (leak_fresh) présente dans les hints"
+        );
     }
 }

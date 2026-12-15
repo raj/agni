@@ -408,10 +408,11 @@ impl Compiler {
     ) -> Result<ExitStatus, Diag> {
         let tmp = TempDir::new("agni-jit")
             .map_err(|e| format!("Impossible de créer le répertoire temporaire : {}", e))?;
-        let (ast, bounds) = frontend_info(input_file, false)?;
+        let (ast, bounds, hints) = frontend_info(input_file, false)?;
         diag::set_current(Span::NONE);
         let mut cg = CodeGen::new(debug_checks);
         cg.set_proven_bounds(bounds);
+        cg.set_reclaim_hints(hints);
         let ir = cg.generate(&ast)?;
         let ll_path = tmp.path().join("module.ll");
         fs::write(&ll_path, &ir).map_err(|e| {
@@ -973,14 +974,16 @@ pub fn frontend_str_with_symbols(
     base_dir: Option<PathBuf>,
 ) -> Result<(Program, Vec<crate::typechecker::SymbolInfo>), Diag> {
     frontend_with_info(source, name, base_dir, false, HashMap::new())
-        .map(|(program, syms, _)| (program, syms))
+        .map(|(program, syms, _, _)| (program, syms))
 }
 
-/// Programme vérifié, symboles LSP et spans BCE prouvés (P3).
+/// Programme vérifié, symboles LSP, spans BCE prouvés (P3) et hints de
+/// récupération de Data Stack (PLAN_CORR_PILE_PAR_APPEL).
 pub(crate) type FrontendInfo = (
     Program,
     Vec<crate::typechecker::SymbolInfo>,
     HashSet<(String, Span)>,
+    crate::typechecker::ReclaimHints,
 );
 
 /// Frontend complet : programme, symboles LSP et spans BCE prouvés (P3).
@@ -1029,11 +1032,11 @@ fn frontend_with_info_inner(
     if crate::monomorph::has_generics(&ast) {
         ast = crate::monomorph::monomorphize(&ast)?;
     }
-    let (symbols, bounds) = TypeChecker::new()
+    let (symbols, bounds, hints) = TypeChecker::new()
         .allow_no_main(allow_no_main)
         .check_concrete_with_info(&ast)?;
 
-    Ok((ast, symbols, bounds))
+    Ok((ast, symbols, bounds, hints))
 }
 
 /// Module LLVM IR complet d'un source, produit entièrement en mémoire : aucun
@@ -1060,7 +1063,7 @@ fn compile_to_ir_inner(
     base_dir: Option<PathBuf>,
     debug_checks: bool,
 ) -> Result<String, Diag> {
-    let (ast, _symbols, bounds) =
+    let (ast, _symbols, bounds, hints) =
         frontend_with_info(source, name, base_dir, false, HashMap::new())?;
     for w in diag::take_warnings() {
         eprintln!("{w}");
@@ -1068,6 +1071,7 @@ fn compile_to_ir_inner(
     diag::set_current(Span::NONE);
     let mut cg = CodeGen::new(debug_checks);
     cg.set_proven_bounds(bounds);
+    cg.set_reclaim_hints(hints);
     cg.generate(&ast)
 }
 
@@ -1090,11 +1094,20 @@ fn frontend(input_file: &Path) -> Result<Program, Diag> {
     Ok(program)
 }
 
-/// Comme [`frontend`], avec les spans BCE (P3) pour le codegen.
+/// Comme [`frontend`], avec les spans BCE (P3) et les hints de
+/// récupération pour le codegen.
+#[allow(clippy::type_complexity)]
 fn frontend_info(
     input_file: &Path,
     allow_no_main: bool,
-) -> Result<(Program, HashSet<(String, Span)>), Diag> {
+) -> Result<
+    (
+        Program,
+        HashSet<(String, Span)>,
+        crate::typechecker::ReclaimHints,
+    ),
+    Diag,
+> {
     let source = fs::read_to_string(input_file)
         .map_err(|e| format!("Impossible de lire le fichier {:?}: {}", input_file, e))?;
 
@@ -1104,7 +1117,7 @@ fn frontend_info(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let (program, _symbols, bounds) = frontend_with_info(
+    let (program, _symbols, bounds, hints) = frontend_with_info(
         &source,
         &input_file.to_string_lossy(),
         Some(parent_dir),
@@ -1114,7 +1127,7 @@ fn frontend_info(
     for w in diag::take_warnings() {
         eprintln!("{w}");
     }
-    Ok((program, bounds))
+    Ok((program, bounds, hints))
 }
 
 /// Chaîne complète : frontend → LLVM IR → llc → gcc. Les intermédiaires sont
@@ -1129,7 +1142,7 @@ fn build(
     ll_dest: Option<&Path>,
     tmp: &TempDir,
 ) -> Result<(), Diag> {
-    let (ast, bounds) = frontend_info(input_file, shared)?;
+    let (ast, bounds, hints) = frontend_info(input_file, shared)?;
 
     // 4. Génération du code LLVM IR
     // Mode debug : les contrôles d'overflow arithmétique sont émis si
@@ -1139,6 +1152,7 @@ fn build(
     diag::set_current(Span::NONE);
     let mut codegen = CodeGen::new(debug_checks);
     codegen.set_proven_bounds(bounds);
+    codegen.set_reclaim_hints(hints);
     let llvm_ir = codegen.generate(&ast)?;
 
     let ll_path = tmp.path().join("module.ll");

@@ -64,6 +64,11 @@ struct LoopLabels {
     /// Profondeur de la pile des portées `defer` à l'entrée de la boucle :
     /// `त्यज`/`पुनः` exécutent les defer au-dessus de cette profondeur.
     defer_depth: usize,
+    /// Sommet de pile commune à l'entrée de la boucle, si la sonde du
+    /// typeur a prouvé le corps récupérable par itération
+    /// (PLAN_CORR_PILE_PAR_APPEL) : `पुनः` et la fin de corps y rendent
+    /// la pile, `end_label` la rend une fois en sortie.
+    reclaim_mark: Option<String>,
 }
 
 /// Conteneur parcouru par une boucle `प्रति` (étape 8/10).
@@ -107,6 +112,15 @@ struct FnCtx {
     /// Promotion au retour : (sommet de Data Stack, profondeur des marques) à
     /// l'entrée, quand le type de retour vit sur la Data Stack (श्रेणी / वाक्यम्).
     fn_entry: Option<(String, String)>,
+    /// Sommet de pile commune à l'entrée, pour `FnKind::Normal`
+    /// uniquement (PLAN_CORR_PILE_PAR_APPEL, D5) : réutilisé par
+    /// `fn_entry` quand le retour porte du DS, sinon cible de la
+    /// récupération d'épilogue des fonctions propres non-DS.
+    reclaim_top: Option<String>,
+    /// L'épilogue doit-il rendre la pile commune à `reclaim_top` avant
+    /// chaque `ret` ? Posé dans `emit_function_in_ctx` sous garde
+    /// `FnKind::Normal` + résumé propre + retour non-DS.
+    reclaim_epilogue: bool,
     /// Jointure structurée : registre de `agni_task_mark()` à l'entrée, quand
     /// le corps lance au moins une tâche असमकालिक.
     task_mark: Option<String>,
@@ -144,6 +158,8 @@ impl FnCtx {
             loop_stack: Vec::new(),
             pending_allocas: Vec::new(),
             fn_entry: None,
+            reclaim_top: None,
+            reclaim_epilogue: false,
             task_mark: None,
             growables: Vec::new(),
             growable_slots: HashMap::new(),
@@ -172,6 +188,10 @@ pub struct CodeGen {
     /// Bornes prouvées par le typeur (BCE), rangées par (fonction concrète, span) :
     /// deux instances d'un même générique partagent leurs spans.
     proven_bounds: std::collections::HashSet<(String, crate::diag::Span)>,
+    /// Hints de récupération de Data Stack prouvés par la sonde du typeur
+    /// (PLAN_CORR_PILE_PAR_APPEL) : boucles récupérables par itération et
+    /// fonctions propres à épilogue récupérant.
+    reclaim_hints: crate::typechecker::ReclaimHints,
     /// Départs de lignes des sources (pour les marqueurs de position runtime).
     line_starts: HashMap<usize, Vec<usize>>,
     /// Suppression du prochain contrôle de bornes (posé par les sites
@@ -225,6 +245,22 @@ impl CodeGen {
         bounds: std::collections::HashSet<(String, crate::diag::Span)>,
     ) {
         self.proven_bounds = bounds;
+    }
+
+    /// Fournit les hints de récupération prouvés par la sonde du typeur
+    /// (PLAN_CORR_PILE_PAR_APPEL) : boucles à récupérer par itération et
+    /// fonctions dont l'épilogue rend la pile commune au sommet d'entrée.
+    pub fn set_reclaim_hints(&mut self, hints: crate::typechecker::ReclaimHints) {
+        self.reclaim_hints = hints;
+    }
+
+    /// Le stmt de boucle au span donné est-il récupérable par itération
+    /// dans la fonction concrète en cours de génération ?
+    fn loop_reclaimable(&self, span: crate::diag::Span) -> bool {
+        match &self.current_fn_key {
+            Some(key) => self.reclaim_hints.loops.contains(&(key.clone(), span)),
+            None => false,
+        }
     }
 
     /// Le span d'indexation courant a-t-il été prouvé en bornes pour la
@@ -516,6 +552,7 @@ impl CodeGen {
         Self {
             debug_checks,
             proven_bounds: std::collections::HashSet::new(),
+            reclaim_hints: crate::typechecker::ReclaimHints::default(),
             line_starts: HashMap::new(),
             suppress_bounds: false,
             overflow_intrinsics: BTreeSet::new(),
@@ -3475,14 +3512,35 @@ impl CodeGen {
             out.push_str("  call void @agni_set_args(i32 %argc, i8** %argv)\n");
         }
 
-        // Promotion au retour : mémoriser le niveau d'entrée quand la fonction
-        // retourne une valeur vivant sur la Data Stack (श्रेणी, रूपम्, जाति…).
-        if self.ctx.kind == FnKind::Normal && self.ty_holds_ds(&self.ctx.ret_type) {
-            let entry_top = self.new_reg();
-            out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
-            let marks0 = self.new_reg();
-            out.push_str(&format!("  {} = call i64 @agni_mark_depth()\n", marks0));
-            self.ctx.fn_entry = Some((entry_top, marks0));
+        // Sommet d'entrée, pour les seules fonctions normales
+        // (PLAN_CORR_PILE_PAR_APPEL, D5) : jamais pour `main` (le
+        // processus sort) ni pour un corps de tâche — celui-ci est
+        // généré au milieu de sa fonction parente, qui lui lègue son
+        // `current_fn_key` ; un lookup de hint y matcherait à tort.
+        if self.ctx.kind == FnKind::Normal {
+            let ds_ret = self.ty_holds_ds(&self.ctx.ret_type);
+            self.ctx.reclaim_epilogue = !ds_ret
+                && self
+                    .current_fn_key
+                    .as_deref()
+                    .is_some_and(|k| self.reclaim_hints.functions.contains(k));
+            // Le sommet d'entrée n'est lu que si la promotion au retour
+            // (retour DS) ou l'épilogue de récupération en a besoin :
+            // une fonction scalaire pure ne paie aucun appel par
+            // invocation.
+            if ds_ret || self.ctx.reclaim_epilogue {
+                let entry_top = self.new_reg();
+                out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", entry_top));
+                self.ctx.reclaim_top = Some(entry_top.clone());
+                // Promotion au retour : mémoriser aussi la profondeur des
+                // marques quand la fonction retourne une valeur vivant
+                // sur la Data Stack (श्रेणी, रूपम्, जाति…), sur le même sommet.
+                if ds_ret {
+                    let marks0 = self.new_reg();
+                    out.push_str(&format!("  {} = call i64 @agni_mark_depth()\n", marks0));
+                    self.ctx.fn_entry = Some((entry_top, marks0));
+                }
+            }
         }
 
         // Concurrence structurée : toute tâche lancée par ce corps est jointe
@@ -3877,6 +3935,18 @@ impl CodeGen {
         self.emit_stack_restores(0, out);
         self.emit_growable_restores(0, out);
         self.emit_frame_pop(out);
+        // Épilogue de récupération (PLAN_CORR_PILE_PAR_APPEL, D5) :
+        // fonction propre non-DS seulement — jamais dans les chemins de
+        // promotion ci-dessus, qui ont déjà ramené le résultat vivant
+        // au sommet d'entrée. La valeur de retour est déjà chargée.
+        if self.ctx.reclaim_epilogue
+            && let Some(entry_top) = &self.ctx.reclaim_top
+        {
+            out.push_str(&format!(
+                "  call void @agni_stack_reclaim(i64 {})\n",
+                entry_top
+            ));
+        }
         match ret_val {
             Some(v) => out.push_str(&format!("  ret {} {}\n", ret_llvm, v)),
             None => out.push_str("  ret void\n"),
@@ -4788,6 +4858,18 @@ impl CodeGen {
                 let body_lbl = self.new_label("while.body");
                 let end_lbl = self.new_label("while.end");
 
+                // Récupération par itération (PLAN_CORR_PILE_PAR_APPEL) :
+                // marque prise avant la première condition pour couvrir
+                // aussi ses allocations ; le registre est versé dans
+                // `LoopLabels` au push, à l'entrée du corps.
+                let reclaim_mark = if self.loop_reclaimable(stmt.span) {
+                    let mark = self.new_reg();
+                    out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", mark));
+                    Some(mark)
+                } else {
+                    None
+                };
+
                 out.push_str(&format!("  br label %{}\n", cond_lbl));
                 out.push_str(&format!("{}:\n", cond_lbl));
                 let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
@@ -4807,12 +4889,19 @@ impl CodeGen {
                     entry_scope_depth: self.ctx.scope_stack.len(),
                     growable_depth: growable0,
                     defer_depth: self.ctx.defer_scopes.len(),
+                    reclaim_mark: reclaim_mark.clone(),
                 });
                 let body_term = self.generate_block(body, locals, out);
                 self.ctx.loop_stack.pop();
                 let body_term = body_term?;
                 if !body_term {
                     self.emit_growable_restores(growable0, out);
+                    if let Some(mark) = &reclaim_mark {
+                        out.push_str(&format!(
+                            "  call void @agni_stack_reclaim(i64 {})\n",
+                            mark
+                        ));
+                    }
                     out.push_str(&format!("  br label %{}\n", cond_lbl));
                 }
                 // Pas de libération d'identifiants ici : une tranche, une
@@ -4823,10 +4912,18 @@ impl CodeGen {
                 // à chaque itération ci-dessus.
 
                 out.push_str(&format!("{}:\n", end_lbl));
+                if let Some(mark) = &reclaim_mark {
+                    // Sortie (condition fausse ou `त्यज`) : une seule
+                    // récupération ici couvre tous les chemins.
+                    out.push_str(&format!(
+                        "  call void @agni_stack_reclaim(i64 {})\n",
+                        mark
+                    ));
+                }
                 Ok(false)
             }
             StatementKind::For { var, iter, body } => {
-                self.generate_for(var, iter, body, locals, out)
+                self.generate_for(var, iter, body, stmt.span, locals, out)
             }
             StatementKind::Assert { cond, line, col } => {
                 let (val, ty) = self.generate_expr(cond, locals, out)?;
@@ -4861,6 +4958,15 @@ impl CodeGen {
                 self.emit_defers_from(locals, out, loop_info.defer_depth)?;
                 self.emit_stack_restores(loop_info.entry_scope_depth, out);
                 self.emit_growable_restores(loop_info.growable_depth, out);
+                // `पुनः` rend la pile à la marque de boucle avant de
+                // repartir ; `त्यज` n'y touche pas : le bloc de sortie
+                // récupère une fois pour tous les chemins.
+                if !is_break && let Some(mark) = &loop_info.reclaim_mark {
+                    out.push_str(&format!(
+                        "  call void @agni_stack_reclaim(i64 {})\n",
+                        mark
+                    ));
+                }
                 let target = if is_break {
                     loop_info.end_label
                 } else {
@@ -5950,6 +6056,7 @@ impl CodeGen {
         var: &str,
         iter: &Expr,
         body: &[Statement],
+        span: crate::diag::Span,
         locals: &mut Locals,
         out: &mut String,
     ) -> Result<bool, Diag> {
@@ -6115,6 +6222,17 @@ impl CodeGen {
             counter_slot.clone()
         };
 
+        // Récupération par itération (PLAN_CORR_PILE_PAR_APPEL) : marque
+        // après l'itérable (évalué une fois, ses allocations restent
+        // sous la marque) et avant le premier test.
+        let reclaim_mark = if self.loop_reclaimable(span) {
+            let mark = self.new_reg();
+            out.push_str(&format!("  {} = call i64 @agni_stack_used()\n", mark));
+            Some(mark)
+        } else {
+            None
+        };
+
         out.push_str(&format!("  br label %{}\n", cond_lbl));
         out.push_str(&format!("{}:\n", cond_lbl));
         let counter = self.new_reg();
@@ -6206,12 +6324,16 @@ impl CodeGen {
             entry_scope_depth: self.ctx.scope_stack.len(),
             growable_depth: growable0,
             defer_depth: self.ctx.defer_scopes.len(),
+            reclaim_mark: reclaim_mark.clone(),
         });
         let body_term = self.generate_block(body, &mut body_locals, out);
         self.ctx.loop_stack.pop();
         let body_term = body_term?;
         if !body_term {
             self.emit_growable_restores(growable0, out);
+            if let Some(mark) = &reclaim_mark {
+                out.push_str(&format!("  call void @agni_stack_reclaim(i64 {})\n", mark));
+            }
             out.push_str(&format!("  br label %{}\n", inc_lbl));
         }
         // Pas de libération d'identifiants ici (même raison que la boucle
@@ -6265,6 +6387,11 @@ impl CodeGen {
         out.push_str(&format!("  br label %{}\n", cond_lbl));
 
         out.push_str(&format!("{}:\n", end_lbl));
+        if let Some(mark) = &reclaim_mark {
+            // Sortie (test faux, dernier tour inclusif ou `त्यज`) :
+            // récupération unique, idempotente si déjà rendue.
+            out.push_str(&format!("  call void @agni_stack_reclaim(i64 {})\n", mark));
+        }
         Ok(false)
     }
 
@@ -10170,6 +10297,7 @@ declare void @agni_set_args(i32, i8**)
 declare i64* @agni_args()
 declare i64 @agni_stack_save()
 declare void @agni_stack_restore(i64)
+declare void @agni_stack_reclaim(i64)
 declare i8* @agni_stack_alloc(i64)
 declare i64 @agni_stack_used()
 declare i64 @agni_mark_depth()
@@ -10703,9 +10831,10 @@ mod tests {
             program = crate::monomorph::monomorphize(&program).unwrap();
         }
         let typechecker = TypeChecker::new();
-        let (_syms, bounds) = typechecker.check_concrete_with_info(&program).unwrap();
+        let (_syms, bounds, hints) = typechecker.check_concrete_with_info(&program).unwrap();
         let mut codegen = CodeGen::new(debug_checks);
         codegen.set_proven_bounds(bounds);
+        codegen.set_reclaim_hints(hints);
         codegen.generate(&program).unwrap()
     }
 
@@ -13316,5 +13445,72 @@ mod tests {
                 "{name} : cadre non dépilé :\n{body}"
             );
         }
+    }
+
+    // ----- PLAN_CORR_PILE_PAR_APPEL : récupération par itération/épilogue -----
+
+    fn reclaim_calls(ir: &str) -> usize {
+        ir.matches("call void @agni_stack_reclaim(").count()
+    }
+
+    #[test]
+    fn test_reclaim_loop_and_epilogue_ir() {
+        // Boucle marquée : récupération en fin de corps et en sortie, plus
+        // la déclaration runtime.
+        let ir = generate_ir(
+            "karyam mukhyam() -> purnanka {
+                parivartya i: purnanka = 0;
+                yavat (i < 10) { mana s = vakya_sankhya(i); i = i + 1; }
+                pratigaccha 0;
+            }",
+            false,
+        );
+        assert!(ir.contains("declare void @agni_stack_reclaim(i64)"), "{ir}");
+        assert!(
+            reclaim_calls(&ir) >= 2,
+            "récupérations de boucle absentes :\n{ir}"
+        );
+        // Boucle non marquée (échappement vers l'extérieur) : aucun appel.
+        let ir = generate_ir(
+            "karyam mukhyam() -> purnanka {
+                parivartya outer: vakyam = [];
+                parivartya i: purnanka = 0;
+                yavat (i < 10) { outer = vakya_sankhya(i); i = i + 1; }
+                pratigaccha 0;
+            }",
+            false,
+        );
+        assert_eq!(reclaim_calls(&ir), 0, "récupération fautive :\n{ir}");
+        // Épilogue : fonction propre non-DS récupère, fonction qui rend
+        // du DS ne récupère pas (promotion).
+        let ir = generate_ir(
+            "karyam propre() -> purnanka { mana s = vakya_sankhya(1); pratigaccha 0; }
+             karyam rend_ds() -> vakyam { pratigaccha vakya_sankhya(2); }
+             karyam mukhyam() -> purnanka { mana s = rend_ds(); pratigaccha propre(); }",
+            false,
+        );
+        assert!(
+            function_body(&ir, "@agni_f.propre(").contains("call void @agni_stack_reclaim("),
+            "épilogue absent de propre :\n{ir}"
+        );
+        assert!(
+            !function_body(&ir, "@agni_f.rend_5F_ds(").contains("call void @agni_stack_reclaim("),
+            "récupération fautive dans rend_ds :\n{ir}"
+        );
+        // Corps de tâche d'une fonction propre : ni sommet d'entrée ni
+        // récupération (garde FnKind::Normal, D5).
+        let ir = generate_ir(
+            "karyam avec_tache() -> purnanka {
+                mana t = asamakalika { pratigaccha 1; };
+                pratigaccha pratikshasva(t);
+            }
+            karyam mukhyam() -> purnanka { pratigaccha avec_tache(); }",
+            false,
+        );
+        let task_body = function_body(&ir, "@agni_task.");
+        assert!(
+            !task_body.contains("agni_stack_reclaim") && !task_body.contains("agni_stack_used"),
+            "récupération fautive dans le corps de tâche :\n{task_body}"
+        );
     }
 }

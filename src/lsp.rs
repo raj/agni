@@ -1678,7 +1678,7 @@ fn diagnostics_with_symbols(
         first = Ok(ok);
     }
     let (mut diagnostics, symbols, program) = match first {
-        Ok((program, symbols, _bounds)) => (Vec::new(), symbols, Some(program)),
+        Ok((program, symbols, _bounds, _hints)) => (Vec::new(), symbols, Some(program)),
         Err(diag) => {
             let message = crate::diag::strip_trailing_position(&diag.message);
             // Premier label exploitable du document principal (fichier 0) :

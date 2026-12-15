@@ -600,6 +600,21 @@ void agni_stack_restore(uint64_t mark) {
     agni_stack_restore_on(agni_stack_get(AGNI_STACK_COMMON_ID), mark, 1);
 }
 
+// Récupère la pile commune jusqu'à `mark` : ni dépilage des marques de
+// क्षेत्र (scope_depth intact), ni jointure de tâches — contrairement à
+// agni_stack_restore / agni_stack_restore_on ci-dessus. `mark` est un
+// sommet (valeur rendue par agni_stack_used), pas un indice de marque.
+// Utilisé à la fin d'une itération et au retour d'une fonction
+// non-fuyante qui ne rend pas de valeur de Data Stack (sonde statique
+// du typeur : aucune valeur allouée dans le corps ne survit au-delà).
+void agni_stack_reclaim(uint64_t mark) {
+    AgniStack* st = agni_stack_get(AGNI_STACK_COMMON_ID);
+    if (mark > st->top) {
+        agni_panic("Marque de récupération invalide (stack_reclaim)");
+    }
+    st->top = mark;
+}
+
 void* agni_stack_alloc(uint64_t bytes) {
     return agni_stack_alloc_on(agni_stack_get(AGNI_STACK_COMMON_ID), bytes);
 }
