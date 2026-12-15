@@ -454,7 +454,7 @@ Réécrire le compilateur (environ 56 000 lignes de Rust : `typechecker.rs` et `
   - [ ] Organisation : nouveau dossier `agnic/` (ou `selfhost/`) avec un module par passe : `lexer`, `parser`, `typechecker`, `codegen`, `driver`.
 - [ ] `[P3]` **Portage incrémental, passe par passe** (chaque passe validée contre la version Rust avant de passer à la suivante) :
   - [x] **Lexer** : test d'équivalence (`selfhost/check-lexer.sh`) qui compare le flux de tokens des deux lexers sur tout le corpus `examples/`, `std/`, `lsp/`, `tests/programs/`, `tests/selfhost/` (482 fichiers balayés ; les deux fichiers rejetés par le lexer Rust, `stray_underscore.ag` et `float_literal_overflow.ag`, sont comptés à part). Rendu canonique partagé par `agnic lex` et `selfhost/lexer.ag`.
-  - [ ] **Parser** : sortie d'un AST sérialisé (texte) comparé à celui du parser Rust, plus les erreurs de `tests/programs/fail/`.
+  - [x] **Parser** : sortie d'un AST sérialisé (texte) comparé à celui du parser Rust, plus les erreurs de `tests/programs/fail/`.
   - [ ] **Typechecker** : mêmes verdicts et mêmes messages sur `tests/programs/run/` et `fail/`.
   - [ ] **Codegen** : programmes de `tests/programs/` compilés par les deux compilateurs avec des sorties identiques en `-O0` et `-O2`.
   - [ ] Faire tourner le harnais `tests/e2e.rs` sur les deux compilateurs (variable d'environnement `AGNIC=…`).

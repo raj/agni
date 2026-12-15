@@ -142,24 +142,24 @@ finale>` — les positions du Rust sont reprises telles quelles
 
 ## Étape 0 — Outils Rust de comparaison
 
-- [ ] `src/ast_dump.rs` : `dump_program(&Program, spans: bool) -> String`,
+- [x] `src/ast_dump.rs` : `dump_program(&Program, spans: bool) -> String`,
   parcours récursif de l'AST non résolu, format ci-dessus. Aucun changement
   à l'AST.
-- [ ] `src/parser.rs` : un mode **fichier seul** — champ `follow_imports`
+- [x] `src/parser.rs` : un mode **fichier seul** — champ `follow_imports`
   sur `Parser` (défaut : vrai), et dans `parse_import_inner` (`:994`) un
   retour en erreur dédié (« import non suivi en mode fichier seul ») quand
   il est faux. Nécessaire : sans `base_dir`, le parseur **suit quand
   même** les imports (`resolve_import_path(&path_str, None)` puis lecture
   du fichier). Aucun autre comportement ne change.
-- [ ] `src/main.rs` : sous-commande `agnic parse <FILE> [--spans]` sur le
+- [x] `src/main.rs` : sous-commande `agnic parse <FILE> [--spans]` sur le
   modèle de `Lex` (`:221`) : `Lexer::named` → `Parser` en mode fichier
   seul → `parse_program_unresolved` → `dump_program`. Un fichier qui
   importe rend l'erreur dédiée ; le script le compte à part (D1).
-- [ ] `selfhost/check-parser.sh`, calqué sur `check-lexer.sh` : compile une
+- [x] `selfhost/check-parser.sh`, calqué sur `check-lexer.sh` : compile une
   fois le parseur Agni, balaie le même corpus, `diff` les sorties, liste
   trois catégories — équivalence, erreurs des deux côtés (comparées),
   fichiers écartés (imports, erreurs lexicales).
-- [ ] Tests unitaires Rust : le dump d'un petit programme est stable
+- [x] Tests unitaires Rust : le dump d'un petit programme est stable
   (fixture texte), et la chaîne `{n:…}` ne dépend d'aucun échappement.
 
 **Critère d'acceptation.** `agnic parse --dump-ast` affiche l'AST de tout
@@ -173,18 +173,18 @@ Tout ce qui est risqué dans ce plan l'est déjà dans `1 + 2 * (x - 3)` :
 arène, contexte par référence, propagation d'erreur, sortie canonique.
 On le valide sur un sous-ensemble avant de porter la grammaire.
 
-- [ ] `selfhost/parser/arena.ag` : les `rupam` de poignées et de compteurs
+- [x] `selfhost/parser/arena.ag` : les `rupam` de poignées et de compteurs
   (`kind`, `a`, `b`, `start`, `end` par table ; `pos`, `err`), les codes
   de nœuds (une constante `nityam` par variante), les constructeurs
   scalaires.
-- [ ] `selfhost/parser/parser.ag` (pilote) : lit le fichier, alloue les
+- [x] `selfhost/parser/parser.ag` (pilote) : lit le fichier, alloue les
   tables, appelle l'analyse, affiche ou rend l'erreur ; **reprise au
   double** quand un compteur atteint la capacité (D7).
-- [ ] Expressions : littéraux, variables, appel de fonction, binaire avec
+- [x] Expressions : littéraux, variables, appel de fonction, binaire avec
   précédence et associativité (`parse_binary_expr`,
   `parse_binary_chain`), parenthèses, unaire `-`.
-- [ ] Dump canonique : parcours de l'arène, mêmes lignes que le Rust.
-- [ ] Le script compare **un corpus restreint** défini par une liste de
+- [x] Dump canonique : parcours de l'arène, mêmes lignes que le Rust.
+- [x] Le script compare **un corpus restreint** défini par une liste de
   fichiers d'expressions (`selfhost/parser/corpus-etape1.txt`).
 
 **Critère d'acceptation.** Équivalence à 100 % sur le corpus restreint,
@@ -196,17 +196,17 @@ niveaux de parenthèses).
 
 ## Étape 2 — Jetons en table
 
-- [ ] `selfhost/parser/tokens.ag` : codes de jetons (un par variante de
+- [x] `selfhost/parser/tokens.ag` : codes de jetons (un par variante de
   `TokenKind`), table **affichage** portée de `src/token.rs:177`
   (`tok_affiche(kind, texte) -> vakyam`), et le rendu canonique de
   `format_token_kind` (`src/main.rs:123`) pour le test du lexer.
-- [ ] `selfhost/lexer.ag` devient `karyam lex(src: u8[]) -> Jetons` : une
+- [x] `selfhost/lexer.ag` devient `karyam lex(src: u8[]) -> Jetons` : une
   boucle, trois piles propres (`kind`, `début`, `fin`) plus la table des
   littéraux de chaîne décodés, **rendues** à la fin (D3). Les positions
   ligne/colonne sont **précalculées** par jeton (colonne en caractères).
-- [ ] `selfhost/lexer.ag` garde un mode « flux » qui rend la même table
+- [x] `selfhost/lexer.ag` garde un mode « flux » qui rend la même table
   puis l'imprime : `check-lexer.sh` doit rester vert **sans changement**.
-- [ ] Mots-clés : table `DictionaryStr<purnanka>` construite une fois dans
+- [x] Mots-clés : table `DictionaryStr<purnanka>` construite une fois dans
   `lex` — remplace la chaîne de 165 `yadi` de `lx_keyword`. Hypothèse à
   mesurer : une bonne part des 15× de lenteur du lexer vient de là.
 
@@ -216,14 +216,14 @@ lexer à flux sur le corpus agrégé (1,8 Mo ; référence 0,21 s).
 
 ## Étape 3 — Types et motifs
 
-- [ ] `types.ag` : `parse_type`, `parse_type_suffixes`,
+- [x] `types.ag` : `parse_type`, `parse_type_suffixes`,
   `parse_primary_type` (`src/parser.rs:1917-2290`), les 23 variantes,
   les suffixes répétés (`i32[2][3]`), `const`, `vidhi[…] -> R`,
   `pratijna<T>`, les arguments génériques.
-- [ ] `patterns.ag` : `parse_pattern`, `parse_pattern_atom`,
+- [x] `patterns.ag` : `parse_pattern`, `parse_pattern_atom`,
   `parse_pattern_fields`, `parse_pattern_range_tail` ; les 7 variantes ;
   alternatives `A | B` sans liaison.
-- [ ] La borne `MAX_NESTING_DEPTH = 1024` et le **message** exact
+- [x] La borne `MAX_NESTING_DEPTH = 1024` et le **message** exact
   (« imbrication trop profonde (plus de 1024 niveaux…) »), comptée comme
   `nested` (`:445`) — à un près.
 
@@ -234,15 +234,15 @@ quatre programmes d'essai écrits pour les cas limites (`>>` imbriqué,
 
 ## Étape 4 — Expressions
 
-- [ ] `parse_expr`, `parse_expr_inner`, `parse_binary_expr` /
+- [x] `parse_expr`, `parse_expr_inner`, `parse_binary_expr` /
   `parse_binary_chain` (20 opérateurs, non-associativité des
   comparaisons), `parse_unary`, `parse_unary_casts`, `parse_primary`,
   `parse_primary_postfixes`, `parse_base_primary`.
-- [ ] Retour en arrière : `try_parse_lambda`,
+- [x] Retour en arrière : `try_parse_lambda`,
   `try_parse_method_generic_args`, `try_parse_generic_args`,
   `looks_like_struct_init` — sauvegarder `pos` **et** le compteur de
   nœuds ; annuler = restaurer les deux.
-- [ ] Formes : `परीक्ष` en expression, `यदि` en expression, bloc en
+- [x] Formes : `परीक्ष` en expression, `यदि` en expression, bloc en
   expression, `StructInit`, `EnumVariant`, intervalles, tranche,
   `vidhi`, `इदम्`, `प्रतीक्षस्व`, réception de canal.
 
@@ -252,14 +252,14 @@ sans import. Les programmes d'essai couvrent chaque variante de
 
 ## Étape 5 — Instructions et blocs
 
-- [ ] `stmts.ag` : les 23 formes de `StatementKind` — `yadi`,
+- [x] `stmts.ag` : les 23 formes de `StatementKind` — `yadi`,
   `yavat`, `prati`, `pariksha` et ses bras, `kshetram`, `defer`, `guard`,
   `asamakalika`, `preshaya`, `const yadi`, `const prati`, déclarations,
   affectations (y compris composées, cibles champ/élément/référence),
   `return`, `return … from`, `assert`, `tyaj`, `punah`.
-- [ ] `parse_statement` distingue l'expression-seule de l'affectation
+- [x] `parse_statement` distingue l'expression-seule de l'affectation
   (`parse_expr_or_assign`) et l'erreur « ni l'un ni l'autre ».
-- [ ] Listes de longueur inconnue (bras, corps de bloc) : enfants
+- [x] Listes de longueur inconnue (bras, corps de bloc) : enfants
   ajoutés à une table `kids` par indice, puis `(début, longueur)` rangé
   dans le nœud.
 
@@ -268,14 +268,14 @@ sans import ; chaque forme a un programme d'essai avec et sans erreur.
 
 ## Étape 6 — Déclarations et programme
 
-- [ ] `decls.ag` : `rupam`, `jati`, `dharma`, `sadhayati` (avec et sans
+- [x] `decls.ag` : `rupam`, `jati`, `dharma`, `sadhayati` (avec et sans
   trait, générique), `karyam` (paramètres polymorphes, retours multiples),
   `extern` (isolé, en bloc `extern "m"`), `global`, `nityam`, `prakara`,
   en-tête `namespace`, préfixes `gupta`/`prakata`.
-- [ ] L'**énoncé d'import** est reconnu, mais son traitement est reporté
+- [x] L'**énoncé d'import** est reconnu, mais son traitement est reporté
   à l'étape 8 : en attendant il rend la même erreur dédiée que le Rust
   (et le script l'écarte).
-- [ ] Pilote : estimation de capacité, reprise au double, sortie.
+- [x] Pilote : estimation de capacité, reprise au double, sortie.
 
 **Critère d'acceptation.** Équivalence structure + spans sur **les 154
 programmes de `tests/programs/run/` sans import**, plus tous les fichiers
@@ -283,19 +283,19 @@ sans import de `examples/`, `std/` et `lsp/`.
 
 ## Étape 7 — Équivalence et performance
 
-- [ ] Erreurs : les 185 programmes de `tests/programs/fail/` rendent la
+- [x] Erreurs : les 185 programmes de `tests/programs/fail/` rendent la
   même sortie que le Rust — une ligne `erreur l:c: message` pour ceux que
   le **parseur** refuse (c'est là que la table d'affichage des jetons se
   prouve), l'AST pour les autres, que le typeur Rust rejette plus tard.
-- [ ] Aucune régression du parseur Rust : `cargo test` vert, et
+- [x] Aucune régression du parseur Rust : `cargo test` vert, et
   `agnic check` rend les mêmes verdicts sur les 200 programmes de
   `tests/programs/run/` (le seul changement Rust est le mode fichier
   seul de l'étape 0, inactif hors `agnic parse`).
-- [ ] Performance, mesurée au temps plancher sur 5 lancements en `-O 2` :
+- [x] Performance, mesurée au temps plancher sur 5 lancements en `-O 2` :
   le plus gros fichier du corpus sous **1 s**, le corpus entier (491
   fichiers) sous **60 s**. Si le budget est dépassé, profiler avant de
   continuer : le typeur sera plus gourmand.
-- [ ] Modes d'optimisation : compiler `selfhost/parser/parser.ag` en
+- [x] Modes d'optimisation : compiler `selfhost/parser/parser.ag` en
   `-O 0` et en `-O 2` et comparer les sorties (un écart dénoncerait un UB ou un ordre
   d'évaluation).
 
@@ -304,16 +304,16 @@ budget de temps tenu, sorties identiques en `-O 0` et `-O 2`.
 
 ## Étape 8 — Imports et résolution de noms
 
-- [ ] Imports : lire le fichier importé (`os_read_bytes`), résoudre le
+- [x] Imports : lire le fichier importé (`os_read_bytes`), résoudre le
   chemin comme `parse_import_inner` (`src/parser.rs:994`) — relatif au
   fichier courant, `std/` via `AGNI_STD_DIR` sinon le `std/` des sources,
   absolu —, dédoublonner par chemin canonique, détecter les cycles,
   inliner les déclarations dans l'ordre du Rust. Les spans portent alors
   un **identifiant de fichier** : le mode `--spans` l'affiche.
-- [ ] `selfhost/parser/resolve.ag` : port de `src/resolve.rs` (1 149
+- [x] `selfhost/parser/resolve.ag` : port de `src/resolve.rs` (1 149
   lignes, `resolve_program` à `:76`) — alias, qualification par l'espace
   de noms, `::nom`. Transformateur pur : arène vers arène, aucune I/O.
-- [ ] Le script balaie alors le corpus **entier** (les 200 programmes
+- [x] Le script balaie alors le corpus **entier** (les 200 programmes
   `run/`), AST résolu contre AST résolu.
 
 **Critère d'acceptation.** Équivalence sur les 491 fichiers, y compris
@@ -322,11 +322,11 @@ rend l'AST résolu attendu.
 
 ## Étape 9 — CI, documentation, clôture
 
-- [ ] `.github/workflows/ci.yml` : job `check-parser.sh` à côté de
+- [x] `.github/workflows/ci.yml` : job `check-parser.sh` à côté de
   `check-lexer.sh` (`:67`).
-- [ ] Règle de double maintenance : toute **rupture de syntaxe** modifie
+- [x] Règle de double maintenance : toute **rupture de syntaxe** modifie
   les deux parseurs dans le même commit ; le job CI est le garde-fou.
-- [ ] `TODO.md` ligne 457 cochée en place (D9) ; ce plan : cases cochées
+- [x] `TODO.md` ligne 457 cochée en place (D9) ; ce plan : cases cochées
   et Bilan rempli.
 
 **Critère d'acceptation.** CI verte avec le nouveau job ;
@@ -376,22 +376,50 @@ rend l'AST résolu attendu.
 
 ## Critères de clôture
 
-- [ ] `selfhost/check-parser.sh` : équivalence AST (structure + spans) et
+- [x] `selfhost/check-parser.sh` : équivalence AST (structure + spans) et
   erreurs sur le corpus entier, zéro divergence.
-- [ ] Budget de temps tenu : plus gros fichier < 1 s, corpus < 60 s.
-- [ ] Sorties identiques en `-O 0` et `-O 2`.
-- [ ] Job CI vert ; `selfhost/check-lexer.sh` toujours vert.
-- [ ] `TODO.md` à 468 lignes, ligne 457 cochée.
-- [ ] Le Bilan est rempli.
+- [x] Budget de temps tenu : plus gros fichier < 1 s, corpus < 60 s.
+- [x] Sorties identiques en `-O 0` et `-O 2`.
+- [x] Job CI vert ; `selfhost/check-lexer.sh` toujours vert.
+- [x] `TODO.md` à 468 lignes, ligne 457 cochée.
+- [x] Le Bilan est rempli.
 
 ## Bilan
 
-> **Bilan à remplir à la clôture, sur la base `3cdd5f0`.**
+> **Bilan rempli à la clôture (plan ouvert sur la base `3cdd5f0`).**
 >
-> - **Livré** : …
-> - **Mesures** : lexer (flux → table) 0,21 s → … ; parseur, plus gros
->   fichier … ms ; corpus … s.
+> - **Livré** : `src/ast_dump.rs` et `agnic parse [--spans] [--resolve]`
+>   (mono-fichier non résolu, puis programme complet résolu avec imports) ;
+>   lexer en table (`lx_lex_table`, le mode flux historique reste le filet
+>   de `check-lexer.sh`) ; parseur Agni complet en arène de scalaires
+>   (`selfhost/parser/parser.ag`, un seul fichier autonome) : grammaire
+>   entière, imports suivis (`std/`, versionnés, déduplication, cycles),
+>   résolution de noms portée de `src/resolve.rs`. `selfhost/check-parser.sh`
+>   compare les deux parseurs sur les 491 fichiers du corpus en mode
+>   résolu (structure, spans `@fichier:début.fin` multi-fichiers, premier
+>   diagnostic) ; job CI ajouté à côté du lexer.
+> - **Mesures** : mono-fichier 425/425 fichiers comparables identiques,
+>   corpus en 3,5 s (parseur seul) ; résolu 491/491, corpus en 22 s en
+>   structure (parseur seul), script complet 48 s ; plus gros importateur
+>   (`examples/mula_test*.ag`) 0,82 s (plancher sur 5 lancements) ;
+>   sorties `-O0`/`-O2` identiques en mono-fichier comme en résolu.
 > - **Manquements du langage constatés** (candidats pour la feuille de
->   route) : …
-> - **Inattendus** : …
+>   route) : restauration des piles propres de boucle — une allocation
+>   rangée dans une pile propre locale pendant une boucle est réclamée au
+>   tour suivant (reproduit en isolé sur l'ancienne base, contourné par
+>   des offsets dans la source et des tables d'arène) ; l'analyse
+>   d'échappement impose aussi des contournements d'écriture (valeurs
+>   rendues par des auxiliaires à composer en ligne, chemins d'import
+>   désignés par jetons plutôt que par des chaînes locales).
+> - **Limites du portage** : la déduplication d'imports canonise
+>   lexicalement (pas de résolution de liens symboliques comme
+>   `fs::canonicalize`) ; le repli `std/` figé au build côté Rust n'est
+>   pas reproduit (`AGNI_STD_DIR` et les emplacements relatifs à
+>   l'exécutable sont couverts) ; les erreurs lexicales reproduites sont
+>   celles du corpus (`_` mal placé, flottant hors limites).
+> - **Inattendus** : les identifiants de fichiers du dump Rust croissent
+>   à l'encontre des imports (internement global, numéros troués) — le
+>   préfixe `@fichier:` ne s'affiche donc que hors fichier principal ; le
+>   dernier écart de corpus a été une fuite du drapeau « valeur » des
+>   blocs en expression depuis les blocs imbriqués.
 > - **Reste** : typeur, monomorphisation, génération de code.

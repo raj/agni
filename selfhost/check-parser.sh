@@ -1,13 +1,15 @@
 #!/bin/sh
-# Équivalence parseur Rust (`agnic parse`) vs parseur Agni
-# (`selfhost/parser/parser.ag`) sur tout le corpus .ag du dépôt :
+# Équivalence parseur Rust (`agnic parse --resolve`) vs parseur Agni
+# (`selfhost/parser/parser.ag --resolve`) sur tout le corpus .ag du dépôt :
 # examples/, std/, lsp/, tests/programs/, tests/selfhost/.
+# Les imports sont suivis et les noms résolus des deux côtés : le corpus
+# entier est comparé (étape 8 du plan).
 #
 # Format comparé : `docs/PLAN_SELFHOST_PARSER.md` (S-expressions,
 # chaînes préfixées par longueur, `nil`, spans optionnels).
 # Catégories : équivalence (sorties identiques, code de sortie inclus —
-# succès ou ligne `erreur l:c: message`), imports non suivis (mode
-# fichier seul) et erreurs lexicales Rust, comptés à part. Toute
+# succès ou ligne `erreur l:c: message`) ; les rejets lexicaux Rust sans
+# ligne canonique sont comptés à part (vérifiés par `agnic lex`). Toute
 # divergence fait échouer le script (code 1).
 #
 # Pas de `set -e` : les comparaisons testent des codes de sortie.
@@ -31,28 +33,27 @@ find examples std lsp tests/programs tests/selfhost -type f -name '*.ag' > "$WOR
 LC_ALL=C sort "$WORK/files.raw" > "$WORK/files.txt"
 
 failures=""
-imports=""
 lex_errors=""
 count=0
 while IFS= read -r f; do
     [ -n "$f" ] || continue
     count=$((count + 1))
-    "$AGNIC" parse "$f" > "$WORK/rust.txt" 2> "$WORK/rust.err"
+    "$AGNIC" parse --resolve "$f" > "$WORK/rust.txt" 2> "$WORK/rust.err"
     rc=$?
-    # Imports non suivis (mode fichier seul) : hors comparaison.
-    if grep -q "import non suivi en mode fichier seul" "$WORK/rust.txt"; then
-        imports="${imports}
-  $f"
-        continue
-    fi
-    # Erreurs lexicales Rust (pas de ligne `erreur …` canonique propre au
-    # parseur) : hors comparaison, comptées à part.
+    # Rejets lexicaux Rust sans ligne canonique : hors comparaison,
+    # comptés à part (confirmés par `agnic lex`). Tout autre échec Rust
+    # sans sortie canonique est une divergence.
     if [ "$rc" -ne 0 ] && ! grep -q "^erreur " "$WORK/rust.txt"; then
-        lex_errors="${lex_errors}
+        if ! "$AGNIC" lex "$f" > /dev/null 2>&1; then
+            lex_errors="${lex_errors}
   $f"
+        else
+            failures="${failures}
+  $f (erreur Rust non canonique)"
+        fi
         continue
     fi
-    "$PARSER_BIN" "$f" > "$WORK/agni.txt" 2> "$WORK/agni.err"
+    "$PARSER_BIN" --resolve "$f" > "$WORK/agni.txt" 2> "$WORK/agni.err"
     rc_agni=$?
     if [ "$rc" -eq 0 ] && [ "$rc_agni" -ne 0 ]; then
         failures="${failures}
@@ -70,8 +71,8 @@ while IFS= read -r f; do
         continue
     fi
     if [ "$rc" -eq 0 ]; then
-        "$AGNIC" parse --spans "$f" > "$WORK/rust-spans.txt" 2>/dev/null
-        "$PARSER_BIN" --spans "$f" > "$WORK/agni-spans.txt" 2>/dev/null
+        "$AGNIC" parse --resolve --spans "$f" > "$WORK/rust-spans.txt" 2>/dev/null
+        "$PARSER_BIN" --resolve --spans "$f" > "$WORK/agni-spans.txt" 2>/dev/null
         if ! diff -q "$WORK/rust-spans.txt" "$WORK/agni-spans.txt" > /dev/null; then
             failures="${failures}
   $f (spans)"
@@ -85,11 +86,6 @@ if [ "$count" -eq 0 ]; then
 fi
 
 echo "fichiers balayés : $count"
-if [ -n "$imports" ]; then
-    printf 'imports non suivis (mode fichier seul) :%s\n' "$imports"
-else
-    echo "imports non suivis (mode fichier seul) : aucun"
-fi
 if [ -n "$lex_errors" ]; then
     printf 'erreurs lexicales Rust (hors comparaison) :%s\n' "$lex_errors"
 else
@@ -99,4 +95,4 @@ if [ -n "$failures" ]; then
     printf 'DIVERGENCES :%s\n' "$failures" >&2
     exit 1
 fi
-echo "parseur selfhost : équivalence OK sur les fichiers comparables"
+echo "parseur selfhost : équivalence OK sur le corpus entier (résolu)"

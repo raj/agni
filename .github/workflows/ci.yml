@@ -66,6 +66,9 @@ jobs:
       - name: Lexer auto-hébergé (équivalence)
         run: AGNIC=./target/release/agnic ./selfhost/check-lexer.sh
 
+      - name: Parseur auto-hébergé (équivalence, corpus résolu)
+        run: AGNIC=./target/release/agnic ./selfhost/check-parser.sh
+
       - name: Tests du playground
         run: python3 playground/test_server.py
 
