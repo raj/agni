@@ -82,6 +82,17 @@ enum Commands {
         file: PathBuf,
     },
 
+    /// Affiche l'AST d'un fichier seul au format canonique
+    /// (référence pour le parseur auto-hébergé)
+    Parse {
+        /// Fichier source Agni (.ag)
+        file: PathBuf,
+
+        /// Offsets de source (@début.fin) sur chaque nœud
+        #[arg(long)]
+        spans: bool,
+    },
+
     /// Diagnostique l'environnement : llc, gcc, bibliothèque standard
     Toolchain,
 
@@ -112,6 +123,30 @@ enum Commands {
         #[arg(long)]
         check: bool,
     },
+}
+
+/// Diagnostic canonique du parseur (`agnic parse`) : une ligne
+/// `erreur ligne:colonne: message`, le message sans sa position finale
+/// (`diag::strip_trailing_position`), la position recalculée depuis
+/// l'étiquette principale comme `src/diag.rs`. C'est le format que le
+/// parseur auto-hébergé doit reproduire à l'identique.
+fn canonical_diag(e: &agni::diag::Diag, src: &str) -> String {
+    let (line, col) = match e.labels.first().map(|(span, _)| *span) {
+        Some(span) if span != agni::diag::Span::NONE => {
+            let upto = &src[..span.start.min(src.len())];
+            (
+                upto.matches('\n').count() + 1,
+                upto.rsplit('\n').next().unwrap_or("").chars().count() + 1,
+            )
+        }
+        _ => (1, 1),
+    };
+    format!(
+        "erreur {}:{}: {}\n",
+        line,
+        col,
+        agni::diag::strip_trailing_position(&e.message)
+    )
 }
 
 /// Rendu canonique d'un jeton pour `agnic lex`, référence du lexer
@@ -235,6 +270,34 @@ fn run_cli() {
                 Err(e) => {
                     eprint!("❌ ");
                     agni::diag::print(&e);
+                    exit(1);
+                }
+            }
+        }
+        Commands::Parse { file, spans } => {
+            let src = match fs::read_to_string(&file) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("❌ Impossible de lire {:?} : {}", file, e);
+                    exit(1);
+                }
+            };
+            let tokens = match agni::lexer::Lexer::named(&file.to_string_lossy(), &src).tokenize() {
+                Ok(t) => t,
+                Err(e) => {
+                    print!("{}", canonical_diag(&e, &src));
+                    exit(1);
+                }
+            };
+            match agni::parser::Parser::new(tokens)
+                .single_file()
+                .parse_program_unresolved()
+            {
+                Ok(program) => {
+                    print!("{}", agni::ast_dump::dump_program(&program, spans));
+                }
+                Err(e) => {
+                    print!("{}", canonical_diag(&e, &src));
                     exit(1);
                 }
             }

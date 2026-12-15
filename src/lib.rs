@@ -18,6 +18,7 @@
 //! re-résolvent rien.
 
 pub mod ast;
+pub mod ast_dump;
 pub mod codegen;
 pub mod compiler;
 pub mod const_eval;

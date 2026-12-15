@@ -354,6 +354,10 @@ pub struct Parser {
     pending_tok: Option<Token>,
     /// Profondeur d'imbrication en cours (voir [`MAX_NESTING_DEPTH`]).
     depth: usize,
+    /// Mode fichier seul (`agnic parse`, plan selfhost) : un import y est
+    /// une erreur dédiée au lieu d'être suivi et inliné. Sans ce mode, un
+    /// parseur sans `base_dir` suivrait quand même les imports.
+    follow_imports: bool,
 }
 
 impl Parser {
@@ -420,7 +424,15 @@ impl Parser {
             current_namespace: None,
             pending_tok: None,
             depth: 0,
+            follow_imports: true,
         }
+    }
+
+    /// Mode fichier seul : les imports rendent une erreur dédiée au lieu
+    /// d'être suivis (`agnic parse`, référence du parseur auto-hébergé).
+    pub fn single_file(mut self) -> Self {
+        self.follow_imports = false;
+        self
     }
 
     /// Descend d'un niveau d'imbrication ; au-delà de [`MAX_NESTING_DEPTH`],
@@ -1004,6 +1016,15 @@ impl Parser {
         type_aliases: &mut Vec<TypeAlias>,
     ) -> Result<(), Diag> {
         self.advance(); // consume 'aayaata'
+        // Mode fichier seul : ne pas suivre l'import (comparaison du
+        // parseur par fichier, plan selfhost).
+        if !self.follow_imports {
+            let tok = self.peek().clone();
+            return Err(format!(
+                "import non suivi en mode fichier seul à {}:{}",
+                tok.line, tok.col
+            ));
+        }
         // Forme versionnée : `aayaata <nom> from "<source>@<version>";`
         let versioned_name = match self.peek_kind().clone() {
             TokenKind::Ident(nom) => Some(nom),
