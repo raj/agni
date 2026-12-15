@@ -1,0 +1,238 @@
+// Tables de jetons du parseur auto-hébergé (PLAN_SELFHOST_PARSER, étape 1).
+//
+// Un code par variante de `TokenKind` (`src/token.rs`), dans l'ordre du enum,
+// plus `tok_display` : l'affichage d'un jeton dans les messages d'erreur,
+// porté de `impl Display for TokenKind` (`src/token.rs:177`).
+// Numérotation : 1..=N dans l'ordre du fichier ; 0 = aucun / sentinelle.
+//
+// `tok_parse` est la réciproque approximative pour les lexèmes codés en
+// dur dans les messages (« '; / । / ॥' » pour Semicolon).
+
+nityam tk_ident: purnanka = 1;
+nityam tk_intlit: purnanka = 2;
+nityam tk_intlitu64: purnanka = 3;
+nityam tk_intlitmin: purnanka = 4;
+nityam tk_floatlit: purnanka = 5;
+nityam tk_stringlit: purnanka = 6;
+nityam tk_eof: purnanka = 7;
+nityam tk_karyam: purnanka = 8;
+nityam tk_mukhyam: purnanka = 9;
+nityam tk_bahyam: purnanka = 10;
+nityam tk_purnanka: purnanka = 11;
+nityam tk_dashamsha: purnanka = 12;
+nityam tk_vakya: purnanka = 13;
+nityam tk_shunyam: purnanka = 14;
+nityam tk_mana: purnanka = 15;
+nityam tk_parivartya: purnanka = 16;
+nityam tk_yadi: purnanka = 17;
+nityam tk_tarhi: purnanka = 18;
+nityam tk_anyatha: purnanka = 19;
+nityam tk_yavat: purnanka = 20;
+nityam tk_prati: purnanka = 21;
+nityam tk_anu: purnanka = 22;
+nityam tk_pratigaccha: purnanka = 23;
+nityam tk_mudraya: purnanka = 24;
+nityam tk_tyaj: purnanka = 25;
+nityam tk_punah: purnanka = 26;
+nityam tk_satyam: purnanka = 27;
+nityam tk_mithya: purnanka = 28;
+nityam tk_rupam: purnanka = 29;
+nityam tk_dharma: purnanka = 30;
+nityam tk_sadhayati: purnanka = 31;
+nityam tk_idam: purnanka = 32;
+nityam tk_jati: purnanka = 33;
+nityam tk_pariksha: purnanka = 34;
+nityam tk_kshetram: purnanka = 35;
+nityam tk_shreni: purnanka = 36;
+nityam tk_asamakalika: purnanka = 37;
+nityam tk_pratikshasva: purnanka = 38;
+nityam tk_nadi: purnanka = 39;
+nityam tk_preshaya: purnanka = 40;
+nityam tk_svikuru: purnanka = 41;
+nityam tk_samarpana: purnanka = 42;
+nityam tk_ayaata: purnanka = 43;
+nityam tk_namespace: purnanka = 44;
+nityam tk_nityam: purnanka = 45;
+nityam tk_prakara: purnanka = 46;
+nityam tk_nishchayam: purnanka = 47;
+nityam tk_matra: purnanka = 48;
+nityam tk_visthapanam: purnanka = 49;
+nityam tk_plus: purnanka = 50;
+nityam tk_minus: purnanka = 51;
+nityam tk_star: purnanka = 52;
+nityam tk_slash: purnanka = 53;
+nityam tk_percent: purnanka = 54;
+nityam tk_equal: purnanka = 55;
+nityam tk_eqeq: purnanka = 56;
+nityam tk_bangeq: purnanka = 57;
+nityam tk_less: purnanka = 58;
+nityam tk_lesseq: purnanka = 59;
+nityam tk_greater: purnanka = 60;
+nityam tk_greatereq: purnanka = 61;
+nityam tk_fatarrow: purnanka = 62;
+nityam tk_doublecolon: purnanka = 63;
+nityam tk_underscore: purnanka = 64;
+nityam tk_logicalor: purnanka = 65;
+nityam tk_logicaland: purnanka = 66;
+nityam tk_bitand: purnanka = 67;
+nityam tk_bitor: purnanka = 68;
+nityam tk_bitxor: purnanka = 69;
+nityam tk_bitnot: purnanka = 70;
+nityam tk_bang: purnanka = 71;
+nityam tk_shl: purnanka = 72;
+nityam tk_shr: purnanka = 73;
+nityam tk_as: purnanka = 74;
+nityam tk_asbang: purnanka = 75;
+nityam tk_plusequal: purnanka = 76;
+nityam tk_minusequal: purnanka = 77;
+nityam tk_starequal: purnanka = 78;
+nityam tk_slashequal: purnanka = 79;
+nityam tk_percentequal: purnanka = 80;
+nityam tk_bitandequal: purnanka = 81;
+nityam tk_bitorqual: purnanka = 82;
+nityam tk_bitxorequal: purnanka = 83;
+nityam tk_shlequal: purnanka = 84;
+nityam tk_shrequal: purnanka = 85;
+nityam tk_plusplus: purnanka = 86;
+nityam tk_minusminus: purnanka = 87;
+nityam tk_lparen: purnanka = 88;
+nityam tk_rparen: purnanka = 89;
+nityam tk_lbrace: purnanka = 90;
+nityam tk_rbrace: purnanka = 91;
+nityam tk_lbracket: purnanka = 92;
+nityam tk_rbracket: purnanka = 93;
+nityam tk_comma: purnanka = 94;
+nityam tk_colon: purnanka = 95;
+nityam tk_dot: purnanka = 96;
+nityam tk_dotdot: purnanka = 97;
+nityam tk_dotdotequal: purnanka = 98;
+nityam tk_dotequal: purnanka = 99;
+nityam tk_doteqeq: purnanka = 100;
+nityam tk_dotbangeq: purnanka = 101;
+nityam tk_semicolon: purnanka = 102;
+nityam tk_arrow: purnanka = 103;
+nityam tk_question: purnanka = 104;
+nityam tk_guard: purnanka = 105;
+nityam tk_defer: purnanka = 106;
+nityam tk_gupta: purnanka = 107;
+nityam tk_vidhi: purnanka = 108;
+nityam tk_global: purnanka = 109;
+nityam tk_prakata: purnanka = 110;
+nityam tk_null: purnanka = 111;
+
+/// Affichage d'un jeton dans un message d'erreur (port de `Display`).
+/// `texte` n'intervient que pour Ident/IntLit/FloatLit/StringLit ;
+/// les littéraux numériques se rendent par leur texte source — sauf
+/// IntLitMinMagnitude, dont le texte est « 9223372036854775808 ».
+karyam tok_display(kind: purnanka, texte: vakyam) -> vakyam {
+    yadi (kind == 1) { pratigaccha "identifiant '" + texte + "'"; }
+    yadi (kind == 2 || kind == 3 || kind == 5) { pratigaccha "nombre " + texte; }
+    yadi (kind == 4) { pratigaccha "nombre 9223372036854775808"; }
+    yadi (kind == 6) { pratigaccha "chaîne \"" + texte + "\""; }
+    yadi (kind == 7) { pratigaccha "fin de fichier"; }
+    yadi (kind == 8) { pratigaccha "'कार्यम् / karyam'"; }
+    yadi (kind == 9) { pratigaccha "'मुख्यम् / mukhyam'"; }
+    yadi (kind == 10) { pratigaccha "'बाह्यम् / bahyam / extern'"; }
+    yadi (kind == 11) { pratigaccha "'पूर्णाङ्कः / purnanka'"; }
+    yadi (kind == 12) { pratigaccha "'दशांशः / dashamsha'"; }
+    yadi (kind == 13) { pratigaccha "'वाक्यम् / vakyam'"; }
+    yadi (kind == 14) { pratigaccha "'शून्यम् / shunyam'"; }
+    yadi (kind == 15) { pratigaccha "'मान / mana'"; }
+    yadi (kind == 16) { pratigaccha "'परिवर्त्य / parivartya'"; }
+    yadi (kind == 17) { pratigaccha "'यदि / yadi'"; }
+    yadi (kind == 18) { pratigaccha "'तर्हि / tarhi'"; }
+    yadi (kind == 19) { pratigaccha "'अन्यथा / anyatha'"; }
+    yadi (kind == 20) { pratigaccha "'यावत् / yavat'"; }
+    yadi (kind == 21) { pratigaccha "'प्रति / prati'"; }
+    yadi (kind == 22) { pratigaccha "'अनु / anu'"; }
+    yadi (kind == 23) { pratigaccha "'प्रतिगच्छ / pratigaccha'"; }
+    yadi (kind == 24) { pratigaccha "'मुद्रय / mudraya'"; }
+    yadi (kind == 25) { pratigaccha "'त्यज / tyaj'"; }
+    yadi (kind == 26) { pratigaccha "'पुनः / punah'"; }
+    yadi (kind == 27) { pratigaccha "'सत्यम् / satyam'"; }
+    yadi (kind == 28) { pratigaccha "'मिथ्या / mithya'"; }
+    yadi (kind == 29) { pratigaccha "'रूपम् / rupam'"; }
+    yadi (kind == 30) { pratigaccha "'धर्म / dharma'"; }
+    yadi (kind == 31) { pratigaccha "'साधयति / sadhayati'"; }
+    yadi (kind == 32) { pratigaccha "'इदम् / idam'"; }
+    yadi (kind == 33) { pratigaccha "'जाति / jati'"; }
+    yadi (kind == 34) { pratigaccha "'परीक्ष / pariksha'"; }
+    yadi (kind == 35) { pratigaccha "'क्षेत्रम् / kshetram'"; }
+    yadi (kind == 36) { pratigaccha "'श्रेणी / shreni'"; }
+    yadi (kind == 37) { pratigaccha "'असमकालिक / asamakalika'"; }
+    yadi (kind == 38) { pratigaccha "'प्रतीक्षस्व / pratikshasva'"; }
+    yadi (kind == 39) { pratigaccha "'नाडी / nadi'"; }
+    yadi (kind == 40) { pratigaccha "'प्रेषय / preshaya'"; }
+    yadi (kind == 41) { pratigaccha "'स्वीकुरु / svikuru'"; }
+    yadi (kind == 42) { pratigaccha "'समर्पण / samarpana'"; }
+    yadi (kind == 43) { pratigaccha "'आयात / aayaata'"; }
+    yadi (kind == 44) { pratigaccha "'नामस्थानम् / namespace'"; }
+    yadi (kind == 45) { pratigaccha "'नित्यम् / nityam'"; }
+    yadi (kind == 46) { pratigaccha "'प्रकार / prakara'"; }
+    yadi (kind == 47) { pratigaccha "'निश्चयम् / nishchayam'"; }
+    yadi (kind == 48) { pratigaccha "'मात्रा / matra'"; }
+    yadi (kind == 49) { pratigaccha "'विस्थापनम् / visthapanam'"; }
+    yadi (kind == 50) { pratigaccha "'+'"; }
+    yadi (kind == 51) { pratigaccha "'-'"; }
+    yadi (kind == 52) { pratigaccha "'*'"; }
+    yadi (kind == 53) { pratigaccha "'/'"; }
+    yadi (kind == 54) { pratigaccha "'%'"; }
+    yadi (kind == 55) { pratigaccha "'='"; }
+    yadi (kind == 56) { pratigaccha "'=='"; }
+    yadi (kind == 57) { pratigaccha "'!='"; }
+    yadi (kind == 58) { pratigaccha "'<'"; }
+    yadi (kind == 59) { pratigaccha "'<='"; }
+    yadi (kind == 60) { pratigaccha "'>'"; }
+    yadi (kind == 61) { pratigaccha "'>='"; }
+    yadi (kind == 62) { pratigaccha "'=>'"; }
+    yadi (kind == 63) { pratigaccha "'::'"; }
+    yadi (kind == 64) { pratigaccha "'_'"; }
+    yadi (kind == 65) { pratigaccha "'||'"; }
+    yadi (kind == 66) { pratigaccha "'&&'"; }
+    yadi (kind == 67) { pratigaccha "'&'"; }
+    yadi (kind == 68) { pratigaccha "'|'"; }
+    yadi (kind == 69) { pratigaccha "'^'"; }
+    yadi (kind == 70) { pratigaccha "'~'"; }
+    yadi (kind == 71) { pratigaccha "'!'"; }
+    yadi (kind == 72) { pratigaccha "'<<'"; }
+    yadi (kind == 73) { pratigaccha "'>>'"; }
+    yadi (kind == 74) { pratigaccha "'as'"; }
+    yadi (kind == 75) { pratigaccha "'as!'"; }
+    yadi (kind == 76) { pratigaccha "'+='"; }
+    yadi (kind == 77) { pratigaccha "'-='"; }
+    yadi (kind == 78) { pratigaccha "'*='"; }
+    yadi (kind == 79) { pratigaccha "'/='"; }
+    yadi (kind == 80) { pratigaccha "'%='"; }
+    yadi (kind == 81) { pratigaccha "'&='"; }
+    yadi (kind == 82) { pratigaccha "'|='"; }
+    yadi (kind == 83) { pratigaccha "'^='"; }
+    yadi (kind == 84) { pratigaccha "'<<='"; }
+    yadi (kind == 85) { pratigaccha "'>>='"; }
+    yadi (kind == 86) { pratigaccha "'++'"; }
+    yadi (kind == 87) { pratigaccha "'--'"; }
+    yadi (kind == 88) { pratigaccha "'('"; }
+    yadi (kind == 89) { pratigaccha "')'"; }
+    yadi (kind == 90) { pratigaccha "'{'"; }
+    yadi (kind == 91) { pratigaccha "'}'"; }
+    yadi (kind == 92) { pratigaccha "'['"; }
+    yadi (kind == 93) { pratigaccha "']'"; }
+    yadi (kind == 94) { pratigaccha "','"; }
+    yadi (kind == 95) { pratigaccha "':'"; }
+    yadi (kind == 96) { pratigaccha "'.'"; }
+    yadi (kind == 97) { pratigaccha "'..'"; }
+    yadi (kind == 98) { pratigaccha "'..='"; }
+    yadi (kind == 99) { pratigaccha "'.='"; }
+    yadi (kind == 100) { pratigaccha "'.=='"; }
+    yadi (kind == 101) { pratigaccha "'.!='"; }
+    yadi (kind == 102) { pratigaccha "; / । / ॥"; }
+    yadi (kind == 103) { pratigaccha "'->'"; }
+    yadi (kind == 104) { pratigaccha "'?'"; }
+    yadi (kind == 105) { pratigaccha "'रक्षा / raksha / guard'"; }
+    yadi (kind == 106) { pratigaccha "'स्थगितम् / sthagitam / defer'"; }
+    yadi (kind == 107) { pratigaccha "'गुप्त / gupta'"; }
+    yadi (kind == 108) { pratigaccha "'विधिः / vidhi'"; }
+    yadi (kind == 109) { pratigaccha "'वैश्विकम् / vaishvikam / global'"; }
+    yadi (kind == 110) { pratigaccha "'प्रकट / prakata / pub'"; }
+    yadi (kind == 111) { pratigaccha "'null / रिक्तम्'"; }
+    pratigaccha "?";
+}

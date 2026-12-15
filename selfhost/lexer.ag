@@ -345,7 +345,7 @@ rupam Jetons {
     line: shreni[purnanka],
     col: shreni[purnanka],
     val: shreni[purnanka],
-    strs: shreni[vakyam],
+    strs: shreni[vakyam],   // valeur décodée pour StringLit ; "" sinon (identifiants lus par offsets)
     n: purnanka,
 }
 
@@ -547,7 +547,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 }
                 yadi (isfloat) {
                     kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(txt);
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
                 } anyatha {
                     parivartya vk2: purnanka = 2;
                     yadi (ovf || acc > (9223372036854775807 as u64)) { vk2 = 3; }
@@ -584,7 +584,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 mana code: purnanka = lx_kind_code(kname);
                 yadi (code == 0) {
                     kind.yojaya(1); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(word);
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
                 } anyatha {
                     kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
                     tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
