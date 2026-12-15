@@ -1028,6 +1028,85 @@ int main(void) {
     );
 }
 
+/// PLAN_CORR_PILE_PAR_APPEL (revue) — le sommet d'entrée d'une fonction
+/// `export` est lu APRÈS son prologue : sur un thread de l'hôte neuf, le
+/// prologue lance `agni_init()`, donc les initialiseurs de globales du
+/// thread. Une globale allouée (श्रेणी) doit survivre au retour d'une
+/// fonction `export` propre non-DS, dont l'épilogue rend la pile commune
+/// au sommet d'entrée. Avant la correction : lu avant `agni_init`, le
+/// sommet valait 0 et l'épilogue libérait la globale au premier retour.
+#[test]
+fn shared_library_export_epilogue_keeps_thread_globals() {
+    let w = Work::new("shared_epilogue_thread_globals");
+    let src = w.write(
+        "sh.ag",
+        "global parivartya tab: shreni[purnanka] = [11, 22, 33];\n\
+         export karyam alloc_read() -> purnanka {\n\
+         \x20   mana s = vakya_sankhya(7);\n\
+         \x20   pratigaccha tab[0] * 1000 + tab[2];\n\
+         }\n",
+    );
+    let libname = if cfg!(target_os = "macos") {
+        "libsh.dylib"
+    } else {
+        "libsh.so"
+    };
+    let lib = w.path().join(libname);
+    let out = w
+        .agnic()
+        .args(["compile", "--shared", "-o"])
+        .arg(&lib)
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let host_c = w.write(
+        "host.c",
+        r#"
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+typedef long long (*fn)(void);
+static fn f;
+static long long r1, r2, r3;
+static void* worker(void* unused) {
+    (void)unused;
+    r1 = f();
+    r2 = f();
+    r3 = f();
+    return NULL;
+}
+int main(void) {
+    void* h = dlopen("./LIBNAME", RTLD_NOW);
+    if (!h) { fprintf(stderr, "dlopen : %s\n", dlerror()); return 2; }
+    f = (fn)dlsym(h, "alloc_read");
+    if (!f) { fprintf(stderr, "dlsym\n"); return 2; }
+    pthread_t t;
+    if (pthread_create(&t, NULL, worker, NULL) != 0) { fprintf(stderr, "pthread_create\n"); return 2; }
+    pthread_join(t, NULL);
+    printf("%lld %lld %lld\n", r1, r2, r3);
+    return 0;
+}
+"#
+        .replace("LIBNAME", libname).as_str(),
+    );
+    let host = w.path().join("host");
+    let out = Command::new("gcc")
+        .arg("-o")
+        .arg(&host)
+        .arg(&host_c)
+        .args(["-ldl", "-lpthread"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "gcc : {}", text(&out));
+    let out = Command::new(&host).current_dir(w.path()).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "11033 11033 11033"
+    );
+}
+
 /// Revue §5 — le cache de `agnic run` est invalidé par la modification d'un
 /// fichier importé hors du dossier du programme (`../lib.ag`), et un fichier
 /// absent rend une erreur immédiate (aucun parcours récursif du parent).

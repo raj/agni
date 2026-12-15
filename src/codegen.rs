@@ -3512,11 +3512,30 @@ impl CodeGen {
             out.push_str("  call void @agni_set_args(i32 %argc, i8** %argv)\n");
         }
 
+        // Concurrence structurée : toute tâche lancée par ce corps est jointe
+        // avant chaque `ret` (agni_task_join_from).
+        if contains_async(body) {
+            let tm = self.new_reg();
+            out.push_str(&format!("  {} = call i64 @agni_task_mark()\n", tm));
+            self.ctx.task_mark = Some(tm);
+        }
+
+        // Trace par cadre : empilé avant le corps, dépilé avant chaque ret.
+        self.emit_frame_push(&signature, &mut out);
+
+        prologue(self, &mut locals, &mut out)?;
+
         // Sommet d'entrée, pour les seules fonctions normales
         // (PLAN_CORR_PILE_PAR_APPEL, D5) : jamais pour `main` (le
         // processus sort) ni pour un corps de tâche — celui-ci est
         // généré au milieu de sa fonction parente, qui lui lègue son
         // `current_fn_key` ; un lookup de hint y matcherait à tort.
+        // Lu APRÈS le prologue : une fonction `export` appelée depuis un
+        // thread de l'hôte neuf y lance `agni_init()`, donc les
+        // initialiseurs de globales du thread — leurs allocations doivent
+        // rester sous le sommet d'entrée, sinon l'épilogue les libérerait.
+        // Le prologue n'alloue par ailleurs rien sur la pile commune
+        // (allocas et recopies de paramètres seulement).
         if self.ctx.kind == FnKind::Normal {
             let ds_ret = self.ty_holds_ds(&self.ctx.ret_type);
             self.ctx.reclaim_epilogue = !ds_ret
@@ -3542,19 +3561,6 @@ impl CodeGen {
                 }
             }
         }
-
-        // Concurrence structurée : toute tâche lancée par ce corps est jointe
-        // avant chaque `ret` (agni_task_join_from).
-        if contains_async(body) {
-            let tm = self.new_reg();
-            out.push_str(&format!("  {} = call i64 @agni_task_mark()\n", tm));
-            self.ctx.task_mark = Some(tm);
-        }
-
-        // Trace par cadre : empilé avant le corps, dépilé avant chaque ret.
-        self.emit_frame_push(&signature, &mut out);
-
-        prologue(self, &mut locals, &mut out)?;
 
         if !self.generate_block(body, &mut locals, &mut out)? {
             self.emit_return(None, &mut locals, &mut out)?;
@@ -13512,5 +13518,26 @@ mod tests {
             !task_body.contains("agni_stack_reclaim") && !task_body.contains("agni_stack_used"),
             "récupération fautive dans le corps de tâche :\n{task_body}"
         );
+    }
+
+    #[test]
+    fn test_reclaim_export_reads_entry_top_after_init() {
+        // Une fonction `export` lance `agni_init()` (globales du thread
+        // appelant) dans son prologue : le sommet d'entrée doit être lu
+        // après, sinon l'épilogue libère ces globales. Voir le test
+        // `shared_library_export_epilogue_keeps_thread_globals` (cli).
+        let ir = generate_ir(
+            "export karyam f() -> purnanka { mana s = vakya_sankhya(1); pratigaccha 0; }
+             karyam mukhyam() -> purnanka { f(); pratigaccha 0; }",
+            false,
+        );
+        let body = function_body(&ir, "@f(");
+        let init = body
+            .find("call void @agni_init()")
+            .expect("agni_init absent du prologue de l'export");
+        let top = body
+            .find("call i64 @agni_stack_used()")
+            .expect("sommet d'entrée absent de l'export");
+        assert!(init < top, "sommet d'entrée lu avant agni_init :\n{body}");
     }
 }
