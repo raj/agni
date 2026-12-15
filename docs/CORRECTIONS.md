@@ -59,14 +59,15 @@ ou scripts) sauf mention contraire. `cargo test` est vert.
   substituts UTF-16 rejetés, dictionnaire anti-tombeaux par réhash,
   quaternion identité sur axe nul, `csv_parse` en `Option`, `os_run`
   rend −1 si le programme n'a pas démarré, démos retirées de
-  `exception.ag`. **Reste** : fuite de pile de données par appel à
-  `regex_find` (2,36 Mo pour 5 000 appels à motifs triviaux, mesuré ; 1,32 Mo avant la réécriture) — le
-  mécanisme est général (toute allocation de Data Stack faite dans un
-  callee est comptabilisée au cadre racine et n'est rendue qu'à son
-  retour ; reproduction minimale hors regex dans l'historique de travail),
-  et ni le bloc `kshetra` (incompatible avec les résumés d'échappement dès
-  qu'une méthode reçoit le motif) ni un programme global réutilisé
-  (course entre tâches) ne sont acceptables comme correctifs.
+  `exception.ag`. **Corrigé** (PLAN_CORR_PILE_PAR_APPEL) : la pile
+  commune est rendue par itération (sonde du typeur au niveau + 1,
+  `agni_stack_reclaim` sans jointure ni dépilage) et au retour des
+  fonctions propres non-DS — `regex_find` à arguments littéraux :
+  0 octet pour 5 000 appels (mesuré O0/O2 ; avant : 2,36 Mo), l'appel
+  unique en fonction non-DS : 0 (avant : 22 octets). Limite assumée de
+  la vague 1 : `regex_find(var, var)` fuit toujours (2,04 Mo mesurés),
+  ses résumés `leak_fresh`/`leak_args` restant conservateurs tant que
+  la fuite vers `idam` n'est pas distinguée de celle vers un argument.
 - **§8** : corrigé sauf le port Windows — playground durci (Content-Type/
   Host/Origin, sorties bornées en mémoire, sémaphore, `AGNI_NO_CACHE=1`,
   timeouts socket) ; actions épinglées par SHA (+ Dependabot) ;
@@ -1054,7 +1055,7 @@ karyam mukhyam() -> purnanka {
     pratigaccha 0;
 }
 
-// P31b : 5 000 appels laissent 1,3 Mo sur la pile de données
+// P31b : 5 000 appels ne laissent plus rien (0 octet, PLAN_CORR_PILE_PAR_APPEL)
 aayaata "std/regex.ag";
 karyam mukhyam() -> purnanka {
     mana m0 = smriti_upayogah();

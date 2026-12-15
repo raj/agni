@@ -138,7 +138,7 @@ Plan d'implémentation détaillé (étapes, conception, décisions, état d'avan
 5. P2, en commençant par la sûreté des références et `extern fn` (plan : [`docs/PLAN_P2A.md`](docs/PLAN_P2A.md)) : fait sauf les cases encore ouvertes (lignes 270, 272, 306, 389 et 391).
 6. P3 seulement une fois le modèle mémoire stabilisé.
 
-**D'abord (revue des 11 et 12 décembre 2026) :** la revue de ces commits a relevé des trous de mémoire acceptés par le typeur et des défauts dans les outils. Ce qui reste à corriger, par ordre de priorité et avec un programme de preuve par défaut, est dans [`docs/CORRECTIONS.md`](docs/CORRECTIONS.md) ; la liste ci-dessus reprend une fois ces corrections faites.
+**D'abord (revue des 11 et 12 décembre 2026) :** la revue de ces commits a relevé des trous de mémoire acceptés par le typeur et des défauts dans les outils. Ce qui reste à corriger, par ordre de priorité et avec un programme de preuve par défaut, est dans [`docs/CORRECTIONS.md`](docs/CORRECTIONS.md) ; la liste ci-dessus reprend une fois ces corrections faites. La fuite de pile de données par appel est corrigée ([`docs/PLAN_CORR_PILE_PAR_APPEL.md`](docs/PLAN_CORR_PILE_PAR_APPEL.md), §7 de CORRECTIONS.md ; limite vague 1 : `regex_find(var, var)`).
 
 **En parallèle, indépendamment du langage :** le lancement public (Phase 9) n'attend aucune de ces étapes. Ses prérequis (licence, README anglais, binaires, doc en ligne) se font en quelques jours, et un langage à la v0.2 peut se montrer dès qu'on l'installe en une commande.
 
