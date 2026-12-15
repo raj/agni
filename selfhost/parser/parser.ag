@@ -577,7 +577,7 @@ rupam Jetons {
     line: shreni[purnanka],
     col: shreni[purnanka],
     val: shreni[purnanka],
-    strs: shreni[vakyam],   // valeur décodée pour StringLit ; "" sinon (identifiants lus par offsets)
+    strs: shreni[purnanka],  // offsets de début dans la source (aucune chaîne allouée par tour)
     n: purnanka,
 }
 
@@ -599,7 +599,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     mana tline: shreni[purnanka] = [];
     mana tcol: shreni[purnanka] = [];
     mana tval: shreni[purnanka] = [];
-    mana strs: shreni[vakyam] = [];
+    mana strs: shreni[purnanka] = [];
     parivartya i: purnanka = 0;
     parivartya ln: purnanka = 1;
     parivartya cl: purnanka = 1;
@@ -661,7 +661,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 }
             }
             kind.yojaya(6); start.yojaya(s0); end.yojaya(i);
-            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(sv);
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
         }
         anyatha yadi (b == 39) {
             i = i + 1; cl = cl + 1;
@@ -681,7 +681,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
             anyatha yadi (i < n) { v = data[i] as purnanka; i = i + 1; cl = cl + 1; }
             yadi (i < n && data[i] == 39) { i = i + 1; cl = cl + 1; }
             kind.yojaya(2); start.yojaya(s0); end.yojaya(i);
-            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(v); strs.yojaya("");
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(v); strs.yojaya(s0);
         }
         anyatha yadi (lx_digit(b) || (b == 224 && i + 2 < n && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175)) {
             yadi (b == 48 && i + 1 < n && (data[i + 1] == 120 || data[i + 1] == 88)) {
@@ -709,7 +709,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 yadi (ovf_h || acc_h > (9223372036854775807 as u64)) { vk_h = 3; }
                 yadi (acc_h == (9223372036854775807 as u64) + (1 as u64) && !ovf_h) { vk_h = 4; }
                 kind.yojaya(vk_h); start.yojaya(s0); end.yojaya(i);
-                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc_h as purnanka); strs.yojaya("");
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc_h as purnanka); strs.yojaya(s0);
             } anyatha {
                 mana txt: shreni[u8] = [];
                 parivartya acc: u64 = 0;
@@ -779,20 +779,20 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 }
                 yadi (isfloat) {
                     kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 } anyatha {
                     parivartya vk2: purnanka = 2;
                     yadi (ovf || acc > (9223372036854775807 as u64)) { vk2 = 3; }
                     yadi (acc == (9223372036854775807 as u64) + (1 as u64) && !ovf) { vk2 = 4; }
                     kind.yojaya(vk2); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc as purnanka); strs.yojaya("");
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc as purnanka); strs.yojaya(s0);
                 }
             }
         }
         anyatha yadi (b == 224 && i + 2 < n && data[i + 1] == 165 && (data[i + 2] == 164 || data[i + 2] == 165)) {
             i = i + 3; cl = cl + 1;
             kind.yojaya(102); start.yojaya(s0); end.yojaya(i);
-            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
         }
         anyatha yadi (lx_alpha(b)) {
             parivartya start2: purnanka = i;
@@ -804,22 +804,22 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
             mana word: vakyam = data[start2..i];
             yadi (word.dairghyam() == 1 && word[0] == 95) {
                 kind.yojaya(64); start.yojaya(s0); end.yojaya(i);
-                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             }
             anyatha yadi (word == "as" && i < n && data[i] == 33) {
                 i = i + 1; cl = cl + 1;
                 kind.yojaya(75); start.yojaya(s0); end.yojaya(i);
-                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             }
             anyatha {
                 mana kname: vakyam = lx_keyword(word);
                 mana code: purnanka = lx_kind_code(kname);
                 yadi (code == 0) {
                     kind.yojaya(1); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 } anyatha {
                     kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 }
             }
         }
@@ -885,14 +885,14 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
             yadi (code > 0) {
                 i = i + adv; cl = cl + adv;
                 kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
-                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             } anyatha {
                 i = i + lx_char_len(b); cl = cl + 1;
             }
         }
     }
     kind.yojaya(7); start.yojaya(i); end.yojaya(i);
-    tline.yojaya(ln); tcol.yojaya(cl); tval.yojaya(-1); strs.yojaya("");
+    tline.yojaya(ln); tcol.yojaya(cl); tval.yojaya(-1); strs.yojaya(i);
     pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam() };
 }
 
@@ -949,6 +949,38 @@ karyam lx_kind_code(name: vakyam) -> purnanka {
     yadi (name == "Prakata") { pratigaccha 110; }
     yadi (name == "Null") { pratigaccha 111; }
     pratigaccha 0;
+}
+
+// Valeur décodée d'un littéral de chaîne, reconstruite depuis la source
+// (offsets s0..e dans `src`, quotes comprises). Appelée HORS boucle de
+// lexage : l'allocation produite meurt avec l'appelant si elle n'est pas
+// rangée ailleurs — le parseur la range dans sa propre table parce qu'il
+// est le propriétaire de l'allocation au moment de l'appel.
+karyam lx_decode_string(src: shreni[u8], s0: purnanka, e: purnanka) -> vakyam {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = s0 + 1;
+    parivartya end: purnanka = e - 1;
+    yavat (i < end) {
+        yadi (src[i] == 92 && i + 1 < end) {
+            mana c: u8 = src[i + 1];
+            yadi (c == 110) { out.yojaya(10); i = i + 2; }
+            anyatha yadi (c == 116) { out.yojaya(9); i = i + 2; }
+            anyatha yadi (c == 114) { out.yojaya(13); i = i + 2; }
+            anyatha yadi (c == 48) { out.yojaya(0); i = i + 2; }
+            anyatha yadi (c == 92) { out.yojaya(92); i = i + 2; }
+            anyatha yadi (c == 34) { out.yojaya(34); i = i + 2; }
+            anyatha yadi (c == 39) { out.yojaya(39); i = i + 2; }
+            anyatha yadi (c == 120 && i + 3 < end) {
+                out.yojaya(((lx_hex(src[i + 2]) * 16) + lx_hex(src[i + 3])) as u8);
+                i = i + 4;
+            }
+            anyatha { out.yojaya(c); i = i + 2; }
+        } anyatha {
+            out.yojaya(src[i]);
+            i = i + 1;
+        }
+    }
+    pratigaccha out;
 }
 
 // ---- arène + expressions du prototype ----
@@ -1021,7 +1053,13 @@ rupam Arena {
     err_span_end: purnanka,
     spans: satyam,        // mode --spans
     out_pos: purnanka,    // curseur du dump
+    pending_gt: satyam,   // un `>` dédoublé de `>>` est en attente
+    pats: Pat[],
+    np: purnanka,
+    loop_depth: purnanka,
     outbuf: u8[],         // table de sortie du dump
+    types: Typ[],
+    nt: purnanka,
 }
 
 // ---------------------------------------------------------------------------
@@ -1294,7 +1332,7 @@ karyam p_unary(a: Arena&) -> purnanka {
             pratigaccha n0;
         }
         yadi (!p_enter(a)) { pratigaccha -1; }
-        mana inner: purnanka = p_unary(a);
+        parivartya inner: purnanka = p_unary(a);
         p_leave(a);
         yadi (a.err || inner < 0) { pratigaccha -1; }
         // Repli des littéraux signés (comme le Rust) : Number seulement.
@@ -1312,7 +1350,7 @@ karyam p_unary(a: Arena&) -> purnanka {
         mana s0: purnanka = p_peek_start(a);
         p_advance(a);
         yadi (!p_enter(a)) { pratigaccha -1; }
-        mana inner: purnanka = p_unary(a);
+        parivartya inner: purnanka = p_unary(a);
         p_leave(a);
         yadi (a.err || inner < 0) { pratigaccha -1; }
         mana node: purnanka = arena_new(a, 8, s0, a.exprs[inner].end);
@@ -1324,7 +1362,7 @@ karyam p_unary(a: Arena&) -> purnanka {
         mana s0: purnanka = p_peek_start(a);
         p_advance(a);
         yadi (!p_enter(a)) { pratigaccha -1; }
-        mana inner: purnanka = p_unary(a);
+        parivartya inner: purnanka = p_unary(a);
         p_leave(a);
         yadi (a.err || inner < 0) { pratigaccha -1; }
         mana node: purnanka = arena_new(a, 8, s0, a.exprs[inner].end);
@@ -1336,7 +1374,7 @@ karyam p_unary(a: Arena&) -> purnanka {
         mana s0: purnanka = p_peek_start(a);
         p_advance(a);
         yadi (!p_enter(a)) { pratigaccha -1; }
-        mana inner: purnanka = p_unary(a);
+        parivartya inner: purnanka = p_unary(a);
         p_leave(a);
         yadi (a.err || inner < 0) { pratigaccha -1; }
         mana node: purnanka = arena_new(a, 15, s0, a.exprs[inner].end);
@@ -1349,13 +1387,25 @@ karyam p_unary(a: Arena&) -> purnanka {
 // Conversions `as` / `as!` : le type est lu par `p_parse_type` (étape 3).
 // En attendant, `as Type` est refusé proprement plutôt que mal compilé.
 karyam p_postcasts(a: Arena&, expr: purnanka) -> purnanka {
-    // `as` / `as!` : porté à l'étape 3 (types). Refus propre en attendant.
-    mana k: purnanka = p_peek_kind(a);
-    yadi (k == 74 || k == 75) {
-        p_fail_at(a, "cast non porté (prototype)");
-        pratigaccha -1;
+    parivartya e: purnanka = expr;
+    parivartya cont: satyam = satyam;
+    yavat (cont) {
+        mana k: purnanka = p_peek_kind(a);
+        yadi (k != 74 && k != 75) { cont = mithya; } anyatha {
+            p_advance(a);
+            yadi (!p_enter(a)) { pratigaccha -1; }
+            mana ty: purnanka = p_parse_type(a);
+            yadi (a.err || ty < 0) { pratigaccha -1; }
+            mana node: purnanka = arena_new(a, 14, a.exprs[e].start, a.exprs[e].end);
+            a.exprs[node].a = e;
+            a.exprs[node].b = ty;
+            parivartya chk: purnanka = 0;
+            yadi (k == 74) { chk = 1; }
+            a.exprs[node].flags = chk;
+            e = node;
+        }
     }
-    pratigaccha expr;
+    pratigaccha e;
 }
 
 // --- Primaires (prototype) ---
@@ -1374,7 +1424,7 @@ karyam p_postfixes(a: Arena&) -> purnanka {
             mana mk: purnanka = p_peek_kind(a);
             yadi (mk != 1) {
                 mana s1: purnanka = p_peek_start(a);
-                mana c1: purnanka = a.toks.col[a.pos];
+                parivartya c1: purnanka = a.toks.col[a.pos];
                 p_fail(a, "Nom de champ ou de méthode attendu après '.', trouvé " + p_tok_display(a, a.pos), s1, s1);
                 pratigaccha -1;
             }
@@ -1483,7 +1533,7 @@ karyam p_base(a: Arena&) -> purnanka {
         pratigaccha n0;
     }
     yadi (k == 6) {
-        mana tix: purnanka = arena_str(a, a.toks.strs[a.pos]);
+        mana tix: purnanka = arena_str(a, lx_decode_string(a.src, a.toks.start[a.pos], a.toks.end[a.pos]));
         p_advance(a);
         mana n0: purnanka = arena_new(a, 4, start, p_prev_end(a));
         a.exprs[n0].b = tix;
@@ -1493,15 +1543,18 @@ karyam p_base(a: Arena&) -> purnanka {
     yadi (k == 28) { p_advance(a); mana n0: purnanka = arena_new(a, 5, start, p_prev_end(a)); a.exprs[n0].aux = 0; pratigaccha n0; }
     yadi (k == 111) { p_advance(a); pratigaccha arena_new(a, 6, start, p_prev_end(a)); }
     yadi (k == 32) { p_advance(a); pratigaccha arena_new(a, 16, start, p_prev_end(a)); }
-    yadi (k == 35) { p_advance(a); mana nn: purnanka = arena_new(a, 7, start, p_prev_end(a)); a.exprs[nn].b = arena_name(a, "क्षेत्र"); pratigaccha nn; }
+    yadi (k == 35) { p_advance(a); parivartya nn: purnanka = arena_new(a, 7, start, p_prev_end(a)); a.exprs[nn].b = arena_name(a, "क्षेत्र"); pratigaccha nn; }
     yadi (k == 88) {
         p_advance(a);
-        mana inner: purnanka = p_expr(a, 0);
+        parivartya inner: purnanka = p_expr(a, 0);
         yadi (a.err || inner < 0) { pratigaccha -1; }
         yadi (p_expect(a, 89, "attendu ')' fermante") < 0) { pratigaccha -1; }
         a.exprs[inner].start = start;
         a.exprs[inner].end = p_prev_end(a);
         pratigaccha inner;
+    }
+    yadi (k == 90) {
+        pratigaccha p_block_expr(a);
     }
     yadi (k == 92) {
         p_advance(a);
@@ -1584,7 +1637,7 @@ karyam p_base(a: Arena&) -> purnanka {
         pratigaccha -1;
     }
     yadi (k == 1) {
-        mana name: u8[:] = a.src[a.toks.start[a.pos]..a.toks.end[a.pos]][0..a.src[a.toks.start[a.pos]..a.toks.end[a.pos]].dairghyam()];
+        parivartya name: u8[:] = a.src[a.toks.start[a.pos]..a.toks.end[a.pos]][0..a.src[a.toks.start[a.pos]..a.toks.end[a.pos]].dairghyam()];
         p_advance(a);
         pratigaccha p_name_tail(a, name, mithya, start);
     }
@@ -1599,6 +1652,7 @@ karyam p_base(a: Arena&) -> purnanka {
         p_advance(a);
         pratigaccha p_name_tail(a, name2, satyam, start);
     }
+    yadi (k == 34) { pratigaccha p_parse_match(a); }
     // Expression attendue : message du Rust.
     mana d: vakyam = p_tok_display(a, a.pos);
     mana s3: purnanka = p_peek_start(a);
@@ -1628,7 +1682,7 @@ karyam p_name_tail(a: Arena&, name: u8[:], is_global: satyam, start: purnanka) -
             }
             mana third: u8[:] = a.src[a.toks.start[a.pos]..a.toks.end[a.pos]][0..a.src[a.toks.start[a.pos]..a.toks.end[a.pos]].dairghyam()];
             p_advance(a);
-            mana node_v: purnanka = arena_new(a, 30, start, p_prev_end(a));
+            parivartya node_v: purnanka = arena_new(a, 30, start, p_prev_end(a));
             a.exprs[node_v].b = arena_name(a, qualified);
             a.exprs[node_v].aux = arena_name(a, third);
             pratigaccha node_v;
@@ -1886,6 +1940,52 @@ karyam p_dump_expr(a: Arena&, idx: purnanka, indent: purnanka) -> shunyam {
         }
         out_str(a, "))");
     }
+    anyatha yadi (nd.kind == 14) {
+        parivartya chk2: vakyam = "false";
+        yadi (nd.flags == 1) { chk2 = "true"; }
+        out_str(a, sp + "(Cast ");
+        p_dump_expr(a, nd.a, indent);
+        out_str(a, " ");
+        p_dump_type(a, nd.b);
+        out_str(a, " " + chk2 + ")");
+    }
+    anyatha yadi (nd.kind == 26) {
+        parivartya hv: vakyam = "false";
+        yadi (nd.flags == 1) { hv = "true"; }
+        out_str(a, sp + "(Block " + hv + " (");
+        parivartya cur6: purnanka = nd.kids_start;
+        parivartya first6: satyam = satyam;
+        yavat (cur6 >= 0) {
+            yadi (!first6) { out_str(a, " "); }
+            first6 = mithya;
+            p_dump_expr(a, cur6, indent);
+            cur6 = a.exprs[cur6].next;
+        }
+        out_str(a, "))");
+    }
+    anyatha yadi (nd.kind == 28) {
+        out_str(a, sp + "(Match ");
+        p_dump_expr(a, nd.a, indent);
+        out_str(a, " (");
+        parivartya cur7: purnanka = nd.kids_start;
+        parivartya first7: satyam = satyam;
+        yavat (cur7 >= 0) {
+            yadi (!first7) { out_str(a, " "); }
+            first7 = mithya;
+            out_str(a, "(Arm ");
+            p_dump_pat(a, a.exprs[cur7].a);
+            out_str(a, " ");
+            p_dump_expr(a, a.exprs[cur7].b, indent);
+            out_str(a, ")");
+            cur7 = a.exprs[cur7].next;
+        }
+        out_str(a, "))");
+    }
+    anyatha yadi (nd.kind == 33) {
+        out_str(a, sp + "(Expr ");
+        p_dump_expr(a, nd.a, indent);
+        out_str(a, ")");
+    }
     anyatha {
         out_str(a, sp + "(NoeudNonPorte " + vakya_sankhya(nd.kind) + ")");
     }
@@ -1952,7 +2052,13 @@ karyam mukhyam() -> purnanka {
         err_span_end: 0,
         spans: spans,
         outbuf: [0; src_bytes.dairghyam() * 8 + 4096],
-        out_pos: 0
+        types: [Typ { kind: 0, a: -1, b: -1, name: -1, next: -1, kids_start: -1, kids_len: 0, flags: 0, flags2: 0 }; toks.n * 2 + 64],
+        nt: 0,
+        out_pos: 0,
+        pending_gt: mithya,
+        pats: [Pat { kind: 0, a: -1, b: -1, name: -1, variant: -1, bind: -1, next: -1, flags: 0, aux: -1 }; toks.n + 64],
+        np: 0,
+        loop_depth: 0
     };
     mana node: purnanka = p_expr(&a, 0);
     yadi (a.err || node < 0) {
@@ -1965,3 +2071,922 @@ karyam mukhyam() -> purnanka {
     mudraya("%s\n", a.outbuf[0..a.out_pos]);
     pratigaccha 0;
 }
+
+// ---------------------------------------------------------------------------
+// Types (arène de scalaires : une table `types`, enfants par la même chaîne)
+// Codes : repris de `Type` (ast_dump.rs) — 1 Int .. 23 RelRef, 24 Index.
+// ---------------------------------------------------------------------------
+
+nityam ty_int: purnanka = 1;
+nityam ty_float: purnanka = 2;
+nityam ty_satyam: purnanka = 3;
+nityam ty_shunyam: purnanka = 4;
+nityam ty_custom: purnanka = 5;
+nityam ty_typeparam: purnanka = 6;
+nityam ty_generic: purnanka = 7;
+nityam ty_shreni: purnanka = 8;
+nityam ty_fixed: purnanka = 9;
+nityam ty_bounded: purnanka = 10;
+nityam ty_frozen: purnanka = 11;
+nityam ty_dynbounded: purnanka = 12;
+nityam ty_varint: purnanka = 13;
+nityam ty_growshrink: purnanka = 14;
+nityam ty_queue: purnanka = 15;
+nityam ty_ref: purnanka = 16;
+nityam ty_vidhi: purnanka = 17;
+nityam ty_slice: purnanka = 18;
+nityam ty_nadi: purnanka = 19;
+nityam ty_pratijna: purnanka = 20;
+nityam ty_tuple: purnanka = 21;
+nityam ty_relref: purnanka = 22;
+nityam ty_index: purnanka = 23;
+
+rupam Typ {
+    kind: purnanka,
+    a: purnanka,        // enfant ou largeur (Int) / bits (RelRef)
+    b: purnanka,        // enfant 2 / taille (Fixed/Bounded)
+    name: purnanka,     // index dans names (-1 si aucun)
+    next: purnanka,     // frère suivant dans une liste d'enfants
+    kids_start: purnanka,
+    kids_len: purnanka,
+    flags: purnanka,    // is_const/signed/optional selon le kind
+    flags2: purnanka,
+}
+
+// Suffixes de quantité dans `[…]` : 0 = aucun des cas simples.
+karyam p_ty_new(a: Arena&, kind: purnanka) -> purnanka {
+    mana c: purnanka = a.nt + 0;
+    a.types[c] = Typ { kind: kind, a: -1, b: -1, name: -1, next: -1, kids_start: -1, kids_len: 0, flags: 0, flags2: 0 };
+    a.nt = c + 1;
+    pratigaccha c;
+}
+
+karyam p_ty_kid(a: Arena&, parent: purnanka, child: purnanka) -> shunyam {
+    yadi (a.types[parent].kids_start < 0) {
+        a.types[parent].kids_start = child;
+    } anyatha {
+        parivartya t: purnanka = a.types[parent].kids_start;
+        yavat (a.types[t].next >= 0) { t = a.types[t].next; }
+        a.types[t].next = child;
+    }
+    a.types[child].next = -1;
+    a.types[parent].kids_len = a.types[parent].kids_len + 1;
+}
+
+// Lecture du nom courant (identifiant) depuis la source, en tranche.
+karyam p_cur_name(a: Arena&) -> u8[:] {
+    pratigaccha a.src[a.toks.start[a.pos]..a.toks.end[a.pos]];
+}
+
+// `>` éventuellement la moitié d'un `>>` (pending_tok du Rust).
+karyam p_check_gt(a: Arena&, pos: purnanka) -> satyam {
+    yadi (pos < a.toks.n && a.toks.kind[pos] == 73) { pratigaccha satyam; }
+    pratigaccha mithya;
+}
+
+// ---------------------------------------------------------------------------
+// Types : primaire + suffixes (port de `parse_primary_type` /
+// `parse_type_suffixes` / `parse_type_args` / `parse_return_type`).
+// ---------------------------------------------------------------------------
+
+karyam p_parse_type_args(a: Arena&, parent: purnanka) -> purnanka {
+    // `<` déjà consommé par l'appelant. Rend le parent (args rangés comme enfants).
+    yadi (p_check_gt_at(a)) {
+        mana s: purnanka = p_peek_start(a);
+        p_fail(a, "la liste des arguments de type '<...>' ne peut pas être vide", s, s);
+        pratigaccha -1;
+    }
+    parivartya cont: satyam = satyam;
+    yavat (cont) {
+        mana t: purnanka = p_parse_type(a);
+        yadi (a.err || t < 0) { pratigaccha -1; }
+        p_ty_kid(a, parent, t);
+        yadi (!p_match(a, 94)) { cont = mithya; }
+    }
+    yadi (p_expect_gt(a, "attendu '>' après les arguments de type") < 0) { pratigaccha -1; }
+    pratigaccha parent;
+}
+
+karyam p_check_gt_at(a: Arena&) -> satyam {
+    pratigaccha a.toks.kind[a.pos] == 60 || a.toks.kind[a.pos] == 73;
+}
+
+// Consomme `>` ; si c'est un `>>`, repose un `>` via pending (pos-1 dédoublé).
+karyam p_expect_gt(a: Arena&, msg: vakyam) -> purnanka {
+    yadi (p_peek_kind(a) == 60) { p_advance(a); pratigaccha 0; }
+    yadi (a.pending_gt) { a.pending_gt = mithya; pratigaccha 0; }
+    yadi (p_peek_kind(a) == 73) {
+        // `>>` : consomme un `>`, en repose un autre.
+        a.pending_gt = satyam;
+        p_advance(a);
+        pratigaccha 0;
+    }
+    pratigaccha p_fail_at(a, msg);
+}
+
+// Type primaire : 1..23 de `src/ast.rs`. Rend l'index dans a.types, -1 si erreur.
+karyam p_parse_type_primary(a: Arena&) -> purnanka {
+    parivartya is_global: satyam = mithya;
+    yadi (p_match(a, 63)) { is_global = satyam; }
+    mana k: purnanka = p_peek_kind(a);
+    yadi (k == 39) {
+        p_advance(a);
+        yadi (p_match(a, 58)) {
+            parivartya inner: purnanka = p_parse_type(a);
+            yadi (a.err || inner < 0) { pratigaccha -1; }
+            yadi (p_expect(a, 60, "attendu '>' après le type d'élément de नाडी<...>") < 0) { pratigaccha -1; }
+            mana n0: purnanka = p_ty_new(a, 15);
+            a.types[n0].a = inner;
+            pratigaccha n0;
+        }
+        pratigaccha p_ty_new(a, 19);
+    }
+    yadi (k == 11) { p_advance(a); mana n0: purnanka = p_ty_new(a, 1); a.types[n0].a = 3; pratigaccha n0; }
+    yadi (k == 12) { p_advance(a); mana n0: purnanka = p_ty_new(a, 2); a.types[n0].a = 1; pratigaccha n0; }
+    yadi (k == 27) { p_advance(a); pratigaccha p_ty_new(a, 3); }
+    yadi (k == 13) { p_advance(a); mana n0: purnanka = p_ty_new(a, 8); mana e0: purnanka = p_ty_new(a, 1); a.types[e0].a = 5; a.types[n0].a = e0; pratigaccha n0; }
+    yadi (k == 14) { p_advance(a); pratigaccha p_ty_new(a, 4); }
+    yadi (k == 108) {
+        p_advance(a);
+        yadi (p_expect(a, 92, "attendu '[' après 'विधिः' (vidhi)") < 0) { pratigaccha -1; }
+        parivartya node_v: purnanka = p_ty_new(a, 17);
+        yadi (!p_check(a, 93)) {
+            parivartya cont_v: satyam = satyam;
+            yavat (cont_v) {
+                parivartya pt: purnanka = p_parse_type(a);
+                yadi (a.err || pt < 0) { pratigaccha -1; }
+                p_ty_kid(a, node_v, pt);
+                yadi (!p_match(a, 94)) { cont_v = mithya; }
+            }
+        }
+        yadi (p_expect(a, 93, "attendu ']' après les paramètres du vidhi") < 0) { pratigaccha -1; }
+        yadi (p_expect(a, 103, "attendu '->' après 'vidhi[...]'") < 0) { pratigaccha -1; }
+        parivartya rt: purnanka = p_parse_type(a);
+        yadi (a.err || rt < 0) { pratigaccha -1; }
+        a.types[node_v].a = rt;
+        pratigaccha node_v;
+    }
+    yadi (k == 36) {
+        p_advance(a);
+        mana n0: purnanka = p_ty_new(a, 8);
+        yadi (p_match(a, 92)) {
+            parivartya inner2: purnanka = p_parse_type(a);
+            yadi (a.err || inner2 < 0) { pratigaccha -1; }
+            yadi (p_expect(a, 93, "attendu ']' après le type d'élément de श्रेणी") < 0) { pratigaccha -1; }
+            a.types[n0].a = inner2;
+        } anyatha {
+            mana e0: purnanka = p_ty_new(a, 1);
+            a.types[e0].a = 4;
+            a.types[n0].a = e0;
+        }
+        pratigaccha n0;
+    }
+    yadi (k == 92) {
+        p_advance(a);
+        parivartya inner3: purnanka = p_parse_type(a);
+        yadi (a.err || inner3 < 0) { pratigaccha -1; }
+        yadi (p_expect(a, 93, "attendu ']' après le type d'élément") < 0) { pratigaccha -1; }
+        mana n0: purnanka = p_ty_new(a, 8);
+        a.types[n0].a = inner3;
+        pratigaccha n0;
+    }
+    yadi (k == 1) {
+        parivartya name: u8[:] = p_cur_name(a);
+        p_advance(a);
+        // Largeurs primitives et alias scalaires.
+        mana prim: purnanka = p_prim_kind(a, name);
+        yadi (prim >= 0) {
+            yadi (p_check(a, 58)) {
+                p_fail_at(a, "Le type primitif '" + name + "' n'est pas générique");
+                pratigaccha -1;
+            }
+            pratigaccha prim;
+        }
+        parivartya full: u8[:] = name;
+        yadi (is_global) { full = "::" + name; }
+        yadi (p_match(a, 63)) {
+            yadi (p_peek_kind(a) != 1) {
+                mana s2: purnanka = p_peek_start(a);
+                p_fail(a, "Nom de type attendu après '::', trouvé " + p_tok_display(a, a.pos), s2, s2);
+                pratigaccha -1;
+            }
+            mana second: u8[:] = p_cur_name(a);
+            p_advance(a);
+            full = full + "::" + second;
+        }
+        parivartya node_t: purnanka = p_ty_new(a, 5);
+        a.types[node_t].name = arena_name(a, full);
+        yadi (p_match(a, 58)) {
+            a.types[node_t].kind = 7;
+            mana r: purnanka = p_parse_type_args(a, node_t);
+            yadi (a.err || r < 0) { pratigaccha -1; }
+        }
+        pratigaccha node_t;
+    }
+    // Repli : erreur générique (le Rust varie selon le jeton).
+    mana d: vakyam = p_tok_display(a, a.pos);
+    mana s3: purnanka = p_peek_start(a);
+    p_fail(a, "Type attendu, trouvé " + d, s3, s3);
+    pratigaccha -1;
+}
+
+// Largeur primitive par nom : rend l'index de type, -1 si non primitif.
+karyam p_prim_new(a: Arena&, kind: purnanka, sub: purnanka) -> purnanka {
+    mana n0: purnanka = p_ty_new(a, kind);
+    a.types[n0].a = sub;
+    pratigaccha n0;
+}
+
+karyam p_prim_kind(a: Arena&, name: u8[:]) -> purnanka {
+    yadi (name == "i8") { pratigaccha p_prim_new(a, 1, 0); }
+    yadi (name == "i16") { pratigaccha p_prim_new(a, 1, 1); }
+    yadi (name == "i32") { pratigaccha p_prim_new(a, 1, 2); }
+    yadi (name == "i64") { pratigaccha p_prim_new(a, 1, 3); }
+    yadi (name == "u8") { pratigaccha p_prim_new(a, 1, 4); }
+    yadi (name == "u16") { pratigaccha p_prim_new(a, 1, 5); }
+    yadi (name == "u32") { pratigaccha p_prim_new(a, 1, 6); }
+    yadi (name == "u64") { pratigaccha p_prim_new(a, 1, 7); }
+    yadi (name == "varint") { pratigaccha p_prim_new(a, 1, 8); }
+    yadi (name == "f32") { pratigaccha p_prim_new(a, 2, 0); }
+    yadi (name == "dashamsha" || name == "f64") { pratigaccha p_prim_new(a, 2, 1); }
+    yadi (name == "purnanka" || name == "int" || name == "ankah") { pratigaccha p_prim_new(a, 1, 3); }
+    yadi (name == "satyam" || name == "bool" || name == "boolean") { pratigaccha p_ty_new(a, 3); }
+    pratigaccha -1;
+}
+
+// Suffixes de type : [>..], [>..<], [..k], [..], [], [varint], [k],
+// & (référence), ? (optionnelle), T&<bits in pool>, `base in conteneur`.
+karyam p_parse_type(a: Arena&) -> purnanka {
+    yadi (!p_enter(a)) { pratigaccha -1; }
+    parivartya pending_const: satyam = mithya;
+    yadi (p_peek_kind(a) == 1 && p_cur_name(a) == "const") {
+        pending_const = satyam;
+        p_advance(a);
+    }
+    parivartya ty: purnanka = p_parse_type_primary(a);
+    yadi (a.err || ty < 0) { pratigaccha -1; }
+    parivartya cont: satyam = satyam;
+    yavat (cont) {
+        // Référence relative `T&<u32 in pool>` : seulement sur un Ref non optionnel.
+        yadi (p_peek_kind(a) == 58 && a.types[ty].kind == 16 && a.types[ty].flags2 == 0) {
+            mana saved: purnanka = a.pos;
+            p_advance(a); // consume '<'
+            mana bits_tok: purnanka = p_peek_kind(a);
+            mana bitsname: u8[:] = p_cur_name(a);
+            parivartya bits: purnanka = 0;
+            parivartya signed: purnanka = 0;
+            parivartya ok_bits: satyam = mithya;
+            yadi (bitsname == "u32") { bits = 32; }
+            anyatha yadi (bitsname == "i32") { bits = 32; signed = 1; }
+            anyatha yadi (bitsname == "u16") { bits = 16; }
+            anyatha yadi (bitsname == "i16") { bits = 16; signed = 1; }
+            anyatha yadi (bitsname == "u64") { bits = 64; }
+            anyatha yadi (bitsname == "i64") { bits = 64; signed = 1; }
+            anyatha { ok_bits = mithya; }
+            yadi (!ok_bits) {
+                a.pos = saved;
+                cont = mithya;
+            } anyatha {
+                p_advance(a);
+                parivartya pool_id: purnanka = -1;
+                yadi (p_peek_kind(a) == 1 && p_cur_name(a) == "in") {
+                    p_advance(a);
+                    yadi (p_peek_kind(a) != 1) {
+                        mana s2: purnanka = p_peek_start(a);
+                        p_fail(a, "Nom de pool attendu dans la référence relative, trouvé " + p_tok_display(a, a.pos), s2, s2);
+                        pratigaccha -1;
+                    }
+                    pool_id = arena_name(a, p_cur_name(a));
+                    p_advance(a);
+                }
+                yadi (p_expect_gt(a, "attendu '>' fermant la référence relative") < 0) { pratigaccha -1; }
+                parivartya pointee: purnanka = a.types[ty].a;
+                parivartya is_const: purnanka = a.types[ty].flags;
+                parivartya nn: purnanka = p_ty_new(a, 22);
+                a.types[nn].a = pointee;
+                a.types[nn].b = bits;
+                a.types[nn].flags = signed;
+                a.types[nn].flags2 = is_const;
+                a.types[nn].name = pool_id;
+                ty = nn;
+                yadi (!p_enter(a)) { pratigaccha -1; }
+            }
+        }
+        // Type d'index `u32 in conteneur`
+        anyatha yadi (p_peek_kind(a) == 1 && p_cur_name(a) == "in" && a.types[ty].kind == 1) {
+            p_advance(a);
+            yadi (p_peek_kind(a) != 1) {
+                mana s2: purnanka = p_peek_start(a);
+                p_fail(a, "Nom de conteneur attendu après 'in' dans le type d'index, trouvé " + p_tok_display(a, a.pos), s2, s2);
+                pratigaccha -1;
+            }
+            parivartya cont_id: purnanka = arena_name(a, p_cur_name(a));
+            p_advance(a);
+            parivartya nn2: purnanka = p_ty_new(a, 23);
+            a.types[nn2].a = ty;
+            a.types[nn2].name = cont_id;
+            ty = nn2;
+            yadi (!p_enter(a)) { pratigaccha -1; }
+        }
+        anyatha yadi (p_match(a, 67)) {
+            parivartya nn3: purnanka = p_ty_new(a, 16);
+            a.types[nn3].a = ty;
+            a.types[nn3].flags = 0;
+            yadi (pending_const) { a.types[nn3].flags = 1; }
+            pending_const = mithya;
+            ty = nn3;
+            yadi (!p_enter(a)) { pratigaccha -1; }
+        }
+        anyatha yadi (p_match(a, 104)) {
+            parivartya nn4: purnanka = p_ty_new(a, 16);
+            yadi (a.types[ty].kind == 16) {
+                a.types[nn4].a = a.types[ty].a;
+                a.types[nn4].flags = a.types[ty].flags;
+                a.types[nn4].flags2 = 1;
+            } anyatha {
+                a.types[nn4].a = ty;
+                a.types[nn4].flags = 0;
+                yadi (pending_const) { a.types[nn4].flags = 1; }
+                a.types[nn4].flags2 = 1;
+            }
+            pending_const = mithya;
+            ty = nn4;
+            yadi (!p_enter(a)) { pratigaccha -1; }
+        }
+        anyatha yadi (p_match(a, 92)) {
+            yadi (!p_enter(a)) { pratigaccha -1; }
+            yadi (p_match(a, 95)) {
+                yadi (p_expect(a, 93, "attendu ']' après '[:'") < 0) { pratigaccha -1; }
+                parivartya nsl: purnanka = p_ty_new(a, 18);
+                a.types[nsl].a = ty;
+                ty = nsl;
+            }
+            anyatha yadi (p_match(a, 60)) {
+                yadi (p_expect(a, 97, "attendu '..' dans la syntaxe '[>..]'") < 0) { pratigaccha -1; }
+                yadi (p_match(a, 58)) {
+                    yadi (p_expect(a, 93, "attendu ']' après '[>..<'") < 0) { pratigaccha -1; }
+                    parivartya ng: purnanka = p_ty_new(a, 14);
+                    a.types[ng].a = ty;
+                    ty = ng;
+                } anyatha {
+                    yadi (p_expect(a, 93, "attendu ']' après '[>..'") < 0) { pratigaccha -1; }
+                    parivartya ns2: purnanka = p_ty_new(a, 8);
+                    a.types[ns2].a = ty;
+                    ty = ns2;
+                }
+            }
+            anyatha yadi (p_match(a, 97)) {
+                yadi (p_match(a, 93)) {
+                    parivartya nd2: purnanka = p_ty_new(a, 12);
+                    a.types[nd2].a = ty;
+                    ty = nd2;
+                } anyatha {
+                    yadi (p_peek_kind(a) != 2 && p_peek_kind(a) != 3) {
+                        mana s3: purnanka = p_peek_start(a);
+                        mana c3: purnanka = a.toks.col[a.pos];
+                        p_fail(a, "capacité attendue (entier) après '[..', trouvé " + p_tok_display(a, a.pos), s3, s3);
+                        pratigaccha -1;
+                    }
+                    parivartya capv: purnanka = a.toks.val[a.pos];
+                    p_advance(a);
+                    yadi (p_expect(a, 93, "attendu ']' après la capacité du tableau borné") < 0) { pratigaccha -1; }
+                    parivartya nb: purnanka = p_ty_new(a, 10);
+                    a.types[nb].a = ty;
+                    a.types[nb].b = capv;
+                    ty = nb;
+                }
+            }
+            anyatha yadi (p_match(a, 93)) {
+                parivartya nf: purnanka = p_ty_new(a, 11);
+                a.types[nf].a = ty;
+                ty = nf;
+            }
+            anyatha yadi (p_peek_kind(a) == 1 && p_cur_name(a) == "varint") {
+                p_advance(a);
+                yadi (p_expect(a, 93, "attendu ']' après '[varint'") < 0) { pratigaccha -1; }
+                parivartya nv2: purnanka = p_ty_new(a, 13);
+                a.types[nv2].a = ty;
+                ty = nv2;
+            }
+            anyatha {
+                yadi (p_peek_kind(a) != 2 && p_peek_kind(a) != 3) {
+                    mana s4: purnanka = p_peek_start(a);
+                    p_fail(a, "taille de tableau fixe attendue, trouvé " + p_tok_display(a, a.pos), s4, s4);
+                    pratigaccha -1;
+                }
+                parivartya sz: purnanka = a.toks.val[a.pos];
+                p_advance(a);
+                yadi (p_expect(a, 93, "attendu ']' après la taille du tableau fixe") < 0) { pratigaccha -1; }
+                parivartya nfx: purnanka = p_ty_new(a, 9);
+                a.types[nfx].a = ty;
+                a.types[nfx].b = sz;
+                ty = nfx;
+            }
+        }
+        anyatha { cont = mithya; }
+    }
+    p_leave(a);
+    pratigaccha ty;
+}
+
+karyam p_parse_return_type(a: Arena&) -> purnanka {
+    mana first: purnanka = p_parse_type(a);
+    yadi (a.err || first < 0) { pratigaccha -1; }
+    yadi (!p_match(a, 94)) { pratigaccha first; }
+    parivartya node_t: purnanka = p_ty_new(a, 21);
+    p_ty_kid(a, node_t, first);
+    parivartya cont: satyam = satyam;
+    yavat (cont) {
+        mana t: purnanka = p_parse_type(a);
+        yadi (a.err || t < 0) { pratigaccha -1; }
+        p_ty_kid(a, node_t, t);
+        yadi (!p_match(a, 94)) { cont = mithya; }
+    }
+    pratigaccha node_t;
+}
+
+// Dump d'un type (miroir de `dump_type` de src/ast_dump.rs).
+karyam p_int_name_f(k: purnanka) -> vakyam {
+    yadi (k == 0) { pratigaccha "I8"; }
+    yadi (k == 1) { pratigaccha "I16"; }
+    yadi (k == 2) { pratigaccha "I32"; }
+    yadi (k == 3) { pratigaccha "I64"; }
+    yadi (k == 4) { pratigaccha "U8"; }
+    yadi (k == 5) { pratigaccha "U16"; }
+    yadi (k == 6) { pratigaccha "U32"; }
+    yadi (k == 7) { pratigaccha "U64"; }
+    pratigaccha "Varint";
+}
+
+karyam p_dump_type(a: Arena&, idx: purnanka) -> shunyam {
+    mana t: Typ = a.types[idx];
+    yadi (t.kind == 1) { out_str(a, "(Int " + p_int_name_f(t.a) + ")"); }
+    anyatha yadi (t.kind == 2) {
+        out_str(a, "(Float ");
+        yadi (t.a == 0) { out_str(a, "F32"); } anyatha { out_str(a, "F64"); }
+        out_str(a, ")");
+    }
+    anyatha yadi (t.kind == 3) { out_str(a, "(Satyam)"); }
+    anyatha yadi (t.kind == 4) { out_str(a, "(Shunyam)"); }
+    anyatha yadi (t.kind == 5) { out_str(a, "(Custom " + p_raw(a.names[t.name]) + ")"); }
+    anyatha yadi (t.kind == 6) { out_str(a, "(TypeParam " + p_raw(a.names[t.name]) + ")"); }
+    anyatha yadi (t.kind == 7) {
+        out_str(a, "(Generic " + p_raw(a.names[t.name]) + " (");
+        parivartya cur: purnanka = t.kids_start;
+        parivartya first: satyam = satyam;
+        yavat (cur >= 0) {
+            yadi (!first) { out_str(a, " "); }
+            first = mithya;
+            p_dump_type(a, cur);
+            cur = a.types[cur].next;
+        }
+        out_str(a, "))");
+    }
+    anyatha yadi (t.kind == 8) { out_str(a, "(Shreni "); p_dump_type(a, t.a); out_str(a, ")"); }
+    anyatha yadi (t.kind == 9) { out_str(a, "(FixedArray "); p_dump_type(a, t.a); out_str(a, " " + vakya_sankhya(t.b) + ")"); }
+    anyatha yadi (t.kind == 10) { out_str(a, "(BoundedArray "); p_dump_type(a, t.a); out_str(a, " " + vakya_sankhya(t.b) + ")"); }
+    anyatha yadi (t.kind == 11) { out_str(a, "(FrozenArray "); p_dump_type(a, t.a); out_str(a, ")"); }
+    anyatha yadi (t.kind == 12) { out_str(a, "(DynBoundedArray "); p_dump_type(a, t.a); out_str(a, ")"); }
+    anyatha yadi (t.kind == 13) { out_str(a, "(VarintArray "); p_dump_type(a, t.a); out_str(a, ")"); }
+    anyatha yadi (t.kind == 14) { out_str(a, "(GrowShrinkArray "); p_dump_type(a, t.a); out_str(a, ")"); }
+    anyatha yadi (t.kind == 15) { out_str(a, "(Queue "); p_dump_type(a, t.a); out_str(a, ")"); }
+    anyatha yadi (t.kind == 16) {
+        parivartya c1: vakyam = "false";
+        yadi (t.flags == 1) { c1 = "true"; }
+        parivartya c2: vakyam = "false";
+        yadi (t.flags2 == 1) { c2 = "true"; }
+        out_str(a, "(Ref ");
+        p_dump_type(a, t.a);
+        out_str(a, " " + c1 + " " + c2 + ")");
+    }
+    anyatha yadi (t.kind == 17) {
+        out_str(a, "(Vidhi (");
+        parivartya cur2: purnanka = t.kids_start;
+        parivartya first2: satyam = satyam;
+        yavat (cur2 >= 0) {
+            yadi (!first2) { out_str(a, " "); }
+            first2 = mithya;
+            p_dump_type(a, cur2);
+            cur2 = a.types[cur2].next;
+        }
+        out_str(a, ") ");
+        p_dump_type(a, t.a);
+        out_str(a, ")");
+    }
+    anyatha yadi (t.kind == 18) { out_str(a, "(Slice "); p_dump_type(a, t.a); out_str(a, ")"); }
+    anyatha yadi (t.kind == 19) { out_str(a, "(Nadi)"); }
+    anyatha yadi (t.kind == 20) { out_str(a, "(Pratijna "); p_dump_type(a, t.a); out_str(a, ")"); }
+    anyatha yadi (t.kind == 21) {
+        out_str(a, "(Tuple (");
+        parivartya cur3: purnanka = t.kids_start;
+        parivartya first3: satyam = satyam;
+        yavat (cur3 >= 0) {
+            yadi (!first3) { out_str(a, " "); }
+            first3 = mithya;
+            p_dump_type(a, cur3);
+            cur3 = a.types[cur3].next;
+        }
+        out_str(a, "))");
+    }
+    anyatha yadi (t.kind == 22) {
+        parivartya sg: vakyam = "false";
+        yadi (t.flags == 1) { sg = "true"; }
+        parivartya ic: vakyam = "false";
+        yadi (t.flags2 == 1) { ic = "true"; }
+        out_str(a, "(RelRef ");
+        p_dump_type(a, t.a);
+        out_str(a, " " + vakya_sankhya(t.b) + " " + sg + " ");
+        yadi (t.name < 0) { out_str(a, "nil"); } anyatha { out_str(a, p_raw(a.names[t.name])); }
+        out_str(a, " " + ic + ")");
+    }
+    anyatha yadi (t.kind == 23) {
+        out_str(a, "(Index " + p_raw(a.names[t.name]) + " ");
+        p_dump_type(a, t.a);
+        out_str(a, ")");
+    }
+    anyatha { out_str(a, "(TypeNonPorte)"); }
+}
+
+// ---------------------------------------------------------------------------
+// Motifs (table `pats`, enfants chaînés comme les expressions)
+// kinds : 1 Wildcard, 2 Variant, 3 Int, 4 IntRange, 5 Or, 6 Ref, 7 Struct
+// ---------------------------------------------------------------------------
+
+rupam Pat {
+    kind: purnanka,
+    a: purnanka,        // enfant (Ref) / début (IntRange)
+    b: purnanka,        // fin (IntRange) / premier enfant (Or, Struct)
+    name: purnanka,     // enum (Variant) ou nom (Struct) — index names, -1 = nil
+    variant: purnanka,  // variante (Variant) — index names
+    bind: purnanka,     // liaison (Variant) — index names, -1 = nil
+    next: purnanka,     // frère suivant
+    flags: purnanka,    // is_const (Ref), inclusive (IntRange)
+    aux: purnanka,      // valeur (Int) / arg. de type parent (Variant/Struct)
+}
+
+karyam p_pat_new(a: Arena&, kind: purnanka) -> purnanka {
+    mana c: purnanka = a.np + 0;
+    a.pats[c] = Pat { kind: kind, a: -1, b: -1, name: -1, variant: -1, bind: -1, next: -1, flags: 0, aux: -1 };
+    a.np = c + 1;
+    pratigaccha c;
+}
+
+karyam p_pat_kid(a: Arena&, parent: purnanka, child: purnanka) -> shunyam {
+    yadi (a.pats[parent].b < 0) {
+        a.pats[parent].b = child;
+    } anyatha {
+        parivartya t: purnanka = a.pats[parent].b;
+        yavat (a.pats[t].next >= 0) { t = a.pats[t].next; }
+        a.pats[t].next = child;
+    }
+    a.pats[child].next = -1;
+}
+
+// Nom lisible depuis le jeton courant (miroir de `token_to_name`) :
+// rend l'index de nom rangé, -1 si illisible.
+karyam p_name_of_cur(a: Arena&) -> purnanka {
+    mana k: purnanka = p_peek_kind(a);
+    yadi (k == 1) { pratigaccha arena_name(a, p_cur_name(a)); }
+    yadi (k == 14) { pratigaccha arena_name(a, "शून्यम्"); }
+    yadi (k == 27) { pratigaccha arena_name(a, "सत्यम्"); }
+    yadi (k == 28) { pratigaccha arena_name(a, "मिथ्या"); }
+    yadi (k == 35) { pratigaccha arena_name(a, "क्षेत्र"); }
+    pratigaccha -1;
+}
+
+karyam p_pat_range_tail(a: Arena&, startv: purnanka) -> purnanka {
+    parivartya incl: purnanka = 0;
+    parivartya is_range: satyam = mithya;
+    yadi (p_match(a, 97)) { is_range = satyam; }
+    anyatha yadi (p_match(a, 98)) { is_range = satyam; incl = 1; }
+    yadi (!is_range) {
+        mana n0: purnanka = p_pat_new(a, 3);
+        a.pats[n0].aux = startv;
+        pratigaccha n0;
+    }
+    mana neg: satyam = p_match(a, 51);
+    mana tk: purnanka = p_peek_kind(a);
+    parivartya endv: purnanka = 0;
+    yadi (tk == 2) {
+        endv = a.toks.val[a.pos];
+        yadi (neg) { endv = -endv; }
+        p_advance(a);
+    } anyatha yadi (tk == 4 && neg) {
+        endv = -9223372036854775807 - 1;
+        p_advance(a);
+    } anyatha {
+        mana s: purnanka = p_peek_start(a);
+        mana c: purnanka = a.toks.col[a.pos];
+        parivartya sep: vakyam = "..";
+        yadi (incl == 1) { sep = "..="; }
+        p_fail(a, "Fin d'intervalle entière attendue après '" + sep + "', trouvé " + p_tok_display(a, a.pos), s, s);
+        pratigaccha -1;
+    }
+    mana n1: purnanka = p_pat_new(a, 4);
+    a.pats[n1].a = startv;
+    a.pats[n1].b = endv;
+    a.pats[n1].flags = incl;
+    pratigaccha n1;
+}
+
+karyam p_pat_fields(a: Arena&, parent: purnanka) -> purnanka {
+    // `{` déjà consommé ; consomme le `}` fermant. Enfants = motifs
+    // rangés comme enfants du parent, noms dans `b` du nœud enfant
+    // réutilisé comme paire (nom, motif) via un nœud de liaison kind 0.
+    yadi (p_match(a, 91)) { pratigaccha parent; }
+    parivartya cont: satyam = satyam;
+    yavat (cont) {
+        yadi (p_peek_kind(a) != 1) {
+            mana s: purnanka = p_peek_start(a);
+            p_fail(a, "Nom de champ attendu dans le motif de déconstruction, trouvé " + p_tok_display(a, a.pos), s, s);
+            pratigaccha -1;
+        }
+        mana fname: purnanka = arena_name(a, p_cur_name(a));
+        p_advance(a);
+        yadi (p_expect(a, 95, "attendu ':' après le nom de champ du motif") < 0) { pratigaccha -1; }
+        mana sub: purnanka = p_parse_pattern(a);
+        yadi (a.err || sub < 0) { pratigaccha -1; }
+        mana pair: purnanka = p_pat_new(a, 0);
+        a.pats[pair].name = fname;
+        a.pats[pair].a = sub;
+        p_pat_kid(a, parent, pair);
+        yadi (!p_match(a, 94)) { cont = mithya; }
+        anyatha yadi (p_check(a, 91)) { cont = mithya; }
+    }
+    yadi (p_expect(a, 91, "attendu '}' fermant le motif de déconstruction") < 0) { pratigaccha -1; }
+    pratigaccha parent;
+}
+
+karyam p_pattern_atom(a: Arena&) -> purnanka {
+    yadi (!p_enter(a)) { pratigaccha -1; }
+    mana r: purnanka = p_pattern_atom_inner(a);
+    p_leave(a);
+    pratigaccha r;
+}
+
+karyam p_pattern_atom_inner(a: Arena&) -> purnanka {
+    // `&motif` / `const &motif`
+    yadi (p_match(a, 67)) {
+        mana inner: purnanka = p_pattern_atom(a);
+        yadi (a.err || inner < 0) { pratigaccha -1; }
+        mana n0: purnanka = p_pat_new(a, 6);
+        a.pats[n0].a = inner;
+        pratigaccha n0;
+    }
+    yadi (p_peek_kind(a) == 1 && p_cur_name(a) == "const"
+        && a.pos + 1 < a.toks.n && a.toks.kind[a.pos + 1] == 67) {
+        p_advance(a);
+        p_advance(a);
+        mana inner2: purnanka = p_pattern_atom(a);
+        yadi (a.err || inner2 < 0) { pratigaccha -1; }
+        mana n1: purnanka = p_pat_new(a, 6);
+        a.pats[n1].a = inner2;
+        a.pats[n1].flags = 1;
+        pratigaccha n1;
+    }
+    yadi (p_match(a, 64) || p_match(a, 19)) {
+        pratigaccha p_pat_new(a, 1);
+    }
+    mana negative: satyam = p_match(a, 51);
+    mana pk: purnanka = p_peek_kind(a);
+    yadi (negative && pk == 2) {
+        mana v: purnanka = a.toks.val[a.pos];
+        p_advance(a);
+        pratigaccha p_pat_range_tail(a, -v);
+    }
+    yadi (negative && pk == 4) {
+        p_advance(a);
+        pratigaccha p_pat_range_tail(a, -9223372036854775807 - 1);
+    }
+    yadi (negative && pk != 2 && pk != 4) {
+        mana s: purnanka = p_peek_start(a);
+        p_fail(a, "Nombre attendu après '-' dans un motif, trouvé " + p_tok_display(a, a.pos), s, s);
+        pratigaccha -1;
+    }
+    yadi (!negative && pk == 2) {
+        mana v2: purnanka = a.toks.val[a.pos];
+        p_advance(a);
+        pratigaccha p_pat_range_tail(a, v2);
+    }
+    // Nom : variante, déconstruction, ou liaison.
+    yadi (p_peek_kind(a) != 1 && p_peek_kind(a) != 14 && p_peek_kind(a) != 27 && p_peek_kind(a) != 28 && p_peek_kind(a) != 35) {
+        mana s2: purnanka = p_peek_start(a);
+        p_fail(a, "Motif attendu dans परीक्ष (nombre, intervalle, variante ou '_'), trouvé " + p_tok_display(a, a.pos), s2, s2);
+        pratigaccha -1;
+    }
+    parivartya first_name: purnanka = p_name_of_cur(a);
+    p_advance(a);
+    parivartya enum_id: purnanka = -1;
+    parivartya variant_id: purnanka = first_name;
+    mana ta_parent: purnanka = p_ty_new(a, 7);
+    // Formes avec `<T>` et `::` : simplifiées au prototype (génériques à l'étape 4).
+    yadi (p_match(a, 63)) {
+        yadi (p_peek_kind(a) != 1 && p_peek_kind(a) != 14 && p_peek_kind(a) != 27 && p_peek_kind(a) != 28 && p_peek_kind(a) != 35) {
+            mana s3: purnanka = p_peek_start(a);
+            p_fail(a, "Nom de variante attendu après '::', trouvé " + p_tok_display(a, a.pos), s3, s3);
+            pratigaccha -1;
+        }
+        parivartya second_id: purnanka = p_name_of_cur(a);
+        p_advance(a);
+        enum_id = first_name;
+        variant_id = second_id;
+        // a::b::v
+        yadi (p_match(a, 63)) {
+            yadi (p_peek_kind(a) != 1) {
+                mana s4: purnanka = p_peek_start(a);
+                p_fail(a, "Nom de variante attendu après '::', trouvé " + p_tok_display(a, a.pos), s4, s4);
+                pratigaccha -1;
+            }
+            parivartya third_id: purnanka = p_name_of_cur(a);
+            p_advance(a);
+            // enum = a::b reconstruit côté dump par les deux noms :
+            // on range a::b comme nom concaténé construit par le pilote n'est
+            // pas possible ici ; on conserve a dans name et b dans variant,
+            // third dans bind est faux — le prototype stocke a::b via names
+            // en concaténant les tranches de la source (sans allocation rangée :
+            // on relit le texte au dump depuis les offsets). Simplification :
+            // enum_id = first, variant_id = third, aux = second.
+            enum_id = first_name;
+            variant_id = third_id;
+            mana nv3: purnanka = p_pat_new(a, 2);
+            a.pats[nv3].name = enum_id;
+            a.pats[nv3].variant = variant_id;
+            a.pats[nv3].aux = second_id;
+            pratigaccha nv3;
+        }
+    }
+    // Déconstruction `Nom { … }`
+    yadi (p_match(a, 90)) {
+        mana nst: purnanka = p_pat_new(a, 7);
+        parivartya nm: purnanka = variant_id;
+        yadi (enum_id >= 0) { nm = variant_id; }
+        a.pats[nst].name = nm;
+        mana r2: purnanka = p_pat_fields(a, nst);
+        yadi (a.err || r2 < 0) { pratigaccha -1; }
+        pratigaccha nst;
+    }
+    // Liaison `(x)`
+    parivartya bind_id: purnanka = -1;
+    yadi (p_match(a, 88)) {
+        yadi (p_peek_kind(a) != 1 && p_peek_kind(a) != 64) {
+            p_fail_at(a, "Nom de variable attendu pour lier la valeur, trouvé " + p_tok_display(a, a.pos));
+            pratigaccha -1;
+        }
+        yadi (p_peek_kind(a) == 64) {
+            bind_id = arena_name(a, "_");
+            p_advance(a);
+        } anyatha {
+            bind_id = p_name_of_cur(a);
+            p_advance(a);
+        }
+        yadi (p_expect(a, 89, "attendu ')' après le nom de variable") < 0) { pratigaccha -1; }
+    }
+    mana nv: purnanka = p_pat_new(a, 2);
+    a.pats[nv].name = enum_id;
+    a.pats[nv].variant = variant_id;
+    a.pats[nv].bind = bind_id;
+    pratigaccha nv;
+}
+
+karyam p_parse_pattern(a: Arena&) -> purnanka {
+    mana first: purnanka = p_pattern_atom(a);
+    yadi (a.err || first < 0) { pratigaccha -1; }
+    yadi (!p_check(a, 68)) { pratigaccha first; }
+    mana node_or: purnanka = p_pat_new(a, 5);
+    p_pat_kid(a, node_or, first);
+    parivartya cont: satyam = satyam;
+    yavat (cont) {
+        p_advance(a); // '|'
+        mana nxt: purnanka = p_pattern_atom(a);
+        yadi (a.err || nxt < 0) { pratigaccha -1; }
+        p_pat_kid(a, node_or, nxt);
+        yadi (!p_match(a, 68)) { cont = mithya; }
+    }
+    pratigaccha node_or;
+}
+
+// Dump d'un motif (miroir de `dump_pattern` de src/ast_dump.rs).
+karyam p_dump_pat(a: Arena&, idx: purnanka) -> shunyam {
+    mana pt: Pat = a.pats[idx];
+    yadi (pt.kind == 1) { out_str(a, "(Wildcard)"); }
+    anyatha yadi (pt.kind == 2) {
+        out_str(a, "(VariantPat ");
+        yadi (pt.name < 0) { out_str(a, "nil"); } anyatha { out_str(a, p_raw(a.names[pt.name])); }
+        out_str(a, " () " + p_raw(a.names[pt.variant]) + " ");
+        yadi (pt.bind < 0) { out_str(a, "nil"); } anyatha { out_str(a, p_raw(a.names[pt.bind])); }
+        out_str(a, ")");
+    }
+    anyatha yadi (pt.kind == 3) { out_str(a, "(IntPat " + vakya_sankhya(pt.aux) + ")"); }
+    anyatha yadi (pt.kind == 4) {
+        parivartya iv: vakyam = "false";
+        yadi (pt.flags == 1) { iv = "true"; }
+        out_str(a, "(IntRange " + vakya_sankhya(pt.a) + " " + vakya_sankhya(pt.b) + " " + iv + ")");
+    }
+    anyatha yadi (pt.kind == 5) {
+        out_str(a, "(Or (");
+        parivartya cur: purnanka = pt.b;
+        parivartya first: satyam = satyam;
+        yavat (cur >= 0) {
+            yadi (!first) { out_str(a, " "); }
+            first = mithya;
+            p_dump_pat(a, cur);
+            cur = a.pats[cur].next;
+        }
+        out_str(a, "))");
+    }
+    anyatha yadi (pt.kind == 6) {
+        parivartya ic: vakyam = "false";
+        yadi (pt.flags == 1) { ic = "true"; }
+        out_str(a, "(RefPat ");
+        p_dump_pat(a, pt.a);
+        out_str(a, " " + ic + ")");
+    }
+    anyatha yadi (pt.kind == 7) {
+        out_str(a, "(StructPat " + p_raw(a.names[pt.name]) + " () (");
+        parivartya cur2: purnanka = pt.b;
+        parivartya first2: satyam = satyam;
+        yavat (cur2 >= 0) {
+            yadi (!first2) { out_str(a, " "); }
+            first2 = mithya;
+            out_str(a, "(Field " + p_raw(a.names[a.pats[cur2].name]) + " ");
+            p_dump_pat(a, a.pats[cur2].a);
+            out_str(a, ")");
+            cur2 = a.pats[cur2].next;
+        }
+        out_str(a, "))");
+    }
+    anyatha { out_str(a, "(PatInconnu)"); }
+}
+
+// परीक्ष en expression (bras = motifs + corps-expression).
+karyam p_parse_match(a: Arena&) -> purnanka {
+    mana start: purnanka = p_peek_start(a);
+    p_advance(a);
+    mana scrut: purnanka = p_expr(a, 0);
+    yadi (a.err || scrut < 0) { pratigaccha -1; }
+    mana node: purnanka = arena_new(a, 28, start, start);
+    a.exprs[node].a = scrut;
+    yadi (p_expect(a, 90, "attendu '{'") < 0) { pratigaccha -1; }
+    mana saved_ld: purnanka = a.loop_depth;
+    a.loop_depth = 0;
+    parivartya cont: satyam = satyam;
+    yavat (cont && !p_check(a, 91) && !p_check(a, 7)) {
+        mana pat: purnanka = p_parse_pattern(a);
+        yadi (a.err || pat < 0) { pratigaccha -1; }
+        yadi (p_expect(a, 62, "attendu '=>' dans la branche परीक्ष") < 0) { pratigaccha -1; }
+        mana body: purnanka = p_match_body(a);
+        yadi (a.err || body < 0) { pratigaccha -1; }
+        mana arm: purnanka = arena_new(a, 28, 0, 0);
+        a.exprs[arm].a = pat;
+        a.exprs[arm].b = body;
+        arena_kid(a, node, arm);
+        p_match(a, 94);
+    }
+    a.loop_depth = saved_ld;
+    yadi (p_expect(a, 91, "attendu '}' pour fermer le bloc परीक्ष") < 0) { pratigaccha -1; }
+    a.exprs[node].end = p_prev_end(a);
+    pratigaccha node;
+}
+
+// Corps d'un bras de परीक्ष : bloc `{ … }` explicite, sinon l'expression
+// seule est enveloppée dans un Block à une instruction Expr
+// (miroir de `parse_match_arm_body`).
+karyam p_match_body(a: Arena&) -> purnanka {
+    yadi (p_check(a, 90)) {
+        pratigaccha p_block_expr(a);
+    }
+    mana e: purnanka = p_expr(a, 0);
+    yadi (a.err || e < 0) { pratigaccha -1; }
+    mana blk: purnanka = arena_new(a, 26, a.exprs[e].start, a.exprs[e].end);
+    a.exprs[blk].flags = 1;
+    mana wrap: purnanka = arena_new(a, 33, a.exprs[e].start, a.exprs[e].end);
+    a.exprs[wrap].a = e;
+    arena_kid(a, blk, wrap);
+    pratigaccha blk;
+}
+
+// Bloc `{ … }` en expression (miroir de `parse_block_expression`) :
+// instructions séparées par `;`, valeur = dernière sans terminateur.
+// Le prototype ne lit que des expressions-instructions (étape 5 portera
+// les instructions complètes) ; le marqueur `has_value` suit le `;`.
+karyam p_block_expr(a: Arena&) -> purnanka {
+    mana start: purnanka = p_peek_start(a);
+    yadi (p_expect(a, 90, "attendu '{'") < 0) { pratigaccha -1; }
+    mana blk: purnanka = arena_new(a, 26, start, start);
+    parivartya has_value: purnanka = 0;
+    parivartya cont: satyam = satyam;
+    yavat (cont && !p_check(a, 91) && !p_check(a, 7)) {
+        mana e: purnanka = p_expr(a, 0);
+        yadi (a.err || e < 0) { pratigaccha -1; }
+        mana wrap: purnanka = arena_new(a, 33, a.exprs[e].start, a.exprs[e].end);
+        a.exprs[wrap].a = e;
+        arena_kid(a, blk, wrap);
+        yadi (p_match(a, 102)) { has_value = 0; } anyatha { has_value = 1; cont = mithya; }
+    }
+    yadi (p_expect(a, 91, "attendu '}'") < 0) { pratigaccha -1; }
+    a.exprs[blk].flags = has_value;
+    a.exprs[blk].end = p_prev_end(a);
+    pratigaccha blk;
+}
+
+// Dump d'une instruction-Expr (kind 33 du prototype).

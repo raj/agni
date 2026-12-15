@@ -345,7 +345,7 @@ rupam Jetons {
     line: shreni[purnanka],
     col: shreni[purnanka],
     val: shreni[purnanka],
-    strs: shreni[vakyam],   // valeur décodée pour StringLit ; "" sinon (identifiants lus par offsets)
+    strs: shreni[purnanka],  // offsets de début dans la source (aucune chaîne allouée par tour)
     n: purnanka,
 }
 
@@ -367,7 +367,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     mana tline: shreni[purnanka] = [];
     mana tcol: shreni[purnanka] = [];
     mana tval: shreni[purnanka] = [];
-    mana strs: shreni[vakyam] = [];
+    mana strs: shreni[purnanka] = [];
     parivartya i: purnanka = 0;
     parivartya ln: purnanka = 1;
     parivartya cl: purnanka = 1;
@@ -429,7 +429,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 }
             }
             kind.yojaya(6); start.yojaya(s0); end.yojaya(i);
-            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(sv);
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
         }
         anyatha yadi (b == 39) {
             i = i + 1; cl = cl + 1;
@@ -449,7 +449,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
             anyatha yadi (i < n) { v = data[i] as purnanka; i = i + 1; cl = cl + 1; }
             yadi (i < n && data[i] == 39) { i = i + 1; cl = cl + 1; }
             kind.yojaya(2); start.yojaya(s0); end.yojaya(i);
-            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(v); strs.yojaya("");
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(v); strs.yojaya(s0);
         }
         anyatha yadi (lx_digit(b) || (b == 224 && i + 2 < n && data[i + 1] == 165 && data[i + 2] >= 166 && data[i + 2] <= 175)) {
             yadi (b == 48 && i + 1 < n && (data[i + 1] == 120 || data[i + 1] == 88)) {
@@ -477,7 +477,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 yadi (ovf_h || acc_h > (9223372036854775807 as u64)) { vk_h = 3; }
                 yadi (acc_h == (9223372036854775807 as u64) + (1 as u64) && !ovf_h) { vk_h = 4; }
                 kind.yojaya(vk_h); start.yojaya(s0); end.yojaya(i);
-                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc_h as purnanka); strs.yojaya("");
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc_h as purnanka); strs.yojaya(s0);
             } anyatha {
                 mana txt: shreni[u8] = [];
                 parivartya acc: u64 = 0;
@@ -547,20 +547,20 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 }
                 yadi (isfloat) {
                     kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 } anyatha {
                     parivartya vk2: purnanka = 2;
                     yadi (ovf || acc > (9223372036854775807 as u64)) { vk2 = 3; }
                     yadi (acc == (9223372036854775807 as u64) + (1 as u64) && !ovf) { vk2 = 4; }
                     kind.yojaya(vk2); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc as purnanka); strs.yojaya("");
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(acc as purnanka); strs.yojaya(s0);
                 }
             }
         }
         anyatha yadi (b == 224 && i + 2 < n && data[i + 1] == 165 && (data[i + 2] == 164 || data[i + 2] == 165)) {
             i = i + 3; cl = cl + 1;
             kind.yojaya(102); start.yojaya(s0); end.yojaya(i);
-            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+            tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
         }
         anyatha yadi (lx_alpha(b)) {
             parivartya start2: purnanka = i;
@@ -572,22 +572,22 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
             mana word: vakyam = data[start2..i];
             yadi (word.dairghyam() == 1 && word[0] == 95) {
                 kind.yojaya(64); start.yojaya(s0); end.yojaya(i);
-                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             }
             anyatha yadi (word == "as" && i < n && data[i] == 33) {
                 i = i + 1; cl = cl + 1;
                 kind.yojaya(75); start.yojaya(s0); end.yojaya(i);
-                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             }
             anyatha {
                 mana kname: vakyam = lx_keyword(word);
                 mana code: purnanka = lx_kind_code(kname);
                 yadi (code == 0) {
                     kind.yojaya(1); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 } anyatha {
                     kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
-                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                    tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 }
             }
         }
@@ -653,14 +653,14 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
             yadi (code > 0) {
                 i = i + adv; cl = cl + adv;
                 kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
-                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya("");
+                tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             } anyatha {
                 i = i + lx_char_len(b); cl = cl + 1;
             }
         }
     }
     kind.yojaya(7); start.yojaya(i); end.yojaya(i);
-    tline.yojaya(ln); tcol.yojaya(cl); tval.yojaya(-1); strs.yojaya("");
+    tline.yojaya(ln); tcol.yojaya(cl); tval.yojaya(-1); strs.yojaya(i);
     pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam() };
 }
 
@@ -1033,4 +1033,36 @@ karyam mukhyam() -> purnanka {
     }
     mudraya("Eof\n");
     pratigaccha 0;
+}
+
+// Valeur décodée d'un littéral de chaîne, reconstruite depuis la source
+// (offsets s0..e dans `src`, quotes comprises). Appelée HORS boucle de
+// lexage : l'allocation produite meurt avec l'appelant si elle n'est pas
+// rangée ailleurs — le parseur la range dans sa propre table parce qu'il
+// est le propriétaire de l'allocation au moment de l'appel.
+karyam lx_decode_string(src: shreni[u8], s0: purnanka, e: purnanka) -> vakyam {
+    mana out: shreni[u8] = [];
+    parivartya i: purnanka = s0 + 1;
+    parivartya end: purnanka = e - 1;
+    yavat (i < end) {
+        yadi (src[i] == 92 && i + 1 < end) {
+            mana c: u8 = src[i + 1];
+            yadi (c == 110) { out.yojaya(10); i = i + 2; }
+            anyatha yadi (c == 116) { out.yojaya(9); i = i + 2; }
+            anyatha yadi (c == 114) { out.yojaya(13); i = i + 2; }
+            anyatha yadi (c == 48) { out.yojaya(0); i = i + 2; }
+            anyatha yadi (c == 92) { out.yojaya(92); i = i + 2; }
+            anyatha yadi (c == 34) { out.yojaya(34); i = i + 2; }
+            anyatha yadi (c == 39) { out.yojaya(39); i = i + 2; }
+            anyatha yadi (c == 120 && i + 3 < end) {
+                out.yojaya(((lx_hex(src[i + 2]) * 16) + lx_hex(src[i + 3])) as u8);
+                i = i + 4;
+            }
+            anyatha { out.yojaya(c); i = i + 2; }
+        } anyatha {
+            out.yojaya(src[i]);
+            i = i + 1;
+        }
+    }
+    pratigaccha out;
 }
