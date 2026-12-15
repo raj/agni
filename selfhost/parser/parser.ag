@@ -1178,6 +1178,9 @@ rupam Arena {
     rs_path: purnanka[],   // pile des alias en cours de développement (indices names)
     rs_npath: purnanka,
     rs_expanded: purnanka,
+    rs_idx: purnanka[],    // déclarations indexées par catégorie (ensembles de noms)
+    rs_off: purnanka[],
+    rs_cnt: purnanka[],
     pats: Pat[],
     np: purnanka,
     loop_depth: purnanka,
@@ -2606,7 +2609,7 @@ karyam mukhyam() -> purnanka {
     }
     // Capacité : 4 nœuds par jeton (D7), marge pour les enfants et les imports.
     parivartya allowance: purnanka = 0;
-    yadi (resolve_mode) { allowance = 262144; }
+    yadi (resolve_mode) { allowance = 32768; }
     mana cap_e: purnanka = toks.n * 4 + 64 + allowance;
     mana cap_k: purnanka = toks.n * 4 + 64 + allowance;
     mana cap_n: purnanka = toks.n + 64 + allowance;
@@ -2653,6 +2656,9 @@ karyam mukhyam() -> purnanka {
         rs_path: [0; toks.n + 64 + allowance],
         rs_npath: 0,
         rs_expanded: 0,
+        rs_idx: [0; toks.n + 64 + allowance],
+        rs_off: [0; 8],
+        rs_cnt: [0; 8],
         pats: [Pat { kind: 0, a: -1, b: -1, name: -1, variant: -1, bind: -1, next: -1, flags: 0, aux: -1, ta: -1 }; toks.n + 64 + allowance],
         np: 0,
         loop_depth: 0,
@@ -5723,24 +5729,64 @@ karyam r_decl_qname(a: Arena&, idx: purnanka) -> vakyam {
     pratigaccha a.names[dn.name];
 }
 
-karyam r_has(a: Arena&, set_kind: purnanka, text: u8[:]) -> satyam {
+karyam r_qname_eq(a: Arena&, idx: purnanka, text: u8[:]) -> satyam {
+    mana dn: Decl = a.decls[idx];
+    yadi (dn.ns < 0) { pratigaccha a.names[dn.name] == text; }
+    mana nst: u8[:] = a.names[dn.ns];
+    mana nmt: u8[:] = a.names[dn.name];
+    yadi (text.dairghyam() != nst.dairghyam() + 2 + nmt.dairghyam()) { pratigaccha mithya; }
+    yadi (text[0..nst.dairghyam()] != nst) { pratigaccha mithya; }
+    yadi (text[nst.dairghyam()] != 58 || text[nst.dairghyam() + 1] != 58) { pratigaccha mithya; }
+    pratigaccha text[nst.dairghyam() + 2..text.dairghyam()] == nmt;
+}
+
+karyam r_build_sets(a: Arena&) -> shunyam {
     parivartya i: purnanka = 0;
     yavat (i < a.nd) {
         mana kd: purnanka = a.decls[i].kind;
-        parivartya match: satyam = mithya;
-        yadi (set_kind == 1 && kd == 1) { match = satyam; }
-        anyatha yadi (set_kind == 2 && kd == 2) { match = satyam; }
-        anyatha yadi (set_kind == 4 && kd == 8) { match = satyam; }
-        anyatha yadi (set_kind == 5 && kd == 9) { match = satyam; }
-        anyatha yadi (set_kind == 6 && (kd == 1 || kd == 2)) { match = satyam; }
-        anyatha yadi (set_kind == 3 && kd == 6) { match = satyam; }
-        anyatha yadi (set_kind == 3 && kd == 5) { match = satyam; }
-        yadi (match) {
-            yadi (set_kind == 3 && kd == 5 && a.names[a.decls[i].name] == "main") {
-                yadi (text == "main") { pratigaccha satyam; }
-            } anyatha {
-                yadi (r_decl_qname(a, i) == text) { pratigaccha satyam; }
-            }
+        yadi (kd == 1 || kd == 2 || kd == 5 || kd == 6 || kd == 8 || kd == 9) {
+            yadi (kd == 1) { a.rs_cnt[1] = a.rs_cnt[1] + 1; a.rs_cnt[6] = a.rs_cnt[6] + 1; }
+            anyatha yadi (kd == 2) { a.rs_cnt[2] = a.rs_cnt[2] + 1; a.rs_cnt[6] = a.rs_cnt[6] + 1; }
+            anyatha yadi (kd == 5 || kd == 6) { a.rs_cnt[3] = a.rs_cnt[3] + 1; }
+            anyatha yadi (kd == 8) { a.rs_cnt[4] = a.rs_cnt[4] + 1; }
+            anyatha yadi (kd == 9) { a.rs_cnt[5] = a.rs_cnt[5] + 1; }
+        }
+        i = i + 1;
+    }
+    parivartya posacc: purnanka = 0;
+    parivartya si2: purnanka = 1;
+    yavat (si2 <= 6) { a.rs_off[si2] = posacc; posacc = posacc + a.rs_cnt[si2]; si2 = si2 + 1; }
+    mana fills: purnanka[] = [0; 8];
+    parivartya si3: purnanka = 1;
+    yavat (si3 <= 6) { fills[si3] = a.rs_off[si3]; si3 = si3 + 1; }
+    parivartya j: purnanka = 0;
+    yavat (j < a.nd) {
+        mana kd2: purnanka = a.decls[j].kind;
+        yadi (kd2 == 1) {
+            a.rs_idx[fills[1]] = j; fills[1] = fills[1] + 1;
+            a.rs_idx[fills[6]] = j; fills[6] = fills[6] + 1;
+        }
+        anyatha yadi (kd2 == 2) {
+            a.rs_idx[fills[2]] = j; fills[2] = fills[2] + 1;
+            a.rs_idx[fills[6]] = j; fills[6] = fills[6] + 1;
+        }
+        anyatha yadi (kd2 == 5 || kd2 == 6) { a.rs_idx[fills[3]] = j; fills[3] = fills[3] + 1; }
+        anyatha yadi (kd2 == 8) { a.rs_idx[fills[4]] = j; fills[4] = fills[4] + 1; }
+        anyatha yadi (kd2 == 9) { a.rs_idx[fills[5]] = j; fills[5] = fills[5] + 1; }
+        j = j + 1;
+    }
+}
+
+karyam r_has(a: Arena&, set_kind: purnanka, text: u8[:]) -> satyam {
+    mana off: purnanka = a.rs_off[set_kind];
+    mana cnt: purnanka = a.rs_cnt[set_kind];
+    parivartya i: purnanka = 0;
+    yavat (i < cnt) {
+        mana di: purnanka = a.rs_idx[off + i];
+        yadi (set_kind == 3 && a.decls[di].kind == 5 && a.names[a.decls[di].name] == "main") {
+            yadi (text == "main") { pratigaccha satyam; }
+        } anyatha {
+            yadi (r_qname_eq(a, di, text)) { pratigaccha satyam; }
         }
         i = i + 1;
     }
@@ -5791,9 +5837,12 @@ karyam r_in_tp(a: Arena&, tp1: purnanka, tp2: purnanka, name: u8[:]) -> satyam {
 }
 
 karyam r_find_alias(a: Arena&, key: vakyam) -> purnanka {
+    mana off: purnanka = a.rs_off[5];
+    mana cnt: purnanka = a.rs_cnt[5];
     parivartya i: purnanka = 0;
-    yavat (i < a.nd) {
-        yadi (a.decls[i].kind == 9 && r_decl_qname(a, i) == key) { pratigaccha i; }
+    yavat (i < cnt) {
+        mana di: purnanka = a.rs_idx[off + i];
+        yadi (r_qname_eq(a, di, key)) { pratigaccha di; }
         i = i + 1;
     }
     pratigaccha -1;
@@ -6294,6 +6343,7 @@ karyam r_pattern(a: Arena&, idx: purnanka, ns_id: purnanka, tp1: purnanka, tp2: 
 }
 
 karyam r_resolve(a: Arena&) -> shunyam {
+    r_build_sets(a);
     parivartya cur: purnanka = a.prog_first[1];
     yavat (cur >= 0) {
         mana dns: purnanka = a.decls[cur].ns;
