@@ -1,0 +1,9 @@
+/* Petite touche visuelle du livre Agni : accent orange feu, comme la
+   référence du langage. */
+:root {
+  --sidebar-bg: #fff7ed;
+}
+.chapter .section em,
+a code {
+  color: #c2410c;
+}
