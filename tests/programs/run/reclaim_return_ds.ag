@@ -1,0 +1,12 @@
+// PLAN_CORR_PILE_PAR_APPEL — sûreté : une fonction qui rend une valeur
+// de Data Stack ne récupère jamais dans son épilogue (promotion) ; la
+// chaîne rendue reste intacte après le retour.
+karyam f() -> vakyam {
+    mana s = vakya_sankhya(4242);
+    pratigaccha s;
+}
+karyam mukhyam() -> purnanka {
+    mana s = f();
+    mudraya("%s\n", s);
+    pratigaccha 0;
+}

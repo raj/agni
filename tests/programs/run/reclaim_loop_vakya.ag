@@ -1,0 +1,9 @@
+// PLAN_CORR_PILE_PAR_APPEL — la sonde marque la boucle : la pile commune
+// est rendue à chaque itération (avant : 479 998 octets pour 20 000 appels).
+karyam mukhyam() -> purnanka {
+    mana m0 = smriti_upayogah();
+    parivartya i: purnanka = 0;
+    yavat (i < 20000) { mana s = vakya_sankhya(i); i = i + 1; }
+    mudraya("%ld\n", smriti_upayogah() - m0);
+    pratigaccha 0;
+}

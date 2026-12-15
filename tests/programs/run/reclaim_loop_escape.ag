@@ -1,0 +1,10 @@
+// PLAN_CORR_PILE_PAR_APPEL — sûreté : la boucle qui range son allocation
+// fraîche dans une variable extérieure n'est PAS marquée par la sonde ;
+// la variable garde la dernière valeur (aucune récupération fautive).
+karyam mukhyam() -> purnanka {
+    parivartya outer: vakyam = [];
+    parivartya i: purnanka = 0;
+    yavat (i < 20000) { outer = vakya_sankhya(i); i = i + 1; }
+    mudraya("%s\n", outer);
+    pratigaccha 0;
+}

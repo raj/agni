@@ -1,0 +1,12 @@
+// PLAN_CORR_PILE_PAR_APPEL — sûreté : un callee qui range une allocation
+// fraîche dans un argument reçu (`leak_fresh`) n'a pas d'épilogue
+// récupérant ; la valeur écrite survit au retour.
+karyam remplir(a: shreni[vakyam]) -> shunyam {
+    a[0] = "x" + "y";
+}
+karyam mukhyam() -> purnanka {
+    mana a: shreni[vakyam] = [""];
+    remplir(a);
+    mudraya("%s\n", a[0]);
+    pratigaccha 0;
+}

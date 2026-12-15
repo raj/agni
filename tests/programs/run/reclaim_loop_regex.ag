@@ -1,0 +1,11 @@
+// PLAN_CORR_PILE_PAR_APPEL — le reproducteur de CORRECTIONS.md §P31b :
+// 5 000 appels à regex_find à arguments littéraux ne laissent plus rien
+// (avant : 2 360 000 octets). Arguments littéraux : la sonde passe.
+aayaata "std/regex.ag";
+karyam mukhyam() -> purnanka {
+    mana m0 = smriti_upayogah();
+    parivartya i: purnanka = 0;
+    yavat (i < 5000) { mana pos = regex_find("xyz", "abcdefghijklmnopqrstuvwxyz0123456789"); i = i + 1; }
+    mudraya("%ld\n", smriti_upayogah() - m0);
+    pratigaccha 0;
+}

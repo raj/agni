@@ -1,0 +1,10 @@
+// PLAN_CORR_PILE_PAR_APPEL — un seul appel dans une fonction propre
+// non-DS : l'épilogue rend la pile commune au sommet d'entrée
+// (avant : 22 octets résiduels).
+karyam f() -> purnanka { mana s = vakya_sankhya(12345); pratigaccha 0; }
+karyam mukhyam() -> purnanka {
+    mana m0 = smriti_upayogah();
+    f();
+    mudraya("%ld\n", smriti_upayogah() - m0);
+    pratigaccha 0;
+}
