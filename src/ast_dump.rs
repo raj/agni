@@ -64,7 +64,13 @@ fn raw(s: &str) -> String {
 
 fn sp(span: Span, spans: bool) -> String {
     if spans {
-        format!("@{}.{} ", span.start, span.end)
+        // Fichier d'origine préfixé seulement hors fichier principal
+        // (`@f:début.fin`) : le format mono-fichier reste `@début.fin`.
+        if span.file != 0 {
+            format!("@{}:{}.{} ", span.file, span.start, span.end)
+        } else {
+            format!("@{}.{} ", span.start, span.end)
+        }
     } else {
         String::new()
     }

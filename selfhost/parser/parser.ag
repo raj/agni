@@ -582,6 +582,7 @@ rupam Jetons {
     err_msg: vakyam,         // erreur lexicale éventuelle (mode table seulement)
     err_line: purnanka,
     err_col: purnanka,
+    err_off: purnanka,       // offset (normalisé) du jeton fautif
 }
 
 // Le corps historique ci-dessus reste en mode flux pour check-lexer.sh ;
@@ -672,6 +673,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     parivartya lex_err_msg: vakyam = "";
     parivartya lex_err_line: purnanka = 0;
     parivartya lex_err_col: purnanka = 0;
+    parivartya lex_err_off: purnanka = 0;
     parivartya i: purnanka = 0;
     parivartya ln: purnanka = 1;
     parivartya cl: purnanka = 1;
@@ -770,7 +772,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     anyatha yadi (hb >= 65 && hb <= 70) { hv = (hb - 55) as purnanka; }
                     anyatha yadi (hb == 95) {
                         yadi (ndig_h == 0 || !lx_is_hex_at(data, i + 1)) {
-                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
                             hv = -1;
                         } anyatha { hv = -2; }
                     }
@@ -819,7 +821,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     }
                     anyatha yadi (db == 95) {
                         yadi (txt.dairghyam() == 0 || !lx_is_digit_at(data, i + 1)) {
-                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
                             i = n;
                         } anyatha { i = i + 1; cl = cl + 1; }
                     }
@@ -840,7 +842,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         }
                         anyatha yadi (fb == 95) {
                             yadi (txt.dairghyam() - snap_f == 0 || !lx_is_digit_at(data, i + 1)) {
-                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
                                 i = n;
                             } anyatha { i = i + 1; cl = cl + 1; }
                         }
@@ -866,7 +868,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         }
                         anyatha yadi (eb == 95) {
                             yadi (txt.dairghyam() - snap_e == 0 || !lx_is_digit_at(data, i + 1)) {
-                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
                                 i = n;
                             } anyatha { i = i + 1; cl = cl + 1; }
                         }
@@ -877,7 +879,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     yadi (lex_err_msg.dairghyam() == 0 && lx_float_overflow(txt)) {
                         mana tstr: vakyam = txt[0..txt.dairghyam()];
                         lex_err_msg = "Littéral flottant '" + tstr + "' hors limites à " + vakya_sankhya(l0) + ":" + vakya_sankhya(c0) + " (au-delà du plus grand दशांशः ; pour l'infini, multipliez à l'exécution)";
-                        lex_err_line = l0; lex_err_col = c0;
+                        lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
                     }
                     kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
                     tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
@@ -994,7 +996,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     }
     kind.yojaya(7); start.yojaya(i); end.yojaya(i);
     tline.yojaya(ln); tcol.yojaya(cl); tval.yojaya(-1); strs.yojaya(i);
-    pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam(), err_msg: lex_err_msg, err_line: lex_err_line, err_col: lex_err_col };
+    pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam(), err_msg: lex_err_msg, err_line: lex_err_line, err_col: lex_err_col, err_off: lex_err_off };
 }
 
 // Nom de jeton imprimé par le flux (`lx_keyword`) → code. 0 si humain.
@@ -1134,6 +1136,7 @@ rupam Noeud {
     flags: purnanka,   // checked (cast), inclusive (range), has_value (block)
     aux: purnanka,     // valeur entière pour IntLit/BigInt/BoolLit
     ta: purnanka,      // parent (table types) des arguments de type génériques, -1 si aucun
+    file: purnanka,    // identifiant du fichier source du nœud
 }
 
 rupam Arena {
@@ -1159,7 +1162,22 @@ rupam Arena {
     pend_start: purnanka,
     pend_end: purnanka,
     prev_end_v: purnanka, // fin du dernier jeton consommé (miroir de prev_span)
-    span_map: purnanka[], // correspondance offset normalisé (NFC) -> offset source d''origine
+    cur_file: purnanka,    // fichier en cours d'analyse (0 = principal)
+    err_file: purnanka,    // fichier du premier diagnostic
+    follow_imports: satyam,
+    base_dir_idx: purnanka, // index names du répertoire du fichier courant (-1 si aucun)
+    std_dir: vakyam,
+    file_keys: purnanka[], // indices names des chemins canonisés déjà importés
+    nkeys: purnanka,
+    stack_keys: purnanka[], // indices names des chemins en cours d'analyse
+    nstack: purnanka,
+    map_flat: purnanka[],  // span_maps (NFC) concatenées, par fichier
+    map_off: purnanka[],
+    map_len: purnanka[],
+    nfiles: purnanka,
+    rs_path: purnanka[],   // pile des alias en cours de développement (indices names)
+    rs_npath: purnanka,
+    rs_expanded: purnanka,
     pats: Pat[],
     np: purnanka,
     loop_depth: purnanka,
@@ -1186,7 +1204,7 @@ rupam Arena {
 
 karyam arena_new(a: Arena&, kind: purnanka, start: purnanka, end: purnanka) -> purnanka {
     mana c: purnanka = a.ne + 0;
-    a.exprs[c] = Noeud { kind: kind, a: -1, b: -1, start: start, end: end, kids_start: -1, kids_len: 0, next: -1, flags: 0, aux: 0, ta: -1 };
+    a.exprs[c] = Noeud { kind: kind, a: -1, b: -1, start: start, end: end, kids_start: -1, kids_len: 0, next: -1, flags: 0, aux: 0, ta: -1, file: a.cur_file };
     a.ne = c + 1;
     pratigaccha c;
 }
@@ -1231,6 +1249,7 @@ karyam p_fail(a: Arena&, msg: vakyam, start: purnanka, end: purnanka) -> purnank
         a.err_msg = msg;
         a.err_span_start = start;
         a.err_span_end = end;
+        a.err_file = a.cur_file;
     }
     pratigaccha -1;
 }
@@ -2139,12 +2158,17 @@ karyam p_raw(s: vakyam) -> vakyam {
     pratigaccha "{" + vakya_sankhya(s.dairghyam()) + ":" + s + "}";
 }
 
-karyam p_sp(a: Arena&, start: purnanka, end: purnanka) -> vakyam {
+karyam p_sp(a: Arena&, start: purnanka, end: purnanka, file: purnanka) -> vakyam {
     yadi (a.spans) {
         parivartya s2: purnanka = start;
         parivartya e2: purnanka = end;
-        yadi (a.span_map.dairghyam() > 0 && start >= 0 && start < a.span_map.dairghyam()) { s2 = a.span_map[start]; }
-        yadi (a.span_map.dairghyam() > 0 && end >= 0 && end < a.span_map.dairghyam()) { e2 = a.span_map[end]; }
+        yadi (file >= 0 && file < 1024 && a.map_len[file] > 0) {
+            mana i1: purnanka = a.map_off[file] + start;
+            mana i2: purnanka = a.map_off[file] + end;
+            yadi (i1 >= 0 && i1 < a.map_flat.dairghyam()) { s2 = a.map_flat[i1]; }
+            yadi (i2 >= 0 && i2 < a.map_flat.dairghyam()) { e2 = a.map_flat[i2]; }
+        }
+        yadi (file > 0) { pratigaccha "@" + vakya_sankhya(file) + ":" + vakya_sankhya(s2) + "." + vakya_sankhya(e2) + " "; }
         pratigaccha "@" + vakya_sankhya(s2) + "." + vakya_sankhya(e2) + " ";
     }
     pratigaccha "";
@@ -2197,7 +2221,7 @@ karyam p_u64_str(v: purnanka) -> vakyam {
 
 karyam p_dump_expr(a: Arena&, idx: purnanka, indent: purnanka) -> shunyam {
     parivartya nd: Noeud = a.exprs[idx];
-    mana sp: vakyam = p_sp(a, nd.start, nd.end);
+    mana sp: vakyam = p_sp(a, nd.start, nd.end, nd.file);
     yadi (nd.kind == 1) { out_str(a, sp + "(IntLit " + vakya_sankhya(nd.aux) + ")"); }
     anyatha yadi (nd.kind == 2) { out_str(a, sp + "(IntLitU64 " + p_u64_str(nd.aux) + ")"); }
     anyatha yadi (nd.kind == 3) { out_str(a, sp + "(FloatLit " + p_raw(a.strs[nd.b]) + ")"); }
@@ -2526,31 +2550,69 @@ karyam p_span_map(orig: shreni[u8], norm: shreni[u8]) -> purnanka[] {
 karyam mukhyam() -> purnanka {
     mana argv: shreni[vakyam] = args();
     parivartya spans: satyam = mithya;
+    parivartya resolve_mode: satyam = mithya;
     parivartya path_idx: purnanka = -1;
     parivartya ai: purnanka = 1;
     yavat (ai < argv.dairghyam()) {
-        yadi (argv[ai] == "--spans") { spans = satyam; } anyatha { path_idx = ai; }
+        yadi (argv[ai] == "--spans") { spans = satyam; }
+        anyatha yadi (argv[ai] == "--resolve") { resolve_mode = satyam; }
+        anyatha { path_idx = ai; }
         ai = ai + 1;
     }
     yadi (path_idx < 0) {
-        mudraya("usage : parser.ag [--spans] <fichier.ag>\n");
+        mudraya("usage : parser.ag [--spans] [--resolve] <fichier.ag>\n");
         pratigaccha 1;
     }
     mana orig_bytes: shreni[u8] = os_read_bytes(argv[path_idx]);
     mana src_bytes: shreni[u8] = unicode_nfc(orig_bytes);
     mana span_map_v: purnanka[] = p_span_map(orig_bytes, src_bytes);
+    mana map_flat_v: purnanka[] = [0; src_bytes.dairghyam() + 262144];
+    mana map_off_v: purnanka[] = [0; 1024];
+    mana map_len_v: purnanka[] = [0; 1024];
+    parivartya mi0: purnanka = 0;
+    yavat (mi0 < span_map_v.dairghyam()) { map_flat_v[mi0] = span_map_v[mi0]; mi0 = mi0 + 1; }
+    map_len_v[0] = span_map_v.dairghyam();
+    // Répertoire du fichier principal et répertoire std (miroir de std_dir).
+    mana main_path: u8[:] = argv[path_idx];
+    parivartya base_dir_v: vakyam = "";
+    parivartya bi: purnanka = main_path.dairghyam() - 1;
+    yavat (bi >= 0) {
+        yadi (main_path[bi] == 47) { base_dir_v = main_path[0..bi]; bi = -1; }
+        anyatha { bi = bi - 1; }
+    }
+    parivartya std_dir_v: vakyam = os_env("AGNI_STD_DIR");
+    yadi (std_dir_v.dairghyam() == 0) {
+        std_dir_v = "std";
+        mana exe_path: u8[:] = argv[0];
+        parivartya ei: purnanka = exe_path.dairghyam() - 1;
+        parivartya exe_dir: vakyam = "";
+        yavat (ei >= 0) {
+            yadi (exe_path[ei] == 47) { exe_dir = exe_path[0..ei]; ei = -1; }
+            anyatha { ei = ei - 1; }
+        }
+        yadi (exe_dir.dairghyam() > 0) {
+            yadi (os_is_dir(exe_dir + "/std")) { std_dir_v = exe_dir + "/std"; }
+            anyatha yadi (os_is_dir(exe_dir + "/../std")) { std_dir_v = exe_dir + "/../std"; }
+            anyatha yadi (os_is_dir(exe_dir + "/../../std")) { std_dir_v = exe_dir + "/../../std"; }
+        }
+    }
     mana toks: Jetons = lx_lex_table(src_bytes);
     yadi (toks.err_msg.dairghyam() > 0) {
-        mudraya("erreur %ld:%ld: %s\n", toks.err_line, toks.err_col, toks.err_msg);
+        parivartya eoff0: purnanka = toks.err_off;
+        yadi (eoff0 >= 0 && eoff0 < span_map_v.dairghyam()) { eoff0 = span_map_v[eoff0]; }
+        mana lc0: shreni[purnanka] = p_line_col(orig_bytes, eoff0);
+        mudraya("erreur %ld:%ld: %s\n", lc0[0], lc0[1], toks.err_msg);
         pratigaccha 1;
     }
-    // Capacité : 4 nœuds par jeton (D7), marge pour les enfants.
-    mana cap_e: purnanka = toks.n * 4 + 64;
-    mana cap_k: purnanka = toks.n * 4 + 64;
-    mana cap_n: purnanka = toks.n + 64;
-    mana cap_s: purnanka = toks.n + 64;
+    // Capacité : 4 nœuds par jeton (D7), marge pour les enfants et les imports.
+    parivartya allowance: purnanka = 0;
+    yadi (resolve_mode) { allowance = 262144; }
+    mana cap_e: purnanka = toks.n * 4 + 64 + allowance;
+    mana cap_k: purnanka = toks.n * 4 + 64 + allowance;
+    mana cap_n: purnanka = toks.n + 64 + allowance;
+    mana cap_s: purnanka = toks.n + 64 + allowance;
     mana a: Arena = Arena {
-        exprs: [Noeud { kind: 0, a: -1, b: -1, start: 0, end: 0, kids_start: -1, kids_len: 0, next: -1, flags: 0, aux: 0, ta: -1 }; cap_e],
+        exprs: [Noeud { kind: 0, a: -1, b: -1, start: 0, end: 0, kids_start: -1, kids_len: 0, next: -1, flags: 0, aux: 0, ta: -1, file: 0 }; cap_e],
         kids: [0; cap_k],
         names: [""; cap_n],
         strs: [""; cap_s],
@@ -2567,35 +2629,56 @@ karyam mukhyam() -> purnanka {
         err_span_start: 0,
         err_span_end: 0,
         spans: spans,
-        outbuf: [0; src_bytes.dairghyam() * 8 + 4096],
-        types: [Typ { kind: 0, a: -1, b: -1, name: -1, next: -1, kids_start: -1, kids_len: 0, flags: 0, flags2: 0 }; toks.n * 2 + 64],
+        outbuf: [0; src_bytes.dairghyam() * 8 + 4096 + allowance * 16],
+        types: [Typ { kind: 0, a: -1, b: -1, name: -1, next: -1, kids_start: -1, kids_len: 0, flags: 0, flags2: 0 }; toks.n * 2 + 64 + allowance * 2],
         nt: 0,
         out_pos: 0,
         pend_kind: -1,
         pend_start: 0,
         pend_end: 0,
         prev_end_v: 0,
-        span_map: span_map_v,
-        pats: [Pat { kind: 0, a: -1, b: -1, name: -1, variant: -1, bind: -1, next: -1, flags: 0, aux: -1, ta: -1 }; toks.n + 64],
+        cur_file: 0,
+        err_file: 0,
+        follow_imports: resolve_mode,
+        base_dir_idx: -1,
+        std_dir: std_dir_v,
+        file_keys: [0; 1024],
+        nkeys: 0,
+        stack_keys: [0; 1024],
+        nstack: 0,
+        map_flat: map_flat_v,
+        map_off: map_off_v,
+        map_len: map_len_v,
+        nfiles: 1,
+        rs_path: [0; toks.n + 64 + allowance],
+        rs_npath: 0,
+        rs_expanded: 0,
+        pats: [Pat { kind: 0, a: -1, b: -1, name: -1, variant: -1, bind: -1, next: -1, flags: 0, aux: -1, ta: -1 }; toks.n + 64 + allowance],
         np: 0,
         loop_depth: 0,
-        stmts: [Stmt { kind: 0, a: -1, b: -1, c: -1, name: -1, aux: 0, aux2: 0, next: -1, start: 0, end: 0 }; toks.n * 2 + 64],
+        stmts: [Stmt { kind: 0, a: -1, b: -1, c: -1, name: -1, aux: 0, aux2: 0, next: -1, start: 0, end: 0, file: 0 }; toks.n * 2 + 64 + allowance],
         nst: 0,
         last_was_value: 0,
-        decls: [Decl { kind: 0, name: -1, aux: 0, aux2: 0, a: -1, b: -1, c: -1, next: -1, start: 0, end: 0, priv: 0, b2_first: -1, name_end: 0, ns: -1 }; toks.n + 64],
+        decls: [Decl { kind: 0, name: -1, aux: 0, aux2: 0, a: -1, b: -1, c: -1, next: -1, start: 0, end: 0, priv: 0, b2_first: -1, name_end: 0, ns: -1, file: 0 }; toks.n + 64 + allowance],
         nd: 0,
         prog_ns: -1,
         prog_first: [-1; 10],
         prog_last: [-1; 10],
         auto_tp: 0,
         params_first_cur: -1,
-        params: [Param2 { name: -1, ty: -1, start: 0, end: 0, next: -1 }; toks.n + 64],
+        params: [Param2 { name: -1, ty: -1, start: 0, end: 0, next: -1, file: 0 }; toks.n + 64 + allowance],
         npar: 0
     };
+    a.base_dir_idx = arena_name(&a, base_dir_v);
     parivartya node: purnanka = p_program(&a);
+    yadi (resolve_mode && !a.err && node >= 0) { r_resolve(&a); }
     yadi (a.err || node < 0) {
         parivartya err_off: purnanka = a.err_span_start;
-        yadi (err_off >= 0 && err_off < a.span_map.dairghyam()) { err_off = a.span_map[err_off]; }
+        yadi (a.err_file >= 0 && a.err_file < 1024 && a.map_len[a.err_file] > 0) {
+            mana midx: purnanka = a.map_off[a.err_file] + err_off;
+            yadi (midx >= 0 && midx < a.map_flat.dairghyam()) { err_off = a.map_flat[midx]; }
+        }
+        yadi (err_off > orig_bytes.dairghyam()) { err_off = orig_bytes.dairghyam(); }
         mana lc: shreni[purnanka] = p_line_col(orig_bytes, err_off);
         mudraya("erreur %ld:%ld: %s\n", lc[0], lc[1], a.err_msg);
         pratigaccha 1;
@@ -3597,6 +3680,7 @@ karyam p_block_expr(a: Arena&) -> purnanka {
         a.stmts[st].next = -1;
         last = st;
         has_value = a.last_was_value;
+        a.last_was_value = 0;
     }
     yadi (p_expect(a, 91, "attendu '}'") < 0) { pratigaccha -1; }
     a.exprs[blk].flags = has_value;
@@ -3622,11 +3706,12 @@ rupam Stmt {
     next: purnanka,
     start: purnanka,
     end: purnanka,
+    file: purnanka,
 }
 
 karyam p_stmt_new(a: Arena&, kind: purnanka, start: purnanka) -> purnanka {
     mana c: purnanka = a.nst + 0;
-    a.stmts[c] = Stmt { kind: kind, a: -1, b: -1, c: -1, name: -1, aux: 0, aux2: 0, next: -1, start: start, end: start };
+    a.stmts[c] = Stmt { kind: kind, a: -1, b: -1, c: -1, name: -1, aux: 0, aux2: 0, next: -1, start: start, end: start, file: a.cur_file };
     a.nst = c + 1;
     pratigaccha c;
 }
@@ -3991,7 +4076,7 @@ karyam p_statement_kind(a: Arena&, allow_value: satyam) -> purnanka {
         p_advance(a);
         yadi (p_expect(a, 102, "attendu ';' ou '॥' après 'त्यज' (tyaj / break)") < 0) { pratigaccha -1; }
         yadi (a.loop_depth == 0) {
-            mana semi_s: purnanka = a.toks.start[a.pos - 1];
+            parivartya semi_s: purnanka = a.toks.start[a.pos - 1];
             p_fail(a, "Erreur : 'त्यज' (tyaj / break) utilisé en dehors d'une boucle 'यावत्' (while)", semi_s, semi_s);
             pratigaccha -1;
         }
@@ -4275,7 +4360,7 @@ karyam p_const_if(a: Arena&, start: purnanka) -> purnanka {
 // Dump d'une instruction (miroir de `dump_stmt` de src/ast_dump.rs).
 karyam p_dump_stmt(a: Arena&, idx: purnanka) -> shunyam {
     mana st: Stmt = a.stmts[idx];
-    mana sp: vakyam = p_sp(a, st.start, st.end);
+    mana sp: vakyam = p_sp(a, st.start, st.end, st.file);
     yadi (st.kind == 1) {
         out_str(a, sp + "(VarDecl " + p_raw(a.names[st.name]) + " ");
         yadi (st.b < 0) { out_str(a, "nil"); } anyatha { p_dump_type(a, st.b); }
@@ -4477,11 +4562,12 @@ rupam Decl {
     b2_first: purnanka,  // premier paramètre (fonctions)
     name_end: purnanka,  // fin du span du nom (globales/constantes)
     ns: purnanka,        // index names de l'espace de noms (copie de prog_ns à la création)
+    file: purnanka,      // identifiant du fichier source de la déclaration
 }
 
 karyam p_decl_new(a: Arena&, kind: purnanka, start: purnanka) -> purnanka {
     mana c: purnanka = a.nd + 0;
-    a.decls[c] = Decl { kind: kind, name: -1, aux: 0, aux2: 0, a: -1, b: -1, c: -1, next: -1, start: start, end: start, priv: 0, b2_first: -1, name_end: 0, ns: a.prog_ns };
+    a.decls[c] = Decl { kind: kind, name: -1, aux: 0, aux2: 0, a: -1, b: -1, c: -1, next: -1, start: start, end: start, priv: 0, b2_first: -1, name_end: 0, ns: a.prog_ns, file: a.cur_file };
     a.nd = c + 1;
     pratigaccha c;
 }
@@ -4552,6 +4638,7 @@ rupam Param2 {
     start: purnanka,
     end: purnanka,
     next: purnanka,    // paramètre suivant de la même liste (-1 en queue)
+    file: purnanka,
 }
 
 karyam p_count_tp(a: Arena&, parent: purnanka) -> purnanka {
@@ -4615,7 +4702,7 @@ karyam p_params(a: Arena&, allow_untyped: satyam) -> purnanka {
             pratigaccha -1;
         }
         mana cell: purnanka = a.npar;
-        a.params[cell] = Param2 { name: nid, ty: ty, start: ps, end: pe, next: -1 };
+        a.params[cell] = Param2 { name: nid, ty: ty, start: ps, end: pe, next: -1, file: a.cur_file };
         a.npar = cell + 1;
         yadi (a.params_first_cur < 0) { a.params_first_cur = cell; }
         yadi (last >= 0) { a.params[last].next = cell; }
@@ -4823,7 +4910,7 @@ karyam p_parse_struct(a: Arena&, start: purnanka) -> purnanka {
             p_fail(a, "Nom de champ attendu, trouvé " + p_tok_display(a, a.pos), s5, s5);
             pratigaccha -1;
         }
-        mana fid: purnanka = arena_name(a, p_cur_name(a));
+        parivartya fid: purnanka = arena_name(a, p_cur_name(a));
         p_advance(a);
         yadi (p_expect(a, 95, "attendu ':' après le nom de champ") < 0) { pratigaccha -1; }
         mana fty: purnanka = p_parse_type(a);
@@ -5259,6 +5346,1070 @@ karyam p_origin(a: Arena&, priv: purnanka) -> shunyam {
     pratigaccha;
 }
 
+// ---------------------------------------------------------------------------
+// Imports (étape 8) : suivi des imports dans la même arène, bascule de
+// source/jetons autour de l'analyse du fichier importé. Les identifiants
+// de fichiers sont attribués dans l'ordre de première analyse (miroir de
+// l'internement des sources côté Rust).
+// ---------------------------------------------------------------------------
+
+karyam p_base_dir(a: Arena&) -> u8[:] {
+    yadi (a.base_dir_idx >= 0) { pratigaccha a.names[a.base_dir_idx]; }
+    pratigaccha "";
+}
+
+karyam p_dirname(path: u8[:]) -> vakyam {
+    parivartya i: purnanka = path.dairghyam() - 1;
+    yavat (i >= 0) {
+        yadi (path[i] == 47) { pratigaccha path[0..i]; }
+        i = i - 1;
+    }
+    pratigaccha "";
+}
+
+// Normalisation lexicale d'un chemin (clés de déduplication et lecture) :
+// composants `.`/`..` résolus textuellement, slashes multiples écrasés.
+karyam p_norm_path(path: u8[:]) -> vakyam {
+    parivartya outr: vakyam = "";
+    mana starts: purnanka[] = [0; 256];
+    parivartya ncomp: purnanka = 0;
+    parivartya absolute: satyam = mithya;
+    yadi (path.dairghyam() > 0 && path[0] == 47) {
+        absolute = satyam;
+        outr = "/";
+    }
+    parivartya i: purnanka = 0;
+    yavat (i <= path.dairghyam()) {
+        parivartya j: purnanka = i;
+        yavat (j < path.dairghyam() && path[j] != 47) { j = j + 1; }
+        mana clen: purnanka = j - i;
+        yadi (clen == 1 && path[i] == 46) {
+        }
+        anyatha yadi (clen == 2 && path[i] == 46 && path[i + 1] == 46) {
+            parivartya can_pop: satyam = mithya;
+            yadi (ncomp == 0) { can_pop = mithya; }
+            anyatha {
+                mana ls: purnanka = starts[ncomp - 1];
+                yadi (outr.dairghyam() - ls == 2 && outr[ls] == 46 && outr[ls + 1] == 46) { can_pop = mithya; }
+            }
+            yadi (can_pop && ncomp > 0) {
+                ncomp = ncomp - 1;
+                outr = outr[0..starts[ncomp]];
+                yadi (outr.dairghyam() > 0 && outr[outr.dairghyam() - 1] == 47 && !(absolute && outr.dairghyam() == 1)) {
+                    outr = outr[0..outr.dairghyam() - 1];
+                }
+            } anyatha yadi (!absolute) {
+                parivartya sp2: purnanka = outr.dairghyam();
+                yadi (outr.dairghyam() > 0 && outr[outr.dairghyam() - 1] != 47) { outr = outr + "/"; sp2 = sp2 + 1; }
+                outr = outr + "..";
+                yadi (ncomp < 256) { starts[ncomp] = sp2; ncomp = ncomp + 1; }
+            }
+        }
+        anyatha yadi (clen > 0) {
+            parivartya sp3: purnanka = outr.dairghyam();
+            yadi (outr.dairghyam() > 0 && outr[outr.dairghyam() - 1] != 47) { outr = outr + "/"; sp3 = sp3 + 1; }
+            outr = outr + path[i..j];
+            yadi (ncomp < 256) { starts[ncomp] = sp3; ncomp = ncomp + 1; }
+        }
+        i = j + 1;
+    }
+    pratigaccha outr;
+}
+
+// Résolution d'un chemin d'import (miroir de resolve_import_path_in) ;
+// le chemin est relus depuis le jeton chaîne courant (ps..pe dans a.src).
+karyam p_resolve_import_path(a: Arena&, ps: purnanka, pe: purnanka) -> vakyam {
+    mana path: vakyam = lx_decode_string(a.src, ps, pe);
+    yadi (path.dairghyam() > 0 && path[0] == 47) { pratigaccha path; }
+    yadi (path.dairghyam() >= 4 && path[0] == 115 && path[1] == 116 && path[2] == 100 && path[3] == 47) {
+        pratigaccha a.std_dir + "/" + path[4..path.dairghyam()];
+    }
+    mana bd: u8[:] = p_base_dir(a);
+    yadi (bd.dairghyam() > 0) { pratigaccha bd + "/" + path; }
+    pratigaccha path;
+}
+
+karyam p_sanitized(repo: u8[:]) -> vakyam {
+    parivartya h: u64 = 14695981039346656037 as u64;
+    parivartya outr: vakyam = "";
+    parivartya i: purnanka = 0;
+    yavat (i < repo.dairghyam()) {
+        mana c: u8 = repo[i];
+        h = (h ^ (c as u64)) * (1099511628211 as u64);
+        yadi ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45) {
+            outr = outr + repo[i..i + 1];
+        } anyatha { outr = outr + "_"; }
+        i = i + 1;
+    }
+    mana hx: purnanka = (h >> 32) as purnanka;
+    mana hexs: vakyam = "0123456789abcdef";
+    parivartya digs: vakyam = "";
+    parivartya shift: purnanka = 28;
+    yavat (shift >= 0) {
+        mana d: purnanka = (hx >> shift) & 15;
+        digs = digs + hexs[d..d + 1];
+        shift = shift - 4;
+    }
+    pratigaccha outr + "-" + digs;
+}
+
+// Résolution d'un import versionné (miroir de versioned_import_candidates_in
+// + premier candidat existant).
+karyam p_versioned_resolve(a: Arena&, nom_idx: purnanka, src_s: purnanka, src_e: purnanka, semi_s: purnanka) -> vakyam {
+    mana source: vakyam = lx_decode_string(a.src, src_s, src_e);
+    mana nom: u8[:] = a.src[a.toks.start[nom_idx]..a.toks.end[nom_idx]];
+    parivartya at: purnanka = -1;
+    parivartya i: purnanka = 0;
+    yavat (i < source.dairghyam()) {
+        yadi (source[i] == 64) { at = i; }
+        i = i + 1;
+    }
+    yadi (at < 0) {
+        p_fail(a, "import versionné invalide : '" + source + "' ne contient pas de '@version' (ex. \"repo@v1\")", semi_s, semi_s);
+        pratigaccha "";
+    }
+    mana repo: u8[:] = source[0..at];
+    mana version: u8[:] = source[at + 1..source.dairghyam()];
+    parivartya valid: satyam = satyam;
+    parivartya vstart: purnanka = 0;
+    yadi (version.dairghyam() > 0 && version[0] == 118) { vstart = 1; }
+    yadi (version.dairghyam() - vstart == 0) { valid = mithya; }
+    parivartya vi: purnanka = vstart;
+    parivartya part_len: purnanka = 0;
+    yavat (vi <= version.dairghyam()) {
+        yadi (vi == version.dairghyam() || version[vi] == 46) {
+            yadi (part_len == 0) { valid = mithya; }
+            part_len = 0;
+        } anyatha {
+            yadi (!(version[vi] >= 48 && version[vi] <= 57)) { valid = mithya; }
+            part_len = part_len + 1;
+        }
+        vi = vi + 1;
+    }
+    yadi (!valid) {
+        p_fail(a, "version invalide '" + version + "' dans l'import versionné '" + source + "' : attendu v<chiffres>(.<chiffres>)* (ex. v1, 1.2.3)", semi_s, semi_s);
+        pratigaccha "";
+    }
+    parivartya repo_bad: satyam = mithya;
+    yadi (repo.dairghyam() == 0) { repo_bad = satyam; }
+    anyatha yadi (repo[0] == 47) { repo_bad = satyam; }
+    anyatha {
+        parivartya ri: purnanka = 0;
+        yavat (ri < repo.dairghyam()) {
+            yadi (repo[ri] == 92) { repo_bad = satyam; }
+            anyatha yadi (repo[ri] == 46 && ri + 1 < repo.dairghyam() && repo[ri + 1] == 46) { repo_bad = satyam; }
+            ri = ri + 1;
+        }
+    }
+    yadi (repo_bad) {
+        p_fail(a, "import versionné invalide : source '" + repo + "' non autorisée dans '" + source + "'", semi_s, semi_s);
+        pratigaccha "";
+    }
+    parivartya is_file_form: satyam = mithya;
+    yadi (repo.dairghyam() >= 3 && repo[repo.dairghyam() - 3] == 46 && repo[repo.dairghyam() - 2] == 97 && repo[repo.dairghyam() - 1] == 103) {
+        is_file_form = satyam;
+    }
+    parivartya first_rel: u8[:] = repo;
+    yadi (!is_file_form) { first_rel = repo + "/" + nom + ".ag"; }
+    parivartya first: vakyam = "";
+    yadi (first_rel.dairghyam() >= 4 && first_rel[0] == 115 && first_rel[1] == 116 && first_rel[2] == 100 && first_rel[3] == 47) {
+        first = a.std_dir + "/" + first_rel[4..first_rel.dairghyam()];
+    } anyatha {
+        mana bd2: u8[:] = p_base_dir(a);
+        yadi (bd2.dairghyam() > 0) { first = bd2 + "/" + first_rel; }
+        anyatha { first = first_rel; }
+    }
+    yadi (os_is_file(first) || os_is_dir(first)) { pratigaccha first; }
+    parivartya anc: u8[:] = p_base_dir(a);
+    parivartya cont_a: satyam = satyam;
+    yavat (cont_a) {
+        parivartya stem: u8[:] = repo;
+        yadi (is_file_form) { stem = repo[0..repo.dairghyam() - 3]; }
+        parivartya installed: vakyam = anc + "/.agni-packages/" + p_sanitized(stem) + "@" + version;
+        yadi (is_file_form) { installed = installed + ".ag"; }
+        anyatha { installed = installed + "/" + nom + ".ag"; }
+        yadi (os_is_file(installed) || os_is_dir(installed)) { pratigaccha installed; }
+        yadi (anc.dairghyam() == 0) { cont_a = mithya; }
+        anyatha { anc = p_dirname(anc); }
+    }
+    pratigaccha first;
+}
+
+karyam p_key_in_seen(a: Arena&, key: vakyam) -> satyam {
+    parivartya i: purnanka = 0;
+    yavat (i < a.nkeys) {
+        yadi (a.names[a.file_keys[i]] == key) { pratigaccha satyam; }
+        i = i + 1;
+    }
+    pratigaccha mithya;
+}
+
+karyam p_key_in_stack(a: Arena&, key: vakyam) -> satyam {
+    parivartya i: purnanka = 0;
+    yavat (i < a.nstack) {
+        yadi (a.names[a.stack_keys[i]] == key) { pratigaccha satyam; }
+        i = i + 1;
+    }
+    pratigaccha mithya;
+}
+
+// Enregistre la span_map du fichier suivant dans les tables plates.
+karyam p_register_map(a: Arena&, orig: shreni[u8], norm: shreni[u8]) -> purnanka {
+    parivartya fid: purnanka = a.nfiles;
+    mana mv: purnanka[] = p_span_map(orig, norm);
+    parivartya off: purnanka = 0;
+    parivartya si: purnanka = 0;
+    yavat (si < fid) { off = off + a.map_len[si]; si = si + 1; }
+    yadi (fid >= 0 && fid < 1024) {
+        a.map_off[fid] = off;
+        a.map_len[fid] = mv.dairghyam();
+        parivartya ci: purnanka = 0;
+        yavat (ci < mv.dairghyam() && off + ci < a.map_flat.dairghyam()) {
+            a.map_flat[off + ci] = mv[ci];
+            ci = ci + 1;
+        }
+        a.nfiles = fid + 1;
+    }
+    pratigaccha fid;
+}
+
+rupam ImportedFile {
+    src: shreni[u8],
+    orig: shreni[u8],
+    toks: Jetons,
+}
+
+// Lecture + normalisation + lexage rendues par valeur (promotion), pour
+// pouvoir ranger le résultat dans l'arène de l'appelant.
+karyam p_load_file(path: vakyam) -> ImportedFile {
+    mana o: shreni[u8] = os_read_bytes(path);
+    mana nm: shreni[u8] = unicode_nfc(o);
+    mana tk: Jetons = lx_lex_table(nm);
+    pratigaccha ImportedFile { src: nm, orig: o, toks: tk };
+}
+
+// Lit et analyse un fichier importé dans la même arène (bascule de source).
+karyam p_parse_imported(a: Arena&, resolved: u8[:], ps: purnanka, pe: purnanka, semi_s: purnanka) -> purnanka {
+    yadi (!os_is_file(resolved)) {
+        mana path_str: vakyam = lx_decode_string(a.src, ps, pe);
+        parivartya io_msg: vakyam = "No such file or directory (os error 2)";
+        yadi (os_is_dir(resolved)) { io_msg = "Is a directory (os error 21)"; }
+        p_fail(a, "Impossible d\'importer le module \'" + path_str + "\' (\"" + resolved + "\"): " + io_msg, semi_s, semi_s);
+        pratigaccha -1;
+    }
+    mana imp: ImportedFile = p_load_file(resolved);
+    mana toks2: Jetons = imp.toks;
+    parivartya fid: purnanka = 1023;
+    yadi (a.nfiles < 1023) { fid = p_register_map(a, imp.orig, imp.src); }
+    mana sv_kind: purnanka[:] = a.toks.kind;
+    mana sv_start: purnanka[:] = a.toks.start;
+    mana sv_end: purnanka[:] = a.toks.end;
+    mana sv_line: purnanka[:] = a.toks.line;
+    mana sv_col: purnanka[:] = a.toks.col;
+    mana sv_val: purnanka[:] = a.toks.val;
+    mana sv_strs: purnanka[:] = a.toks.strs;
+    mana sv_n: purnanka = a.toks.n;
+    mana sv_src: u8[:] = a.src;
+    mana sv_pos: purnanka = a.pos;
+    mana sv_base: purnanka = a.base_dir_idx;
+    mana sv_prog_ns: purnanka = a.prog_ns;
+    mana sv_cur_file: purnanka = a.cur_file;
+    a.src = imp.src;
+    a.toks = imp.toks;
+    a.pos = 0;
+    a.cur_file = fid;
+    a.base_dir_idx = arena_name(a, p_dirname(resolved));
+    a.prog_ns = -1;
+    yadi (toks2.err_msg.dairghyam() > 0) {
+        p_fail(a, toks2.err_msg, toks2.err_off, toks2.err_off);
+        pratigaccha -1;
+    }
+    mana r: purnanka = p_program(a);
+    a.toks.kind = sv_kind;
+    a.toks.start = sv_start;
+    a.toks.end = sv_end;
+    a.toks.line = sv_line;
+    a.toks.col = sv_col;
+    a.toks.val = sv_val;
+    a.toks.strs = sv_strs;
+    a.toks.n = sv_n;
+    a.src = sv_src;
+    a.pos = sv_pos;
+    a.base_dir_idx = sv_base;
+    a.prog_ns = sv_prog_ns;
+    a.cur_file = sv_cur_file;
+    yadi (a.err || r < 0) { pratigaccha -1; }
+    pratigaccha 0;
+}
+
+// Énoncé d'import complet (miroir de parse_import_inner, hors mode fichier seul).
+karyam p_parse_import(a: Arena&) -> purnanka {
+    p_advance(a); // consume 'aayaata'
+    parivartya resolved: u8[:] = "";
+    parivartya path_str: u8[:] = "";
+    parivartya ptok_s: purnanka = 0;
+    parivartya ptok_e: purnanka = 0;
+    parivartya semi_s: purnanka = 0;
+    yadi (p_peek_kind(a) == 1) {
+        mana nom_idx: purnanka = a.pos;
+        mana nom: u8[:] = p_cur_name(a);
+        p_advance(a);
+        yadi (!(p_peek_kind(a) == 1 && p_cur_name(a) == "from")) {
+            mana s: purnanka = p_peek_start(a);
+            p_fail(a, "attendu 'from' après le nom d'import versionné '" + nom + "', trouvé " + p_tok_display(a, a.pos), s, s);
+            pratigaccha -1;
+        }
+        p_advance(a);
+        yadi (p_peek_kind(a) != 6) {
+            mana s2: purnanka = p_peek_start(a);
+            p_fail(a, "Source attendue sous forme de chaîne après 'from', trouvé " + p_tok_display(a, a.pos), s2, s2);
+            pratigaccha -1;
+        }
+        mana src_s: purnanka = p_peek_start(a);
+        mana src_e: purnanka = p_peek_end(a);
+        mana source: vakyam = lx_decode_string(a.src, src_s, src_e);
+        p_advance(a);
+        yadi (p_expect(a, 102, "attendu ';' ou '॥' après l'import versionné") < 0) { pratigaccha -1; }
+        semi_s = a.toks.start[a.pos - 1];
+        path_str = source;
+        ptok_s = src_s; ptok_e = src_e;
+        resolved = p_versioned_resolve(a, nom_idx, src_s, src_e, semi_s);
+        yadi (a.err) { pratigaccha -1; }
+    } anyatha {
+        yadi (p_peek_kind(a) != 6) {
+            mana s3: purnanka = p_peek_start(a);
+            p_fail(a, "Chemin de fichier attendu sous forme de chaîne après 'आयात', trouvé " + p_tok_display(a, a.pos), s3, s3);
+            pratigaccha -1;
+        }
+        mana ps: purnanka = p_peek_start(a);
+        mana pe: purnanka = p_peek_end(a);
+        mana decoded: vakyam = lx_decode_string(a.src, ps, pe);
+        p_advance(a);
+        yadi (p_expect(a, 102, "attendu ';' ou '॥' après आयात") < 0) { pratigaccha -1; }
+        semi_s = a.toks.start[a.pos - 1];
+        path_str = decoded;
+        ptok_s = ps; ptok_e = pe;
+        resolved = p_resolve_import_path(a, ps, pe);
+    }
+    mana key: vakyam = p_norm_path(resolved);
+    yadi (p_key_in_stack(a, key)) {
+        p_fail(a, "Import circulaire détecté : le fichier '" + path_str + "' (\"" + key + "\") est déjà en cours d'analyse", semi_s, semi_s);
+        pratigaccha -1;
+    }
+    yadi (p_key_in_seen(a, key)) { pratigaccha 0; }
+    mana kidx: purnanka = arena_name(a, p_norm_path(resolved));
+    yadi (a.nkeys < 1024) {
+        a.file_keys[a.nkeys] = kidx;
+        a.nkeys = a.nkeys + 1;
+    }
+    yadi (a.nstack < 1024) {
+        a.stack_keys[a.nstack] = kidx;
+        a.nstack = a.nstack + 1;
+    }
+    mana ri: purnanka = p_parse_imported(a, a.names[kidx], ptok_s, ptok_e, semi_s);
+    yadi (a.nstack > 0) { a.nstack = a.nstack - 1; }
+    yadi (a.err || ri < 0) { pratigaccha -1; }
+    pratigaccha 0;
+}
+
+// ---------------------------------------------------------------------------
+// Résolution des noms et des alias (étape 8, port de src/resolve.rs) :
+// transformation en place de l'arène fusionnée (imports compris).
+// ---------------------------------------------------------------------------
+
+karyam r_decl_qname(a: Arena&, idx: purnanka) -> vakyam {
+    mana dn: Decl = a.decls[idx];
+    yadi (dn.ns >= 0) { pratigaccha a.names[dn.ns] + "::" + a.names[dn.name]; }
+    pratigaccha a.names[dn.name];
+}
+
+karyam r_has(a: Arena&, set_kind: purnanka, text: u8[:]) -> satyam {
+    parivartya i: purnanka = 0;
+    yavat (i < a.nd) {
+        mana kd: purnanka = a.decls[i].kind;
+        parivartya match: satyam = mithya;
+        yadi (set_kind == 1 && kd == 1) { match = satyam; }
+        anyatha yadi (set_kind == 2 && kd == 2) { match = satyam; }
+        anyatha yadi (set_kind == 4 && kd == 8) { match = satyam; }
+        anyatha yadi (set_kind == 5 && kd == 9) { match = satyam; }
+        anyatha yadi (set_kind == 6 && (kd == 1 || kd == 2)) { match = satyam; }
+        anyatha yadi (set_kind == 3 && kd == 6) { match = satyam; }
+        anyatha yadi (set_kind == 3 && kd == 5) { match = satyam; }
+        yadi (match) {
+            yadi (set_kind == 3 && kd == 5 && a.names[a.decls[i].name] == "main") {
+                yadi (text == "main") { pratigaccha satyam; }
+            } anyatha {
+                yadi (r_decl_qname(a, i) == text) { pratigaccha satyam; }
+            }
+        }
+        i = i + 1;
+    }
+    pratigaccha mithya;
+}
+
+karyam r_contains_dcolon(name: u8[:]) -> satyam {
+    parivartya i: purnanka = 0;
+    yavat (i + 1 < name.dairghyam()) {
+        yadi (name[i] == 58 && name[i + 1] == 58) { pratigaccha satyam; }
+        i = i + 1;
+    }
+    pratigaccha mithya;
+}
+
+karyam r_local(a: Arena&, ns_id: purnanka, name: u8[:], set_kind: purnanka) -> vakyam {
+    yadi (name.dairghyam() >= 2 && name[0] == 58 && name[1] == 58) {
+        mana g: u8[:] = name[2..name.dairghyam()];
+        yadi (r_has(a, set_kind, g)) { pratigaccha g; }
+        pratigaccha "";
+    }
+    yadi (!r_contains_dcolon(name) && ns_id >= 0) {
+        mana cand: vakyam = a.names[ns_id] + "::" + name;
+        yadi (r_has(a, set_kind, cand)) { pratigaccha cand; }
+    }
+    yadi (r_has(a, set_kind, name)) { pratigaccha name; }
+    pratigaccha "";
+}
+
+karyam r_qualified(a: Arena&, ns_id: purnanka, name: u8[:], set_kind: purnanka) -> vakyam {
+    mana l: vakyam = r_local(a, ns_id, name, set_kind);
+    yadi (l.dairghyam() > 0) { pratigaccha l; }
+    pratigaccha name;
+}
+
+karyam r_in_tp(a: Arena&, tp1: purnanka, tp2: purnanka, name: u8[:]) -> satyam {
+    parivartya cur: purnanka = tp1;
+    yavat (cur >= 0) {
+        yadi (a.names[a.decls[cur].name] == name) { pratigaccha satyam; }
+        cur = a.decls[cur].next;
+    }
+    cur = tp2;
+    yavat (cur >= 0) {
+        yadi (a.names[a.decls[cur].name] == name) { pratigaccha satyam; }
+        cur = a.decls[cur].next;
+    }
+    pratigaccha mithya;
+}
+
+karyam r_find_alias(a: Arena&, key: vakyam) -> purnanka {
+    parivartya i: purnanka = 0;
+    yavat (i < a.nd) {
+        yadi (a.decls[i].kind == 9 && r_decl_qname(a, i) == key) { pratigaccha i; }
+        i = i + 1;
+    }
+    pratigaccha -1;
+}
+
+karyam r_expand(a: Arena&, ty: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> purnanka {
+    yadi (a.rs_npath > 0) {
+        a.rs_expanded = a.rs_expanded + 1;
+        yadi (a.rs_expanded > 100000) {
+            p_fail(a, "Erreur de typage : le développement de l'alias de type '" + a.names[a.rs_path[0]] + "' dépasse 100000 nœuds de type — des alias qui se dédoublent (`T2 = vidhi[T1, T1] -> T1`) croissent de façon exponentielle ; simplifiez la définition", 0, 0);
+            pratigaccha -1;
+        }
+    }
+    mana tk: purnanka = a.types[ty].kind;
+    yadi (tk == 5) {
+        mana nm: u8[:] = a.names[a.types[ty].name];
+        yadi (!r_contains_dcolon(nm) && r_in_tp(a, tp1, tp2, nm)) {
+            mana nn: purnanka = p_ty_new(a, 6);
+            a.types[nn].name = a.types[ty].name;
+            pratigaccha nn;
+        }
+        mana key_idx: purnanka = arena_name(a, r_local(a, ns_id, nm, 5));
+        yadi (a.names[key_idx].dairghyam() > 0) {
+            parivartya ci: purnanka = 0;
+            yavat (ci < a.rs_npath) {
+                yadi (a.names[a.rs_path[ci]] == a.names[key_idx]) {
+                    a.rs_path[a.rs_npath] = key_idx;
+                    parivartya joined: u8[:] = a.names[a.rs_path[0]];
+                    parivartya ji: purnanka = 1;
+                    yavat (ji <= a.rs_npath) { joined = joined + " -> " + a.names[a.rs_path[ji]]; ji = ji + 1; }
+                    p_fail(a, "Erreur de typage : cycle d'alias de types détecté en partant de '" + a.names[a.rs_path[0]] + "' (" + joined + ")", 0, 0);
+                    pratigaccha -1;
+                }
+                ci = ci + 1;
+            }
+            mana alias_decl: purnanka = r_find_alias(a, a.names[key_idx]);
+            a.rs_path[a.rs_npath] = key_idx;
+            a.rs_npath = a.rs_npath + 1;
+            mana expanded: purnanka = r_expand(a, a.decls[alias_decl].a, a.decls[alias_decl].ns, -1, -1);
+            a.rs_npath = a.rs_npath - 1;
+            pratigaccha expanded;
+        }
+        mana nn2: purnanka = p_ty_new(a, 5);
+        a.types[nn2].name = arena_name(a, r_qualified(a, ns_id, nm, 6));
+        pratigaccha nn2;
+    }
+    anyatha yadi (tk == 7) {
+        mana nm2: u8[:] = a.names[a.types[ty].name];
+        mana nn3: purnanka = p_ty_new(a, 7);
+        parivartya cur: purnanka = a.types[ty].kids_start;
+        yavat (cur >= 0) {
+            mana ea: purnanka = r_expand(a, cur, ns_id, tp1, tp2);
+            yadi (a.err || ea < 0) { pratigaccha -1; }
+            p_ty_kid(a, nn3, ea);
+            cur = a.types[cur].next;
+        }
+        yadi (!r_contains_dcolon(nm2) && r_in_tp(a, tp1, tp2, nm2)) {
+            a.types[nn3].name = a.types[ty].name;
+            pratigaccha nn3;
+        }
+        mana key2: vakyam = r_local(a, ns_id, nm2, 5);
+        yadi (key2.dairghyam() > 0) {
+            p_fail(a, "Erreur de typage : l'alias de type '" + key2 + "' n'est pas générique", 0, 0);
+            pratigaccha -1;
+        }
+        a.types[nn3].name = arena_name(a, r_qualified(a, ns_id, nm2, 6));
+        pratigaccha nn3;
+    }
+    anyatha yadi (tk == 17 || tk == 21) {
+        mana nn4: purnanka = p_ty_new(a, tk);
+        parivartya cur4: purnanka = a.types[ty].kids_start;
+        yavat (cur4 >= 0) {
+            mana ea4: purnanka = r_expand(a, cur4, ns_id, tp1, tp2);
+            yadi (a.err || ea4 < 0) { pratigaccha -1; }
+            p_ty_kid(a, nn4, ea4);
+            cur4 = a.types[cur4].next;
+        }
+        yadi (tk == 17) {
+            mana ert: purnanka = r_expand(a, a.types[ty].a, ns_id, tp1, tp2);
+            yadi (a.err || ert < 0) { pratigaccha -1; }
+            a.types[nn4].a = ert;
+        }
+        pratigaccha nn4;
+    }
+    anyatha yadi (tk == 8 || tk == 11 || tk == 12 || tk == 13 || tk == 14 || tk == 15 || tk == 18 || tk == 20
+        || tk == 16 || tk == 22 || tk == 23) {
+        mana nn5: purnanka = p_ty_new(a, tk);
+        mana ea5: purnanka = r_expand(a, a.types[ty].a, ns_id, tp1, tp2);
+        yadi (a.err || ea5 < 0) { pratigaccha -1; }
+        a.types[nn5].a = ea5;
+        a.types[nn5].b = a.types[ty].b;
+        a.types[nn5].flags = a.types[ty].flags;
+        a.types[nn5].flags2 = a.types[ty].flags2;
+        a.types[nn5].name = a.types[ty].name;
+        pratigaccha nn5;
+    }
+    // Feuilles (Int, Float, Satyam, Shunyam, Nadi) : copie à l'identique.
+    mana nn6: purnanka = p_ty_new(a, tk);
+    a.types[nn6].a = a.types[ty].a;
+    a.types[nn6].b = a.types[ty].b;
+    a.types[nn6].flags = a.types[ty].flags;
+    a.types[nn6].flags2 = a.types[ty].flags2;
+    a.types[nn6].name = a.types[ty].name;
+    pratigaccha nn6;
+}
+
+karyam r_type_of(a: Arena&, ty: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> purnanka {
+    a.rs_expanded = 0;
+    a.rs_npath = 0;
+    pratigaccha r_expand(a, ty, ns_id, tp1, tp2);
+}
+
+karyam r_ta(a: Arena&, ta: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> purnanka {
+    yadi (ta < 0) { pratigaccha -1; }
+    mana nn: purnanka = p_ty_new(a, 0);
+    parivartya cur: purnanka = a.types[ta].kids_start;
+    yavat (cur >= 0) {
+        mana ea: purnanka = r_type_of(a, cur, ns_id, tp1, tp2);
+        yadi (a.err || ea < 0) { pratigaccha -1; }
+        p_ty_kid(a, nn, ea);
+        cur = a.types[cur].next;
+    }
+    pratigaccha nn;
+}
+
+karyam r_signature(a: Arena&, first_param: purnanka, ret_ty: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> purnanka {
+    parivartya cur: purnanka = first_param;
+    yavat (cur >= 0) {
+        mana nt: purnanka = r_type_of(a, a.params[cur].ty, ns_id, tp1, tp2);
+        yadi (a.err || nt < 0) { pratigaccha -1; }
+        a.params[cur].ty = nt;
+        cur = a.params[cur].next;
+    }
+    pratigaccha r_type_of(a, ret_ty, ns_id, tp1, tp2);
+}
+
+karyam r_is_builtin(a: Arena&, name: u8[:]) -> satyam {
+    yadi (name == "mudraya") { pratigaccha satyam; }
+    yadi (name == "मुद्रय") { pratigaccha satyam; }
+    yadi (name == "smriti_upayogah") { pratigaccha satyam; }
+    yadi (name == "स्मृति_उपयोगः") { pratigaccha satyam; }
+    yadi (name == "dairghyam") { pratigaccha satyam; }
+    yadi (name == "दीर्घता") { pratigaccha satyam; }
+    yadi (name == "args") { pratigaccha satyam; }
+    yadi (name == "तर्काः") { pratigaccha satyam; }
+    yadi (name == "tarkah") { pratigaccha satyam; }
+    yadi (name == "parivartaya") { pratigaccha satyam; }
+    yadi (name == "परिवर्तय") { pratigaccha satyam; }
+    yadi (name == "convert") { pratigaccha satyam; }
+    yadi (name == "anka_patha") { pratigaccha satyam; }
+    yadi (name == "अङ्क_पठ") { pratigaccha satyam; }
+    yadi (name == "parse_int") { pratigaccha satyam; }
+    yadi (name == "dashamsha_patha") { pratigaccha satyam; }
+    yadi (name == "दशांश_पठ") { pratigaccha satyam; }
+    yadi (name == "parse_float") { pratigaccha satyam; }
+    yadi (name == "nadi_new") { pratigaccha satyam; }
+    yadi (name == "नाडी_नवीन") { pratigaccha satyam; }
+    yadi (name == "vargamulam") { pratigaccha satyam; }
+    yadi (name == "वर्गमूलम्") { pratigaccha satyam; }
+    yadi (name == "ghatam") { pratigaccha satyam; }
+    yadi (name == "घातम्") { pratigaccha satyam; }
+    yadi (name == "paramamulyam") { pratigaccha satyam; }
+    yadi (name == "परममूल्यम्") { pratigaccha satyam; }
+    yadi (name == "sanchika_patha") { pratigaccha satyam; }
+    yadi (name == "सञ्चिका_पठ") { pratigaccha satyam; }
+    yadi (name == "sanchika_likha") { pratigaccha satyam; }
+    yadi (name == "सञ्चिका_लिख") { pratigaccha satyam; }
+    yadi (name == "patha_pankti") { pratigaccha satyam; }
+    yadi (name == "पठ_पङ्क्ति") { pratigaccha satyam; }
+    yadi (name == "virama") { pratigaccha satyam; }
+    yadi (name == "विराम") { pratigaccha satyam; }
+    yadi (name == "samarpana") { pratigaccha satyam; }
+    yadi (name == "समर्पण") { pratigaccha satyam; }
+    yadi (name == "samaya_mili") { pratigaccha satyam; }
+    yadi (name == "समय_मिलि") { pratigaccha satyam; }
+    yadi (name == "vakya_dairghyam") { pratigaccha satyam; }
+    yadi (name == "वाक्य_दीर्घता") { pratigaccha satyam; }
+    yadi (name == "vakya_antarbhavati") { pratigaccha satyam; }
+    yadi (name == "वाक्य_अंतर्भवति") { pratigaccha satyam; }
+    yadi (name == "vakya_tulana") { pratigaccha satyam; }
+    yadi (name == "वाक्य_तुलना") { pratigaccha satyam; }
+    yadi (name == "vakya_sankhya") { pratigaccha satyam; }
+    yadi (name == "वाक्य_संख्या") { pratigaccha satyam; }
+    yadi (name == "copy") { pratigaccha satyam; }
+    yadi (name == "प्रतिलिपि") { pratigaccha satyam; }
+    yadi (name == "pratilipi") { pratigaccha satyam; }
+    yadi (name == "memcpy") { pratigaccha satyam; }
+    yadi (name == "memset") { pratigaccha satyam; }
+    yadi (name == "format") { pratigaccha satyam; }
+    yadi (name == "print") { pratigaccha satyam; }
+    yadi (name == "varint_encodage") { pratigaccha satyam; }
+    yadi (name == "varint_encode") { pratigaccha satyam; }
+    yadi (name == "varint_decodage") { pratigaccha satyam; }
+    yadi (name == "varint_decode") { pratigaccha satyam; }
+    yadi (name == "unicode_nfd") { pratigaccha satyam; }
+    yadi (name == "unicode_nfc") { pratigaccha satyam; }
+    yadi (name == "os_env") { pratigaccha satyam; }
+    yadi (name == "os_read_dir") { pratigaccha satyam; }
+    yadi (name == "os_read_bytes") { pratigaccha satyam; }
+    yadi (name == "os_write_bytes") { pratigaccha satyam; }
+    yadi (name == "os_platform") { pratigaccha satyam; }
+    yadi (name == "os_spawn") { pratigaccha satyam; }
+    yadi (name == "os_is_dir") { pratigaccha satyam; }
+    yadi (name == "os_is_file") { pratigaccha satyam; }
+    yadi (name == "binary_f64_bytes") { pratigaccha satyam; }
+    yadi (name == "binary_read_f64") { pratigaccha satyam; }
+    yadi (name == "queue_new") { pratigaccha satyam; }
+    yadi (name == "queue_send") { pratigaccha satyam; }
+    yadi (name == "queue_recv") { pratigaccha satyam; }
+    yadi (name == "queue_try_recv") { pratigaccha satyam; }
+    yadi (name == "queue_close") { pratigaccha satyam; }
+    yadi (name == "queue_len") { pratigaccha satyam; }
+    yadi (name == "queue_capacity") { pratigaccha satyam; }
+    yadi (name == "format_float_exact") { pratigaccha satyam; }
+    yadi (name == "parse_float_exact") { pratigaccha satyam; }
+    yadi (name == "format_float_short") { pratigaccha satyam; }
+    yadi (name == "float_is_finite") { pratigaccha satyam; }
+    pratigaccha mithya;
+}
+
+karyam r_kids(a: Arena&, first_kid: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> shunyam {
+    parivartya cur: purnanka = first_kid;
+    yavat (cur >= 0) {
+        r_expr(a, cur, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        cur = a.exprs[cur].next;
+    }
+}
+
+karyam r_block(a: Arena&, first_stmt: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> shunyam {
+    parivartya cur: purnanka = first_stmt;
+    yavat (cur >= 0) {
+        r_stmt(a, cur, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        cur = a.stmts[cur].next;
+    }
+}
+
+karyam r_stmt(a: Arena&, idx: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> shunyam {
+    mana sk: purnanka = a.stmts[idx].kind;
+    yadi (sk == 1) {
+        yadi (a.stmts[idx].b >= 0) {
+            mana nt: purnanka = r_type_of(a, a.stmts[idx].b, ns_id, tp1, tp2);
+            yadi (a.err || nt < 0) { pratigaccha; }
+            a.stmts[idx].b = nt;
+        }
+        r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2);
+    }
+    anyatha yadi (sk == 2) { r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2); }
+    anyatha yadi (sk == 3 || sk == 5) { r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2); }
+    anyatha yadi (sk == 4 || sk == 6 || sk == 7 || sk == 12) {
+        r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        r_expr(a, a.stmts[idx].b, ns_id, tp1, tp2);
+    }
+    anyatha yadi (sk == 8 || sk == 9) {
+        r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        r_expr(a, a.stmts[idx].b, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        r_expr(a, a.stmts[idx].c, ns_id, tp1, tp2);
+    }
+    anyatha yadi (sk == 10 || sk == 16) { r_block(a, a.stmts[idx].c, ns_id, tp1, tp2); }
+    anyatha yadi (sk == 11) {
+        mana nt2: purnanka = r_type_of(a, a.stmts[idx].b, ns_id, tp1, tp2);
+        yadi (a.err || nt2 < 0) { pratigaccha; }
+        a.stmts[idx].b = nt2;
+        r_block(a, a.stmts[idx].c, ns_id, tp1, tp2);
+    }
+    anyatha yadi (sk == 14 || sk == 24) {
+        r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        r_block(a, a.stmts[idx].c, ns_id, tp1, tp2);
+    }
+    anyatha yadi (sk == 15) {
+        mana nt3: purnanka = r_type_of(a, a.stmts[idx].b, ns_id, tp1, tp2);
+        yadi (a.err || nt3 < 0) { pratigaccha; }
+        a.stmts[idx].b = nt3;
+        r_block(a, a.stmts[idx].c, ns_id, tp1, tp2);
+    }
+    anyatha yadi (sk == 17) {
+        r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        r_block(a, a.stmts[idx].c, ns_id, tp1, tp2);
+    }
+    anyatha yadi (sk == 18) {
+        yadi (a.stmts[idx].a >= 0) { r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2); }
+    }
+    anyatha yadi (sk == 19) {
+        yadi (a.stmts[idx].a >= 0) { r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2); }
+        yadi (a.err) { pratigaccha; }
+        a.stmts[idx].name = arena_name(a, r_qualified(a, ns_id, a.names[a.stmts[idx].name], 3));
+    }
+    anyatha yadi (sk == 20) { r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2); }
+    anyatha yadi (sk == 23) { r_expr(a, a.stmts[idx].a, ns_id, tp1, tp2); }
+}
+
+karyam r_expr(a: Arena&, idx: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> shunyam {
+    mana ek: purnanka = a.exprs[idx].kind;
+    yadi (ek == 10) {
+        mana fname: u8[:] = a.names[a.exprs[idx].b];
+        parivartya global_only: satyam = mithya;
+        parivartya bare_off: purnanka = 0;
+        yadi (fname.dairghyam() >= 2 && fname[0] == 58 && fname[1] == 58) { global_only = satyam; bare_off = 2; }
+        mana bare: u8[:] = fname[bare_off..fname.dairghyam()];
+        yadi (r_contains_dcolon(bare)) {
+            parivartya seg_end: purnanka = bare.dairghyam();
+            parivartya si2: purnanka = 0;
+            yavat (si2 + 1 < bare.dairghyam()) {
+                yadi (bare[si2] == 58 && bare[si2 + 1] == 58) { seg_end = si2; si2 = bare.dairghyam(); }
+                si2 = si2 + 1;
+            }
+            mana seg: u8[:] = bare[0..seg_end];
+            parivartya local_name: vakyam = seg;
+            yadi (global_only) { local_name = "::" + seg; }
+            yadi (r_local(a, ns_id, local_name, 2).dairghyam() > 0) {
+                p_fail(a, "Erreur : '" + bare + "' est une variante de la जाति '" + seg + "', pas une fonction ; une variante qui transporte une valeur s'écrit `" + bare + "(valeur)`, les autres s'écrivent sans parenthèses", 0, 0);
+                pratigaccha;
+            }
+        }
+        yadi (global_only && r_local(a, ns_id, fname, 3).dairghyam() == 0 && r_is_builtin(a, bare)) {
+            a.exprs[idx].b = arena_name(a, bare);
+        } anyatha {
+            a.exprs[idx].b = arena_name(a, r_qualified(a, ns_id, fname, 3));
+        }
+        mana nta: purnanka = r_ta(a, a.exprs[idx].ta, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        a.exprs[idx].ta = nta;
+        r_kids(a, a.exprs[idx].kids_start, ns_id, tp1, tp2);
+    }
+    anyatha yadi (ek == 30) {
+        mana enm: u8[:] = a.names[a.exprs[idx].b];
+        mana payload: purnanka = a.exprs[idx].a;
+        yadi (payload >= 0) {
+            r_expr(a, payload, ns_id, tp1, tp2);
+            yadi (a.err) { pratigaccha; }
+        }
+        mana nta2: purnanka = r_ta(a, a.exprs[idx].ta, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        a.exprs[idx].ta = nta2;
+        yadi (r_local(a, ns_id, enm, 2).dairghyam() > 0) {
+            a.exprs[idx].b = arena_name(a, r_local(a, ns_id, enm, 2));
+        } anyatha {
+            parivartya boff: purnanka = 0;
+            yadi (enm.dairghyam() >= 2 && enm[0] == 58 && enm[1] == 58) { boff = 2; }
+            mana bare2: u8[:] = enm[boff..enm.dairghyam()];
+            mana qualified2: vakyam = bare2 + "::" + a.names[a.exprs[idx].aux];
+            yadi (nta2 < 0 && payload >= 0 && r_has(a, 3, qualified2)) {
+                a.exprs[idx].kind = 10;
+                a.exprs[idx].b = arena_name(a, bare2 + "::" + a.names[a.exprs[idx].aux]);
+                a.exprs[idx].ta = -1;
+                a.exprs[idx].a = -1;
+                a.exprs[idx].kids_start = payload;
+                a.exprs[idx].kids_len = 1;
+                a.exprs[payload].next = -1;
+            } anyatha yadi (nta2 < 0 && payload < 0 && r_has(a, 4, qualified2)) {
+                a.exprs[idx].kind = 7;
+                a.exprs[idx].b = arena_name(a, bare2 + "::" + a.names[a.exprs[idx].aux]);
+                a.exprs[idx].a = -1;
+                a.exprs[idx].ta = -1;
+            }
+        }
+    }
+    anyatha yadi (ek == 31) {
+        a.exprs[idx].b = arena_name(a, r_qualified(a, ns_id, a.names[a.exprs[idx].b], 1));
+        mana nta3: purnanka = r_ta(a, a.exprs[idx].ta, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        a.exprs[idx].ta = nta3;
+        parivartya cur5: purnanka = a.exprs[idx].kids_start;
+        yavat (cur5 >= 0) {
+            r_expr(a, a.exprs[cur5].a, ns_id, tp1, tp2);
+            yadi (a.err) { pratigaccha; }
+            cur5 = a.exprs[cur5].next;
+        }
+    }
+    anyatha yadi (ek == 12) {
+        r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        mana nta4: purnanka = r_ta(a, a.exprs[idx].ta, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        a.exprs[idx].ta = nta4;
+        r_kids(a, a.exprs[idx].kids_start, ns_id, tp1, tp2);
+    }
+    anyatha yadi (ek == 14) {
+        r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        mana nty9: purnanka = r_type_of(a, a.exprs[idx].b, ns_id, tp1, tp2);
+        yadi (a.err || nty9 < 0) { pratigaccha; }
+        a.exprs[idx].b = nty9;
+    }
+    anyatha yadi (ek == 35 || ek == 36) {
+        mana nty9b: purnanka = r_type_of(a, a.exprs[idx].b, ns_id, tp1, tp2);
+        yadi (a.err || nty9b < 0) { pratigaccha; }
+        a.exprs[idx].b = nty9b;
+        yadi (ek == 36) {
+            mana tk9: purnanka = a.types[nty9b].kind;
+            yadi (!(tk9 == 5 || tk9 == 7 || tk9 == 6)) {
+                p_fail(a, "Erreur de typage : 'विस्थापनम्' (visthapanam / offsetof) attend une structure, pas un alias de type simple", 0, 0);
+                pratigaccha;
+            }
+        }
+    }
+    anyatha yadi (ek == 37) {
+        parivartya curp: purnanka = a.exprs[idx].b;
+        yavat (curp >= 0) {
+            mana ntp: purnanka = r_type_of(a, a.params[curp].ty, ns_id, tp1, tp2);
+            yadi (a.err || ntp < 0) { pratigaccha; }
+            a.params[curp].ty = ntp;
+            curp = a.params[curp].next;
+        }
+        r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+    }
+    anyatha yadi (ek == 26) {
+        r_block(a, a.exprs[idx].b, ns_id, tp1, tp2);
+    }
+    anyatha yadi (ek == 28) {
+        r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        parivartya cura: purnanka = a.exprs[idx].kids_start;
+        yavat (cura >= 0) {
+            mana pat_idx: purnanka = a.exprs[cura].a;
+            yadi (pat_idx >= 0) {
+                r_pattern(a, pat_idx, ns_id, tp1, tp2);
+                yadi (a.err) { pratigaccha; }
+            }
+            r_expr(a, a.exprs[cura].b, ns_id, tp1, tp2);
+            yadi (a.err) { pratigaccha; }
+            cura = a.exprs[cura].next;
+        }
+    }
+    anyatha yadi (ek == 27 || ek == 29) {
+        r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        r_expr(a, a.exprs[idx].b, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        yadi (a.exprs[idx].aux >= 0) { r_expr(a, a.exprs[idx].aux, ns_id, tp1, tp2); }
+    }
+    anyatha yadi (ek == 21) {
+        yadi (a.exprs[idx].a >= 0) {
+            r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+            yadi (a.err) { pratigaccha; }
+        }
+        yadi (a.exprs[idx].b >= 0) { r_expr(a, a.exprs[idx].b, ns_id, tp1, tp2); }
+    }
+    anyatha yadi (ek == 8 || ek == 15 || ek == 24 || ek == 25 || ek == 33) {
+        r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+    }
+    anyatha yadi (ek == 11) {
+        r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+    }
+    anyatha yadi (ek == 9 || ek == 13) {
+        r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        r_expr(a, a.exprs[idx].b, ns_id, tp1, tp2);
+    }
+    anyatha yadi (ek == 17 || ek == 18 || ek == 19 || ek == 32) {
+        yadi (ek == 19) {
+            r_expr(a, a.exprs[idx].a, ns_id, tp1, tp2);
+            yadi (a.err) { pratigaccha; }
+        }
+        r_kids(a, a.exprs[idx].kids_start, ns_id, tp1, tp2);
+    }
+}
+
+karyam r_pattern(a: Arena&, idx: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> shunyam {
+    mana pk: purnanka = a.pats[idx].kind;
+    yadi (pk == 2) {
+        yadi (a.pats[idx].name >= 0) {
+            a.pats[idx].name = arena_name(a, r_qualified(a, ns_id, a.names[a.pats[idx].name], 2));
+        }
+        mana nta: purnanka = r_ta(a, a.pats[idx].ta, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        a.pats[idx].ta = nta;
+    }
+    anyatha yadi (pk == 5) {
+        parivartya cur: purnanka = a.pats[idx].b;
+        yavat (cur >= 0) {
+            r_pattern(a, cur, ns_id, tp1, tp2);
+            yadi (a.err) { pratigaccha; }
+            cur = a.pats[cur].next;
+        }
+    }
+    anyatha yadi (pk == 6) {
+        r_pattern(a, a.pats[idx].a, ns_id, tp1, tp2);
+    }
+    anyatha yadi (pk == 7) {
+        a.pats[idx].name = arena_name(a, r_qualified(a, ns_id, a.names[a.pats[idx].name], 1));
+        mana nta7: purnanka = r_ta(a, a.pats[idx].ta, ns_id, tp1, tp2);
+        yadi (a.err) { pratigaccha; }
+        a.pats[idx].ta = nta7;
+        parivartya cur7: purnanka = a.pats[idx].b;
+        yavat (cur7 >= 0) {
+            r_pattern(a, a.pats[cur7].a, ns_id, tp1, tp2);
+            yadi (a.err) { pratigaccha; }
+            cur7 = a.pats[cur7].next;
+        }
+    }
+}
+
+karyam r_resolve(a: Arena&) -> shunyam {
+    parivartya cur: purnanka = a.prog_first[1];
+    yavat (cur >= 0) {
+        mana dns: purnanka = a.decls[cur].ns;
+        mana tp1: purnanka = a.decls[cur].b;
+        parivartya fc: purnanka = a.decls[cur].c;
+        yavat (fc >= 0) {
+            mana nty: purnanka = r_type_of(a, a.decls[fc].a, dns, tp1, -1);
+            yadi (a.err || nty < 0) { pratigaccha; }
+            a.decls[fc].a = nty;
+            yadi (a.decls[fc].b >= 0) {
+                r_expr(a, a.decls[fc].b, dns, tp1, -1);
+                yadi (a.err) { pratigaccha; }
+            }
+            fc = a.decls[fc].next;
+        }
+        cur = a.decls[cur].next;
+    }
+    cur = a.prog_first[2];
+    yavat (cur >= 0) {
+        mana dns2: purnanka = a.decls[cur].ns;
+        mana tp2: purnanka = a.decls[cur].b;
+        parivartya vc: purnanka = a.decls[cur].c;
+        yavat (vc >= 0) {
+            yadi (a.decls[vc].a >= 0) {
+                mana nty2: purnanka = r_type_of(a, a.decls[vc].a, dns2, tp2, -1);
+                yadi (a.err || nty2 < 0) { pratigaccha; }
+                a.decls[vc].a = nty2;
+            }
+            vc = a.decls[vc].next;
+        }
+        cur = a.decls[cur].next;
+    }
+    cur = a.prog_first[3];
+    yavat (cur >= 0) {
+        mana dns3: purnanka = a.decls[cur].ns;
+        parivartya mc: purnanka = a.decls[cur].c;
+        yavat (mc >= 0) {
+            mana nrt: purnanka = r_signature(a, a.decls[mc].b2_first, a.decls[mc].a, dns3, -1, -1);
+            yadi (a.err || nrt < 0) { pratigaccha; }
+            a.decls[mc].a = nrt;
+            mc = a.decls[mc].next;
+        }
+        cur = a.decls[cur].next;
+    }
+    cur = a.prog_first[4];
+    yavat (cur >= 0) {
+        mana dns4: purnanka = a.decls[cur].ns;
+        mana itp: purnanka = a.decls[cur].b;
+        parivartya mc2: purnanka = a.decls[cur].c;
+        yavat (mc2 >= 0) {
+            mana mtp: purnanka = a.decls[mc2].b;
+            mana nrt2: purnanka = r_signature(a, a.decls[mc2].b2_first, a.decls[mc2].a, dns4, itp, mtp);
+            yadi (a.err || nrt2 < 0) { pratigaccha; }
+            a.decls[mc2].a = nrt2;
+            r_block(a, a.decls[mc2].c, dns4, itp, mtp);
+            yadi (a.err) { pratigaccha; }
+            mc2 = a.decls[mc2].next;
+        }
+        cur = a.decls[cur].next;
+    }
+    cur = a.prog_first[6];
+    yavat (cur >= 0) {
+        mana dns6: purnanka = a.decls[cur].ns;
+        mana nrt6: purnanka = r_signature(a, a.decls[cur].b2_first, a.decls[cur].a, dns6, -1, -1);
+        yadi (a.err || nrt6 < 0) { pratigaccha; }
+        a.decls[cur].a = nrt6;
+        cur = a.decls[cur].next;
+    }
+    cur = a.prog_first[5];
+    yavat (cur >= 0) {
+        mana dns5: purnanka = a.decls[cur].ns;
+        mana ftp: purnanka = a.decls[cur].b;
+        mana nrt5: purnanka = r_signature(a, a.decls[cur].b2_first, a.decls[cur].a, dns5, ftp, -1);
+        yadi (a.err || nrt5 < 0) { pratigaccha; }
+        a.decls[cur].a = nrt5;
+        r_block(a, a.decls[cur].c, dns5, ftp, -1);
+        yadi (a.err) { pratigaccha; }
+        cur = a.decls[cur].next;
+    }
+    cur = a.prog_first[8];
+    yavat (cur >= 0) {
+        mana dns8: purnanka = a.decls[cur].ns;
+        yadi (a.decls[cur].b >= 0) {
+            mana nty8: purnanka = r_type_of(a, a.decls[cur].b, dns8, -1, -1);
+            yadi (a.err || nty8 < 0) { pratigaccha; }
+            a.decls[cur].b = nty8;
+        }
+        r_expr(a, a.decls[cur].a, dns8, -1, -1);
+        yadi (a.err) { pratigaccha; }
+        cur = a.decls[cur].next;
+    }
+    cur = a.prog_first[7];
+    yavat (cur >= 0) {
+        mana dns7: purnanka = a.decls[cur].ns;
+        yadi (a.decls[cur].b >= 0) {
+            mana nty7: purnanka = r_type_of(a, a.decls[cur].b, dns7, -1, -1);
+            yadi (a.err || nty7 < 0) { pratigaccha; }
+            a.decls[cur].b = nty7;
+        }
+        r_expr(a, a.decls[cur].a, dns7, -1, -1);
+        yadi (a.err) { pratigaccha; }
+        cur = a.decls[cur].next;
+    }
+    cur = a.prog_first[9];
+    yavat (cur >= 0) {
+        mana dns9: purnanka = a.decls[cur].ns;
+        a.rs_path[0] = arena_name(a, r_decl_qname(a, cur));
+        a.rs_npath = 1;
+        a.rs_expanded = 0;
+        mana nty9: purnanka = r_expand(a, a.decls[cur].a, dns9, -1, -1);
+        yadi (a.err || nty9 < 0) { pratigaccha; }
+        a.decls[cur].a = nty9;
+        cur = a.decls[cur].next;
+    }
+}
+
 karyam p_program(a: Arena&) -> purnanka {
     mana prog: purnanka = p_decl_new(a, 0, 0);
     // En-tête `namespace`
@@ -5279,10 +6430,15 @@ karyam p_program(a: Arena&) -> purnanka {
         yadi (k == 29) { d = p_parse_struct(a, p_peek_start(a)); }
         anyatha yadi (k == 33) { d = p_parse_enum(a, p_peek_start(a)); }
         anyatha yadi (k == 43) {
-            // import : non suivi en mode fichier seul (D1) — erreur dédiée.
-            mana s: purnanka = p_peek_start(a);
-            p_fail(a, "import non suivi en mode fichier seul", s, s);
-            pratigaccha -1;
+            yadi (!a.follow_imports) {
+                parivartya s: purnanka = p_peek_start(a);
+                yadi (a.pos + 1 < a.toks.n) { s = a.toks.start[a.pos + 1]; }
+                p_fail(a, "import non suivi en mode fichier seul", s, s);
+                pratigaccha -1;
+            }
+            mana ri: purnanka = p_parse_import(a);
+            yadi (a.err || ri < 0) { pratigaccha -1; }
+            d = -2;
         }
         anyatha yadi (k == 30) { d = p_parse_trait(a, p_peek_start(a)); }
         anyatha yadi (k == 8) { d = p_parse_function(a, p_peek_start(a)); }
@@ -5319,7 +6475,7 @@ karyam p_program(a: Arena&) -> purnanka {
                 mana sl2: purnanka = a.toks.line[ns2];
                 parivartya found: vakyam = "fin de fichier";
                 yadi (ns2 < a.toks.n) { found = p_tok_display(a, ns2); }
-                mana sp2: purnanka = a.toks.start[ns2];
+                parivartya sp2: purnanka = a.toks.start[ns2];
                 p_fail(a, "un préfixe de visibilité ('गुप्त' / 'प्रकट') doit précéder une déclaration (fonction, structure, जाति, धर्म, constante, externe), trouvé " + found + " après le préfixe", sp2, sp2);
                 pratigaccha -1;
             }
@@ -5391,13 +6547,13 @@ karyam p_dump_decl(a: Arena&, idx: purnanka) -> shunyam {
             p_dump_type(a, a.decls[cur2].a);
             out_str(a, " ");
             yadi (a.decls[cur2].b < 0) { out_str(a, "nil"); } anyatha { p_dump_expr(a, a.decls[cur2].b, 0); }
-            out_str(a, " (Origin " + pv + " 1))");
+            out_str(a, " (Origin " + pv + " " + vakya_sankhya(a.decls[cur2].file + 1) + "))");
             cur2 = a.decls[cur2].next;
         }
         out_str(a, ") " + ns_str + " (Origin ");
         parivartya pv2: vakyam = "false";
         yadi (dn.priv == 1) { pv2 = "true"; }
-        out_str(a, pv2 + " 1))");
+        out_str(a, pv2 + " " + vakya_sankhya(dn.file + 1) + "))");
     }
     anyatha yadi (dn.kind == 2) {
         out_str(a, "(Enum " + p_raw(a.names[dn.name]) + " (");
@@ -5422,7 +6578,7 @@ karyam p_dump_decl(a: Arena&, idx: purnanka) -> shunyam {
         }
         parivartya pv: vakyam = "false";
         yadi (dn.priv == 1) { pv = "true"; }
-        out_str(a, ") " + ns_str + " (Origin " + pv + " 1))");
+        out_str(a, ") " + ns_str + " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + "))");
     }
     anyatha yadi (dn.kind == 3) {
         out_str(a, "(Trait " + p_raw(a.names[dn.name]) + " (");
@@ -5440,7 +6596,7 @@ karyam p_dump_decl(a: Arena&, idx: purnanka) -> shunyam {
         }
         parivartya pv: vakyam = "false";
         yadi (dn.priv == 1) { pv = "true"; }
-        out_str(a, ") " + ns_str + " (Origin " + pv + " 1))");
+        out_str(a, ") " + ns_str + " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + "))");
     }
     anyatha yadi (dn.kind == 4) {
         out_str(a, "(Impl " + p_raw(a.names[dn.name]) + " (");
@@ -5489,7 +6645,7 @@ karyam p_dump_decl(a: Arena&, idx: purnanka) -> shunyam {
         p_dump_stmt_list(a, dn.c);
         parivartya pv: vakyam = "false";
         yadi (dn.priv == 1) { pv = "true"; }
-        out_str(a, ") " + ns_str + " (Origin " + pv + " 1))");
+        out_str(a, ") " + ns_str + " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + "))");
     }
     anyatha yadi (dn.kind == 6) {
         out_str(a, "(Extern " + p_raw(a.names[dn.name]) + " ");
@@ -5500,29 +6656,29 @@ karyam p_dump_decl(a: Arena&, idx: purnanka) -> shunyam {
         yadi (dn.aux < 0) { out_str(a, "nil"); } anyatha { out_str(a, p_raw(a.names[dn.aux])); }
         parivartya pv: vakyam = "false";
         yadi (dn.priv == 1) { pv = "true"; }
-        out_str(a, " (Origin " + pv + " 1))");
+        out_str(a, " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + "))");
     }
     anyatha yadi (dn.kind == 7) {
         parivartya mb: vakyam = "false";
         yadi (dn.aux == 1) { mb = "true"; }
         out_str(a, "(Global " + p_raw(a.names[dn.name]) + " ");
-        out_str(a, p_sp(a, dn.aux2, dn.name_end));
+        out_str(a, p_sp(a, dn.aux2, dn.name_end, dn.file));
         yadi (dn.b < 0) { out_str(a, "nil"); } anyatha { p_dump_type(a, dn.b); }
         out_str(a, " ");
         p_dump_expr(a, dn.a, 0);
         parivartya pv: vakyam = "false";
         yadi (dn.priv == 1) { pv = "true"; }
-        out_str(a, " " + mb + " (Origin " + pv + " 1) " + ns_str + ")");
+        out_str(a, " " + mb + " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + ") " + ns_str + ")");
     }
     anyatha yadi (dn.kind == 8) {
         out_str(a, "(Const " + p_raw(a.names[dn.name]) + " ");
-        out_str(a, p_sp(a, dn.aux2, dn.name_end));
+        out_str(a, p_sp(a, dn.aux2, dn.name_end, dn.file));
         yadi (dn.b < 0) { out_str(a, "nil"); } anyatha { p_dump_type(a, dn.b); }
         out_str(a, " ");
         p_dump_expr(a, dn.a, 0);
         parivartya pv: vakyam = "false";
         yadi (dn.priv == 1) { pv = "true"; }
-        out_str(a, " (Origin " + pv + " 1))");
+        out_str(a, " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + "))");
     }
     anyatha yadi (dn.kind == 9) {
         out_str(a, "(TypeAlias " + p_raw(a.names[dn.name]) + " ");
@@ -5541,7 +6697,7 @@ karyam p_dump_params(a: Arena&, first: purnanka) -> shunyam {
         is_first = mithya;
         out_str(a, "(Param " + p_raw(a.names[a.params[cur].name]) + " ");
         p_dump_type(a, a.params[cur].ty);
-        out_str(a, " " + p_sp(a, a.params[cur].start, a.params[cur].end) + ")");
+        out_str(a, " " + p_sp(a, a.params[cur].start, a.params[cur].end, a.params[cur].file) + ")");
         cur = a.params[cur].next;
     }
     out_str(a, ")");

@@ -351,6 +351,7 @@ rupam Jetons {
     err_msg: vakyam,         // erreur lexicale éventuelle (mode table seulement)
     err_line: purnanka,
     err_col: purnanka,
+    err_off: purnanka,       // offset (normalisé) du jeton fautif
 }
 
 // Le corps historique ci-dessus reste en mode flux pour check-lexer.sh ;
@@ -441,6 +442,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     parivartya lex_err_msg: vakyam = "";
     parivartya lex_err_line: purnanka = 0;
     parivartya lex_err_col: purnanka = 0;
+    parivartya lex_err_off: purnanka = 0;
     parivartya i: purnanka = 0;
     parivartya ln: purnanka = 1;
     parivartya cl: purnanka = 1;
@@ -539,7 +541,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     anyatha yadi (hb >= 65 && hb <= 70) { hv = (hb - 55) as purnanka; }
                     anyatha yadi (hb == 95) {
                         yadi (ndig_h == 0 || !lx_is_hex_at(data, i + 1)) {
-                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
                             hv = -1;
                         } anyatha { hv = -2; }
                     }
@@ -588,7 +590,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     }
                     anyatha yadi (db == 95) {
                         yadi (txt.dairghyam() == 0 || !lx_is_digit_at(data, i + 1)) {
-                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                            yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
                             i = n;
                         } anyatha { i = i + 1; cl = cl + 1; }
                     }
@@ -609,7 +611,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         }
                         anyatha yadi (fb == 95) {
                             yadi (txt.dairghyam() - snap_f == 0 || !lx_is_digit_at(data, i + 1)) {
-                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
                                 i = n;
                             } anyatha { i = i + 1; cl = cl + 1; }
                         }
@@ -635,7 +637,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         }
                         anyatha yadi (eb == 95) {
                             yadi (txt.dairghyam() - snap_e == 0 || !lx_is_digit_at(data, i + 1)) {
-                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; }
+                                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séparateur '_' mal placé : il va entre deux chiffres d'un même nombre (1_000)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
                                 i = n;
                             } anyatha { i = i + 1; cl = cl + 1; }
                         }
@@ -646,7 +648,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     yadi (lex_err_msg.dairghyam() == 0 && lx_float_overflow(txt)) {
                         mana tstr: vakyam = txt[0..txt.dairghyam()];
                         lex_err_msg = "Littéral flottant '" + tstr + "' hors limites à " + vakya_sankhya(l0) + ":" + vakya_sankhya(c0) + " (au-delà du plus grand दशांशः ; pour l'infini, multipliez à l'exécution)";
-                        lex_err_line = l0; lex_err_col = c0;
+                        lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
                     }
                     kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
                     tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
@@ -763,7 +765,7 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
     }
     kind.yojaya(7); start.yojaya(i); end.yojaya(i);
     tline.yojaya(ln); tcol.yojaya(cl); tval.yojaya(-1); strs.yojaya(i);
-    pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam(), err_msg: lex_err_msg, err_line: lex_err_line, err_col: lex_err_col };
+    pratigaccha Jetons { kind: kind, start: start, end: end, line: tline, col: tcol, val: tval, strs: strs, n: kind.dairghyam(), err_msg: lex_err_msg, err_line: lex_err_line, err_col: lex_err_col, err_off: lex_err_off };
 }
 
 // Nom de jeton imprimé par le flux (`lx_keyword`) → code. 0 si humain.

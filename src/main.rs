@@ -91,6 +91,10 @@ enum Commands {
         /// Offsets de source (@début.fin) sur chaque nœud
         #[arg(long)]
         spans: bool,
+
+        /// Suivre les imports et résoudre les noms (programme complet)
+        #[arg(long)]
+        resolve: bool,
     },
 
     /// Diagnostique l'environnement : llc, gcc, bibliothèque standard
@@ -274,7 +278,11 @@ fn run_cli() {
                 }
             }
         }
-        Commands::Parse { file, spans } => {
+        Commands::Parse {
+            file,
+            spans,
+            resolve,
+        } => {
             let src = match fs::read_to_string(&file) {
                 Ok(s) => s,
                 Err(e) => {
@@ -289,10 +297,15 @@ fn run_cli() {
                     exit(1);
                 }
             };
-            match agni::parser::Parser::new(tokens)
-                .single_file()
-                .parse_program_unresolved()
-            {
+            let parsed = if resolve {
+                let base_dir = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                agni::parser::Parser::with_base_dir(tokens, base_dir).parse_program()
+            } else {
+                agni::parser::Parser::new(tokens)
+                    .single_file()
+                    .parse_program_unresolved()
+            };
+            match parsed {
                 Ok(program) => {
                     print!("{}", agni::ast_dump::dump_program(&program, spans));
                 }
