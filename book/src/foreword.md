@@ -24,9 +24,9 @@ compiler et lancer. Les exemples utilisent la translittération latine
 dans un même fichier. L'annexe C explique comment saisir le devanāgarī
 avec un clavier latin.
 
-Ce livre ne remplace pas la [documentation de référence](../docs/reference.html)
+Ce livre ne remplace pas la [documentation de référence](https://github.com/raj/agni/blob/master/docs/reference.html)
 — elle reste la description exhaustive et pointue du langage. Le livre
-explique ; la référence décrit. Le tutoriel pas à pas de
-`docs/tutoriel.md` est un parcours plus court pour les premiers pas.
+explique ; la référence décrit. Le [tutoriel pas à pas](https://github.com/raj/agni/blob/master/docs/tutoriel.md)
+est un parcours plus court pour les premiers pas.
 
 Bon apprentissage — et bon feu. 🔥

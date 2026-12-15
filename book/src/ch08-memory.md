@@ -121,9 +121,13 @@ n'ont pas besoin de la marque : la sortie du scope s'en charge déjà.
 Ne sont pas récupérées (et fuient donc par tour, jusqu'à la prochaine
 frontière) : les boucles qui rangent dans une variable extérieure, qui
 poussent dans un conteneur extérieur (directement ou via un appelé qui
-étend l'appelant), qui lancent une tâche, ou dont un appelé peut fuir
-dans un argument — cas connu : `regex_find(motif_variable, texte_variable)`
-en boucle (chapitre 10). Mesurez avec `smriti_upayogah()`.
+étend l'appelant), qui lancent une tâche, ou qui passent à un appelé
+« fuyant » un argument dont le stockage n'appartient pas à l'itération —
+un paramètre, une variable construite par `yojaya` ou par concaténation.
+C'est le cas le plus surprenant, parce qu'il ne dépend pas de ce que
+fait la boucle mais de la *provenance* de ses arguments ; la section
+10.3 le mesure sur `regex_find`. Mesurez avec `smriti_upayogah()` plutôt
+que de supposer.
 
 Le mécanisme complet (runtime `agni_stack_reclaim`, canal de hints,
 conditions de refus) est documenté dans

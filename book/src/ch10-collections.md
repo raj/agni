@@ -100,10 +100,23 @@ karyam mukhyam() -> purnanka {
 3 1
 ```
 
-Un détail de mémoire à connaître (chapitre 8) : `regex_find` avec des
-arguments **littéraux** en boucle est entièrement récupéré à chaque
-tour ; avec des variables locales comme arguments, ses résumés
-conservateurs font que la boucle n'est pas récupérée et accumule les
-temporaires par tour — mesurez avec `smriti_upayogah()` et, au besoin,
-enfermez l'appel dans un `क्षेत्र` (refusé dans ce cas précis) ou
-matérialisez le motif une fois pour toutes.
+Un détail de mémoire à connaître (chapitre 8), mesuré sur 5 000 appels
+en boucle avec `smriti_upayogah()` :
+
+| Les arguments de `regex_find` dans la boucle | Résidu |
+| :--- | ---: |
+| littéraux, ou variables locales initialisées depuis un littéral | **0** |
+| un paramètre de la fonction, ou une variable construite par `yojaya`/concaténation | ≈ 2 Mo |
+
+La cause est la *provenance* des arguments, pas la boucle elle-même :
+`regex_find` a un résumé « fuyant » conservateur, et la sonde de
+récupération refuse la boucle dès qu'un argument reçu désigne un
+stockage qui n'appartient pas à l'itération. Un littéral ne désigne rien
+de tel ; un paramètre ou une allocation fraîche, si. Trois conséquences
+vérifiées : la boucle récupère dans `mukhyam` avec des littéraux, mais
+plus dès qu'on l'isole dans une fonction qui les reçoit en paramètres ;
+un `क्षेत्र` autour de l'appel n'aide pas (il est refusé pour le même
+motif) ; et les temporaires s'accumulent alors jusqu'au retour de la
+fonction hôte — qui, elle, rend la pile si elle est propre. Le résidu
+reste donc borné par la durée de cette fonction : gardez les boucles de
+recherche dans une fonction dédiée, et mesurez.

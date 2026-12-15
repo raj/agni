@@ -152,5 +152,5 @@ Le chapitre 8 donne les règles de racines complètes.
 
 Les références peuvent aussi être **optionnelles** (`T?`, littéral
 `null`/`रिक्तम्`) ou **relatives compactes** (`T&<u32 in pool>` : un offset
-d'éléments au lieu d'un pointeur) — voir la référence du langage,
-section 6.
+d'éléments au lieu d'un pointeur) — voir la section 6 de la
+référence du langage.

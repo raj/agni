@@ -40,7 +40,7 @@ Le point d'entrée est `karyam mukhyam()` (ou `main`) : il rend un
 `purnanka` (un entier 64 bits signé), qui devient le code de sortie du
 processus. `mudraya` est le `printf` typé d'Agni : le format est une
 chaîne littérale, et le compilateur vérifie chaque spécification contre
-l'argument correspondant (chapitre 3, section 3.4 et chapitre 10).
+l'argument correspondant ; `print` et `format` sont au chapitre 3.
 
 Lancez-le :
 

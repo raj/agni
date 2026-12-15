@@ -51,8 +51,8 @@ englobante, et son type est indépendant du sien.
 Le canal `नाडी` / `nadi` transporte des `purnanka` (ou ce qui s'y élargit
 sans perte) : `nadi_new(n)`, `preshaya(ch, v)` (envoi bloquant),
 `svikuru(ch)` (réception bloquante). Pour d'autres valeurs plates,
-`queue[T]` (`std/…`) transporte toute valeur plate `T` par copie d'octets
-thread-safe : `queue_new<T>(cap)`, `queue_send` bloquant,
+le type `queue[T]` (une native du compilateur, annexe B) transporte toute
+valeur plate `T` par copie d'octets thread-safe : `queue_new<T>(cap)`, `queue_send` bloquant,
 `queue_recv(q, défaut)` bloquant (défaut si fermée et vide),
 `queue_try_recv(q, défaut) -> (valeur, reçu)` non bloquant,
 `queue_close`, `queue_len`, `queue_capacity`.
