@@ -10028,6 +10028,59 @@ impl CodeGen {
                 if self.enum_map.contains_key(key) {
                     let tmp = self.alloca(ty);
                     self.store_value(ty, &val, &tmp, out)?;
+                    // Copie profonde du payload selon le discriminant : le
+                    // store superficiel ci-dessus partage les pointeurs
+                    // Data Stack du payload avec la source.
+                    let payload_cases: Vec<(usize, Type)> = self
+                        .enum_map
+                        .get(key)
+                        .map(|def| {
+                            def.variants
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(idx, v)| v.payload_ty.clone().map(|pt| (idx, pt)))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !payload_cases.is_empty() {
+                        let ty_str = self.llvm_type(ty);
+                        let tag_ptr = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 0\n",
+                            tag_ptr, ty_str, ty_str, tmp
+                        ));
+                        let tag_val = self.new_reg();
+                        out.push_str(&format!(
+                            "  {} = load i64, i64* {}, align 8\n",
+                            tag_val, tag_ptr
+                        ));
+                        let merge_lbl = self.new_label("copyenum.end");
+                        let mut case_labels: Vec<String> = Vec::new();
+                        let mut case_list: Vec<String> = Vec::new();
+                        for (idx, _) in &payload_cases {
+                            let lbl = self.new_label("copyenum.case");
+                            case_list.push(format!("i64 {}, label %{}", idx, lbl));
+                            case_labels.push(lbl);
+                        }
+                        out.push_str(&format!(
+                            "  switch i64 {}, label %{} [ {} ]\n",
+                            tag_val,
+                            merge_lbl,
+                            case_list.join(" ")
+                        ));
+                        for (lbl, (_, p_ty)) in case_labels.iter().zip(payload_cases.iter()) {
+                            out.push_str(&format!("{}:\n", lbl));
+                            let src_ptr =
+                                self.emit_enum_payload_ptr(name, &ty_str, &val, p_ty, out)?;
+                            let sval = self.load_value(p_ty, &src_ptr, out);
+                            let (copied, _) = self.generate_deep_copy(sval, p_ty, _locals, out)?;
+                            let dst_ptr =
+                                self.emit_enum_payload_ptr(name, &ty_str, &tmp, p_ty, out)?;
+                            self.store_value(p_ty, &copied, &dst_ptr, out)?;
+                            out.push_str(&format!("  br label %{} \n", merge_lbl));
+                        }
+                        out.push_str(&format!("{}:\n", merge_lbl));
+                    }
                     return Ok((tmp, ty.clone()));
                 }
                 let fields = self

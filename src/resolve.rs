@@ -146,7 +146,11 @@ pub fn resolve_program(program: &mut Program) -> Result<(), Diag> {
     for a in &mut program.type_aliases {
         let mut path = vec![qname(a.namespace.as_deref(), &a.name)];
         names.expanded.set(0);
-        a.ty = names.expand(&a.ty, &a.namespace, &[], &mut path)?;
+        let root_alias = path[0].clone();
+        names.path_set.borrow_mut().insert(root_alias.clone());
+        let expanded = names.expand(&a.ty, &a.namespace, &[], &mut path);
+        names.path_set.borrow_mut().remove(&root_alias);
+        a.ty = expanded?;
     }
     Ok(())
 }
