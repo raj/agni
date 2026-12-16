@@ -95,7 +95,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn skip_whitespace_and_comments(&mut self) -> Result<(), String> {
+    fn skip_whitespace_and_comments(&mut self) -> Result<(), (usize, String)> {
         while let Some(c) = self.peek_char() {
             if c.is_whitespace() {
                 self.advance();
@@ -110,6 +110,7 @@ impl<'a> Lexer<'a> {
             } else if c == '/' && self.peek_next_char() == Some('*') {
                 // Commentaire multi-ligne : un '/*' non fermé est une erreur
                 // (sinon tout le reste du fichier disparaîtrait silencieusement).
+                let comment_start = self.byte_pos();
                 let start_line = self.line;
                 let start_col = self.col;
                 self.advance(); // consume '/'
@@ -123,9 +124,12 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 if !closed {
-                    return Err(format!(
-                        "Commentaire multi-ligne '/*' non fermé débutant à {}:{}",
-                        start_line, start_col
+                    return Err((
+                        comment_start,
+                        format!(
+                            "Commentaire multi-ligne '/*' non fermé débutant à {}:{}",
+                            start_line, start_col
+                        ),
                     ));
                 }
             } else {
@@ -139,9 +143,8 @@ impl<'a> Lexer<'a> {
         let mut tokens = Vec::new();
 
         loop {
-            let comment_start = self.byte_pos();
             self.skip_whitespace_and_comments()
-                .map_err(|e| self.at(comment_start, e))?;
+                .map_err(|(pos, e)| self.at(pos, e))?;
 
             let token_line = self.line;
             let token_col = self.col;
@@ -1107,6 +1110,10 @@ fn extra_keyword_file(ident: &str) -> Option<TokenKind> {
                     "Nishchayam" => TokenKind::Nishchayam,
                     "Matra" => TokenKind::Matra,
                     "Visthapanam" => TokenKind::Visthapanam,
+                    "Preshaya" => TokenKind::Preshaya,
+                    "Svikuru" => TokenKind::Svikuru,
+                    "Samarpana" => TokenKind::Samarpana,
+                    "Question" => TokenKind::Question,
                     _ => continue,
                 };
                 map.insert(normalize_nfc(word.trim()), tok);

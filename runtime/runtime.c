@@ -409,14 +409,21 @@ static AgniStack* agni_stack_get(int64_t id) {
             (void)pthread_once(&agni_stacks_cleanup_once, agni_stacks_cleanup_init);
             (void)pthread_setspecific(agni_stacks_cleanup_key, (void*)1);
         }
-        if (agni_stacks) {
-            memcpy(grown, agni_stacks, (size_t)old * sizeof(AgniStack));
-            agni_mmap_release(agni_stacks, agni_stacks_map_len);
+        AgniStack* old_stacks = agni_stacks;
+        uint64_t old_stacks_len = agni_stacks_map_len;
+        if (old_stacks) {
+            memcpy(grown, old_stacks, (size_t)old * sizeof(AgniStack));
         }
         memset(grown + old, 0, (size_t)(nc - old) * sizeof(AgniStack));
+        /* Publier le nouveau tableau AVANT de libérer l'ancien : un
+           lecteur concurrent (handler) ne doit jamais suivre un pointeur
+           vers du dé-mappé. */
         agni_stacks = grown;
         agni_stacks_map_len = agni_round_up_page((uint64_t)nc * sizeof(AgniStack));
         agni_stacks_count = nc;
+        if (old_stacks) {
+            agni_mmap_release(old_stacks, old_stacks_len);
+        }
     }
     AgniStack* st = &agni_stacks[id];
     if (st->base == NULL) {
@@ -1685,13 +1692,17 @@ agni_task_t* agni_task_spawn(void* (*fn)(void*), void* arg, int64_t result_size)
         agni_task_t** grown = (agni_task_t**)agni_mmap_zero(
             (uint64_t)new_cap * sizeof(agni_task_t*),
             "Échec d'allocation de la liste des tâches");
-        if (agni_tasks) {
-            memcpy(grown, agni_tasks, (size_t)agni_tasks_len * sizeof(agni_task_t*));
-            agni_mmap_release(agni_tasks, agni_tasks_map_len);
+        agni_task_t** old_tasks = agni_tasks;
+        uint64_t old_tasks_len = agni_tasks_map_len;
+        if (old_tasks) {
+            memcpy(grown, old_tasks, (size_t)agni_tasks_len * sizeof(agni_task_t*));
         }
         agni_tasks = grown;
         agni_tasks_map_len = agni_round_up_page((uint64_t)new_cap * sizeof(agni_task_t*));
         agni_tasks_cap = new_cap;
+        if (old_tasks) {
+            agni_mmap_release(old_tasks, old_tasks_len);
+        }
     }
     agni_task_t* t = (agni_task_t*)agni_mmap_zero(
         sizeof(agni_task_t), "Échec d'allocation de coroutine / tâche");

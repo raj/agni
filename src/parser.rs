@@ -1565,12 +1565,16 @@ impl Parser {
         let saved_loop_depth = self.loop_depth;
         self.loop_depth = 0;
         let mut arms = Vec::new();
-        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-            arms.push(self.parse_match_arm()?);
-            self.match_token(&TokenKind::Comma);
-            self.match_token(&TokenKind::Semicolon);
-        }
+        let arms_result = (|| -> Result<(), Diag> {
+            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                arms.push(self.parse_match_arm()?);
+                self.match_token(&TokenKind::Comma);
+                self.match_token(&TokenKind::Semicolon);
+            }
+            Ok(())
+        })();
         self.loop_depth = saved_loop_depth;
+        arms_result?;
         let end_span = self.expect(
             &TokenKind::RBrace,
             "attendu '}' fermant les bras de la fonction 'case'",
@@ -2164,10 +2168,7 @@ impl Parser {
             TokenKind::Nadi => {
                 if self.match_token(&TokenKind::Less) {
                     let inner = self.parse_type()?;
-                    self.expect(
-                        &TokenKind::Greater,
-                        "attendu '>' après le type d'élément de नाडी<...>",
-                    )?;
+                    self.expect_gt("attendu '>' après le type d'élément de नाडी<...>")?;
                     Ok(Type::Queue(Box::new(inner)))
                 } else {
                     Ok(Type::Nadi)
@@ -2480,10 +2481,14 @@ impl Parser {
         )?;
         self.loop_depth += 1;
         let mut body = Vec::new();
-        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-            body.push(self.parse_statement()?);
-        }
+        let body_result = (|| -> Result<(), Diag> {
+            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                body.push(self.parse_statement()?);
+            }
+            Ok(())
+        })();
         self.loop_depth -= 1;
+        body_result?;
         self.expect(
             &TokenKind::RBrace,
             "attendu '}' pour fermer le corps du 'const prati'",
@@ -2520,10 +2525,14 @@ impl Parser {
         )?;
         self.loop_depth += 1;
         let mut body = Vec::new();
-        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-            body.push(self.parse_statement()?);
-        }
+        let body_result = (|| -> Result<(), Diag> {
+            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                body.push(self.parse_statement()?);
+            }
+            Ok(())
+        })();
         self.loop_depth -= 1;
+        body_result?;
         self.expect(
             &TokenKind::RBrace,
             "attendu '}' pour fermer le corps de la boucle 'प्रति' (prati)",
@@ -2550,12 +2559,16 @@ impl Parser {
         // de portée ; on les rejette à la parse avec un message clair.
         let saved_loop_depth = self.loop_depth;
         self.loop_depth = 0;
-        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-            let arm = self.parse_match_arm()?;
-            arms.push(arm);
-            self.match_token(&TokenKind::Comma);
-        }
+        let arms_result = (|| -> Result<(), Diag> {
+            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                let arm = self.parse_match_arm()?;
+                arms.push(arm);
+                self.match_token(&TokenKind::Comma);
+            }
+            Ok(())
+        })();
         self.loop_depth = saved_loop_depth;
+        arms_result?;
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc परीक्ष")?;
         Ok(Expr::new(
             ExprKind::Match {
@@ -2887,10 +2900,14 @@ impl Parser {
         // d'une autre fonction ; on le rejette à la parse avec un message clair.
         let saved_loop_depth = self.loop_depth;
         self.loop_depth = 0;
-        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-            body.push(self.parse_statement()?);
-        }
+        let body_result = (|| -> Result<(), Diag> {
+            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                body.push(self.parse_statement()?);
+            }
+            Ok(())
+        })();
         self.loop_depth = saved_loop_depth;
+        body_result?;
         self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'असमकालिक'")?;
         self.match_token(&TokenKind::Semicolon);
         Ok(StatementKind::Async {
@@ -3204,7 +3221,7 @@ impl Parser {
         if self.check(&TokenKind::Anyatha) {
             self.advance(); // consume 'anyatha'
             if self.check(&TokenKind::Yadi) {
-                else_branch = Some(Box::new(self.parse_if()?));
+                else_branch = Some(Box::new(self.nested(|p| p.parse_if())?));
             } else {
                 else_branch = Some(Box::new(
                     self.parse_block_expression("attendu '{' pour le bloc sinon")?,
@@ -3328,10 +3345,14 @@ impl Parser {
         let mut body = Vec::new();
         // 'त्यज' / 'पुनः' sont licites dans le corps de cette boucle.
         self.loop_depth += 1;
-        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-            body.push(self.parse_statement()?);
-        }
+        let body_result = (|| -> Result<(), Diag> {
+            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                body.push(self.parse_statement()?);
+            }
+            Ok(())
+        })();
         self.loop_depth -= 1;
+        body_result?;
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer la boucle")?;
 
         Ok(StatementKind::While { cond, body })

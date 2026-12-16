@@ -146,6 +146,10 @@ struct FnCtx {
     /// Portées `defer` actives (P2 vague 4), de la plus externe à la plus
     /// interne ; chaque portée liste ses corps enregistrés dans l'ordre.
     defer_scopes: Vec<Vec<Vec<Statement>>>,
+    /// Base d'émission des `defer` : les `return … from` émis pendant
+    /// l'émission d'un corps `defer` ne ré-émettent que les portées créées
+    /// depuis (empêche la récursion infinie de génération).
+    defer_emit_base: usize,
 }
 
 impl FnCtx {
@@ -167,6 +171,7 @@ impl FnCtx {
             free_stack_ids: Vec::new(),
             root_instance_stacks: HashMap::new(),
             defer_scopes: Vec::new(),
+            defer_emit_base: 0,
         }
     }
 }
@@ -1793,6 +1798,14 @@ impl CodeGen {
             }
             None => len.clone(),
         };
+        if inclusive && end.is_some() {
+            // Borne inclusive invalide (négative ou >= len) rejetée AVANT
+            // le +1 : sinon -1 deviendrait une fin effective 0 valide.
+            out.push_str(&format!(
+                "  call void @agni_bounds_check(i64 {}, i64 {})\n",
+                raw_end, len
+            ));
+        }
         let eff_end = if inclusive && end.is_some() {
             let r = self.new_reg();
             out.push_str(&format!("  {} = add i64 {}, 1\n", r, raw_end));
@@ -2188,6 +2201,42 @@ impl CodeGen {
         Ok((arr, Type::Shreni(Box::new(elem_ty))))
     }
 
+    /// Base (adresse entière) de la racine d'un lieu auto-relatif :
+    /// pointeur de la variable ou de l'instance de départ, pour calculer
+    /// l'offset depuis l'hôte complet et non depuis le champ intermédiaire.
+    fn relref_root_base(
+        &mut self,
+        place: &Expr,
+        locals: &Locals,
+        out: &mut String,
+    ) -> Result<(String, String), Diag> {
+        match place.kind() {
+            ExprKind::Variable(name) => {
+                let (slot, ty) = locals
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Variable non déclarée : '{}'", name))?;
+                let sty = self.llvm_type(&ty);
+                let bp = self.new_reg();
+                out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", bp, sty, slot));
+                Ok((bp, sty))
+            }
+            ExprKind::Idam => {
+                let (slot, ty) = locals
+                    .get(IDAM_NAMES[0])
+                    .cloned()
+                    .ok_or_else(|| "Erreur interne : `idam` sans instance courante".to_string())?;
+                let sty = self.llvm_type(&ty);
+                let bp = self.new_reg();
+                out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", bp, sty, slot));
+                Ok((bp, sty))
+            }
+            ExprKind::FieldAccess { object, .. } => self.relref_root_base(object, locals, out),
+            ExprKind::IndexAccess { array, .. } => self.relref_root_base(array, locals, out),
+            _ => Err("Référence auto-relative : racine d'emplacement non reconnue".to_string()),
+        }
+    }
+
     fn generate_expr_for_target(
         &mut self,
         expr: &Expr,
@@ -2236,11 +2285,7 @@ impl CodeGen {
                         let sty = self.llvm_type(&Type::Custom(sname.clone()));
                         let fp = self.new_reg();
                         out.push_str(&format!("  {} = ptrtoint {}* {} to i64\n", fp, sty, f_ptr));
-                        let bp = self.new_reg();
-                        out.push_str(&format!(
-                            "  {} = ptrtoint {}* {} to i64\n",
-                            bp, sty, obj_ptr
-                        ));
+                        let (bp, _) = self.relref_root_base(object, locals, out)?;
                         let diff = self.new_reg();
                         out.push_str(&format!("  {} = sub i64 {}, {}\n", diff, fp, bp));
                         self.emit_relref_range_check(&diff, &storage, out)?;
@@ -2272,18 +2317,13 @@ impl CodeGen {
                                 }
                                 _ => self.bounded_elem_ptr(&f_ptr, &f_ty2, &elem, &iv64, out),
                             };
-                            let sty = self.llvm_type(&Type::Custom(sname.clone()));
                             let ety = self.llvm_type(&elem);
                             let ep = self.new_reg();
                             out.push_str(&format!(
                                 "  {} = ptrtoint {}* {} to i64\n",
                                 ep, ety, elem_ptr
                             ));
-                            let bp = self.new_reg();
-                            out.push_str(&format!(
-                                "  {} = ptrtoint {}* {} to i64\n",
-                                bp, sty, obj_ptr
-                            ));
+                            let (bp, _) = self.relref_root_base(array, locals, out)?;
                             let diff = self.new_reg();
                             out.push_str(&format!("  {} = sub i64 {}, {}\n", diff, ep, bp));
                             self.emit_relref_range_check(&diff, &storage, out)?;
@@ -3339,17 +3379,28 @@ impl CodeGen {
         out: &mut String,
         from_depth: usize,
     ) -> Result<(), Diag> {
+        let from_depth = from_depth.max(self.ctx.defer_emit_base);
+        if from_depth >= self.ctx.defer_scopes.len() {
+            return Ok(());
+        }
+        let saved_base = self.ctx.defer_emit_base;
+        self.ctx.defer_emit_base = self.ctx.defer_scopes.len();
         let scopes: Vec<Vec<Vec<Statement>>> = self.ctx.defer_scopes[from_depth..]
             .iter()
             .rev()
             .cloned()
             .collect();
-        for scope in &scopes {
+        let mut result = Ok(());
+        'outer: for scope in &scopes {
             for body in scope.iter().rev() {
-                self.generate_block(body, locals, out)?;
+                if let Result::Err(e) = self.generate_block(body, locals, out) {
+                    result = Err(e);
+                    break 'outer;
+                }
             }
         }
-        Ok(())
+        self.ctx.defer_emit_base = saved_base;
+        result
     }
 
     fn emit_stack_restores(&self, from_depth: usize, out: &mut String) {

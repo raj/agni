@@ -626,7 +626,7 @@ fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
 /// sans parcours aveugle du répertoire parent : un import `../lib.ag` ou un
 /// paquet téléchargé doit invalider le cache, et scanner tout un arbre
 /// (ou un fichier absent sous `/`) tout simplement ne doit pas arriver.
-fn collect_run_imports(start: &Path) -> Vec<PathBuf> {
+fn collect_run_imports(start: &Path) -> Option<Vec<PathBuf>> {
     use crate::token::TokenKind;
 
     fn versioned_candidates(dir: &Path, nom: &str, repo: &str, version: &str) -> Vec<PathBuf> {
@@ -738,10 +738,12 @@ fn collect_run_imports(start: &Path) -> Vec<PathBuf> {
             }
         }
         if out.len() > 512 {
-            break;
+            // Au-delà, la clé serait tronquée et un fichier omis pourrait
+            // changer sans invalider le cache : pas de cache du tout.
+            return None;
         }
     }
-    out
+    Some(out)
 }
 
 /// Crée le répertoire de cache en mode `0700` (Unix) et resserre les
@@ -942,7 +944,8 @@ fn cached_run_bin(input_file: &Path, debug_checks: bool) -> Option<PathBuf> {
         }
     }
     let mut files: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
-    files.extend(collect_run_imports(input_file));
+    let imports = collect_run_imports(input_file)?;
+    files.extend(imports);
     let mut std_files = Vec::new();
     collect_ag(&std_dir(), &mut std_files, 0);
     files.extend(std_files);

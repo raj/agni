@@ -54,6 +54,7 @@ pub fn is_remote_repo(repo: &str) -> bool {
 fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && !host.starts_with('-')
+        && host.bytes().any(|b| b.is_ascii_alphanumeric())
         && host
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
@@ -72,7 +73,7 @@ fn valid_remote_repo(repo: &str) -> bool {
         let Some((authority, path)) = rest.split_once('/') else {
             return false;
         };
-        if authority.contains('@') {
+        if authority.contains('@') || authority.matches(':').count() > 1 {
             return false;
         }
         let host = authority.split(':').next().unwrap_or(authority);

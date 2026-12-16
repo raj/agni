@@ -339,7 +339,7 @@ fn codespan(
     });
 
     let shown = |span: &Span| span.end > span.start && ids.contains_key(&span.file);
-    let has_primary = diag.labels.first().is_some_and(|(span, _)| shown(span));
+    let has_primary = diag.labels.iter().any(|(span, _)| shown(span));
     // Une position déjà écrite dans le message serait répétée par l'en-tête.
     let message = if has_primary {
         strip_trailing_position(&diag.message)
@@ -350,7 +350,7 @@ fn codespan(
         let labels = diag
             .labels
             .iter()
-            .take_while(|(span, _)| shown(span))
+            .filter(|(span, _)| shown(span))
             .enumerate()
             .map(|(i, (span, text))| {
                 let &file_id = &ids[&span.file];

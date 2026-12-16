@@ -3605,7 +3605,7 @@ impl TypeChecker {
             // Une référence pointe vers un stockage qui meurt avec sa racine :
             // pour le masquage de provenance, elle « tient » toujours de la
             // pile (native ou données) de son hôte.
-            Type::Ref { .. } => true,
+            Type::Ref { .. } | Type::RelRef { .. } => true,
             // Une tranche pointe dans un conteneur qui peut mourir avant elle.
             Type::Slice(_) => true,
             Type::FixedArray(elem, k) | Type::BoundedArray(elem, k) => {
@@ -3698,6 +3698,16 @@ impl TypeChecker {
                 *k > 0 && self.type_contains_ref(e, visiting)
             }
             Type::Tuple(ts) => ts.iter().any(|t| self.type_contains_ref(t, visiting)),
+            Type::Shreni(e)
+            | Type::FrozenArray(e)
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e)
+            | Type::GrowShrinkArray(e)
+            | Type::Queue(e) => self.type_contains_ref(e, visiting),
+            Type::Generic { name, args } => {
+                args.iter().any(|a| self.type_contains_ref(a, visiting))
+                    || self.type_contains_ref(&Type::Custom(name.clone()), visiting)
+            }
             Type::Custom(name) => {
                 if let Some(e) = self.enums.get(name) {
                     if !visiting.insert(name.clone()) {
@@ -4932,8 +4942,21 @@ impl TypeChecker {
     /// suivrait pas une copie de la structure.
     fn selfrel_place_ok(&self, place: &Expr, env: &Env) -> bool {
         match place.kind() {
-            ExprKind::Variable(_) | ExprKind::Idam => true,
-            ExprKind::FieldAccess { object, .. } => self.selfrel_place_ok(object, env),
+            ExprKind::Variable(name) => {
+                !matches!(env.vars.get(name).map(|i| &i.ty), Some(Type::Ref { .. }))
+            }
+            ExprKind::Idam => true,
+            ExprKind::FieldAccess { object, field } => {
+                if let Some(s_name) = Self::receiver_struct_name(object, env)
+                    && matches!(
+                        self.structs.get(&s_name).and_then(|info| info.get(field)),
+                        Some(Type::Ref { .. } | Type::RelRef { .. })
+                    )
+                {
+                    return false;
+                }
+                self.selfrel_place_ok(object, env)
+            }
             ExprKind::IndexAccess { array, .. } => match array.kind() {
                 ExprKind::Variable(name) => matches!(
                     env.vars.get(name).map(|i| &i.ty),
@@ -11596,7 +11619,7 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         let (dst_ty, _) = self.check_expr(&args[0], env, cx)?;
-        let (src_ty, _) = self.check_expr(&args[1], env, cx)?;
+        let (src_ty, src_prov) = self.check_expr(&args[1], env, cx)?;
         let (Some(delem), Some(selem)) =
             (Self::array_elem_of(&dst_ty), Self::array_elem_of(&src_ty))
         else {
@@ -11612,9 +11635,15 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         if let Some(root) = Self::place_root(&args[0]) {
+            let dest_decl = env.vars.get(&root).map(|i| i.decl);
             self.check_not_captured(&Some(root), env, "memcpy (écriture)")?;
+            if let Some(decl) = dest_decl {
+                let v = self.mask(&selem, src_prov);
+                let value_root = Self::value_root_of(&args[1], &selem, env, &self.summaries);
+                let dest = StoreDest::new("la destination du 'memcpy'", args[0].span);
+                self.store_check(v, decl, cx, env, args[1].span, value_root.as_ref(), &dest)?;
+            }
         }
-        let _ = cx;
         Ok((Type::Shunyam, Prov::NONE))
     }
 
@@ -11638,7 +11667,7 @@ ExprKind::ArrayLit(elements) => {
                 dst_ty
             ));
         };
-        let (val_ty, _) = self.check_expr(&args[1], env, cx)?;
+        let (val_ty, val_prov) = self.check_expr(&args[1], env, cx)?;
         if !self.accepts(&elem, &args[1], &val_ty, env) {
             return Err(Self::mismatch(
                 &elem,
@@ -11650,9 +11679,15 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         if let Some(root) = Self::place_root(&args[0]) {
+            let dest_decl = env.vars.get(&root).map(|i| i.decl);
             self.check_not_captured(&Some(root), env, "memset (écriture)")?;
+            if let Some(decl) = dest_decl {
+                let v = self.mask(&elem, val_prov);
+                let value_root = Self::value_root_of(&args[1], &elem, env, &self.summaries);
+                let dest = StoreDest::new("la destination du 'memset'", args[0].span);
+                self.store_check(v, decl, cx, env, args[1].span, value_root.as_ref(), &dest)?;
+            }
         }
-        let _ = cx;
         Ok((Type::Shunyam, Prov::NONE))
     }
 

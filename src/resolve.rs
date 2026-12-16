@@ -29,7 +29,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diag, Err};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 /// Nombre maximal de nœuds de type construits par le développement d'un
@@ -165,6 +165,10 @@ struct Names {
     /// Nœuds construits depuis le début du développement en cours (borne
     /// [`MAX_ALIAS_EXPANSION_NODES`], remise à zéro à chaque point d'entrée).
     expanded: Cell<u64>,
+    /// Profondeur courante d'expansion (borne alignée sur le parseur).
+    depth: Cell<usize>,
+    /// Miroir ensembliste de la chaîne d'alias (recherche de cycle en O(1)).
+    path_set: RefCell<HashSet<String>>,
 }
 
 impl Names {
@@ -202,6 +206,8 @@ impl Names {
                 .map(|a| (qname(a.namespace.as_deref(), &a.name), a.clone()))
                 .collect(),
             expanded: Cell::new(0),
+            depth: Cell::new(0),
+            path_set: RefCell::new(HashSet::new()),
         }
     }
 
@@ -240,11 +246,20 @@ impl Names {
         tp: &[String],
         path: &mut Vec<String>,
     ) -> Result<Type, Diag> {
+        let depth = self.depth.get() + 1;
+        if depth > crate::parser::MAX_NESTING_DEPTH {
+            return Err(format!(
+                "Erreur de typage : imbrication trop profonde (plus de {} niveaux de types)",
+                crate::parser::MAX_NESTING_DEPTH
+            ));
+        }
+        self.depth.set(depth);
         // Borne d'expansion : comptée seulement à l'intérieur d'un alias
         // (les annotations ordinaires ne sont pas limitées).
         if !path.is_empty() {
             let nodes = self.expanded.get() + 1;
             if nodes > MAX_ALIAS_EXPANSION_NODES {
+                self.depth.set(depth - 1);
                 return Err(format!(
                     "Erreur de typage : le développement de l'alias de type '{}' dépasse {} nœuds de type — des alias qui se dédoublent (`T2 = vidhi[T1, T1] -> T1`) croissent de façon exponentielle ; simplifiez la définition",
                     path[0], MAX_ALIAS_EXPANSION_NODES
@@ -252,6 +267,18 @@ impl Names {
             }
             self.expanded.set(nodes);
         }
+        let result = self.expand_inner(ty, ns, tp, path);
+        self.depth.set(depth - 1);
+        result
+    }
+
+    fn expand_inner(
+        &self,
+        ty: &Type,
+        ns: &Option<String>,
+        tp: &[String],
+        path: &mut Vec<String>,
+    ) -> Result<Type, Diag> {
         Ok(match ty {
             Type::Custom(name) => {
                 if !name.contains("::") && tp.iter().any(|p| p == name) {
@@ -260,7 +287,7 @@ impl Names {
                 let key = self.local(ns, name, |n| self.aliases.contains_key(n));
                 match key {
                     Some(key) => {
-                        if path.contains(&key) {
+                        if self.path_set.borrow().contains(&key) {
                             path.push(key);
                             return Err(format!(
                                 "Erreur de typage : cycle d'alias de types détecté en partant de '{}' ({})",
@@ -269,9 +296,11 @@ impl Names {
                             ));
                         }
                         path.push(key.clone());
+                        self.path_set.borrow_mut().insert(key.clone());
                         let TypeAlias { ty, namespace, .. } = &self.aliases[&key];
                         let expanded = self.expand(ty, namespace, &[], path)?;
                         path.pop();
+                        self.path_set.borrow_mut().remove(&key);
                         expanded
                     }
                     // Un type personnalisé peut être une रूपम् ou une जाति :

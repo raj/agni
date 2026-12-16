@@ -1226,25 +1226,24 @@ fn apply_change(text: &str, change: &Value) -> String {
 /// Toutes les occurrences complètes (plages octet) d'un mot dans le texte.
 fn word_occurrences(text: &str, word: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
+    let mut prev_word = false;
     for (start, ch) in text.char_indices() {
-        if !is_word_char(ch) {
-            continue;
-        }
+        let cur_word = is_word_char(ch);
         // Frontière gauche : un mot ne commence pas au milieu d'un autre
         // (`a` dans `mana` ne doit pas valoir pour la variable `a`).
-        if text[..start].chars().last().is_some_and(is_word_char) {
-            continue;
-        }
-        let mut end = text.len();
-        for (idx, ch) in text[start..].char_indices() {
-            if !is_word_char(ch) {
-                end = start + idx;
-                break;
+        if cur_word && !prev_word {
+            let mut end = text.len();
+            for (idx, ch) in text[start..].char_indices() {
+                if !is_word_char(ch) {
+                    end = start + idx;
+                    break;
+                }
+            }
+            if &text[start..end] == word {
+                out.push((start, end));
             }
         }
-        if &text[start..end] == word {
-            out.push((start, end));
-        }
+        prev_word = cur_word;
     }
     out
 }

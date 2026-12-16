@@ -49,9 +49,10 @@ pub fn dump_program(program: &Program, spans: bool) -> String {
     }
     for a in &program.type_aliases {
         w(&format!(
-            "(TypeAlias {} {})",
+            "(TypeAlias {} {} {})",
             raw(&a.name),
-            dump_type(&a.ty)
+            dump_type(&a.ty),
+            opt_string(&a.namespace)
         ));
     }
     out
@@ -292,12 +293,13 @@ fn dump_function(f: &Function, spans: bool) -> String {
 
 fn dump_extern(f: &ExternDef, spans: bool) -> String {
     format!(
-        "(Extern {} {} {} {} {})",
+        "(Extern {} {} {} {} {} {})",
         raw(&f.name),
         dump_params(&f.params, spans),
         dump_type(&f.return_type),
         opt_string(&f.lib),
-        origin(&f.origin)
+        origin(&f.origin),
+        opt_string(&f.namespace)
     )
 }
 
@@ -332,12 +334,13 @@ fn dump_global(g: &GlobalDef, spans: bool) -> String {
 
 fn dump_const(c: &ConstDef, spans: bool) -> String {
     format!(
-        "(Const {} {}{} {} {})",
+        "(Const {} {}{} {} {} {})",
         raw(&c.name),
         sp(c.span, spans),
         opt_type(&c.ty),
         dump_expr(&c.value, spans),
-        origin(&c.origin)
+        origin(&c.origin),
+        opt_string(&c.namespace)
     )
 }
 

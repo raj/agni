@@ -134,10 +134,23 @@ enum Commands {
 /// (`diag::strip_trailing_position`), la position recalculée depuis
 /// l'étiquette principale comme `src/diag.rs`. C'est le format que le
 /// parseur auto-hébergé doit reproduire à l'identique.
+fn print_stdout(s: &str) {
+    use std::io::Write as _;
+    let _ = std::io::stdout().write_all(s.as_bytes());
+}
+
 fn canonical_diag(e: &agni::diag::Diag, src: &str) -> String {
     let (line, col) = match e.labels.first().map(|(span, _)| *span) {
         Some(span) if span != agni::diag::Span::NONE => {
-            let upto = &src[..span.start.min(src.len())];
+            // Position dans le fichier du span (un import en mode résolu
+            // porte un offset dans SON fichier, pas dans le principal).
+            let owned = agni::diag::source_at(span.file).map(|(_, t)| t);
+            let text: &str = owned.as_deref().unwrap_or(src);
+            let mut start = span.start.min(text.len());
+            while start > 0 && !text.is_char_boundary(start) {
+                start -= 1;
+            }
+            let upto = &text[..start];
             (
                 upto.matches('\n').count() + 1,
                 upto.rsplit('\n').next().unwrap_or("").chars().count() + 1,
@@ -268,7 +281,7 @@ fn run_cli() {
             match agni::lexer::Lexer::named(&file.to_string_lossy(), &src).tokenize() {
                 Ok(tokens) => {
                     for tok in tokens {
-                        println!("{}", format_token_kind(&tok.kind));
+                        print_stdout(&format!("{}\n", format_token_kind(&tok.kind)));
                     }
                 }
                 Err(e) => {
@@ -293,7 +306,7 @@ fn run_cli() {
             let tokens = match agni::lexer::Lexer::named(&file.to_string_lossy(), &src).tokenize() {
                 Ok(t) => t,
                 Err(e) => {
-                    print!("{}", canonical_diag(&e, &src));
+                    print_stdout(&canonical_diag(&e, &src));
                     exit(1);
                 }
             };
@@ -307,10 +320,10 @@ fn run_cli() {
             };
             match parsed {
                 Ok(program) => {
-                    print!("{}", agni::ast_dump::dump_program(&program, spans));
+                    print_stdout(&agni::ast_dump::dump_program(&program, spans));
                 }
                 Err(e) => {
-                    print!("{}", canonical_diag(&e, &src));
+                    print_stdout(&canonical_diag(&e, &src));
                     exit(1);
                 }
             }

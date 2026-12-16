@@ -182,7 +182,21 @@ impl std::fmt::Display for TokenKind {
             TokenKind::IntLitU64(v) => write!(f, "nombre {}", v),
             TokenKind::IntLitMinMagnitude => write!(f, "nombre 9223372036854775808"),
             TokenKind::FloatLit { text, .. } => write!(f, "nombre {}", text),
-            TokenKind::StringLit(s) => write!(f, "chaîne \"{}\"", s),
+            TokenKind::StringLit(s) => {
+                let mut esc = String::new();
+                for c in s.chars() {
+                    match c {
+                        '\n' => esc.push_str("\\n"),
+                        '\r' => esc.push_str("\\r"),
+                        '\t' => esc.push_str("\\t"),
+                        '\\' => esc.push_str("\\\\"),
+                        '"' => esc.push_str("\\\""),
+                        c if c.is_control() => esc.push_str(&format!("\\u{{{:x}}}", c as u32)),
+                        c => esc.push(c),
+                    }
+                }
+                write!(f, "chaîne \"{}\"", esc)
+            }
             TokenKind::Eof => write!(f, "fin de fichier"),
             TokenKind::Karyam => write!(f, "'कार्यम् / karyam'"),
             TokenKind::Mukhyam => write!(f, "'मुख्यम् / mukhyam'"),
