@@ -456,11 +456,48 @@ nityam tk_null: purnanka = 111;
 /// `texte` n'intervient que pour Ident/IntLit/FloatLit/StringLit ;
 /// les littéraux numériques se rendent par leur texte source — sauf
 /// IntLitMinMagnitude, dont le texte est « 9223372036854775808 ».
+karyam p_hex_of(v: purnanka) -> vakyam {
+    mana hexd: vakyam = "0123456789abcdef";
+    parivartya outr: vakyam = "";
+    parivartya started: satyam = mithya;
+    parivartya shift: purnanka = 28;
+    yavat (shift >= 0) {
+        mana d: purnanka = (v >> shift) & 15;
+        yadi (d != 0 || started || shift == 0) { started = satyam; outr = outr + hexd[d..d + 1]; }
+        shift = shift - 4;
+    }
+    pratigaccha outr;
+}
+
+karyam p_escape_lit(s: vakyam) -> vakyam {
+    parivartya outr: vakyam = "";
+    parivartya i: purnanka = 0;
+    yavat (i < s.dairghyam()) {
+        mana c: u8 = s[i];
+        yadi (c == 10) { outr = outr + "\\n"; i = i + 1; }
+        anyatha yadi (c == 13) { outr = outr + "\\r"; i = i + 1; }
+        anyatha yadi (c == 9) { outr = outr + "\\t"; i = i + 1; }
+        anyatha yadi (c == 92) { outr = outr + "\\\\"; i = i + 1; }
+        anyatha yadi (c == 34) { outr = outr + "\\\""; i = i + 1; }
+        anyatha yadi (c < 32 || c == 127) {
+            outr = outr + "\\u{" + p_hex_of(c as purnanka) + "}";
+            i = i + 1;
+        }
+        anyatha {
+            parivartya clen3: purnanka = lx_char_len(c);
+            yadi (i + clen3 > s.dairghyam()) { clen3 = s.dairghyam() - i; }
+            outr = outr + s[i..i + clen3];
+            i = i + clen3;
+        }
+    }
+    pratigaccha outr;
+}
+
 karyam tok_display(kind: purnanka, texte: vakyam) -> vakyam {
     yadi (kind == 1) { pratigaccha "identifiant '" + texte + "'"; }
     yadi (kind == 2 || kind == 3 || kind == 5) { pratigaccha "nombre " + texte; }
     yadi (kind == 4) { pratigaccha "nombre 9223372036854775808"; }
-    yadi (kind == 6) { pratigaccha "chaîne \"" + texte + "\""; }
+    yadi (kind == 6) { pratigaccha "chaîne \"" + p_escape_lit(texte) + "\""; }
     yadi (kind == 7) { pratigaccha "fin de fichier"; }
     yadi (kind == 8) { pratigaccha "'कार्यम् / karyam'"; }
     yadi (kind == 9) { pratigaccha "'मुख्यम् / mukhyam'"; }
@@ -708,6 +745,10 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     yadi (cb2 == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
                 }
             }
+            yadi (!closed && lex_err_msg.dairghyam() == 0) {
+                lex_err_msg = "Commentaire multi-ligne '/*' non fermé débutant";
+                lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+            }
         }
         anyatha yadi (b == 34) {
             i = i + 1; cl = cl + 1;
@@ -721,18 +762,42 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     anyatha yadi (e == 116) { sv.yojaya(9); i = i + 2; cl = cl + 2; }
                     anyatha yadi (e == 114) { sv.yojaya(13); i = i + 2; cl = cl + 2; }
                     anyatha yadi (e == 48) { sv.yojaya(0); i = i + 2; cl = cl + 2; }
-                    anyatha yadi (e == 120 && i + 3 < n) {
+                    anyatha yadi (e == 120 && i + 3 < n
+                        && ((data[i + 2] >= 48 && data[i + 2] <= 57) || (data[i + 2] >= 97 && data[i + 2] <= 102) || (data[i + 2] >= 65 && data[i + 2] <= 70))
+                        && ((data[i + 3] >= 48 && data[i + 3] <= 57) || (data[i + 3] >= 97 && data[i + 3] <= 102) || (data[i + 3] >= 65 && data[i + 3] <= 70))) {
                         sv.yojaya(((lx_hex(data[i + 2]) * 16) + lx_hex(data[i + 3])) as u8);
                         i = i + 4; cl = cl + 4;
                     }
-                    anyatha { sv.yojaya(e); i = i + 2; cl = cl + 2; }
+                    anyatha yadi (e == 120) {
+                        yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séquence d'échappement '\\x' : attendu deux chiffres hexadécimaux (ex. \\x1B)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
+                        i = n;
+                    }
+                    anyatha yadi (e == 92 || e == 34 || e == 39) { sv.yojaya(e); i = i + 2; cl = cl + 2; }
+                    anyatha {
+                        yadi (lex_err_msg.dairghyam() == 0) {
+                            parivartya eclen2: purnanka = lx_char_len(e);
+                            yadi (i + 1 + eclen2 > n) { eclen2 = n - i - 1; }
+                            lex_err_msg = "Séquence d'échappement inconnue '\\" + data[i + 1..i + 1 + eclen2] + "' (acceptées : \\n \\t \\r \\\\ \\\" \\' \\xNN \\0)";
+                            lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+                        }
+                        i = n;
+                    }
                 }
                 anyatha {
                     mana sb: u8 = data[i];
-                    sv.yojaya(sb);
-                    i = i + lx_char_len(sb);
-                    yadi (sb == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
+                    yadi (sb == 92 && i + 1 >= n) {
+                        yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Échappement non terminé"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
+                        i = n;
+                    } anyatha {
+                        sv.yojaya(sb);
+                        i = i + lx_char_len(sb);
+                        yadi (sb == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
+                    }
                 }
+            }
+            yadi (!done_s && lex_err_msg.dairghyam() == 0) {
+                lex_err_msg = "Chaîne de caractères non fermée débutant";
+                lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
             }
             kind.yojaya(6); start.yojaya(s0); end.yojaya(i);
             tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
@@ -740,20 +805,66 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
         anyatha yadi (b == 39) {
             i = i + 1; cl = cl + 1;
             parivartya v: purnanka = 0;
-            yadi (i < n && data[i] == 92 && i + 1 < n) {
+            yadi (i >= n) {
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Littéral caractère non terminé"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+            }
+            anyatha yadi (data[i] == 10 || data[i] == 13) {
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Littéral caractère : un saut de ligne brut n'est pas admis — un seul caractère ASCII, ou une séquence d'échappement (écrire '\\n')"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                i = n;
+            }
+            anyatha yadi (data[i] == 39) {
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Littéral caractère vide : un caractère ASCII ou une séquence d'échappement est attendu entre les apostrophes (ex. 'a', '\\n')"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                i = i + 1; cl = cl + 1;
+            }
+            anyatha yadi (data[i] == 92 && i + 1 < n) {
                 parivartya e2: u8 = data[i + 1];
                 yadi (e2 == 110) { v = 10; i = i + 2; cl = cl + 2; }
                 anyatha yadi (e2 == 116) { v = 9; i = i + 2; cl = cl + 2; }
                 anyatha yadi (e2 == 114) { v = 13; i = i + 2; cl = cl + 2; }
                 anyatha yadi (e2 == 48) { v = 0; i = i + 2; cl = cl + 2; }
-                anyatha yadi (e2 == 120 && i + 3 < n) {
+                anyatha yadi (e2 == 92 || e2 == 39 || e2 == 34) { v = e2 as purnanka; i = i + 2; cl = cl + 2; }
+                anyatha yadi (e2 == 120 && i + 3 < n
+                    && ((data[i + 2] >= 48 && data[i + 2] <= 57) || (data[i + 2] >= 97 && data[i + 2] <= 102) || (data[i + 2] >= 65 && data[i + 2] <= 70))
+                    && ((data[i + 3] >= 48 && data[i + 3] <= 57) || (data[i + 3] >= 97 && data[i + 3] <= 102) || (data[i + 3] >= 65 && data[i + 3] <= 70))) {
                     v = (lx_hex(data[i + 2]) * 16) + lx_hex(data[i + 3]);
                     i = i + 4; cl = cl + 4;
                 }
-                anyatha { v = e2 as purnanka; i = i + 2; cl = cl + 2; }
+                anyatha yadi (e2 == 120) {
+                    yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séquence d'échappement inconnue '\\x' dans un littéral caractère"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                    i = n;
+                }
+                anyatha {
+                    yadi (lex_err_msg.dairghyam() == 0) {
+                        parivartya eclen: purnanka = lx_char_len(e2);
+                        yadi (i + 1 + eclen > n) { eclen = n - i - 1; }
+                        lex_err_msg = "Séquence d'échappement inconnue '\\" + data[i + 1..i + 1 + eclen] + "' dans un littéral caractère";
+                        lex_err_line = 1; lex_err_col = 1; lex_err_off = 0;
+                    }
+                    i = n;
+                }
             }
-            anyatha yadi (i < n) { v = data[i] as purnanka; i = i + 1; cl = cl + 1; }
-            yadi (i < n && data[i] == 39) { i = i + 1; cl = cl + 1; }
+            anyatha yadi (data[i] == 92) {
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séquence d'échappement inconnue '\\' dans un littéral caractère"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                i = n;
+            }
+            anyatha yadi (data[i] >= 128) {
+                parivartya clen4: purnanka = lx_char_len(data[i]);
+                yadi (i + clen4 > n) { clen4 = n - i; }
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Littéral caractère : un seul caractère ASCII, ou une séquence d'échappement (trouvé '" + data[i..i + clen4] + "')"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                i = n;
+            }
+            anyatha { v = data[i] as purnanka; i = i + 1; cl = cl + 1; }
+            yadi (lex_err_msg.dairghyam() == 0) {
+                yadi (i >= n) {
+                    lex_err_msg = "Littéral caractère non terminé";
+                    lex_err_line = 1; lex_err_col = 1; lex_err_off = 0;
+                }
+                anyatha yadi (data[i] == 39) { i = i + 1; cl = cl + 1; }
+                anyatha {
+                    lex_err_msg = "Littéral caractère : attendu '" + "'' fermant";
+                    lex_err_line = 1; lex_err_col = 1; lex_err_off = 0;
+                }
+            }
             kind.yojaya(2); start.yojaya(s0); end.yojaya(i);
             tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(v); strs.yojaya(s0);
         }
@@ -785,6 +896,16 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         yadi (hv >= 0) { ndig_h = ndig_h + 1; }
                         i = i + 1; cl = cl + 1;
                     }
+                }
+                yadi (ovf_h && lex_err_msg.dairghyam() == 0) {
+                    parivartya hexdigits: vakyam = "";
+                    parivartya hi2: purnanka = s0 + 2;
+                    yavat (hi2 < i) {
+                        yadi (data[hi2] != 95) { hexdigits = hexdigits + data[hi2..hi2 + 1]; }
+                        hi2 = hi2 + 1;
+                    }
+                    lex_err_msg = "Littéral hexadécimal '0x" + hexdigits + "' hors limites (maximum 0xFFFFFFFFFFFFFFFF)";
+                    lex_err_line = 1; lex_err_col = 1; lex_err_off = 0;
                 }
                 parivartya vk_h: purnanka = 2;
                 yadi (ovf_h || acc_h > (9223372036854775807 as u64)) { vk_h = 3; }
@@ -874,6 +995,10 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         }
                         anyatha { done_e = satyam; }
                     }
+                    yadi (txt.dairghyam() - snap_e == 0 && lex_err_msg.dairghyam() == 0) {
+                        lex_err_msg = "Littéral numérique invalide '" + txt[0..txt.dairghyam()] + "' : exposant sans chiffres";
+                        lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+                    }
                 }
                 yadi (isfloat) {
                     yadi (lex_err_msg.dairghyam() == 0 && lx_float_overflow(txt)) {
@@ -884,6 +1009,10 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
                     tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 } anyatha {
+                    yadi (ovf && lex_err_msg.dairghyam() == 0) {
+                        lex_err_msg = "Littéral entier '" + txt[0..txt.dairghyam()] + "' hors limites (maximum 18446744073709551615)";
+                        lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+                    }
                     parivartya vk2: purnanka = 2;
                     yadi (ovf || acc > (9223372036854775807 as u64)) { vk2 = 3; }
                     yadi (acc == (9223372036854775807 as u64) + (1 as u64) && !ovf) { vk2 = 4; }
@@ -990,7 +1119,11 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
                 tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             } anyatha {
-                i = i + lx_char_len(b); cl = cl + 1;
+                yadi (lex_err_msg.dairghyam() == 0) {
+                    lex_err_msg = "Caractère non reconnu '" + data[s0..s0 + lx_char_len(b)] + "'";
+                    lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+                }
+                i = n;
             }
         }
     }
@@ -1156,6 +1289,9 @@ rupam Arena {
     err_msg: vakyam,
     err_span_start: purnanka,
     err_span_end: purnanka,
+    err_line: purnanka,    // ligne:colonne du premier diagnostic (fichier de l'erreur)
+    err_col: purnanka,
+    file_srcs: vakyam[],   // textes d'origine des fichiers analysés (par id)
     spans: satyam,        // mode --spans
     out_pos: purnanka,    // curseur du dump
     pend_kind: purnanka, // jeton en attente (reste d'un dédoublage >>, >>=, >=), -1 si aucun
@@ -1178,6 +1314,7 @@ rupam Arena {
     rs_path: purnanka[],   // pile des alias en cours de développement (indices names)
     rs_npath: purnanka,
     rs_expanded: purnanka,
+    rs_depth: purnanka,
     rs_idx: purnanka[],    // déclarations indexées par catégorie (ensembles de noms)
     rs_off: purnanka[],
     rs_cnt: purnanka[],
@@ -1253,6 +1390,17 @@ karyam p_fail(a: Arena&, msg: vakyam, start: purnanka, end: purnanka) -> purnank
         a.err_span_start = start;
         a.err_span_end = end;
         a.err_file = a.cur_file;
+        parivartya eoff: purnanka = start;
+        parivartya fsrc: u8[:] = "";
+        yadi (a.cur_file >= 0 && a.cur_file < 8192) { fsrc = a.file_srcs[a.cur_file]; }
+        yadi (fsrc.dairghyam() == 0) { fsrc = a.src; }
+        yadi (a.cur_file >= 0 && a.cur_file < 8192 && a.map_len[a.cur_file] > 0) {
+            mana midx: purnanka = a.map_off[a.cur_file] + eoff;
+            yadi (midx >= 0 && midx < a.map_flat.dairghyam()) { eoff = a.map_flat[midx]; }
+        }
+        mana lc: shreni[purnanka] = p_line_col(fsrc, eoff);
+        a.err_line = lc[0];
+        a.err_col = lc[1];
     }
     pratigaccha -1;
 }
@@ -1339,6 +1487,7 @@ karyam p_tok_text(a: Arena&, idx: purnanka) -> vakyam {
     mana k: purnanka = a.toks.kind[idx];
     yadi (k == 1 || k == 5) { pratigaccha a.src[a.toks.start[idx]..a.toks.end[idx]]; }
     yadi (k == 2 || k == 3) { pratigaccha vakya_sankhya(a.toks.val[idx]); }
+    yadi (k == 6) { pratigaccha lx_decode_string(a.src, a.toks.start[idx], a.toks.end[idx]); }
     pratigaccha "";
 }
 
@@ -2165,7 +2314,7 @@ karyam p_sp(a: Arena&, start: purnanka, end: purnanka, file: purnanka) -> vakyam
     yadi (a.spans) {
         parivartya s2: purnanka = start;
         parivartya e2: purnanka = end;
-        yadi (file >= 0 && file < 1024 && a.map_len[file] > 0) {
+        yadi (file >= 0 && file < 8192 && a.map_len[file] > 0) {
             mana i1: purnanka = a.map_off[file] + start;
             mana i2: purnanka = a.map_off[file] + end;
             yadi (i1 >= 0 && i1 < a.map_flat.dairghyam()) { s2 = a.map_flat[i1]; }
@@ -2500,51 +2649,100 @@ karyam p_char_len_at(data: shreni[u8], i: purnanka) -> purnanka {
 // lexent le texte d'origine). La NFC fusionne base + marques en un caractère :
 // à un désalignement, on avance dans l'origine jusqu'au caractère qui suit
 // le caractère normalisé courant.
+karyam lx_valid_utf8(data: shreni[u8]) -> satyam {
+    parivartya i: purnanka = 0;
+    mana n: purnanka = data.dairghyam();
+    yavat (i < n) {
+        mana b: u8 = data[i];
+        yadi (b < 128) { i = i + 1; }
+        anyatha yadi (b >= 194 && b <= 223) {
+            yadi (i + 1 >= n || data[i + 1] < 128 || data[i + 1] > 191) { pratigaccha mithya; }
+            i = i + 2;
+        }
+        anyatha yadi (b >= 224 && b <= 239) {
+            yadi (i + 2 >= n) { pratigaccha mithya; }
+            mana b1: u8 = data[i + 1];
+            mana b2: u8 = data[i + 2];
+            parivartya ok3: satyam = satyam;
+            yadi (b == 224 && b1 < 160) { ok3 = mithya; }
+            anyatha yadi (b == 237 && b1 > 159) { ok3 = mithya; }
+            anyatha yadi (b1 < 128 || b1 > 191 || b2 < 128 || b2 > 191) { ok3 = mithya; }
+            yadi (!ok3) { pratigaccha mithya; }
+            i = i + 3;
+        }
+        anyatha yadi (b >= 240 && b <= 244) {
+            yadi (i + 3 >= n) { pratigaccha mithya; }
+            mana c1: u8 = data[i + 1];
+            mana c2: u8 = data[i + 2];
+            mana c3: u8 = data[i + 3];
+            parivartya ok4: satyam = satyam;
+            yadi (b == 240 && c1 < 144) { ok4 = mithya; }
+            anyatha yadi (b == 244 && c1 > 143) { ok4 = mithya; }
+            anyatha yadi (c1 < 128 || c1 > 191 || c2 < 128 || c2 > 191 || c3 < 128 || c3 > 191) { ok4 = mithya; }
+            yadi (!ok4) { pratigaccha mithya; }
+            i = i + 4;
+        }
+        anyatha { pratigaccha mithya; }
+    }
+    pratigaccha satyam;
+}
+
 karyam p_span_map(orig: shreni[u8], norm: shreni[u8]) -> purnanka[] {
     // Alignement par segments : pour chaque position, la plus petite tranche
-    // d'origine (1 à 5 caractères) dont la NFC forme un préfixe du reste
-    // normalisé. Couvre composition (plusieurs caractères -> un) et
-    // décomposition canonique (un -> plusieurs) ; les frontières internes
-    // au segment sont rangées en fin de segment (aucun jeton ne les coupe).
+    // d'origine (1 à 16 caractères) dont la NFC forme un préfixe du reste
+    // normalisé ; les frontières internes au segment sont rangées en fin de
+    // segment (aucun jeton ne les coupe). Bornes garanties : aucun index
+    // ne sort des tableaux, même sur des octets invalides.
     mana mapv: purnanka[] = [0; norm.dairghyam() + 1];
     parivartya o: purnanka = 0;
     parivartya nn: purnanka = 0;
     yavat (nn < norm.dairghyam()) {
         mapv[nn] = o;
+        parivartya cln: purnanka = p_char_len_at(norm, nn);
+        yadi (nn + cln > norm.dairghyam()) { cln = norm.dairghyam() - nn; }
         parivartya matched_e: purnanka = 0;
         parivartya matched_len: purnanka = 0;
         yadi (o < orig.dairghyam()) {
             parivartya k: purnanka = 1;
             parivartya e_try: purnanka = o;
             parivartya contk: satyam = satyam;
-            yavat (contk && k <= 5 && e_try < orig.dairghyam()) {
-                e_try = e_try + p_char_len_at(orig, e_try);
-                mana cand: shreni[u8] = unicode_nfc(orig[o..e_try]);
-                yadi (cand.dairghyam() > 0 && cand.dairghyam() <= norm.dairghyam() - nn) {
-                    parivartya eq: satyam = satyam;
-                    parivartya j: purnanka = 0;
-                    yavat (j < cand.dairghyam()) {
-                        yadi (cand[j] != norm[nn + j]) { eq = mithya; }
-                        j = j + 1;
+            yavat (contk && k <= 16 && e_try < orig.dairghyam()) {
+                mana step: purnanka = p_char_len_at(orig, e_try);
+                yadi (e_try + step > orig.dairghyam()) { contk = mithya; }
+                anyatha {
+                    e_try = e_try + step;
+                    mana cand: shreni[u8] = unicode_nfc(orig[o..e_try]);
+                    yadi (cand.dairghyam() > 0 && cand.dairghyam() <= norm.dairghyam() - nn) {
+                        parivartya eq: satyam = satyam;
+                        parivartya j: purnanka = 0;
+                        yavat (j < cand.dairghyam()) {
+                            yadi (cand[j] != norm[nn + j]) { eq = mithya; }
+                            j = j + 1;
+                        }
+                        yadi (eq) { matched_e = e_try; matched_len = cand.dairghyam(); contk = mithya; }
                     }
-                    yadi (eq) { matched_e = e_try; matched_len = cand.dairghyam(); contk = mithya; }
+                    k = k + 1;
                 }
-                k = k + 1;
             }
         }
         yadi (matched_len > 0) {
-            parivartya t: purnanka = nn + p_char_len_at(norm, nn);
+            parivartya t: purnanka = nn + cln;
             yavat (t < nn + matched_len) {
                 mapv[t] = matched_e;
-                t = t + p_char_len_at(norm, t);
+                parivartya tl: purnanka = p_char_len_at(norm, t);
+                yadi (t + tl > nn + matched_len) { tl = nn + matched_len - t; }
+                t = t + tl;
             }
             o = matched_e;
             nn = nn + matched_len;
         } anyatha {
-            yadi (o < orig.dairghyam()) { o = o + p_char_len_at(orig, o); }
-            nn = nn + p_char_len_at(norm, nn);
+            yadi (o < orig.dairghyam()) {
+                o = o + p_char_len_at(orig, o);
+                yadi (o > orig.dairghyam()) { o = orig.dairghyam(); }
+            }
+            nn = nn + cln;
         }
-        mapv[nn] = o;
+        yadi (nn >= 0 && nn <= norm.dairghyam()) { mapv[nn] = o; }
     }
     mapv[norm.dairghyam()] = orig.dairghyam();
     pratigaccha mapv;
@@ -2566,12 +2764,14 @@ karyam mukhyam() -> purnanka {
         mudraya("usage : parser.ag [--spans] [--resolve] <fichier.ag>\n");
         pratigaccha 1;
     }
+    yadi (!os_is_file(argv[path_idx])) { pratigaccha 1; }
     mana orig_bytes: shreni[u8] = os_read_bytes(argv[path_idx]);
+    yadi (!lx_valid_utf8(orig_bytes)) { pratigaccha 1; }
     mana src_bytes: shreni[u8] = unicode_nfc(orig_bytes);
     mana span_map_v: purnanka[] = p_span_map(orig_bytes, src_bytes);
     mana map_flat_v: purnanka[] = [0; src_bytes.dairghyam() + 262144];
-    mana map_off_v: purnanka[] = [0; 1024];
-    mana map_len_v: purnanka[] = [0; 1024];
+    mana map_off_v: purnanka[] = [0; 8192];
+    mana map_len_v: purnanka[] = [0; 8192];
     parivartya mi0: purnanka = 0;
     yavat (mi0 < span_map_v.dairghyam()) { map_flat_v[mi0] = span_map_v[mi0]; mi0 = mi0 + 1; }
     map_len_v[0] = span_map_v.dairghyam();
@@ -2609,7 +2809,7 @@ karyam mukhyam() -> purnanka {
     }
     // Capacité : 4 nœuds par jeton (D7), marge pour les enfants et les imports.
     parivartya allowance: purnanka = 0;
-    yadi (resolve_mode) { allowance = 32768; }
+    yadi (resolve_mode) { allowance = 131072; }
     mana cap_e: purnanka = toks.n * 4 + 64 + allowance;
     mana cap_k: purnanka = toks.n * 4 + 64 + allowance;
     mana cap_n: purnanka = toks.n + 64 + allowance;
@@ -2631,6 +2831,9 @@ karyam mukhyam() -> purnanka {
         err_msg: "",
         err_span_start: 0,
         err_span_end: 0,
+        err_line: 0,
+        err_col: 0,
+        file_srcs: [""; 8192],
         spans: spans,
         outbuf: [0; src_bytes.dairghyam() * 8 + 4096 + allowance * 16],
         types: [Typ { kind: 0, a: -1, b: -1, name: -1, next: -1, kids_start: -1, kids_len: 0, flags: 0, flags2: 0 }; toks.n * 2 + 64 + allowance * 2],
@@ -2645,9 +2848,9 @@ karyam mukhyam() -> purnanka {
         follow_imports: resolve_mode,
         base_dir_idx: -1,
         std_dir: std_dir_v,
-        file_keys: [0; 1024],
+        file_keys: [0; 8192],
         nkeys: 0,
-        stack_keys: [0; 1024],
+        stack_keys: [0; 8192],
         nstack: 0,
         map_flat: map_flat_v,
         map_off: map_off_v,
@@ -2656,6 +2859,7 @@ karyam mukhyam() -> purnanka {
         rs_path: [0; toks.n + 64 + allowance],
         rs_npath: 0,
         rs_expanded: 0,
+        rs_depth: 0,
         rs_idx: [0; toks.n + 64 + allowance],
         rs_off: [0; 8],
         rs_cnt: [0; 8],
@@ -2676,17 +2880,11 @@ karyam mukhyam() -> purnanka {
         npar: 0
     };
     a.base_dir_idx = arena_name(&a, base_dir_v);
+    a.file_srcs[0] = orig_bytes;
     parivartya node: purnanka = p_program(&a);
     yadi (resolve_mode && !a.err && node >= 0) { r_resolve(&a); }
     yadi (a.err || node < 0) {
-        parivartya err_off: purnanka = a.err_span_start;
-        yadi (a.err_file >= 0 && a.err_file < 1024 && a.map_len[a.err_file] > 0) {
-            mana midx: purnanka = a.map_off[a.err_file] + err_off;
-            yadi (midx >= 0 && midx < a.map_flat.dairghyam()) { err_off = a.map_flat[midx]; }
-        }
-        yadi (err_off > orig_bytes.dairghyam()) { err_off = orig_bytes.dairghyam(); }
-        mana lc: shreni[purnanka] = p_line_col(orig_bytes, err_off);
-        mudraya("erreur %ld:%ld: %s\n", lc[0], lc[1], a.err_msg);
+        mudraya("erreur %ld:%ld: %s\n", a.err_line, a.err_col, a.err_msg);
         pratigaccha 1;
     }
     p_dump_program(&a);
@@ -2838,7 +3036,7 @@ karyam p_parse_type_primary(a: Arena&) -> purnanka {
         yadi (p_match(a, 58)) {
             parivartya inner: purnanka = p_parse_type(a);
             yadi (a.err || inner < 0) { pratigaccha -1; }
-            yadi (p_expect(a, 60, "attendu '>' après le type d'élément de नाडी<...>") < 0) { pratigaccha -1; }
+            yadi (p_expect_gt(a, "attendu '>' après le type d'élément de नाडी<...>") < 0) { pratigaccha -1; }
             mana n0: purnanka = p_ty_new(a, 15);
             a.types[n0].a = inner;
             pratigaccha n0;
@@ -2907,7 +3105,7 @@ karyam p_parse_type_primary(a: Arena&) -> purnanka {
                 mana r: purnanka = p_parse_type_args(a, parent);
                 yadi (a.err || r < 0) { pratigaccha -1; }
                 yadi (a.types[parent].kids_len != 1) {
-                    mana tl: purnanka = a.toks.line[a.pos];
+                    parivartya tl: purnanka = a.toks.line[a.pos];
                     mana tc: purnanka = a.toks.col[a.pos];
                     mana ss: purnanka = p_peek_start(a);
                     p_fail(a, "Erreur de syntaxe à " + vakya_sankhya(tl) + ":" + vakya_sankhya(tc) + " : प्रतिज्ञा (pratijna) attend exactement un type de résultat (ex. pratijna<dashamsha>)", ss, ss);
@@ -4260,7 +4458,7 @@ karyam p_chan_send(a: Arena&, start: purnanka) -> purnanka {
 }
 
 karyam p_assert(a: Arena&, start: purnanka) -> purnanka {
-    mana tl: purnanka = a.toks.line[a.pos];
+    parivartya tl: purnanka = a.toks.line[a.pos];
     mana tc: purnanka = a.toks.col[a.pos];
     p_advance(a);
     yadi (p_expect(a, 88, "attendu '(' après 'निश्चयम्' (nishchayam / assert)") < 0) { pratigaccha -1; }
@@ -4341,7 +4539,9 @@ karyam p_if(a: Arena&) -> purnanka {
     parivartya else_b: purnanka = -1;
     yadi (p_match(a, 19)) {
         yadi (p_check(a, 17)) {
+            yadi (!p_enter(a)) { pratigaccha -1; }
             else_b = p_if(a);
+            p_leave(a);
         } anyatha {
             else_b = p_block_expr(a);
         }
@@ -5377,7 +5577,7 @@ karyam p_dirname(path: u8[:]) -> vakyam {
 // composants `.`/`..` résolus textuellement, slashes multiples écrasés.
 karyam p_norm_path(path: u8[:]) -> vakyam {
     parivartya outr: vakyam = "";
-    mana starts: purnanka[] = [0; 256];
+    mana starts: purnanka[] = [0; 1024];
     parivartya ncomp: purnanka = 0;
     parivartya absolute: satyam = mithya;
     yadi (path.dairghyam() > 0 && path[0] == 47) {
@@ -5392,13 +5592,12 @@ karyam p_norm_path(path: u8[:]) -> vakyam {
         yadi (clen == 1 && path[i] == 46) {
         }
         anyatha yadi (clen == 2 && path[i] == 46 && path[i + 1] == 46) {
-            parivartya can_pop: satyam = mithya;
-            yadi (ncomp == 0) { can_pop = mithya; }
-            anyatha {
+            parivartya last_is_dotdot: satyam = mithya;
+            yadi (ncomp > 0) {
                 mana ls: purnanka = starts[ncomp - 1];
-                yadi (outr.dairghyam() - ls == 2 && outr[ls] == 46 && outr[ls + 1] == 46) { can_pop = mithya; }
+                yadi (outr.dairghyam() - ls == 2 && outr[ls] == 46 && outr[ls + 1] == 46) { last_is_dotdot = satyam; }
             }
-            yadi (can_pop && ncomp > 0) {
+            yadi (ncomp > 0 && !last_is_dotdot) {
                 ncomp = ncomp - 1;
                 outr = outr[0..starts[ncomp]];
                 yadi (outr.dairghyam() > 0 && outr[outr.dairghyam() - 1] == 47 && !(absolute && outr.dairghyam() == 1)) {
@@ -5408,14 +5607,14 @@ karyam p_norm_path(path: u8[:]) -> vakyam {
                 parivartya sp2: purnanka = outr.dairghyam();
                 yadi (outr.dairghyam() > 0 && outr[outr.dairghyam() - 1] != 47) { outr = outr + "/"; sp2 = sp2 + 1; }
                 outr = outr + "..";
-                yadi (ncomp < 256) { starts[ncomp] = sp2; ncomp = ncomp + 1; }
+                yadi (ncomp < 1024) { starts[ncomp] = sp2; ncomp = ncomp + 1; }
             }
         }
         anyatha yadi (clen > 0) {
             parivartya sp3: purnanka = outr.dairghyam();
             yadi (outr.dairghyam() > 0 && outr[outr.dairghyam() - 1] != 47) { outr = outr + "/"; sp3 = sp3 + 1; }
             outr = outr + path[i..j];
-            yadi (ncomp < 256) { starts[ncomp] = sp3; ncomp = ncomp + 1; }
+            yadi (ncomp < 1024) { starts[ncomp] = sp3; ncomp = ncomp + 1; }
         }
         i = j + 1;
     }
@@ -5561,21 +5760,21 @@ karyam p_key_in_stack(a: Arena&, key: vakyam) -> satyam {
 
 // Enregistre la span_map du fichier suivant dans les tables plates.
 karyam p_register_map(a: Arena&, orig: shreni[u8], norm: shreni[u8]) -> purnanka {
-    parivartya fid: purnanka = a.nfiles;
+    mana fid: purnanka = a.nfiles;
     mana mv: purnanka[] = p_span_map(orig, norm);
     parivartya off: purnanka = 0;
     parivartya si: purnanka = 0;
     yavat (si < fid) { off = off + a.map_len[si]; si = si + 1; }
-    yadi (fid >= 0 && fid < 1024) {
+    yadi (fid >= 0 && fid < 8192 && off + mv.dairghyam() <= a.map_flat.dairghyam()) {
         a.map_off[fid] = off;
         a.map_len[fid] = mv.dairghyam();
         parivartya ci: purnanka = 0;
-        yavat (ci < mv.dairghyam() && off + ci < a.map_flat.dairghyam()) {
+        yavat (ci < mv.dairghyam()) {
             a.map_flat[off + ci] = mv[ci];
             ci = ci + 1;
         }
-        a.nfiles = fid + 1;
     }
+    a.nfiles = fid + 1;
     pratigaccha fid;
 }
 
@@ -5595,18 +5794,23 @@ karyam p_load_file(path: vakyam) -> ImportedFile {
 }
 
 // Lit et analyse un fichier importé dans la même arène (bascule de source).
-karyam p_parse_imported(a: Arena&, resolved: u8[:], ps: purnanka, pe: purnanka, semi_s: purnanka) -> purnanka {
+karyam p_parse_imported(a: Arena&, resolved: u8[:], disp: u8[:], ps: purnanka, pe: purnanka, semi_s: purnanka) -> purnanka {
     yadi (!os_is_file(resolved)) {
         mana path_str: vakyam = lx_decode_string(a.src, ps, pe);
         parivartya io_msg: vakyam = "No such file or directory (os error 2)";
         yadi (os_is_dir(resolved)) { io_msg = "Is a directory (os error 21)"; }
-        p_fail(a, "Impossible d\'importer le module \'" + path_str + "\' (\"" + resolved + "\"): " + io_msg, semi_s, semi_s);
+        p_fail(a, "Impossible d\'importer le module \'" + path_str + "\' (\"" + disp + "\"): " + io_msg, semi_s, semi_s);
         pratigaccha -1;
     }
     mana imp: ImportedFile = p_load_file(resolved);
+    yadi (!lx_valid_utf8(imp.orig)) {
+        mana path_str_u: vakyam = lx_decode_string(a.src, ps, pe);
+        p_fail(a, "Impossible d\'importer le module \'" + path_str_u + "\' (\"" + disp + "\"): stream did not contain valid UTF-8", semi_s, semi_s);
+        pratigaccha -1;
+    }
     mana toks2: Jetons = imp.toks;
-    parivartya fid: purnanka = 1023;
-    yadi (a.nfiles < 1023) { fid = p_register_map(a, imp.orig, imp.src); }
+    parivartya fid: purnanka = p_register_map(a, imp.orig, imp.src);
+    yadi (fid >= 0 && fid < 8192) { a.file_srcs[fid] = imp.orig; }
     mana sv_kind: purnanka[:] = a.toks.kind;
     mana sv_start: purnanka[:] = a.toks.start;
     mana sv_end: purnanka[:] = a.toks.end;
@@ -5620,6 +5824,12 @@ karyam p_parse_imported(a: Arena&, resolved: u8[:], ps: purnanka, pe: purnanka, 
     mana sv_base: purnanka = a.base_dir_idx;
     mana sv_prog_ns: purnanka = a.prog_ns;
     mana sv_cur_file: purnanka = a.cur_file;
+    mana sv_pend_kind: purnanka = a.pend_kind;
+    mana sv_pend_start: purnanka = a.pend_start;
+    mana sv_pend_end: purnanka = a.pend_end;
+    mana sv_prev: purnanka = a.prev_end_v;
+    mana sv_loop_depth: purnanka = a.loop_depth;
+    mana sv_depth: purnanka = a.depth;
     a.src = imp.src;
     a.toks = imp.toks;
     a.pos = 0;
@@ -5644,6 +5854,12 @@ karyam p_parse_imported(a: Arena&, resolved: u8[:], ps: purnanka, pe: purnanka, 
     a.base_dir_idx = sv_base;
     a.prog_ns = sv_prog_ns;
     a.cur_file = sv_cur_file;
+    a.pend_kind = sv_pend_kind;
+    a.pend_start = sv_pend_start;
+    a.pend_end = sv_pend_end;
+    a.prev_end_v = sv_prev;
+    a.loop_depth = sv_loop_depth;
+    a.depth = sv_depth;
     yadi (a.err || r < 0) { pratigaccha -1; }
     pratigaccha 0;
 }
@@ -5679,7 +5895,8 @@ karyam p_parse_import(a: Arena&) -> purnanka {
         semi_s = a.toks.start[a.pos - 1];
         path_str = source;
         ptok_s = src_s; ptok_e = src_e;
-        resolved = p_versioned_resolve(a, nom_idx, src_s, src_e, semi_s);
+        mana disp_idx_v: purnanka = arena_name(a, p_versioned_resolve(a, nom_idx, src_s, src_e, semi_s));
+        resolved = a.names[disp_idx_v];
         yadi (a.err) { pratigaccha -1; }
     } anyatha {
         yadi (p_peek_kind(a) != 6) {
@@ -5695,15 +5912,21 @@ karyam p_parse_import(a: Arena&) -> purnanka {
         semi_s = a.toks.start[a.pos - 1];
         path_str = decoded;
         ptok_s = ps; ptok_e = pe;
-        resolved = p_resolve_import_path(a, ps, pe);
+        mana disp_idx_p: purnanka = arena_name(a, p_resolve_import_path(a, ps, pe));
+        resolved = a.names[disp_idx_p];
     }
-    mana key: vakyam = p_norm_path(resolved);
+    parivartya key_src: u8[:] = resolved;
+    yadi (resolved.dairghyam() == 0 || resolved[0] != 47) {
+        mana pwd: vakyam = os_env("PWD");
+        yadi (pwd.dairghyam() > 0) { key_src = pwd + "/" + resolved; }
+    }
+    mana key: vakyam = p_norm_path(key_src);
     yadi (p_key_in_stack(a, key)) {
         p_fail(a, "Import circulaire détecté : le fichier '" + path_str + "' (\"" + key + "\") est déjà en cours d'analyse", semi_s, semi_s);
         pratigaccha -1;
     }
     yadi (p_key_in_seen(a, key)) { pratigaccha 0; }
-    mana kidx: purnanka = arena_name(a, p_norm_path(resolved));
+    mana kidx: purnanka = arena_name(a, p_norm_path(key_src));
     yadi (a.nkeys < 1024) {
         a.file_keys[a.nkeys] = kidx;
         a.nkeys = a.nkeys + 1;
@@ -5712,7 +5935,7 @@ karyam p_parse_import(a: Arena&) -> purnanka {
         a.stack_keys[a.nstack] = kidx;
         a.nstack = a.nstack + 1;
     }
-    mana ri: purnanka = p_parse_imported(a, a.names[kidx], ptok_s, ptok_e, semi_s);
+    mana ri: purnanka = p_parse_imported(a, a.names[kidx], resolved, ptok_s, ptok_e, semi_s);
     yadi (a.nstack > 0) { a.nstack = a.nstack - 1; }
     yadi (a.err || ri < 0) { pratigaccha -1; }
     pratigaccha 0;
@@ -5778,7 +6001,7 @@ karyam r_build_sets(a: Arena&) -> shunyam {
 }
 
 karyam r_has(a: Arena&, set_kind: purnanka, text: u8[:]) -> satyam {
-    mana off: purnanka = a.rs_off[set_kind];
+    parivartya off: purnanka = a.rs_off[set_kind];
     mana cnt: purnanka = a.rs_cnt[set_kind];
     parivartya i: purnanka = 0;
     yavat (i < cnt) {
@@ -5837,7 +6060,7 @@ karyam r_in_tp(a: Arena&, tp1: purnanka, tp2: purnanka, name: u8[:]) -> satyam {
 }
 
 karyam r_find_alias(a: Arena&, key: vakyam) -> purnanka {
-    mana off: purnanka = a.rs_off[5];
+    parivartya off: purnanka = a.rs_off[5];
     mana cnt: purnanka = a.rs_cnt[5];
     parivartya i: purnanka = 0;
     yavat (i < cnt) {
@@ -5849,6 +6072,18 @@ karyam r_find_alias(a: Arena&, key: vakyam) -> purnanka {
 }
 
 karyam r_expand(a: Arena&, ty: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> purnanka {
+    a.rs_depth = a.rs_depth + 1;
+    yadi (a.rs_depth > 1024) {
+        a.rs_depth = a.rs_depth - 1;
+        p_fail(a, "Erreur de typage : imbrication trop profonde (plus de 1024 niveaux de types)", 0, 0);
+        pratigaccha -1;
+    }
+    mana r: purnanka = r_expand_inner(a, ty, ns_id, tp1, tp2);
+    a.rs_depth = a.rs_depth - 1;
+    pratigaccha r;
+}
+
+karyam r_expand_inner(a: Arena&, ty: purnanka, ns_id: purnanka, tp1: purnanka, tp2: purnanka) -> purnanka {
     yadi (a.rs_npath > 0) {
         a.rs_expanded = a.rs_expanded + 1;
         yadi (a.rs_expanded > 100000) {
@@ -5927,7 +6162,7 @@ karyam r_expand(a: Arena&, ty: purnanka, ns_id: purnanka, tp1: purnanka, tp2: pu
         }
         pratigaccha nn4;
     }
-    anyatha yadi (tk == 8 || tk == 11 || tk == 12 || tk == 13 || tk == 14 || tk == 15 || tk == 18 || tk == 20
+    anyatha yadi (tk == 8 || tk == 9 || tk == 10 || tk == 11 || tk == 12 || tk == 13 || tk == 14 || tk == 15 || tk == 18 || tk == 20
         || tk == 16 || tk == 22 || tk == 23) {
         mana nn5: purnanka = p_ty_new(a, tk);
         mana ea5: purnanka = r_expand(a, a.types[ty].a, ns_id, tp1, tp2);
@@ -6486,7 +6721,9 @@ karyam p_program(a: Arena&) -> purnanka {
                 p_fail(a, "import non suivi en mode fichier seul", s, s);
                 pratigaccha -1;
             }
+            yadi (!p_enter(a)) { pratigaccha -1; }
             mana ri: purnanka = p_parse_import(a);
+            p_leave(a);
             yadi (a.err || ri < 0) { pratigaccha -1; }
             d = -2;
         }
@@ -6521,11 +6758,9 @@ karyam p_program(a: Arena&) -> purnanka {
             }
             anyatha {
                 mana ns2: purnanka = a.pos + 1;
-                mana sc: purnanka = a.toks.col[ns2];
-                mana sl2: purnanka = a.toks.line[ns2];
                 parivartya found: vakyam = "fin de fichier";
-                yadi (ns2 < a.toks.n) { found = p_tok_display(a, ns2); }
-                parivartya sp2: purnanka = a.toks.start[ns2];
+                parivartya sp2: purnanka = p_peek_start(a);
+                yadi (ns2 < a.toks.n) { found = p_tok_display(a, ns2); sp2 = a.toks.start[ns2]; }
                 p_fail(a, "un préfixe de visibilité ('गुप्त' / 'प्रकट') doit précéder une déclaration (fonction, structure, जाति, धर्म, constante, externe), trouvé " + found + " après le préfixe", sp2, sp2);
                 pratigaccha -1;
             }
@@ -6706,7 +6941,7 @@ karyam p_dump_decl(a: Arena&, idx: purnanka) -> shunyam {
         yadi (dn.aux < 0) { out_str(a, "nil"); } anyatha { out_str(a, p_raw(a.names[dn.aux])); }
         parivartya pv: vakyam = "false";
         yadi (dn.priv == 1) { pv = "true"; }
-        out_str(a, " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + "))");
+        out_str(a, " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + ") " + ns_str + ")");
     }
     anyatha yadi (dn.kind == 7) {
         parivartya mb: vakyam = "false";
@@ -6728,12 +6963,12 @@ karyam p_dump_decl(a: Arena&, idx: purnanka) -> shunyam {
         p_dump_expr(a, dn.a, 0);
         parivartya pv: vakyam = "false";
         yadi (dn.priv == 1) { pv = "true"; }
-        out_str(a, " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + "))");
+        out_str(a, " (Origin " + pv + " " + vakya_sankhya(dn.file + 1) + ") " + ns_str + ")");
     }
     anyatha yadi (dn.kind == 9) {
         out_str(a, "(TypeAlias " + p_raw(a.names[dn.name]) + " ");
         p_dump_type(a, dn.a);
-        out_str(a, ")");
+        out_str(a, " " + ns_str + ")");
     }
     anyatha { out_str(a, "(DeclNonPorte)"); }
 }

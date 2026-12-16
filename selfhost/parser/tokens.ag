@@ -124,11 +124,48 @@ nityam tk_null: purnanka = 111;
 /// `texte` n'intervient que pour Ident/IntLit/FloatLit/StringLit ;
 /// les littéraux numériques se rendent par leur texte source — sauf
 /// IntLitMinMagnitude, dont le texte est « 9223372036854775808 ».
+karyam p_hex_of(v: purnanka) -> vakyam {
+    mana hexd: vakyam = "0123456789abcdef";
+    parivartya outr: vakyam = "";
+    parivartya started: satyam = mithya;
+    parivartya shift: purnanka = 28;
+    yavat (shift >= 0) {
+        mana d: purnanka = (v >> shift) & 15;
+        yadi (d != 0 || started || shift == 0) { started = satyam; outr = outr + hexd[d..d + 1]; }
+        shift = shift - 4;
+    }
+    pratigaccha outr;
+}
+
+karyam p_escape_lit(s: vakyam) -> vakyam {
+    parivartya outr: vakyam = "";
+    parivartya i: purnanka = 0;
+    yavat (i < s.dairghyam()) {
+        mana c: u8 = s[i];
+        yadi (c == 10) { outr = outr + "\\n"; i = i + 1; }
+        anyatha yadi (c == 13) { outr = outr + "\\r"; i = i + 1; }
+        anyatha yadi (c == 9) { outr = outr + "\\t"; i = i + 1; }
+        anyatha yadi (c == 92) { outr = outr + "\\\\"; i = i + 1; }
+        anyatha yadi (c == 34) { outr = outr + "\\\""; i = i + 1; }
+        anyatha yadi (c < 32 || c == 127) {
+            outr = outr + "\\u{" + p_hex_of(c as purnanka) + "}";
+            i = i + 1;
+        }
+        anyatha {
+            mana clen3: purnanka = lx_char_len(c);
+            yadi (i + clen3 > s.dairghyam()) { clen3 = s.dairghyam() - i; }
+            outr = outr + s[i..i + clen3];
+            i = i + clen3;
+        }
+    }
+    pratigaccha outr;
+}
+
 karyam tok_display(kind: purnanka, texte: vakyam) -> vakyam {
     yadi (kind == 1) { pratigaccha "identifiant '" + texte + "'"; }
     yadi (kind == 2 || kind == 3 || kind == 5) { pratigaccha "nombre " + texte; }
     yadi (kind == 4) { pratigaccha "nombre 9223372036854775808"; }
-    yadi (kind == 6) { pratigaccha "chaîne \"" + texte + "\""; }
+    yadi (kind == 6) { pratigaccha "chaîne \"" + p_escape_lit(texte) + "\""; }
     yadi (kind == 7) { pratigaccha "fin de fichier"; }
     yadi (kind == 8) { pratigaccha "'कार्यम् / karyam'"; }
     yadi (kind == 9) { pratigaccha "'मुख्यम् / mukhyam'"; }

@@ -477,6 +477,10 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     yadi (cb2 == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
                 }
             }
+            yadi (!closed && lex_err_msg.dairghyam() == 0) {
+                lex_err_msg = "Commentaire multi-ligne '/*' non fermé débutant";
+                lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+            }
         }
         anyatha yadi (b == 34) {
             i = i + 1; cl = cl + 1;
@@ -490,18 +494,42 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     anyatha yadi (e == 116) { sv.yojaya(9); i = i + 2; cl = cl + 2; }
                     anyatha yadi (e == 114) { sv.yojaya(13); i = i + 2; cl = cl + 2; }
                     anyatha yadi (e == 48) { sv.yojaya(0); i = i + 2; cl = cl + 2; }
-                    anyatha yadi (e == 120 && i + 3 < n) {
+                    anyatha yadi (e == 120 && i + 3 < n
+                        && ((data[i + 2] >= 48 && data[i + 2] <= 57) || (data[i + 2] >= 97 && data[i + 2] <= 102) || (data[i + 2] >= 65 && data[i + 2] <= 70))
+                        && ((data[i + 3] >= 48 && data[i + 3] <= 57) || (data[i + 3] >= 97 && data[i + 3] <= 102) || (data[i + 3] >= 65 && data[i + 3] <= 70))) {
                         sv.yojaya(((lx_hex(data[i + 2]) * 16) + lx_hex(data[i + 3])) as u8);
                         i = i + 4; cl = cl + 4;
                     }
-                    anyatha { sv.yojaya(e); i = i + 2; cl = cl + 2; }
+                    anyatha yadi (e == 120) {
+                        yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séquence d'échappement '\\x' : attendu deux chiffres hexadécimaux (ex. \\x1B)"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
+                        i = n;
+                    }
+                    anyatha yadi (e == 92 || e == 34 || e == 39) { sv.yojaya(e); i = i + 2; cl = cl + 2; }
+                    anyatha {
+                        yadi (lex_err_msg.dairghyam() == 0) {
+                            parivartya eclen2: purnanka = lx_char_len(e);
+                            yadi (i + 1 + eclen2 > n) { eclen2 = n - i - 1; }
+                            lex_err_msg = "Séquence d'échappement inconnue '\\" + data[i + 1..i + 1 + eclen2] + "' (acceptées : \\n \\t \\r \\\\ \\\" \\' \\xNN \\0)";
+                            lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+                        }
+                        i = n;
+                    }
                 }
                 anyatha {
                     mana sb: u8 = data[i];
-                    sv.yojaya(sb);
-                    i = i + lx_char_len(sb);
-                    yadi (sb == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
+                    yadi (sb == 92 && i + 1 >= n) {
+                        yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Échappement non terminé"; lex_err_line = l0; lex_err_col = c0; lex_err_off = s0; }
+                        i = n;
+                    } anyatha {
+                        sv.yojaya(sb);
+                        i = i + lx_char_len(sb);
+                        yadi (sb == 10) { ln = ln + 1; cl = 1; } anyatha { cl = cl + 1; }
+                    }
                 }
+            }
+            yadi (!done_s && lex_err_msg.dairghyam() == 0) {
+                lex_err_msg = "Chaîne de caractères non fermée débutant";
+                lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
             }
             kind.yojaya(6); start.yojaya(s0); end.yojaya(i);
             tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
@@ -509,20 +537,66 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
         anyatha yadi (b == 39) {
             i = i + 1; cl = cl + 1;
             parivartya v: purnanka = 0;
-            yadi (i < n && data[i] == 92 && i + 1 < n) {
-                mana e2: u8 = data[i + 1];
+            yadi (i >= n) {
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Littéral caractère non terminé"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+            }
+            anyatha yadi (data[i] == 10 || data[i] == 13) {
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Littéral caractère : un saut de ligne brut n'est pas admis — un seul caractère ASCII, ou une séquence d'échappement (écrire '\\n')"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                i = n;
+            }
+            anyatha yadi (data[i] == 39) {
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Littéral caractère vide : un caractère ASCII ou une séquence d'échappement est attendu entre les apostrophes (ex. 'a', '\\n')"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                i = i + 1; cl = cl + 1;
+            }
+            anyatha yadi (data[i] == 92 && i + 1 < n) {
+                parivartya e2: u8 = data[i + 1];
                 yadi (e2 == 110) { v = 10; i = i + 2; cl = cl + 2; }
                 anyatha yadi (e2 == 116) { v = 9; i = i + 2; cl = cl + 2; }
                 anyatha yadi (e2 == 114) { v = 13; i = i + 2; cl = cl + 2; }
                 anyatha yadi (e2 == 48) { v = 0; i = i + 2; cl = cl + 2; }
-                anyatha yadi (e2 == 120 && i + 3 < n) {
+                anyatha yadi (e2 == 92 || e2 == 39 || e2 == 34) { v = e2 as purnanka; i = i + 2; cl = cl + 2; }
+                anyatha yadi (e2 == 120 && i + 3 < n
+                    && ((data[i + 2] >= 48 && data[i + 2] <= 57) || (data[i + 2] >= 97 && data[i + 2] <= 102) || (data[i + 2] >= 65 && data[i + 2] <= 70))
+                    && ((data[i + 3] >= 48 && data[i + 3] <= 57) || (data[i + 3] >= 97 && data[i + 3] <= 102) || (data[i + 3] >= 65 && data[i + 3] <= 70))) {
                     v = (lx_hex(data[i + 2]) * 16) + lx_hex(data[i + 3]);
                     i = i + 4; cl = cl + 4;
                 }
-                anyatha { v = e2 as purnanka; i = i + 2; cl = cl + 2; }
+                anyatha yadi (e2 == 120) {
+                    yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séquence d'échappement inconnue '\\x' dans un littéral caractère"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                    i = n;
+                }
+                anyatha {
+                    yadi (lex_err_msg.dairghyam() == 0) {
+                        parivartya eclen: purnanka = lx_char_len(e2);
+                        yadi (i + 1 + eclen > n) { eclen = n - i - 1; }
+                        lex_err_msg = "Séquence d'échappement inconnue '\\" + data[i + 1..i + 1 + eclen] + "' dans un littéral caractère";
+                        lex_err_line = 1; lex_err_col = 1; lex_err_off = 0;
+                    }
+                    i = n;
+                }
             }
-            anyatha yadi (i < n) { v = data[i] as purnanka; i = i + 1; cl = cl + 1; }
-            yadi (i < n && data[i] == 39) { i = i + 1; cl = cl + 1; }
+            anyatha yadi (data[i] == 92) {
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Séquence d'échappement inconnue '\\' dans un littéral caractère"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                i = n;
+            }
+            anyatha yadi (data[i] >= 128) {
+                parivartya clen4: purnanka = lx_char_len(data[i]);
+                yadi (i + clen4 > n) { clen4 = n - i; }
+                yadi (lex_err_msg.dairghyam() == 0) { lex_err_msg = "Littéral caractère : un seul caractère ASCII, ou une séquence d'échappement (trouvé '" + data[i..i + clen4] + "')"; lex_err_line = 1; lex_err_col = 1; lex_err_off = 0; }
+                i = n;
+            }
+            anyatha { v = data[i] as purnanka; i = i + 1; cl = cl + 1; }
+            yadi (lex_err_msg.dairghyam() == 0) {
+                yadi (i >= n) {
+                    lex_err_msg = "Littéral caractère non terminé";
+                    lex_err_line = 1; lex_err_col = 1; lex_err_off = 0;
+                }
+                anyatha yadi (data[i] == 39) { i = i + 1; cl = cl + 1; }
+                anyatha {
+                    lex_err_msg = "Littéral caractère : attendu '" + "'' fermant";
+                    lex_err_line = 1; lex_err_col = 1; lex_err_off = 0;
+                }
+            }
             kind.yojaya(2); start.yojaya(s0); end.yojaya(i);
             tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(v); strs.yojaya(s0);
         }
@@ -554,6 +628,16 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         yadi (hv >= 0) { ndig_h = ndig_h + 1; }
                         i = i + 1; cl = cl + 1;
                     }
+                }
+                yadi (ovf_h && lex_err_msg.dairghyam() == 0) {
+                    parivartya hexdigits: vakyam = "";
+                    parivartya hi2: purnanka = s0 + 2;
+                    yavat (hi2 < i) {
+                        yadi (data[hi2] != 95) { hexdigits = hexdigits + data[hi2..hi2 + 1]; }
+                        hi2 = hi2 + 1;
+                    }
+                    lex_err_msg = "Littéral hexadécimal '0x" + hexdigits + "' hors limites (maximum 0xFFFFFFFFFFFFFFFF)";
+                    lex_err_line = 1; lex_err_col = 1; lex_err_off = 0;
                 }
                 parivartya vk_h: purnanka = 2;
                 yadi (ovf_h || acc_h > (9223372036854775807 as u64)) { vk_h = 3; }
@@ -643,6 +727,10 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                         }
                         anyatha { done_e = satyam; }
                     }
+                    yadi (txt.dairghyam() - snap_e == 0 && lex_err_msg.dairghyam() == 0) {
+                        lex_err_msg = "Littéral numérique invalide '" + txt[0..txt.dairghyam()] + "' : exposant sans chiffres";
+                        lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+                    }
                 }
                 yadi (isfloat) {
                     yadi (lex_err_msg.dairghyam() == 0 && lx_float_overflow(txt)) {
@@ -653,6 +741,10 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                     kind.yojaya(5); start.yojaya(s0); end.yojaya(i);
                     tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
                 } anyatha {
+                    yadi (ovf && lex_err_msg.dairghyam() == 0) {
+                        lex_err_msg = "Littéral entier '" + txt[0..txt.dairghyam()] + "' hors limites (maximum 18446744073709551615)";
+                        lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+                    }
                     parivartya vk2: purnanka = 2;
                     yadi (ovf || acc > (9223372036854775807 as u64)) { vk2 = 3; }
                     yadi (acc == (9223372036854775807 as u64) + (1 as u64) && !ovf) { vk2 = 4; }
@@ -759,7 +851,11 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 kind.yojaya(code); start.yojaya(s0); end.yojaya(i);
                 tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             } anyatha {
-                i = i + lx_char_len(b); cl = cl + 1;
+                yadi (lex_err_msg.dairghyam() == 0) {
+                    lex_err_msg = "Caractère non reconnu '" + data[s0..s0 + lx_char_len(b)] + "'";
+                    lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
+                }
+                i = n;
             }
         }
     }
