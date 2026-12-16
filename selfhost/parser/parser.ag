@@ -1030,7 +1030,9 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
             parivartya start2: purnanka = i;
             yavat (i < n && (lx_alpha(data[i]) || lx_digit(data[i])) && !(data[i] == 224 && i + 2 < n && data[i + 1] == 165 && (data[i + 2] == 164 || data[i + 2] == 165))) {
                 mana wb: u8 = data[i];
-                i = i + lx_char_len(wb);
+                parivartya wstep: purnanka = lx_char_len(wb);
+                yadi (i + wstep > n) { wstep = n - i; }
+                i = i + wstep;
                 cl = cl + 1;
             }
             mana word: vakyam = data[start2..i];
@@ -1120,7 +1122,9 @@ karyam lx_lex_table(data: shreni[u8]) -> Jetons {
                 tline.yojaya(l0); tcol.yojaya(c0); tval.yojaya(-1); strs.yojaya(s0);
             } anyatha {
                 yadi (lex_err_msg.dairghyam() == 0) {
-                    lex_err_msg = "Caractère non reconnu '" + data[s0..s0 + lx_char_len(b)] + "'";
+                    parivartya uclen: purnanka = lx_char_len(b);
+                    yadi (s0 + uclen > n) { uclen = n - s0; }
+                    lex_err_msg = "Caractère non reconnu '" + data[s0..s0 + uclen] + "'";
                     lex_err_line = l0; lex_err_col = c0; lex_err_off = s0;
                 }
                 i = n;
