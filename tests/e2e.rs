@@ -431,7 +431,8 @@ fn check_panic_case(src: &Path, work: &Path) -> Vec<String> {
 /// not found` (ld macOS, le nom s'intercale entre les deux mots). Dans ce
 /// cas le programme du corpus est sauté, pas compté comme échec.
 fn missing_library(report: &str) -> bool {
-    report.contains("cannot find -l") || (report.contains("library") && report.contains("not found"))
+    report.contains("cannot find -l")
+        || (report.contains("library") && report.contains("not found"))
 }
 
 fn check_fail_case(src: &Path) -> Vec<String> {
