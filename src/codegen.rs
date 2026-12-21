@@ -6930,11 +6930,20 @@ impl CodeGen {
             (len, obj_val.clone())
         } else if let Some(cap) = bounded_cap {
             // Borné : en-tête en place, jamais de recopie ; panic si pleine.
+            // `len` négatif ne doit jamais arriver (les gardes de `resize`
+            // l'interdisent) ; la comparaison signée seule suffirait à
+            // l'interdire, mais défendre ici aussi `len < 0` verrouille la
+            // classe entière : le GEP d'écriture plus bas n'est PAS vérifié
+            // et un en-tête incohérent deviendrait une écriture arbitraire.
             let len = self.bounded_header_len(&obj_val, &obj_ty, out);
             let over = self.new_reg();
             out.push_str(&format!("  {} = icmp sge i64 {}, {}\n", over, len, cap));
+            let neg = self.new_reg();
+            out.push_str(&format!("  {} = icmp slt i64 {}, 0\n", neg, len));
+            let bad = self.new_reg();
+            out.push_str(&format!("  {} = or i1 {}, {}\n", bad, over, neg));
             self.emit_panic_if(
-                &over,
+                &bad,
                 "push (योजय) : capacité du tableau borné dépassée",
                 out,
             );
@@ -7081,9 +7090,15 @@ impl CodeGen {
                     return Ok((obj_val.clone(), obj_ty.clone()));
                 }
                 _ => {
-                    // resize : borné par la capacité runtime.
+                    // resize : borné par la capacité runtime. Garde négatif
+                    // identique à la voie `T[..k]` ci-dessous (un `n < 0`
+                    // empoisonnerait l'en-tête, puis les push écriraient
+                    // hors du stockage).
                     let (n_raw, n_ty) = self.generate_expr(&args[0], locals, out)?;
                     let n = self.emit_convert(&n_raw, &n_ty, &Type::Int(IntKind::I64), out)?;
+                    let neg = self.new_reg();
+                    out.push_str(&format!("  {} = icmp slt i64 {}, 0\n", neg, n));
+                    self.emit_panic_if(&neg, "resize : nouvelle longueur négative", out);
                     let cap_reg = self.dyn_header_cap(&obj_val, out);
                     let over = self.new_reg();
                     out.push_str(&format!("  {} = icmp sgt i64 {}, {}\n", over, n, cap_reg));
@@ -7169,6 +7184,14 @@ impl CodeGen {
                     // resize
                     let (n_raw, n_ty) = self.generate_expr(&args[0], locals, out)?;
                     let n = self.emit_convert(&n_raw, &n_ty, &Type::Int(IntKind::I64), out)?;
+                    // Un `n` négatif passerait le garde de capacité et
+                    // empoisonnerait l'en-tête (`len` négatif) : tout push
+                    // ultérieur écrirait hors du stockage (GEP à index
+                    // négatif, sans panic). Même garde que le runtime pour
+                    // les श्रेणी (`agni_array_set_len`).
+                    let neg = self.new_reg();
+                    out.push_str(&format!("  {} = icmp slt i64 {}, 0\n", neg, n));
+                    self.emit_panic_if(&neg, "resize : nouvelle longueur négative", out);
                     let over = self.new_reg();
                     out.push_str(&format!("  {} = icmp sgt i64 {}, {}\n", over, n, cap));
                     self.emit_panic_if(

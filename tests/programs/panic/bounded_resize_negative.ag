@@ -1,0 +1,10 @@
+// Revue du 21/12 (C2) — `resize` sur `T[..k]` ne vérifiait que la
+// capacité (`icmp sgt n, cap`) : un `n` négatif passait, empoisonnait
+// l'en-tête (`len` négatif), puis tout `push` écrivait hors du stockage
+// par GEP à index négatif, sans panic. Garde `n < 0` ajouté.
+karyam mukhyam() -> purnanka {
+    parivartya a: purnanka[..4] = [1, 2] ;
+    a.resize(-2) ;
+    mudraya("%ld\n", a.dairghyam()) ;
+    pratigaccha 0 ;
+}

@@ -1,0 +1,9 @@
+// Revue du 21/12 (C2) — même garde pour la voie `T[..]` (capacité
+// runtime) : `resize` négatif empoisonnait l'en-tête puis les `push`
+// écrivaient hors du stockage sans panic.
+karyam mukhyam() -> purnanka {
+    parivartya b: purnanka[..6] = [4, 5] ;
+    b.resize(-2) ;
+    mudraya("%ld\n", b.dairghyam()) ;
+    pratigaccha 0 ;
+}
