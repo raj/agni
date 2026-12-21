@@ -1185,12 +1185,33 @@ fn build(
         let llc_bin_probe = find_llc()?;
         let opt_bin = find_opt_tool(&llc_bin_probe)?;
         let opt_path = tmp.path().join("module.opt.ll");
+        // Les LLVM récents ont retiré `-Os`/`-Oz` de `opt` (« Use O2 in
+        // conjunction with the optsize attribute instead ») : le codegen
+        // n'émet pas d'attribut `optsize`, donc le repli `-O2` ne perd que
+        // le choix du pipeline de passes, rien de sémantique. Ancien LLVM :
+        // le drapeau d'origine fonctionne. Sonde sur le module réel,
+        // sans écriture (`-disable-output`).
+        let flag = match opt.opt_flag() {
+            f @ ("-Os" | "-Oz") => {
+                let probe = Command::new(&opt_bin)
+                    .arg(f)
+                    .arg("-disable-output")
+                    .arg(&ll_path)
+                    .stdin(Stdio::null())
+                    .output();
+                match probe {
+                    Ok(p) if p.status.success() => f,
+                    _ => "-O2",
+                }
+            }
+            f => f,
+        };
         run_tool(
             Command::new(&opt_bin)
                 // `-S` : `opt` écrit sinon du bitcode, et `--emit-llvm`
                 // publierait un fichier binaire.
                 .arg("-S")
-                .arg(opt.opt_flag())
+                .arg(flag)
                 .arg(&ll_path)
                 .arg("-o")
                 .arg(&opt_path),
@@ -1469,7 +1490,10 @@ pub fn exit_code_for(status: &ExitStatus) -> (i32, Option<String>) {
     (1, Some("programme terminé de façon anormale".to_string()))
 }
 
-/// Nom symbolique des signaux courants.
+/// Nom symbolique des signaux courants. Utilisé uniquement par le chemin
+/// Unix de `exit_code_for` (les codes de sortie Windows sont toujours
+/// explicites, jamais des signaux).
+#[cfg(unix)]
 fn signal_name(sig: i32) -> Option<&'static str> {
     // Numéros communs à Linux et aux BSD/macOS.
     let common = match sig {
@@ -1530,6 +1554,9 @@ impl TempDir {
                 now_nanos(),
                 n
             ));
+            // `mode` n'existe que sous Unix : hors Unix, `builder` n'a pas
+            // besoin d'être mutable.
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {

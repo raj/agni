@@ -441,7 +441,6 @@ fn format_lockfile(entries: &BTreeMap<String, String>) -> Result<String, String>
 /// Le fichier d'étape est posé en mode 0600, cohérent avec `write_file_atomic`
 /// de `main.rs` : le verrou ne devient jamais mondial par défaut.
 fn write_lockfile(path: &Path, entries: &BTreeMap<String, String>) -> Result<(), String> {
-    use std::io::Write;
     let content = format_lockfile(entries)?;
     let parent = path
         .parent()
@@ -453,6 +452,7 @@ fn write_lockfile(path: &Path, entries: &BTreeMap<String, String>) -> Result<(),
     // `write_file_atomic` de `main.rs`).
     #[cfg(unix)]
     {
+        use std::io::Write as _;
         use std::os::unix::fs::OpenOptionsExt;
         std::fs::OpenOptions::new()
             .write(true)

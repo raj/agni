@@ -2778,6 +2778,10 @@ mod tests {
         // dont la déclaration pointe dans l'autre document ouvert.
         let dir = std::env::temp_dir().join(format!("agnic-lsp-const-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        // macOS : /var/folders est un lien vers /private/var — le LSP
+        // publie des URI canoniques (cf. `uri_for_source`), le test doit
+        // construire son attente sur le chemin réel.
+        let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
         let lib_uri = format!("file://{}/lib.ag", dir.display());
         std::fs::write(dir.join("lib.ag"), "nityam compteur: purnanka = 41;\n").unwrap();
         let main_uri = format!("file://{}/main.ag", dir.display());
