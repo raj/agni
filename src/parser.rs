@@ -3705,6 +3705,11 @@ impl Parser {
                             if !self.match_token(&TokenKind::Comma) {
                                 break;
                             }
+                            // Virgule finale acceptée (`a.m(x,)`), comme
+                            // dans `parse_call_args`.
+                            if self.check(&TokenKind::RParen) {
+                                break;
+                            }
                         }
                     }
                     self.expect(
@@ -3741,6 +3746,11 @@ impl Parser {
                     loop {
                         args.push(self.parse_expr(0)?);
                         if !self.match_token(&TokenKind::Comma) {
+                            break;
+                        }
+                        // Virgule finale acceptée (`(f)(x,)`), comme dans
+                        // `parse_call_args`.
+                        if self.check(&TokenKind::RParen) {
                             break;
                         }
                     }
@@ -3815,10 +3825,14 @@ impl Parser {
     }
 
     /// Tente `(params) => corps` (P2 vague 6) avec retour-arrière complet
-    /// en cas d'échec (expression parenthésée ordinaire).
-    fn try_parse_lambda(&mut self) -> Option<ExprKind> {
+    /// en cas d'échec (expression parenthésée ordinaire). Exception : une
+    /// erreur d'imbrication trop profonde est PROPAGÉE, pas avalée — sinon
+    /// le reparse en expression parenthésée produisait un diagnostic
+    /// trompeur (« attendu ';' … trouvé => ») à la place de la vraie cause.
+    fn try_parse_lambda(&mut self) -> Result<Option<ExprKind>, Diag> {
         let saved_pos = self.pos;
         let saved_pending = self.pending_tok.clone();
+        let saved_depth = self.depth;
         // Le '(' est déjà consommé par l'appelant (bras LParen).
         let attempt = (|| -> Result<ExprKind, Diag> {
             let mut dummy_tp = Vec::new();
@@ -3837,11 +3851,16 @@ impl Parser {
             })
         })();
         match attempt {
-            Ok(kind) => Some(kind),
-            Result::Err(_) => {
+            Ok(kind) => Ok(Some(kind)),
+            Result::Err(e) => {
                 self.pos = saved_pos;
                 self.pending_tok = saved_pending;
-                None
+                self.depth = saved_depth;
+                if e.to_string().contains("imbrication trop profonde") {
+                    Err(e)
+                } else {
+                    Ok(None)
+                }
             }
         }
     }
@@ -3923,6 +3942,10 @@ impl Parser {
                     loop {
                         args.push(self.parse_expr(0)?);
                         if !self.match_token(&TokenKind::Comma) {
+                            break;
+                        }
+                        // Virgule finale acceptée (`मुद्रय("%d", x,)`).
+                        if self.check(&TokenKind::RParen) {
                             break;
                         }
                     }
@@ -4022,7 +4045,8 @@ impl Parser {
                 }
             }
             TokenKind::LParen => {
-                if let Some(lambda) = self.try_parse_lambda() {
+                let lambda = self.try_parse_lambda()?;
+                if let Some(lambda) = lambda {
                     return Ok(lambda);
                 }
                 let inner = self.parse_expr(0)?;
@@ -4201,6 +4225,11 @@ impl Parser {
                 if !self.match_token(&TokenKind::Comma) {
                     break;
                 }
+                // Virgule finale acceptée (`f(a,)`), cohérente avec les
+                // littéraux de tableau et l'instanciation de रूपम्.
+                if self.check(&TokenKind::RParen) {
+                    break;
+                }
             }
         }
         self.expect(&TokenKind::RParen, "attendu ')' après les arguments")?;
@@ -4231,6 +4260,17 @@ impl Parser {
                     if self.check(&TokenKind::RBrace) {
                         break;
                     }
+                    // Deux champs sans séparateur (`Pt { x: 1 y: 2 }`) sont
+                    // une erreur — comme dans les appels (`parse_call_args`).
+                    let tok = self.peek().clone();
+                    return Err(format!(
+                        "Erreur de syntaxe à {}:{} : attendu ',' entre les champs de '{}' (ou '}}' pour fermer l'instanciation)",
+                        tok.line, tok.col, name
+                    ));
+                }
+                // Virgule finale acceptée (`Pt { x: 1, }`).
+                if self.check(&TokenKind::RBrace) {
+                    break;
                 }
             }
         }
@@ -5952,5 +5992,75 @@ mod tests {
             prog2.functions[0].body[0].kind(),
             StatementKind::VarDecl { init, .. } if matches!(init.kind(), ExprKind::CallValue { .. })
         ));
+    }
+
+    // --- Revue du 21/12 : virgules finales, séparateur de struct, profondeur lambda ---
+
+    /// Analyse un programme complet sur un thread à grande pile (cf.
+    /// `expr_of`).
+    fn program_of(code: &str) -> Result<Program, Diag> {
+        let code = code.to_string();
+        std::thread::Builder::new()
+            .stack_size(256 * 1024 * 1024)
+            .spawn(move || {
+                let tokens = crate::lexer::Lexer::new(&code).tokenize()?;
+                Parser::new(tokens).parse_program()
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn test_trailing_commas_accepted_in_calls() {
+        // Appel direct, méthode, mudraya, init de struct : la virgule
+        // finale est acceptée, cohérente avec les littéraux de tableau.
+        for src in [
+            "karyam somme(u: purnanka, v: purnanka) -> purnanka { pratigaccha u + v ; }\
+             karyam m() -> purnanka { mana a = somme(1, 2,) ; pratigaccha a ; }",
+            "karyam m() -> purnanka { mana a = [1] ; a.yojaya(2,) ; pratigaccha 0 ; }",
+            "karyam m() -> purnanka { mudraya(\"%d\\n\", 1,) ; pratigaccha 0 ; }",
+            "rupam Pt { x: purnanka, y: purnanka }\
+             karyam m() -> purnanka { mana p = Pt { x: 1, y: 2, } ; pratigaccha p.x ; }",
+        ] {
+            let r = program_of(src);
+            assert!(
+                r.is_ok(),
+                "virgule finale refusée : {}\n{:#}",
+                src,
+                r.unwrap_err()
+            );
+        }
+    }
+
+    #[test]
+    fn test_missing_field_separator_is_rejected() {
+        // `Pt { x: 1 y: 2 }` était accepté silencieusement : la virgule
+        // manquante doit être une erreur (cohérent avec les appels).
+        let r = program_of(
+            "rupam Pt { x: purnanka, y: purnanka }\
+             karyam m() -> purnanka { mana p = Pt { x: 1 y: 2 } ; pratigaccha p.x ; }",
+        );
+        let err = r.expect_err("champs sans séparateur acceptés");
+        assert!(
+            err.to_string().contains("entre les champs"),
+            "message sans la cause réelle : {}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_lambda_backtrack_propagates_nesting_error() {
+        // `(x) => <1100 niveaux>` : l'erreur d'imbrication doit être
+        // propagée telle quelle, pas remplacée par le diagnostic du reparse
+        // en expression parenthésée (« attendu ';' … trouvé => »).
+        let deep = "(x) => ".to_string() + &"(".repeat(1100) + "x" + &")".repeat(1100);
+        let src = format!("karyam m() -> purnanka {{ parivartya r = {deep} ; pratigaccha 0 ; }}");
+        let err = program_of(&src).expect_err("profondeur maximale acceptée");
+        assert!(
+            err.to_string().contains("imbrication trop profonde"),
+            "vraie cause masquée : {}",
+            err
+        );
     }
 }
