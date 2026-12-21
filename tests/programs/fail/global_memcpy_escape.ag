@@ -1,0 +1,11 @@
+// Revue du 21/12 (C1) — `memcpy` vers une globale sautait la garde
+// d'échappement (destination absente de `env.vars` → `dest_decl` vide) ;
+// la globale est désormais traitée comme stockage de niveau 0.
+global parivartya G: shreni[purnanka?] = [] ;
+karyam f() -> purnanka {
+    parivartya local: purnanka = 42 ;
+    mana arr: shreni[purnanka?] = [&local] ;
+    memcpy(G, arr) ;
+    pratigaccha 0 ;
+}
+karyam mukhyam() -> purnanka { pratigaccha f() ; }

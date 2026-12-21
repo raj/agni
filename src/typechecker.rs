@@ -5137,7 +5137,17 @@ impl TypeChecker {
             ExprKind::Variable(v) => Ok(match env.vars.get(v) {
                 Some(info) if matches!(info.ty, Type::Ref { .. }) => info.prov.top,
                 Some(info) => info.decl,
-                None => env.level,
+                // Une globale n'est pas dans `env.vars` (les fonctions ne
+                // portent que leurs locales) : son stockage vit pendant tout
+                // le programme, niveau 0 — pas le niveau courant. Sans cela,
+                // les gardes `v.dies && c == 0` et `v.hi > c` de `store_check`
+                // ne se déclenchaient jamais pour une écriture dans le
+                // contenu d'une globale (échappement de `&local` par
+                // `G.champ .= &local`, push dans un champ de globale…).
+                None => match self.global_varinfo(v, cx)? {
+                    Some(_) => 0,
+                    None => env.level,
+                },
             }),
             ExprKind::Idam => Ok(0),
             // Champ रूपम् embarqué par valeur : même stockage que l'objet.
@@ -5188,10 +5198,8 @@ impl TypeChecker {
         cx: &mut FnCtx,
     ) -> Result<bool, Diag> {
         Ok(match place.kind() {
-            ExprKind::Variable(v) => env
-                .vars
-                .get(v)
-                .map(|i| {
+            ExprKind::Variable(v) => match env.vars.get(v) {
+                Some(i) => {
                     if matches!(i.ty, Type::Ref { .. }) {
                         // Une référence vise le stockage de sa cible : le
                         // dépôt est celui de sa racine (provenance mémorisée),
@@ -5200,8 +5208,11 @@ impl TypeChecker {
                     } else {
                         i.decl >= 1
                     }
-                })
-                .unwrap_or(true),
+                }
+                // Une globale n'est pas dans `env.vars` : son stockage survit
+                // au retour (niveau 0), on peut rendre `&globale`.
+                None => self.global_varinfo(v, cx)?.is_none(),
+            },
             ExprKind::Idam => false,
             ExprKind::FieldAccess { object, .. } => self.place_dies_at_return(object, env, cx)?,
             ExprKind::IndexAccess { array, .. } => self.container_dies_at_return(array, env, cx)?,
@@ -5233,7 +5244,28 @@ impl TypeChecker {
                                 | Type::Shunyam
                         )
                 }
-                None => false,
+                // Une globale immuable de type scalaire : `&G` est une
+                // `const T&`, comme pour une locale (une référence ne doit
+                // pas contourner मान). Le contenu composite reste modifiable.
+                None => match self.global_varinfo(v, cx)? {
+                    Some(info) => {
+                        !info.mutable
+                            && !matches!(
+                                info.ty,
+                                Type::Custom(_)
+                                    | Type::FixedArray(_, _)
+                                    | Type::BoundedArray(_, _)
+                                    | Type::FrozenArray(_)
+                                    | Type::DynBoundedArray(_)
+                                    | Type::VarintArray(_)
+                                    | Type::GrowShrinkArray(_)
+                                    | Type::Shreni(_)
+                                    | Type::Tuple(_)
+                                    | Type::Shunyam
+                            )
+                    }
+                    None => false,
+                },
             },
             ExprKind::Idam => false,
             // La constance se propage le long de l'emplacement : une
@@ -11032,7 +11064,10 @@ ExprKind::ArrayLit(elements) => {
                             }
                             let _decl = if is_bounded {
                                 env.vars.get(obj_name).map(|i| i.decl).ok_or_else(|| {
-                                    format!("Erreur interne : '{}' introuvable", obj_name)
+                                    format!(
+                                        "Erreur de typage : '{}' ne s'applique pas à la globale '{}' : recopiez-la dans une variable locale, rétrécissez la copie, puis réaffectez la globale",
+                                        method, obj_name
+                                    )
                                 })?
                             } else {
                                 env.vars
@@ -11107,7 +11142,10 @@ ExprKind::ArrayLit(elements) => {
                             }
                             let decl = if is_bounded {
                                 env.vars.get(obj_name).map(|i| i.decl).ok_or_else(|| {
-                                    format!("Erreur interne : '{}' introuvable", obj_name)
+                                    format!(
+                                        "Erreur de typage : `योजय` (push) ne s'applique pas à la globale '{}' : recopiez-la dans une variable locale, étendez la copie, puis réaffectez la globale",
+                                        obj_name
+                                    )
                                 })?
                             } else {
                                 env.vars
@@ -11123,11 +11161,15 @@ ExprKind::ArrayLit(elements) => {
                             };
                             // Le push sur une variable croissante locale écrit
                             // sur SA pile, qui vit au niveau de la variable.
+                            // La marque `dies` de la valeur poussée doit
+                            // survivre à l'absorption : sinon un `&local` qui
+                            // meurt à la fin du bloc peut être rangé sans
+                            // garde dans un objet de niveau 0 (globale).
                             let new_prov = Prov {
                                 hi: decl.max(obj_prov.hi).max(xp.hi),
                                 top: decl,
                                 all: decl.min(obj_prov.all).min(xp.all),
-                                dies: obj_prov.dies,
+                                dies: obj_prov.dies || xp.dies,
                             };
                             // L'élément poussé doit survivre au niveau de la
                             // variable (sa pile propre ne le protège pas des
@@ -11172,12 +11214,14 @@ ExprKind::ArrayLit(elements) => {
                                 ));
                             }
                             // Un champ de रूपम् vit sur la pile commune : son
-                            // résultat vit au niveau courant.
+                            // résultat vit au niveau courant. La marque `dies`
+                            // de la valeur poussée est conservée (voir le bras
+                            // Variable ci-dessus).
                             let new_prov = Prov {
                                 hi: level.max(obj_prov.hi).max(xp.hi),
                                 top: level,
                                 all: level.min(obj_prov.all).min(xp.all),
-                                dies: obj_prov.dies,
+                                dies: obj_prov.dies || xp.dies,
                             };
                             let c = self.place_storage(inner, env, cx)?;
                             let value_root =
@@ -11635,7 +11679,13 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         if let Some(root) = Self::place_root(&args[0]) {
-            let dest_decl = env.vars.get(&root).map(|i| i.decl);
+            // Une globale n'est pas dans `env.vars` : son stockage est de
+            // niveau 0, la garde d'échappement s'applique aussi (`memcpy`
+            // copie les éléments, donc les références qu'ils portent).
+            let dest_decl = match env.vars.get(&root).map(|i| i.decl) {
+                Some(decl) => Some(decl),
+                None => self.global_varinfo(&root, cx)?.map(|_| 0),
+            };
             self.check_not_captured(&Some(root), env, "memcpy (écriture)")?;
             if let Some(decl) = dest_decl {
                 let v = self.mask(&selem, src_prov);
@@ -11679,7 +11729,13 @@ ExprKind::ArrayLit(elements) => {
             ));
         }
         if let Some(root) = Self::place_root(&args[0]) {
-            let dest_decl = env.vars.get(&root).map(|i| i.decl);
+            // Une globale n'est pas dans `env.vars` : son stockage est de
+            // niveau 0, la garde d'échappement s'applique aussi (voir
+            // `check_memcpy`).
+            let dest_decl = match env.vars.get(&root).map(|i| i.decl) {
+                Some(decl) => Some(decl),
+                None => self.global_varinfo(&root, cx)?.map(|_| 0),
+            };
             self.check_not_captured(&Some(root), env, "memset (écriture)")?;
             if let Some(decl) = dest_decl {
                 let v = self.mask(&elem, val_prov);
@@ -13458,6 +13514,117 @@ mod tests {
         "#,
         );
         assert!(push.is_err(), "push sur tranche accepté");
+    }
+
+    /// Les globales sont du stockage de niveau 0 : écrire une référence
+    /// locale dans leur contenu est un échappement (refus), rendre
+    /// `&globale` est légitime (accepté), et `&G` sur une scalaire immuable
+    /// donne une `const T&`.
+    #[test]
+    fn test_global_storage_is_level_zero() {
+        // `G.champ .= &local` : échappement refusé (le stockage de la globale
+        // survit au retour de f, la référence ne le peut pas).
+        let store = parse_and_check(
+            r#"
+        rupam Noeud { v: purnanka? }
+        global parivartya G: Noeud = Noeud { v: null } ;
+        karyam f() -> purnanka {
+            parivartya local: purnanka = 42 ;
+            G.v .= &local ;
+            pratigaccha 0 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#,
+        );
+        let err = store.expect_err("échappement vers champ de globale accepté");
+        assert!(
+            err.to_string()
+                .contains("référence un stockage local à la fonction"),
+            "message champ de globale : {}",
+            err
+        );
+
+        // Push d'une référence locale dans une श्रेणी champ de globale : refusé.
+        let push = parse_and_check(
+            r#"
+        rupam Sac { refs: shreni[purnanka?] }
+        global parivartya S: Sac = Sac { refs: [] } ;
+        karyam f() -> purnanka {
+            parivartya local: purnanka = 42 ;
+            S.refs.yojaya(&local) ;
+            pratigaccha 0 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#,
+        );
+        assert!(
+            push.is_err(),
+            "push de référence locale dans une globale accepté"
+        );
+
+        // Rendre `&globale` : légitime, le stockage vit tout le programme.
+        let ret = parse_and_check(
+            r#"
+        rupam Point { x: purnanka, y: purnanka }
+        global parivartya Origine: Point = Point { x: 0, y: 0 } ;
+        karyam get_ref() -> Point& { pratigaccha &Origine ; }
+        karyam mukhyam() -> purnanka {
+            get_ref().x = 3 ;
+            pratigaccha Origine.x ;
+        }
+        "#,
+        );
+        assert!(ret.is_ok(), "rendre &globale refusé : {}", ret.unwrap_err());
+
+        // Élément d'un tableau fixe global : même règle de survie.
+        let fixed = parse_and_check(
+            r#"
+        global parivartya T: purnanka[4] = [0, 0, 0, 0] ;
+        karyam f() -> purnanka {
+            parivartya local: purnanka = 42 ;
+            T[0] .= &local ;
+            pratigaccha 0 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#,
+        );
+        assert!(
+            fixed.is_err(),
+            "échappement vers élément de tableau global accepté"
+        );
+
+        // Une locale peut toujours recevoir une référence locale d'elle-même :
+        // rien n'a changé pour les variables dans `env.vars`.
+        let local_ok = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            parivartya x: purnanka = 1 ;
+            parivartya r: purnanka& = &x ;
+            pratigaccha 0 ;
+        }
+        "#,
+        );
+        assert!(local_ok.is_ok(), "{}", local_ok.unwrap_err());
+
+        // `&G` sur une scalaire globale immuable : `const T&`, écriture
+        // au travers refusée (une référence ne contourne pas मान).
+        let konst = parse_and_check(
+            r#"
+        global mana K: purnanka = 7 ;
+        karyam f() -> purnanka {
+            parivartya r: purnanka& = &K ;
+            r = 8 ;
+            pratigaccha K ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f() ; }
+        "#,
+        );
+        let konst_err = konst.expect_err("écriture au travers de &G scalaire immuable acceptée");
+        assert!(
+            konst_err.to_string().contains("const"),
+            "message &G scalaire immuable : {}",
+            konst_err
+        );
     }
 
     #[test]

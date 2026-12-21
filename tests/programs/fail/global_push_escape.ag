@@ -1,0 +1,12 @@
+// Revue du 21/12 (C1) — même échappement au travers du push `योजय` : la
+// marque `dies` de la valeur poussée est désormais conservée dans la
+// provenance résultante, donc un `&local` rangé dans un champ de globale
+// est refusé.
+rupam Sac { refs: shreni[purnanka?] }
+global parivartya S: Sac = Sac { refs: [] } ;
+karyam f() -> purnanka {
+    parivartya local: purnanka = 42 ;
+    S.refs.yojaya(&local) ;
+    pratigaccha 0 ;
+}
+karyam mukhyam() -> purnanka { pratigaccha f() ; }

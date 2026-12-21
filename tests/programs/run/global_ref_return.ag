@@ -1,0 +1,23 @@
+// Revue du 21/12 — une globale est du stockage de niveau 0 : rendre
+// `&globale` est légitime, l'écriture au travers vise le stockage du
+// programme entier, et `&G` sur un scalaire immuable donne une `const T&`
+// (couvert côté refus par le corpus fail/). Le codegen doit produire
+// l'adresse statique du module pour une référence globale nue.
+rupam Point { x: purnanka, y: purnanka }
+global parivartya Origine: Point = Point { x: 0, y: 0 } ;
+global parivartya compteur: purnanka = 10 ;
+
+karyam prends_origine() -> Point& {
+    pratigaccha &Origine ;
+}
+karyam prends_compteur() -> purnanka& {
+    pratigaccha &compteur ;
+}
+karyam mukhyam() -> purnanka {
+    prends_origine().x = 3 ;
+    prends_origine().y = 4 ;
+    mana r: purnanka& = prends_compteur() ;
+    r = 41 ;
+    mudraya("%ld %ld %ld\n", Origine.x, Origine.y, compteur) ;
+    pratigaccha Origine.x + Origine.y + compteur ;
+}

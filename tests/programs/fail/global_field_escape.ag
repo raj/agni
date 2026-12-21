@@ -1,0 +1,12 @@
+// Revue du 21/12 (C1) — une globale est du stockage de niveau 0 : ranger une
+// référence vers une variable locale dans son contenu est un échappement.
+// Avant le fix, `place_storage` répondait `env.level` pour une globale et la
+// garde `v.dies && c == 0` ne se déclenchait jamais.
+rupam Noeud { v: purnanka? }
+global parivartya G: Noeud = Noeud { v: null } ;
+karyam f() -> purnanka {
+    parivartya local: purnanka = 42 ;
+    G.v .= &local ;
+    pratigaccha 0 ;
+}
+karyam mukhyam() -> purnanka { pratigaccha f() ; }

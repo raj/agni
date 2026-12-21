@@ -808,9 +808,41 @@ mod tests {
     #[test]
     fn display_ref_prints_pointee_exactly_once() {
         let pt = || Box::new(Type::Custom("Pt".to_string()));
-        assert_eq!(Type::Ref { pointee: pt(), is_const: true, optional: false }.to_string(), "const Pt&");
-        assert_eq!(Type::Ref { pointee: pt(), is_const: false, optional: false }.to_string(), "Pt&");
-        assert_eq!(Type::Ref { pointee: pt(), is_const: true, optional: true }.to_string(), "const Pt?");
-        assert_eq!(Type::Ref { pointee: pt(), is_const: false, optional: true }.to_string(), "Pt?");
+        assert_eq!(
+            Type::Ref {
+                pointee: pt(),
+                is_const: true,
+                optional: false
+            }
+            .to_string(),
+            "const Pt&"
+        );
+        assert_eq!(
+            Type::Ref {
+                pointee: pt(),
+                is_const: false,
+                optional: false
+            }
+            .to_string(),
+            "Pt&"
+        );
+        assert_eq!(
+            Type::Ref {
+                pointee: pt(),
+                is_const: true,
+                optional: true
+            }
+            .to_string(),
+            "const Pt?"
+        );
+        assert_eq!(
+            Type::Ref {
+                pointee: pt(),
+                is_const: false,
+                optional: true
+            }
+            .to_string(),
+            "Pt?"
+        );
     }
 }

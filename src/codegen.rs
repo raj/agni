@@ -3059,7 +3059,13 @@ impl CodeGen {
         match expr.kind() {
             ExprKind::Variable(name) => match locals.get(name) {
                 Some((slot, ty)) => Ok((slot.clone(), ty.clone())),
-                None => Err(Diag::error(format!("Variable non déclarée : '{}'", name))),
+                // Globale : l'adresse est l'emplacement statique du module
+                // (`@G`), qui vit pendant tout le programme. Sans ce repli,
+                // `&globale` passait le typage puis échouait au codegen.
+                None => match self.global_slot_addr(name, out)? {
+                    Some((slot, ty)) => Ok((slot, ty)),
+                    None => Err(Diag::error(format!("Variable non déclarée : '{}'", name))),
+                },
             },
             ExprKind::Idam => match locals.get(IDAM_NAMES[0]) {
                 Some((slot, ty)) => Ok((slot.clone(), ty.clone())),
