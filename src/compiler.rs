@@ -1260,6 +1260,11 @@ fn build(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    // Une étape nommée `.agnic-link-<pid>-<seq>.tmp` survit à un SIGKILL
+    // entre gcc et le rename : on balaie celles dont le pid porteur est mort
+    // (un pid vivant appartient peut-être à un build concurrent, on n'y
+    // touche pas).
+    purge_dead_link_stages(out_parent);
     let staged_bin = out_parent.join(format!(
         ".agnic-link-{}-{}.tmp",
         std::process::id(),
@@ -1280,6 +1285,38 @@ fn build(
     }
 
     Ok(())
+}
+
+/// Supprime les étapes d'édition de liens (`.agnic-link-<pid>-<seq>.tmp`)
+/// laissées au sol par des compilateurs morts (SIGKILL entre gcc et rename).
+/// Un pid absent de `/proc` est considéré mort ; le balayage est du meilleur
+/// effort (un échec de lecture de répertoire est ignoré).
+fn purge_dead_link_stages(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(".agnic-link-") else {
+            continue;
+        };
+        let Some(pid_str) = rest.split('-').next() else {
+            continue;
+        };
+        let Ok(pid) = pid_str.parse::<u32>() else {
+            continue;
+        };
+        if pid == std::process::id() {
+            continue;
+        }
+        if Path::new(&format!("/proc/{pid}")).exists() {
+            continue;
+        }
+        let _ = fs::remove_file(entry.path());
+    }
 }
 
 /// Exécute un outil externe (llc, gcc) en capturant sa sortie : rien n'est
@@ -2008,6 +2045,51 @@ fn is_executable(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trusted_cache_artifact_rejects_missing_empty_and_symlinks() {
+        // Revue du 21/12 : l'artefact de cache est exécuté/lié — un lien
+        // symbolique (même vers un binaire valide), un fichier vide ou
+        // absent ne doit pas être digne de confiance ; un fichier régulier
+        // du même utilisateur l'est.
+        let dir = std::env::temp_dir().join(format!(
+            "agnic-tca-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("reel");
+        fs::write(&target, b"MZ ou ELF, peu importe").unwrap();
+
+        assert!(
+            !trusted_cache_artifact(&dir.join("absent")),
+            "fichier absent"
+        );
+        assert!(!trusted_cache_artifact(&dir.join("reel.inexistant")));
+
+        let empty = dir.join("vide");
+        fs::write(&empty, b"").unwrap();
+        assert!(!trusted_cache_artifact(&empty), "fichier vide");
+
+        #[cfg(unix)]
+        {
+            let link = dir.join("lien");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            // `symlink_metadata` : le lien lui-même n'est pas un fichier
+            // régulier → refusé, même s'il vise un binaire valide.
+            assert!(!trusted_cache_artifact(&link), "lien symbolique");
+        }
+
+        assert!(
+            trusted_cache_artifact(&target),
+            "fichier régulier de l'utilisateur"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn opt_level_parsing() {

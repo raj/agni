@@ -499,5 +499,15 @@ fn write_file_atomic(file: &Path, content: &str) -> io::Result<()> {
 
     fs::rename(&guard.path, &target)?;
     guard.armed = false;
+    // Durabilité du rename lui-même : sans fsync du répertoire, un crash
+    // peut faire perdre le renommage (l'ancien fichier réapparaît, intact
+    // — pas de corruption, mais la mise à jour disparaît). Meilleur effort :
+    // certains systèmes de fichiers refusent l'ouverture de répertoires.
+    #[cfg(unix)]
+    if let Some(parent) = target.parent()
+        && let Ok(dir) = std::fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
     Ok(())
 }

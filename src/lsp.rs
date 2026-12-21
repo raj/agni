@@ -513,11 +513,16 @@ impl LspState {
             "initialize" => {
                 // Un second `initialize` est une requête invalide : la
                 // session est déjà établie (-32600, l'état est préservé).
+                // JSON-RPC interdit de répondre à une NOTIFICATION (sans
+                // `id`) : un second initialize sans id est simplement ignoré.
                 if self.initialized {
-                    return vec![invalid_request_response(
-                        id.unwrap_or(Value::Null),
-                        "requête invalide : le serveur est déjà initialisé",
-                    )];
+                    return match id {
+                        Some(id) => vec![invalid_request_response(
+                            id,
+                            "requête invalide : le serveur est déjà initialisé",
+                        )],
+                        None => Vec::new(),
+                    };
                 }
                 self.initialized = true;
                 respond(json!({

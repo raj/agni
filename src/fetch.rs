@@ -441,6 +441,7 @@ fn format_lockfile(entries: &BTreeMap<String, String>) -> Result<String, String>
 /// Le fichier d'étape est posé en mode 0600, cohérent avec `write_file_atomic`
 /// de `main.rs` : le verrou ne devient jamais mondial par défaut.
 fn write_lockfile(path: &Path, entries: &BTreeMap<String, String>) -> Result<(), String> {
+    use std::io::Write;
     let content = format_lockfile(entries)?;
     let parent = path
         .parent()
@@ -448,17 +449,34 @@ fn write_lockfile(path: &Path, entries: &BTreeMap<String, String>) -> Result<(),
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|e| format!("création de {parent:?} : {e}"))?;
     let stage = stage_path(parent, LOCKFILE_NAME);
-    if let Err(e) = fs::write(&stage, &content) {
-        let _ = fs::remove_file(&stage);
-        return Err(format!("écriture du verrou temporaire {stage:?} : {e}"));
-    }
+    // Créé directement en 0600 (zéro fenêtre mondiale, miroir de
+    // `write_file_atomic` de `main.rs`).
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = fs::set_permissions(&stage, fs::Permissions::from_mode(0o600)) {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&stage)
+            .and_then(|mut f| f.write_all(content.as_bytes()))
+            .map_err(|e| {
+                let _ = fs::remove_file(&stage);
+                format!("écriture du verrou temporaire {stage:?} : {e}")
+            })?;
+    }
+    #[cfg(not(unix))]
+    {
+        if let Err(e) = fs::write(&stage, &content) {
             let _ = fs::remove_file(&stage);
-            return Err(format!("permissions du verrou temporaire {stage:?} : {e}"));
+            return Err(format!("écriture du verrou temporaire {stage:?} : {e}"));
         }
+    }
+    // Durabilité : les données atteignent le disque avant que le verrou
+    // n'existe sous son nom final (un crash ne laisse qu'un ancien verrou
+    // intact, jamais un fichier partiel).
+    if let Ok(f) = std::fs::File::open(&stage) {
+        let _ = f.sync_all();
     }
     fs::rename(&stage, path).map_err(|e| {
         let _ = fs::remove_file(&stage);
