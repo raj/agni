@@ -99,8 +99,8 @@ pub fn mark_on_compiler_stack() {
 /// un [`Diag`] rendu par `f` s'y imprime avec ses extraits de code.
 ///
 /// Si la pile ne peut pas être réservée (mémoire virtuelle limitée), `f`
-/// s'exécute sur la pile du thread appelant. Une panique de `f` est
-/// relancée sur le thread appelant.
+/// s'exécute sur la pile du thread appelant, avec un avertissement sur
+/// stderr. Une panique de `f` est relancée sur le thread appelant.
 pub fn run_on_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     if on_compiler_stack() {
         return f();
@@ -129,7 +129,11 @@ pub fn run_on_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
             }
             Result::Err(payload) => std::panic::resume_unwind(payload),
         },
-        Result::Err(_) => {
+        Result::Err(e) => {
+            eprintln!(
+                "⚠ agni : impossible de réserver la pile dédiée au compilateur ({e}), \
+                 exécution sur la pile courante"
+            );
             let f = slot
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -341,9 +345,7 @@ impl Compiler {
         // binaire compilé.
         let cached = cached_run_bin(input_file, debug_checks);
         if let Some(bin) = cached.as_ref().filter(|p| {
-            p.is_file()
-                && fs::metadata(p).is_ok_and(|m| m.len() > 0)
-                && p.parent().is_some_and(|d| ensure_cache_dir(d).is_ok())
+            trusted_cache_artifact(p) && p.parent().is_some_and(|d| ensure_cache_dir(d).is_ok())
         }) {
             return Command::new(bin).args(args).status().map_err(|e| {
                 Diag::error(format!("Erreur lors de l'exécution du binaire : {}", e))
@@ -487,9 +489,14 @@ impl Compiler {
 /// rien de chargeable n'est trouvé.
 fn resolve_shared_object(soname: &str) -> Option<PathBuf> {
     fn is_elf(p: &Path) -> bool {
-        std::fs::read(p)
-            .map(|b| b.starts_with(&[0x7f, b'E', b'L', b'F']))
-            .unwrap_or(false)
+        // Seuls les 4 octets de magie sont lus : charger le `.so` entier
+        // serait inutilement coûteux (bibliothèques parfois volumineuses).
+        use std::io::Read as _;
+        let Ok(mut f) = fs::File::open(p) else {
+            return false;
+        };
+        let mut magic = [0u8; 4];
+        f.read_exact(&mut magic).is_ok() && magic == [0x7f, b'E', b'L', b'F']
     }
     let direct = PathBuf::from(soname);
     if is_elf(&direct) {
@@ -519,20 +526,30 @@ fn resolve_shared_object(soname: &str) -> Option<PathBuf> {
     None
 }
 
+/// Résout un outil depuis sa variable d'environnement (`AGNI_LLC`, `AGNI_OPT`,
+/// `AGNI_*` des outils JIT) : chemin absolu ou multi-segments vérifié tel quel,
+/// sinon nom cherché dans le PATH. `None` si la variable est absente ou vide ;
+/// `Some(Err)` si elle l'est mais ne désigne pas un exécutable. `what` est
+/// inséré dans le message d'erreur après « un exécutable » (ex. `" llc"`).
+fn tool_from_env(env_name: &str, what: &str) -> Option<Result<PathBuf, Diag>> {
+    let v = std::env::var_os(env_name).filter(|v| !v.is_empty())?;
+    let p = PathBuf::from(&v);
+    let found = if p.is_absolute() || p.components().count() > 1 {
+        is_executable(&p).then_some(p)
+    } else {
+        search_path(&v)
+    };
+    Some(found.ok_or_else(|| {
+        Diag::error(format!(
+            "{env_name}={:?} ne désigne pas un exécutable{what} (chemin inexistant ou non exécutable)",
+            v
+        ))
+    }))
+}
+
 fn find_jit_tool(env_name: &str, names: &[&str]) -> Result<PathBuf, Diag> {
-    if let Some(v) = std::env::var_os(env_name).filter(|v| !v.is_empty()) {
-        let p = PathBuf::from(&v);
-        let found = if p.is_absolute() || p.components().count() > 1 {
-            is_executable(&p).then_some(p)
-        } else {
-            search_path(&v)
-        };
-        return found.ok_or_else(|| {
-            Diag::error(format!(
-                "{env_name}={:?} ne désigne pas un exécutable (chemin inexistant ou non exécutable)",
-                v
-            ))
-        });
+    if let Some(res) = tool_from_env(env_name, "") {
+        return res;
     }
     for name in names {
         if let Some(p) = search_path(OsStr::new(name)) {
@@ -1233,8 +1250,34 @@ fn build(
         }
         gcc.arg(format!("-l{}", lib));
     }
-    gcc.arg("-o").arg(output_bin);
-    run_tool(&mut gcc, "gcc (édition de liens)")?;
+    // Édition de liens vers un fichier d'étape du répertoire cible, puis
+    // `rename` atomique (cohérent avec `write_file_atomic`) : une compilation
+    // interrompue ou concurrente ne laisse jamais un binaire tronqué à la
+    // place du précédent. L'étape est unique (pid + compteur) et nettoyée en
+    // cas d'échec.
+    static LINK_STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
+    let out_parent = output_bin
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let staged_bin = out_parent.join(format!(
+        ".agnic-link-{}-{}.tmp",
+        std::process::id(),
+        LINK_STAGE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    gcc.arg("-o").arg(&staged_bin);
+    if let Result::Err(e) = run_tool(&mut gcc, "gcc (édition de liens)") {
+        let _ = fs::remove_file(&staged_bin);
+        return Err(e);
+    }
+    if let Result::Err(e) = fs::rename(&staged_bin, output_bin) {
+        let _ = fs::remove_file(&staged_bin);
+        return Err(Diag::from(format!(
+            "installation du binaire {} impossible : {}",
+            output_bin.display(),
+            e
+        )));
+    }
 
     Ok(())
 }
@@ -1516,6 +1559,55 @@ fn ensure_runtime_portable() -> Result<(), Diag> {
     }
 }
 
+/// Artefact de cache (`agnic run`, objet runtime `.o`) digne de confiance :
+/// fichier **régulier** (lu via `symlink_metadata` : un lien symbolique, même
+/// vers un exécutable valide, est refusé), non vide, et appartenant à
+/// l'utilisateur courant — un cache écrit ou remplacé par un autre uid est
+/// ignoré, on recompile plutôt que d'exécuter du contenu douteux.
+///
+/// `std` n'expose pas `geteuid` : l'uid effectif est déduit du propriétaire
+/// d'un fichier-sonde fraîchement créé dans le même répertoire (un fichier
+/// créé par le processus appartient à son uid effectif). Une sonde impossible
+/// à créer (répertoire non écrivable par nous) vaut « pas de confiance ».
+#[cfg(unix)]
+fn trusted_cache_artifact(p: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = fs::symlink_metadata(p) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    let Some(dir) = p.parent() else {
+        return false;
+    };
+    let probe = dir.join(format!(
+        ".agnic-euid-{}-{}",
+        std::process::id(),
+        now_nanos()
+    ));
+    // `create_new` : échoue si un lien ou fichier porte déjà ce nom.
+    let created = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe);
+    let probe_file = match created {
+        Result::Ok(f) => f,
+        Result::Err(_) => return false,
+    };
+    drop(probe_file);
+    let uid = fs::symlink_metadata(&probe).map(|m| m.uid());
+    let _ = fs::remove_file(&probe);
+    uid.is_ok_and(|uid| uid == meta.uid())
+}
+
+/// Artefact de cache digne de confiance (hors unix : fichier régulier non vide,
+/// sans contrôle de propriétaire).
+#[cfg(not(unix))]
+fn trusted_cache_artifact(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, Diag> {
     ensure_runtime_portable()?;
     let gcc_flag = opt.gcc_flag();
@@ -1532,11 +1624,7 @@ fn runtime_object(tmp: &TempDir, opt: OptLevel) -> Result<PathBuf, Diag> {
         &host_target(),
     );
     let cached = dir.join(format!("runtime-{:016x}.o", key));
-    if fs::metadata(&cached)
-        .map(|m| m.is_file() && m.len() > 0)
-        .unwrap_or(false)
-        && ensure_cache_dir(&dir).is_ok()
-    {
+    if trusted_cache_artifact(&cached) && ensure_cache_dir(&dir).is_ok() {
         return Ok(cached);
     }
 
@@ -1638,20 +1726,19 @@ fn runtime_cache_key(
 /// Localise `llc` : (1) variable `AGNI_LLC` (chemin, ou nom cherché dans le
 /// PATH) ; (2) outils LLVM de rustup (`<sysroot>/lib/rustlib/<hôte>/bin/llc`,
 /// hôte lu dans `rustc -vV`) ; (3) `llc` puis `llc-<N>` dans le PATH.
+///
+/// Note de revue : `find_jit_tool`, `find_llc` et `find_opt_tool` partagent
+/// le préfixe « variable d'environnement » (extrait ci-dessus dans
+/// [`tool_from_env`]) mais divergent ensuite — ordres de recherche
+/// différents (rustc sysroot en tête pour `llc`, en queue pour les outils
+/// JIT), plages de versions distinctes (`llc-10..=40` vs `/usr/lib/llvm-21..17`)
+/// et messages d'échec spécifiques (liste des chemins essayés pour `llc`).
+/// Une factorisation complète paramétrée n'a pas été jugée sûre ici : elle
+/// exigerait de réordonner des recherches observables ; les comportements
+/// actuels sont donc préservés tel quel.
 fn find_llc() -> Result<PathBuf, Diag> {
-    if let Some(v) = std::env::var_os("AGNI_LLC").filter(|v| !v.is_empty()) {
-        let p = PathBuf::from(&v);
-        let found = if p.is_absolute() || p.components().count() > 1 {
-            is_executable(&p).then_some(p)
-        } else {
-            search_path(&v)
-        };
-        return found.ok_or_else(|| {
-            Diag::error(format!(
-                "AGNI_LLC={:?} ne désigne pas un exécutable llc (chemin inexistant ou non exécutable)",
-                v
-            ))
-        });
+    if let Some(res) = tool_from_env("AGNI_LLC", " llc") {
+        return res;
     }
 
     let mut tried = Vec::new();
@@ -1683,19 +1770,8 @@ fn find_llc() -> Result<PathBuf, Diag> {
 /// Cherche le binaire `opt` (passe d'optimisation IR) : `AGNI_OPT`, à côté
 /// du `llc` retenu, puis dans le PATH (`opt`, `opt-<version>`).
 fn find_opt_tool(llc_path: &Path) -> Result<PathBuf, Diag> {
-    if let Some(v) = std::env::var_os("AGNI_OPT").filter(|v| !v.is_empty()) {
-        let p = PathBuf::from(&v);
-        let found = if p.is_absolute() || p.components().count() > 1 {
-            is_executable(&p).then_some(p)
-        } else {
-            search_path(&v)
-        };
-        return found.ok_or_else(|| {
-            Diag::error(format!(
-                "AGNI_OPT={:?} ne désigne pas un exécutable opt (chemin inexistant ou non exécutable)",
-                v
-            ))
-        });
+    if let Some(res) = tool_from_env("AGNI_OPT", " opt") {
+        return res;
     }
     if let Some(dir) = llc_path.parent() {
         let sibling = dir.join(exe_name("opt"));

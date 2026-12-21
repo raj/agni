@@ -129,16 +129,19 @@ enum Commands {
     },
 }
 
-/// Diagnostic canonique du parseur (`agnic parse`) : une ligne
-/// `erreur ligne:colonne: message`, le message sans sa position finale
-/// (`diag::strip_trailing_position`), la position recalculée depuis
-/// l'étiquette principale comme `src/diag.rs`. C'est le format que le
-/// parseur auto-hébergé doit reproduire à l'identique.
+/// Écrit `s` sur stdout en ignorant les erreurs d'écriture (le canal est
+/// utilisé pour les sorties d'information ; un sink fermé ne doit pas
+/// paniquer).
 fn print_stdout(s: &str) {
     use std::io::Write as _;
     let _ = std::io::stdout().write_all(s.as_bytes());
 }
 
+/// Diagnostic canonique du parseur (`agnic parse`) : une ligne
+/// `erreur ligne:colonne: message`, le message sans sa position finale
+/// (`diag::strip_trailing_position`), la position recalculée depuis
+/// l'étiquette principale comme `src/diag.rs`. C'est le format que le
+/// parseur auto-hébergé doit reproduire à l'identique.
 fn canonical_diag(e: &agni::diag::Diag, src: &str) -> String {
     let (line, col) = match e.labels.first().map(|(span, _)| *span) {
         Some(span) if span != agni::diag::Span::NONE => {
@@ -357,7 +360,7 @@ fn run_cli() {
             let formatted = agni::format::format_source(&src);
             if check {
                 if formatted != src {
-                    eprintln!("formatage différent : {:?}", file);
+                    eprintln!("❌ formatage différent : {:?}", file);
                     exit(1);
                 }
             } else if let Err(e) = write_file_atomic(&file, &formatted) {
