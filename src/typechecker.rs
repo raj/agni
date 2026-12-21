@@ -3243,23 +3243,79 @@ impl TypeChecker {
         }
     }
 
-    /// Vérifie tous les corps en calculant les résumés (fraîcheur, fuite)
-    /// par point fixe. Les résumés ne font que croître (monotones) : au plus
-    /// 3 bits par fonction/méthode, d'où la borne sur le nombre de tours.
-    fn check_bodies_fixpoint(&mut self, program: &Program) -> Result<(), Diag> {
-        self.compute_may_allocate(program);
-        // Capacité du treillis : chaque résumé porte trois drapeaux et au plus
-        // `paramètres + 2` racines rendues (une par argument, इदम्, locale).
-        // Tant qu'il n'est pas stable, un tour ajoute au moins un élément.
-        let mut max_rounds = 4usize;
-        for impl_block in &program.impls {
-            for m in &impl_block.methods {
-                max_rounds += 16 + m.params.len() * 4;
+    /// Nombre total d'instructions du programme (corps de fonctions et de
+    /// méthodes, corps de tâches imbriqués, blocs, branches) : sert à
+    /// dimensionner le filet de sécurité du point fixe.
+    fn count_statements(program: &Program) -> usize {
+        fn count_expr(e: &Expr) -> usize {
+            match e.kind() {
+                ExprKind::Block { stmts, .. } => count_block(stmts),
+                ExprKind::If {
+                    cond,
+                    then_branch,
+                    else_branch,
+                }
+                | ExprKind::ConstIf {
+                    cond,
+                    then_branch,
+                    else_branch,
+                } => {
+                    count_expr(cond)
+                        + count_expr(then_branch)
+                        + else_branch.as_deref().map_or(0, count_expr)
+                }
+                ExprKind::Match { expr: scrut, arms } => {
+                    count_expr(scrut) + arms.iter().map(|a| count_expr(&a.body)).sum::<usize>()
+                }
+                ExprKind::Lambda { body, .. } => count_expr(body),
+                _ => 0,
             }
         }
-        for f in &program.functions {
-            max_rounds += 16 + f.params.len() * 4;
+
+        fn count_block(stmts: &[Statement]) -> usize {
+            let mut n = stmts.len();
+            for s in stmts {
+                n += match s.kind() {
+                    StatementKind::Scope(inner) => count_block(inner),
+                    StatementKind::For { body, .. } | StatementKind::While { body, .. } => {
+                        count_block(body)
+                    }
+                    StatementKind::Async { body, .. } => count_block(body),
+                    StatementKind::Guard { else_body, .. } => count_block(else_body),
+                    StatementKind::Defer { body } => count_block(body),
+                    StatementKind::ConstFor { body, .. } => count_block(body),
+                    StatementKind::Expr(e) => count_expr(e),
+                    StatementKind::VarDecl { init, .. } => count_expr(init),
+                    StatementKind::Assert { cond, .. } => count_expr(cond),
+                    _ => 0,
+                };
+            }
+            n
         }
+        let mut n = 0;
+        for f in &program.functions {
+            n += count_block(&f.body);
+        }
+        for impl_block in &program.impls {
+            for m in &impl_block.methods {
+                n += count_block(&m.body);
+            }
+        }
+        n
+    }
+
+    /// Vérifie tous les corps en calculant les résumés (fraîcheur, fuite)
+    /// par point fixe. Les résumés ne font que croître (monotones via
+    /// `Summary::absorb`) et leurs ensembles sont bornés par le programme
+    /// (racines ≤ arguments + इदम् + locales, chemins de champs bornés,
+    /// `long_returns` ≤ nombre de fonctions) : le point fixe termine — la
+    /// borne ci-dessous n'est qu'un filet contre un bug de non-monotonie,
+    /// dimensionné par la taille du programme (et non plus une heuristique
+    /// sur les seules signatures, qui pouvait être dépassée par un
+    /// programme légitime à beaucoup de sites d'appel).
+    fn check_bodies_fixpoint(&mut self, program: &Program) -> Result<(), Diag> {
+        self.compute_may_allocate(program);
+        let max_rounds = 4 + 2 * Self::count_statements(program);
         for _ in 0..max_rounds {
             // Ne garder que les symboles du dernier passage stable.
             self.symbols.borrow_mut().clear();
@@ -3341,7 +3397,7 @@ impl TypeChecker {
             self.summaries = new;
         }
         Err(format!(
-            "Erreur interne du typeur : l'analyse interprocédurale d'échappement n'a pas convergé en {} tours",
+            "Erreur interne du typeur : l'analyse interprocédurale d'échappement n'a pas convergé en {} tours (les résumés doivent croître de façon monotone — probable bug du typeur, signalez-le)",
             max_rounds
         ))
     }
