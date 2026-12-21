@@ -1359,9 +1359,13 @@ fn build(
 }
 
 /// Supprime les étapes d'édition de liens (`.agnic-link-<pid>-<seq>.tmp`)
-/// laissées au sol par des compilateurs morts (SIGKILL entre gcc et rename).
-/// Un pid absent de `/proc` est considéré mort ; le balayage est du meilleur
-/// effort (un échec de lecture de répertoire est ignoré).
+/// laissées au sol par des compilateurs tués entre gcc et le rename. La
+/// vivacité d'un pid se vérifie par `kill -0` — PAS par `/proc/<pid>`,
+/// inexistant sur macOS où tous les pids paraîtraient morts : des
+/// compilations concurrentes (les corpus e2e compilent en parallèle dans
+/// un même répertoire) se seraient volé leurs étapes en cours. `kill -0`
+/// qui ne peut pas être lancé vaut vivant (prudence : ne pas supprimer).
+#[cfg(unix)]
 fn purge_dead_link_stages(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -1383,7 +1387,15 @@ fn purge_dead_link_stages(dir: &Path) {
         if pid == std::process::id() {
             continue;
         }
-        if Path::new(&format!("/proc/{pid}")).exists() {
+        let alive = Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if alive {
             continue;
         }
         let _ = fs::remove_file(entry.path());
