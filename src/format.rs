@@ -37,6 +37,8 @@ pub fn format_source(src: &str) -> String {
         let state_at_start = state;
 
         // Scan de la ligne : profondeur nette d'accolades et état final.
+        // (`escape` n'est jamais vrai dans `Scan::Normal` : il n'est posé
+        // que dans `Str`/`Chr`, états qui le consomment eux-mêmes.)
         let mut net: i64 = 0;
         let mut starts_close = false;
         let mut first_token_seen = state != Scan::Normal;
@@ -44,43 +46,37 @@ pub fn format_source(src: &str) -> String {
         let mut chars = line.chars().peekable();
         while let Some(c) = chars.next() {
             match state {
-                Scan::Normal => {
-                    if escape {
-                        escape = false;
-                        continue;
+                Scan::Normal => match c {
+                    '"' => state = Scan::Str,
+                    '\'' => state = Scan::Chr,
+                    '/' => match chars.peek() {
+                        Some('/') => {
+                            state = Scan::LineComment;
+                            break;
+                        }
+                        Some('*') => {
+                            chars.next();
+                            state = Scan::BlockComment;
+                        }
+                        _ => {}
+                    },
+                    '{' => {
+                        net += 1;
+                        first_token_seen = true;
                     }
-                    match c {
-                        '"' => state = Scan::Str,
-                        '\'' => state = Scan::Chr,
-                        '/' => match chars.peek() {
-                            Some('/') => {
-                                state = Scan::LineComment;
-                                break;
-                            }
-                            Some('*') => {
-                                chars.next();
-                                state = Scan::BlockComment;
-                            }
-                            _ => {}
-                        },
-                        '{' => {
-                            net += 1;
+                    '}' => {
+                        net -= 1;
+                        if !first_token_seen {
+                            starts_close = true;
+                        }
+                        first_token_seen = true;
+                    }
+                    _ => {
+                        if !c.is_whitespace() {
                             first_token_seen = true;
                         }
-                        '}' => {
-                            net -= 1;
-                            if !first_token_seen {
-                                starts_close = true;
-                            }
-                            first_token_seen = true;
-                        }
-                        _ => {
-                            if !c.is_whitespace() {
-                                first_token_seen = true;
-                            }
-                        }
                     }
-                }
+                },
                 Scan::Str => {
                     if escape {
                         escape = false;
