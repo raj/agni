@@ -3756,7 +3756,7 @@ mod tests {
         );
         let names: Vec<&str> = conc.functions.iter().map(|f| f.name.as_str()).collect();
         assert!(
-            names.iter().any(|n| *n == "agni_lambda_0"),
+            names.contains(&"agni_lambda_0"),
             "la fonction source doit rester : {:?}",
             names
         );
