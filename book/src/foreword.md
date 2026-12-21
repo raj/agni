@@ -29,4 +29,7 @@ Ce livre ne remplace pas la [documentation de référence](https://github.com/ra
 explique ; la référence décrit. Le [tutoriel pas à pas](https://github.com/raj/agni/blob/master/docs/tutoriel.md)
 est un parcours plus court pour les premiers pas.
 
+Ce livre existe aussi en [English](https://github.com/raj/agni/tree/master/book/en)
+et en [हिन्दी](https://github.com/raj/agni/tree/master/book/hi).
+
 Bon apprentissage — et bon feu. 🔥

@@ -1,2 +1,4 @@
-# Répertoire de sortie de `mdbook build` (régénéré, ne pas committer)
+# Sorties de `mdbook build` (régénérées, ne pas committer)
 /book/
+/en/book/
+/hi/book/

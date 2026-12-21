@@ -1,0 +1,11 @@
+[book]
+title = "The Agni Book"
+authors = ["The Agni Team"]
+description = "Learn Agni step by step: common concepts, the Data Stack memory model, structured concurrency and the standard library."
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["src/custom.css"]

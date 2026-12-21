@@ -1,0 +1,11 @@
+[book]
+title = "अग्नि पुस्तक"
+authors = ["अग्नि टीम"]
+description = "अग्नि को क़दम-दर-क़दम सीखें : सामान्य अवधारणाएँ, डेटा स्टैक स्मृति मॉडल, संरचित समांतरता और मानक पुस्तकालय।"
+language = "hi"
+src = "src"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["src/custom.css"]
