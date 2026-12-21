@@ -355,6 +355,15 @@ fn check_run_case(src: &Path, work: &Path) -> Vec<String> {
     for opt in OPT_LEVELS {
         let bin = work.join(format!("{}-O{}", name, opt));
         if let Err(e) = compile(src, &bin, opt, false) {
+            // Un programme du corpus peut lier une bibliothèque optionnelle
+            // (ex. SDL3 pour `sdl_helpers`) absente de la machine : c'est un
+            // cas de saut, pas un échec — le reste du programme est couvert
+            // ailleurs. L'éditeur de liens le signale par « cannot find
+            // -lX » (GNU ld) ou « library not found » (ld macOS).
+            if missing_library(&e) {
+                eprintln!("[run] saut    {} (bibliothèque optionnelle absente)", name);
+                return Vec::new();
+            }
             errs.push(format!("[-O{}] {}", opt, e));
             continue;
         }
@@ -415,6 +424,14 @@ fn check_panic_case(src: &Path, work: &Path) -> Vec<String> {
         }
     }
     errs
+}
+
+/// Le rapport de compilation indique-t-il une bibliothèque de liaison
+/// externe introuvable (`cannot find -lX` pour GNU ld, `library not
+/// found` pour ld macOS) ? Dans ce cas le programme du corpus est sauté,
+/// pas compté comme échec.
+fn missing_library(report: &str) -> bool {
+    report.contains("cannot find -l") || report.contains("library not found")
 }
 
 fn check_fail_case(src: &Path) -> Vec<String> {

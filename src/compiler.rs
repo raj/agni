@@ -590,7 +590,9 @@ fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
             let clang_ver = cached_tool_output(&clang, "--version");
             let key = runtime_cache_key(
                 &runtime_source(),
-                "jit-llvm",
+                // Étiquette distincte de l'ancienne compilation TLS émulé :
+                // invalide les .ll en cache produits sans -fno-emulated-tls.
+                "jit-llvm-natls",
                 AGNIC_VERSION,
                 &clang_ver,
                 &host_target(),
@@ -608,7 +610,19 @@ fn ensure_runtime_ll(tmp: &TempDir, runtime_c: &Path) -> Result<PathBuf, Diag> {
     let out_ll = tmp.path().join("runtime.ll");
     run_tool(
         Command::new(&clang)
-            .args(["-emit-llvm", "-S", "-fPIC", "-pthread", "-O2"])
+            .args([
+                "-emit-llvm",
+                "-S",
+                "-fPIC",
+                "-pthread",
+                "-O2",
+                // TLS natif, pas émulé : le clang LLVM récent abaisse `__thread`
+                // en TLS émulé sur Mach-O (`___emutls_get_address`), que le JIT
+                // d'`lli` ne résout pas ; le TLV natif est lui résolu par le
+                // dyld hôte via la plateforme MachO d'ORC. Sans effet sur ELF
+                // (TLS natif déjà par défaut).
+                "-fno-emulated-tls",
+            ])
             .arg(runtime_c)
             .arg("-o")
             .arg(&out_ll),
