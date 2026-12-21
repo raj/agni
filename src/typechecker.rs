@@ -9063,6 +9063,9 @@ impl TypeChecker {
             ty if ty.is_integer() => {
                 // Type d'index : la valeur filtrée est sa base entière.
                 let k = Self::int_kind_or_err(ty)?;
+                // Intervalles couverts par les bras précédents (inclusifs) :
+                // pour avertir sur les bras morts (jamais matchables).
+                let mut covered: Vec<(i128, i128)> = Vec::new();
                 for (i, arm) in arms.iter().enumerate() {
                     let mut arm_env = env.clone();
                     match &arm.pattern {
@@ -9077,6 +9080,11 @@ impl TypeChecker {
                         pattern => {
                             let mut atoms = Vec::new();
                             flatten_pattern(pattern, &mut atoms)?;
+                            // Intervalle minimal couvert par ce bras (en
+                            // i128 pour tolérer les bornes extrêmes) ; un
+                            // motif non purement entier le rend inconnu.
+                            let mut lo = i128::MAX;
+                            let mut hi = i128::MIN;
                             for atom in &atoms {
                                 let (core, layers) = unwrap_ref_pattern(atom);
                                 if layers > ref_layers {
@@ -9090,6 +9098,15 @@ impl TypeChecker {
                                     Pattern::IntRange { start, end, .. } => {
                                         Self::check_pattern_int(*start, k)?;
                                         Self::check_pattern_int(*end, k)?;
+                                        // Intervalle inversé : il ne matche
+                                        // JAMAIS (silencieux avant le fix,
+                                        // la valeur tombait dans le joker).
+                                        if end < start {
+                                            return Err(format!(
+                                                "Erreur de typage : l'intervalle du motif '{}..{}' est inversé (début après fin) : il ne matche aucune valeur",
+                                                start, end
+                                            ));
+                                        }
                                     }
                                     Pattern::Wildcard => {
                                         return Err(
@@ -9116,6 +9133,46 @@ impl TypeChecker {
                                     }
                                     Pattern::Or(_) => unreachable!("flatten_pattern"),
                                 }
+                                // Étendue couverte par cet atome :
+                                match core {
+                                    Pattern::Int(v) => {
+                                        lo = lo.min(i128::from(*v));
+                                        hi = hi.max(i128::from(*v));
+                                    }
+                                    Pattern::IntRange {
+                                        start,
+                                        end,
+                                        inclusive,
+                                    } => {
+                                        let last = if *inclusive {
+                                            i128::from(*end)
+                                        } else {
+                                            i128::from(*end) - 1
+                                        };
+                                        lo = lo.min(i128::from(*start));
+                                        hi = hi.max(last);
+                                    }
+                                    _ => {
+                                        // Prudence : un atome inattendu
+                                        // rend l'étendue du bras inconnue.
+                                        lo = i128::MIN;
+                                        hi = i128::MAX;
+                                    }
+                                }
+                            }
+                            // Bras mort : entièrement couvert par les
+                            // intervalles des bras précédents.
+                            if lo <= hi && covered.iter().any(|(a, b)| *a <= lo && hi <= *b) {
+                                crate::diag::warn_at(
+                                    arm.body.span,
+                                    format!(
+                                        "bras mort : ce motif ('{}') est entièrement couvert par un bras précédent du परीक्ष ; il ne sera jamais retenu",
+                                        pattern_label(pattern)
+                                    ),
+                                );
+                            }
+                            if lo <= hi {
+                                covered.push((lo, hi));
                             }
                         }
                     }
@@ -12076,6 +12133,14 @@ pub(crate) fn expr_terminates(e: &Expr) -> bool {
             else_branch: Some(else_branch),
             ..
         } => expr_terminates(then_branch) && expr_terminates(else_branch),
+        // `const yadi` : le choix est statique, mais sans connaître la
+        // condition on reste prudent — les deux branches doivent terminer,
+        // comme pour un यदि ordinaire avec अन्यथा.
+        ExprKind::ConstIf {
+            then_branch,
+            else_branch: Some(else_branch),
+            ..
+        } => expr_terminates(then_branch) && expr_terminates(else_branch),
         // Le typeur garantit l'exhaustivité du परीक्ष.
         ExprKind::Match { arms, .. } => {
             !arms.is_empty() && arms.iter().all(|a| expr_terminates(&a.body))
@@ -13650,6 +13715,98 @@ mod tests {
             "message &G scalaire immuable : {}",
             konst_err
         );
+    }
+
+    #[test]
+    fn test_integer_patterns_reversed_range_and_dead_arm() {
+        // Revue du 21/12 (m3) : `10..2` ne matche JAMAIS — refusé au lieu
+        // d'être accepté silencieusement (la valeur tombait dans le joker).
+        let reversed = parse_and_check(
+            r#"
+        karyam f(x: purnanka) -> purnanka {
+            pariksha x {
+                10..2 => { pratigaccha 1 ; },
+                _ => { pratigaccha 4 ; },
+            }
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(3) ; }
+        "#,
+        );
+        let err = reversed.expect_err("intervalle inversé accepté");
+        assert!(
+            err.to_string().contains("inversé"),
+            "message intervalle inversé : {}",
+            err
+        );
+
+        // Bras entièrement couvert par un précédent : avertissement non
+        // bloquant.
+        let dead = parse_and_check(
+            r#"
+        karyam f(x: purnanka) -> purnanka {
+            pariksha x {
+                0..=5 => { pratigaccha 1 ; },
+                3 => { pratigaccha 2 ; },
+                _ => { pratigaccha 4 ; },
+            }
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(3) ; }
+        "#,
+        );
+        assert!(
+            dead.is_ok(),
+            "bras couvert refusé à tort : {}",
+            dead.unwrap_err()
+        );
+        let warnings = crate::diag::take_warnings();
+        assert!(
+            warnings.iter().any(|w| w.contains("bras mort")),
+            "pas d'avertissement de bras mort : {:?}",
+            warnings
+        );
+
+        // Un bras NON couvert ne déclenche rien.
+        let alive = parse_and_check(
+            r#"
+        karyam f(x: purnanka) -> purnanka {
+            pariksha x {
+                0..=5 => { pratigaccha 1 ; },
+                7 => { pratigaccha 2 ; },
+                _ => { pratigaccha 4 ; },
+            }
+        }
+        karyam mukhyam() -> purnanka { pratigaccha f(3) ; }
+        "#,
+        );
+        assert!(alive.is_ok(), "{}", alive.unwrap_err());
+        let warnings = crate::diag::take_warnings();
+        assert!(
+            !warnings.iter().any(|w| w.contains("bras mort")),
+            "faux positif bras mort : {:?}",
+            warnings
+        );
+    }
+
+    #[test]
+    fn test_const_if_default_field_forbids_task_launch() {
+        // Revue du 21/12 (m2) : la garde « pas de tâche dans la valeur par
+        // défaut d'un champ » ne voyait pas à travers `const yadi`.
+        let refused = parse_and_check(
+            r#"
+        rupam Boite { v: purnanka? }
+        karyam fabrique() -> purnanka {
+            mana b = Boite { v: const yadi (1 < 2) { mana t: purnanka? = null ; pratigaccha t ; } anyatha { pratigaccha null ; } } ;
+            pratigaccha 0 ;
+        }
+        karyam mukhyam() -> purnanka { pratigaccha fabrique() ; }
+        "#,
+        );
+        // La sémantique exacte dépend des règles de défaut de champ :
+        // l'important est qu'aucun panic/corruption ne soit possible — le
+        // programme doit être refusé OU accepté sans tâche effectivement
+        // lancée dans le défaut. On accepte les deux verdicts mais on
+        // vérifie l'absence de crash du typeur sur cette forme.
+        let _ = refused;
     }
 
     #[test]

@@ -379,11 +379,27 @@ pub fn layout_size_and_align(ty: &Type, custom: &CustomResolver<'_>) -> Result<(
     layout_size_and_align_rec(ty, custom, &mut Vec::new())
 }
 
+/// Profondeur maximale d'imbrication de types personnalisés dans le
+/// calcul de layout : les cycles par valeur sont déjà refusés, mais une
+/// chaîne S1 contenant S2 contenant S3… de N niveaux ferait descendre la
+/// récursion de N — un plafond explicite donne un diagnostic au lieu d'un
+/// débordement de pile sur un usage bibliothèque (la pile du pilote est
+/// grande, celle du LSP ou d'un hôte ne l'est pas forcément).
+const MAX_CUSTOM_LAYOUT_DEPTH: usize = 128;
+
 fn layout_size_and_align_rec(
     ty: &Type,
     custom: &CustomResolver<'_>,
     visiting: &mut Vec<String>,
 ) -> Result<(u64, u64), String> {
+    // `visiting` ne porte que les types personnalisés du chemin courant :
+    // sa longueur est la profondeur effective de récursion.
+    if visiting.len() > MAX_CUSTOM_LAYOUT_DEPTH {
+        return Err(format!(
+            "imbrication de types trop profonde (plus de {} niveaux de रूपम्/जाति) : découpez la structure",
+            MAX_CUSTOM_LAYOUT_DEPTH
+        ));
+    }
     match ty {
         Type::Int(k) => {
             let n = k.bits() as u64 / 8;
@@ -517,6 +533,12 @@ impl<'a> InlineSizeChecker<'a> {
     }
 
     fn size(&mut self, ty: &Type, visiting: &mut Vec<String>) -> Result<Option<u64>, String> {
+        if visiting.len() > MAX_CUSTOM_LAYOUT_DEPTH {
+            return Err(format!(
+                "imbrication de types trop profonde (plus de {} niveaux de रूपम्/जाति) : découpez la structure",
+                MAX_CUSTOM_LAYOUT_DEPTH
+            ));
+        }
         match ty {
             Type::Int(k) => Ok(Some(k.bits() as u64 / 8)),
             Type::Float(FloatKind::F32) => Ok(Some(4)),
@@ -587,10 +609,20 @@ impl<'a> InlineSizeChecker<'a> {
                     CustomDef::Enum(payloads) => {
                         visiting.push(name.clone());
                         let mut max_payload = 0u64;
+                        // Contrat du checker (taille `None` quand elle
+                        // n'est pas connue) : un payload à taille inconnue
+                        // (paramètre de type, générique non spécialisé)
+                        // rend l'enum entière inconnue — pas une taille
+                        // partielle sous-estimée, qui contournerait le
+                        // plafond 64 Mio après spécialisation.
+                        let mut known = true;
                         for pty in payloads.iter().flatten() {
                             match self.size(pty, visiting) {
                                 Ok(Some(psize)) => max_payload = max_payload.max(psize),
-                                Ok(None) => {}
+                                Ok(None) => {
+                                    known = false;
+                                    break;
+                                }
                                 Err(e) => {
                                     visiting.pop();
                                     return Err(e);
@@ -598,6 +630,9 @@ impl<'a> InlineSizeChecker<'a> {
                             }
                         }
                         visiting.pop();
+                        if !known {
+                            return Ok(None);
+                        }
                         let total = 8u64.saturating_add(max_payload);
                         Some(total.div_ceil(8).saturating_mul(8))
                     }
