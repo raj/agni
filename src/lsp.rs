@@ -277,8 +277,10 @@ fn serve_loop<S: FrameSource, W: Write, E: Write>(
 
         // Coalescence des `didChange` consécutifs déjà en attente : applique
         // toutes les éditions puis ne recompile qu'une seule fois l'ensemble
-        // des documents réellement impactés.
-        if !state.shutdown && is_did_change_notification(&msg) {
+        // des documents réellement impactés. Avant `initialize`, les
+        // notifications sont ignorées (spécification LSP) : ne pas les
+        // appliquer ici, `handle` les rejettera sans effet.
+        if state.initialized && !state.shutdown && is_did_change_notification(&msg) {
             let mut dirty: Vec<String> = Vec::new();
             if let Some(uri) = state.apply_did_change(msg.get("params")) {
                 dirty.push(uri);
@@ -494,13 +496,29 @@ impl LspState {
                 "requête après shutdown",
             )];
         }
-        if !self.initialized && method != "initialize" && id.is_some() {
-            return vec![
-                json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": "serveur non initialisé"}}),
-            ];
+        if !self.initialized && method != "initialize" && method != "exit" {
+            // Avant `initialize`, la spécification LSP exige que le serveur
+            // rejette toute autre activité : les requêtes reçoivent
+            // -32002 (ServerNotInitialized), les notifications sont ignorées
+            // sans effet (et sans publication de diagnostics). `exit` reste
+            // géré par la boucle de service.
+            if id.is_some() {
+                return vec![
+                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": "serveur non initialisé"}}),
+                ];
+            }
+            return Vec::new();
         }
         match method {
             "initialize" => {
+                // Un second `initialize` est une requête invalide : la
+                // session est déjà établie (-32600, l'état est préservé).
+                if self.initialized {
+                    return vec![invalid_request_response(
+                        id.unwrap_or(Value::Null),
+                        "requête invalide : le serveur est déjà initialisé",
+                    )];
+                }
                 self.initialized = true;
                 respond(json!({
                     "capabilities": {
@@ -1323,7 +1341,11 @@ fn uri_for_source(name: &str, current_uri: &str) -> String {
     } else {
         match uri_path(current_uri).1 {
             Some(base) => base.join(&path),
-            None => path,
+            // Pas de base résoluble (document non `file://`, ex. `untitled:`) :
+            // renvoyer le nom brut plutôt qu'un `file://` invalide dont le
+            // premier segment du chemin relatif deviendrait un hôte
+            // (`file://lib.ag`).
+            None => return name.to_string(),
         }
     };
     let abs = std::fs::canonicalize(&abs).unwrap_or(abs);
@@ -1802,6 +1824,12 @@ fn uri_path(uri: &str) -> (String, Option<PathBuf>) {
 /// Parse tolérant pour la complétion sur texte incomplet (`p.`, `ns::`) :
 /// tronque au curseur, referme l'instruction et les accolades ouvertes, puis
 /// parse. Sert de repli quand aucun programme complet n'a encore été vérifié.
+///
+/// Limite connue : la profondeur est comptée en octets `{`/`}` hors contexte —
+/// une accolade à l'intérieur d'une chaîne ou d'un commentaire (ouvert au
+/// moment du curseur) est comptée comme une accolade de code. Le parseur
+/// (vrai lexer) écarte ensuite le préfixe invalide ; le repli peut alors
+/// échouer et `None` est rendu, comme pour un texte réellement incomplet.
 fn parse_truncated(text: &str, offset: usize) -> Option<Program> {
     let prefix = &text[..offset.min(text.len())];
     let trimmed = prefix.trim_end().trim_end_matches(['.', ':']);
@@ -2154,6 +2182,16 @@ mod tests {
         st
     }
 
+    /// État déjà passé par `initialize` : les notifications `didOpen` /
+    /// `didChange` ne sont traitées qu'après l'établissement de session
+    /// (spécification LSP).
+    fn initialized_state() -> LspState {
+        LspState {
+            initialized: true,
+            ..Default::default()
+        }
+    }
+
     fn pos_of(text: &str, needle: &str, occurrence: usize) -> Value {
         let mut start = 0usize;
         for _ in 0..=occurrence {
@@ -2181,7 +2219,7 @@ mod tests {
     fn diagnostics_follow_open_and_change() {
         let uri = "file:///tmp/opencode/lsp_diag.ag";
         let bad = "karyam mukhyam() -> purnanka { mana x: purnanka = \"hi\"; pratigaccha 0; }\n";
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         let out = st.handle(&json!({
             "jsonrpc": "2.0", "method": "textDocument/didOpen",
             "params": {"textDocument": {"uri": uri, "text": bad}}
@@ -2214,7 +2252,7 @@ mod tests {
         let lib_uri = "file:///tmp/opencode/lspmulti/lib.ag";
         let main_text =
             "aayaata \"lib.ag\";\nkaryam mukhyam() -> purnanka { pratigaccha valeur(); }\n";
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         let out = st.handle(&json!({
             "jsonrpc": "2.0", "method": "textDocument/didOpen",
             "params": {"textDocument": {"uri": main_uri, "text": main_text}}
@@ -2324,6 +2362,54 @@ mod tests {
     }
 
     #[test]
+    fn initialize_lifecycle_is_enforced() {
+        let mut st = LspState::default();
+        // Requête avant `initialize` : -32002 (ServerNotInitialized).
+        let out = st.handle(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": "file:///tmp/opencode/lsp_life.ag"},
+                       "position": {"line": 0, "character": 0}}
+        }));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0]["error"]["code"], -32002, "{out:?}");
+
+        // Notification avant `initialize` : ignorée, sans aucun effet d'état.
+        let out = st.handle(&did_open_msg(
+            "file:///tmp/opencode/lsp_life.ag",
+            "karyam mukhyam() -> purnanka { mana x: purnanka = \"err\"; pratigaccha 0; }\n",
+        ));
+        assert!(out.is_empty(), "aucune notification attendue : {out:?}");
+        assert!(
+            st.docs.is_empty(),
+            "le didOpen doit être ignoré avant initialize"
+        );
+
+        // `initialize` établit la session.
+        let out = st.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "initialize"}));
+        assert_eq!(out[0]["id"], 2);
+        assert_eq!(out[0]["result"]["capabilities"]["textDocumentSync"], 2);
+
+        // Un second `initialize` est invalide : -32600, état inchangé.
+        let out = st.handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "initialize"}));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0]["id"], 3, "{out:?}");
+        assert_eq!(out[0]["error"]["code"], -32600, "{out:?}");
+
+        // Le serveur reste fonctionnel après le second `initialize` refusé.
+        let out = st.handle(&did_open_msg(
+            "file:///tmp/opencode/lsp_life.ag",
+            "karyam mukhyam() -> purnanka { pratigaccha 0; }\n",
+        ));
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn word_and_position_conversions() {
         let text = "मान x = १;\n";
         // x commence à l'octet 10 (मान = 3 caractères, 9 octets, plus l'espace).
@@ -2339,7 +2425,8 @@ mod tests {
     fn incremental_changes_apply_sequentially() {
         let uri = "file:///tmp/opencode/lsp_incr.ag";
         let text0 = "karyam mukhyam() -> purnanka { pratigaccha 0; }\n";
-        let mut st = state_with(uri, text0);
+        let mut st = initialized_state();
+        st.docs.insert(uri.to_string(), text0.to_string());
         // Remplacement de `0` par `42`, puis insertion d'une ligne après.
         let p0 = pos_of(text0, "0", 0);
         let start0 = p0["line"].as_u64().unwrap();
@@ -2659,7 +2746,7 @@ mod tests {
         // signifie remplacement complet, pas une plage (0,0)..(0,0).
         let uri = "file:///tmp/opencode/lspnull.ag";
         let text = "karyam mukhyam() -> purnanka { pratigaccha 0; }\n";
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         st.handle(&json!({
             "jsonrpc": "2.0", "method": "textDocument/didOpen",
             "params": {"textDocument": {"uri": uri, "text": text}}
@@ -2910,7 +2997,7 @@ mod tests {
         let lib_uri = format!("file://{dir}/lib.ag");
         let main_uri = format!("file://{dir}/main.ag");
 
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         // 1. Ouvre un document indépendant en erreur : 1 diagnostic conservé.
         let out = st.handle(&did_open_msg(
             &indep_uri,
@@ -2992,7 +3079,7 @@ mod tests {
         let leaf_uri = format!("file://{}/leaf.ag", dir.display());
         let other_uri = format!("file://{}/other.ag", dir.display());
 
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         st.handle(&did_open_msg(
             &other_uri,
             "karyam mukhyam() -> purnanka { pratigaccha 0; }\n",
@@ -3056,7 +3143,7 @@ mod tests {
         let lib_uri = format!("file://{dir}/lib.ag");
         let main_uri = format!("file://{dir}/main.ag");
 
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         st.handle(&did_open_msg(
             &lib_uri,
             "global mana compteur: purnanka = 41;\n",
@@ -3114,7 +3201,7 @@ mod tests {
         let main_uri = format!("file://{dir}/main.ag");
         let indep_uri = format!("file://{dir}/indep.ag");
 
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         st.handle(&did_open_msg(
             &indep_uri,
             "karyam mukhyam() -> purnanka { pratigaccha 1; }\n",
@@ -3160,7 +3247,7 @@ mod tests {
         let lib_uri = format!("file://{dir}/lib.ag");
         let main_uri = format!("file://{dir}/main.ag");
 
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         // 1. Document valide avec symboles puis remplacé par un document valide
         //    ne produisant aucun symbole (uniquement une déclaration de struct).
         st.handle(&did_open_msg(
@@ -3220,7 +3307,7 @@ mod tests {
         let c_uri = format!("file://{dir}/c.ag");
         let d_uri = format!("file://{dir}/d.ag");
 
-        let mut st = LspState::default();
+        let mut st = initialized_state();
         st.handle(&did_open_msg(
             &d_uri,
             "karyam mukhyam() -> purnanka { pratigaccha 10; }\n",

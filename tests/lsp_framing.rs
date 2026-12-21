@@ -337,6 +337,69 @@ fn malformed_json_messages_and_weird_ids_return_invalid_request_and_continue() {
 }
 
 #[test]
+fn second_initialize_is_invalid_and_pre_initialize_notifications_are_ignored() {
+    let mut child = spawn_lsp();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr_pipe = child.stderr.take().unwrap();
+
+    let uri = "file:///tmp/opencode/lsp_second_init.ag";
+    // 1. Notification (didOpen) AVANT initialize : la spec LSP exige qu'elle
+    //    soit ignorée — aucune trame (ni publishDiagnostics) ne doit sortir.
+    stdin
+        .write_all(&frame(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text":
+                "karyam mukhyam() -> purnanka { mana x: purnanka = \"err\"; pratigaccha 0; }\n"}}
+        })))
+        .unwrap();
+    // 2. `initialize` établit la session.
+    stdin
+        .write_all(&frame(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}
+        })))
+        .unwrap();
+    // 3. Un second `initialize` est invalide : -32600.
+    stdin
+        .write_all(&frame(&json!({
+            "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {}
+        })))
+        .unwrap();
+    // 4. Clôture propre : le refus du second `initialize` n'altère pas l'état.
+    stdin
+        .write_all(&frame(&json!({
+            "jsonrpc": "2.0", "id": 3, "method": "shutdown"
+        })))
+        .unwrap();
+    stdin
+        .write_all(&frame(&json!({"jsonrpc": "2.0", "method": "exit"})))
+        .unwrap();
+    stdin.flush().unwrap();
+
+    // La première trame émise est la réponse d'`initialize` : le didOpen
+    // anticipé n'a produit aucune notification.
+    let first = read_frame(&mut stdout);
+    assert_eq!(first["id"], 1, "{first}");
+    assert!(first["result"].is_object(), "{first}");
+
+    let second = read_frame(&mut stdout);
+    assert_eq!(second["id"], 2, "{second}");
+    assert_eq!(second["error"]["code"], -32600, "{second}");
+
+    let shutdown = read_frame(&mut stdout);
+    assert_eq!(shutdown["id"], 3, "{shutdown}");
+    assert!(shutdown["result"].is_null(), "{shutdown}");
+    assert!(try_read_frame(&mut stdout).is_none());
+
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "sortie propre attendue : {status:?}");
+    let mut stderr = String::new();
+    stderr_pipe.read_to_string(&mut stderr).unwrap();
+    assert!(stderr.is_empty(), "stderr inattendu : {stderr}");
+}
+
+#[test]
 fn rapid_didchange_burst_coalesces_diagnostics() {
     let mut child = spawn_lsp();
     let mut stdin = child.stdin.take().unwrap();
