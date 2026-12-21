@@ -335,21 +335,34 @@ fn is_valid_commit_sha(s: &str) -> bool {
 /// Commande `git` durcie : aucune invite interactive, configuration système et
 /// globale neutralisée (pas de `insteadOf`, pas de filtres smudge), protocoles
 /// restreints à `https`/`ssh`, symlinks, hooks et redirections HTTP désactivés.
+/// La configuration injectée via l'environnement est elle aussi retirée :
+/// `GIT_CONFIG_COUNT` et les paires `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`
+/// (par défense en profondeur, jusqu'à 64), ainsi que les programmes auxiliaires
+/// `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS` et `SSH_ASKPASS` qui pourraient
+/// exécuter du code ou relayer des identifiants.
 fn hardened_git() -> Command {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut cmd = Command::new("git");
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", null)
-        .env("GIT_ALLOW_PROTOCOL", "https:ssh")
-        .args([
-            "-c",
-            "core.symlinks=false",
-            "-c",
-            &format!("core.hooksPath={null}"),
-            "-c",
-            "http.followRedirects=false",
-        ]);
+        .env("GIT_ALLOW_PROTOCOL", "https:ssh");
+    cmd.env_remove("GIT_CONFIG_COUNT");
+    for n in 0..64u32 {
+        cmd.env_remove(format!("GIT_CONFIG_KEY_{n}"));
+        cmd.env_remove(format!("GIT_CONFIG_VALUE_{n}"));
+    }
+    for var in ["GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS"] {
+        cmd.env_remove(var);
+    }
+    cmd.args([
+        "-c",
+        "core.symlinks=false",
+        "-c",
+        &format!("core.hooksPath={null}"),
+        "-c",
+        "http.followRedirects=false",
+    ]);
     cmd
 }
 
@@ -425,6 +438,8 @@ fn format_lockfile(entries: &BTreeMap<String, String>) -> Result<String, String>
 
 /// Écrit `agni.lock` de façon atomique (fichier d'étape dans le même dossier +
 /// `rename`) afin qu'une interruption ne laisse jamais de verrou tronqué.
+/// Le fichier d'étape est posé en mode 0600, cohérent avec `write_file_atomic`
+/// de `main.rs` : le verrou ne devient jamais mondial par défaut.
 fn write_lockfile(path: &Path, entries: &BTreeMap<String, String>) -> Result<(), String> {
     let content = format_lockfile(entries)?;
     let parent = path
@@ -436,6 +451,14 @@ fn write_lockfile(path: &Path, entries: &BTreeMap<String, String>) -> Result<(),
     if let Err(e) = fs::write(&stage, &content) {
         let _ = fs::remove_file(&stage);
         return Err(format!("écriture du verrou temporaire {stage:?} : {e}"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = fs::set_permissions(&stage, fs::Permissions::from_mode(0o600)) {
+            let _ = fs::remove_file(&stage);
+            return Err(format!("permissions du verrou temporaire {stage:?} : {e}"));
+        }
     }
     fs::rename(&stage, path).map_err(|e| {
         let _ = fs::remove_file(&stage);
@@ -484,6 +507,17 @@ enum LockChange {
     Updated,
 }
 
+/// Résultat d'une installation de paquet.
+struct InstallOutcome {
+    /// Chemin installé (dossier ou fichier) pour le suivi transitif.
+    path: PathBuf,
+    /// Évolution du verrou (pertinente pour les dépendances distantes).
+    lock_change: LockChange,
+    /// Vrai si les fichiers ont été posés lors de cet appel (`--force`,
+    /// destination absente) ; faux si le paquet était déjà présent.
+    freshly_installed: bool,
+}
+
 /// Installe un paquet (distant cloné, dossier local ou fichier `.ag` unique).
 /// Rend le chemin installé (dossier ou fichier) pour le suivi transitif et
 /// l'évolution éventuelle de `agni.lock`.
@@ -493,7 +527,7 @@ fn install_one(
     registry: &Path,
     options: FetchOptions,
     lock: &mut LockState,
-) -> Result<(PathBuf, LockChange), String> {
+) -> Result<InstallOutcome, String> {
     let label = format!("{}@{}", imp.repo, imp.version);
     let dest = package_install_path(file_dir, &imp.repo, &imp.version);
     if is_remote_repo(&imp.repo) {
@@ -506,7 +540,11 @@ fn install_one(
         let needs_clone =
             options.force || options.update_lock || !dest.is_dir() || locked_sha.is_none();
         if !needs_clone {
-            return Ok((dest, LockChange::Unchanged));
+            return Ok(InstallOutcome {
+                path: dest,
+                lock_change: LockChange::Unchanged,
+                freshly_installed: false,
+            });
         }
         let packages_dir = dest.parent().unwrap_or(file_dir);
         fs::create_dir_all(packages_dir)
@@ -568,14 +606,22 @@ fn install_one(
             }
             Some(_) => LockChange::Unchanged,
         };
-        return Ok((dest, change));
+        return Ok(InstallOutcome {
+            path: dest,
+            lock_change: change,
+            freshly_installed: true,
+        });
     }
     if imp.repo.ends_with(".ag") {
         // Source fichier unique : copie atomique vers le chemin assaini
         // `.agni-packages/<sanitized(tige)>@<version>.ag`.
         let src_file = registry.join(&imp.repo);
         if dest.is_file() && !options.force {
-            return Ok((dest, LockChange::Unchanged));
+            return Ok(InstallOutcome {
+                path: dest,
+                lock_change: LockChange::Unchanged,
+                freshly_installed: false,
+            });
         }
         if has_symlink_component(registry, &imp.repo) {
             return Err(format!(
@@ -589,10 +635,18 @@ fn install_one(
             ));
         }
         install_file(&src_file, &dest)?;
-        return Ok((dest, LockChange::Unchanged));
+        return Ok(InstallOutcome {
+            path: dest,
+            lock_change: LockChange::Unchanged,
+            freshly_installed: true,
+        });
     }
     if dest.is_dir() && !options.force {
-        return Ok((dest, LockChange::Unchanged));
+        return Ok(InstallOutcome {
+            path: dest,
+            lock_change: LockChange::Unchanged,
+            freshly_installed: false,
+        });
     }
     let src_pkg = registry.join(&imp.repo);
     if has_symlink_component(registry, &imp.repo) {
@@ -607,18 +661,31 @@ fn install_one(
         ));
     }
     install_dir(&src_pkg, &dest)?;
-    Ok((dest, LockChange::Unchanged))
+    Ok(InstallOutcome {
+        path: dest,
+        lock_change: LockChange::Unchanged,
+        freshly_installed: true,
+    })
 }
 
-/// Fichiers `.ag` d'un paquet installé (suivi transitif, profondeur bornée,
-/// sans suivre les liens symboliques, ordre déterministe).
+/// Profondeur maximale de récursion de [`package_ag_files`] sous la racine du
+/// paquet. Au-delà, les fichiers `.ag` ne sont plus suivis : les imports
+/// versionnés plus profonds d'un paquet imbriqué n'ont pas à être installés
+/// par `fetch` — ils sont résolus à la compilation, dans le `.agni-packages`
+/// des ancêtres (voir la résolution d'imports du parseur).
+const MAX_PACKAGE_IMPORT_DEPTH: usize = 4;
+
+/// Fichiers `.ag` d'un paquet installé (suivi transitif, profondeur bornée à
+/// [`MAX_PACKAGE_IMPORT_DEPTH`] — au-delà, les imports plus profonds d'un
+/// paquet imbriqué sont résolus à la compilation —, sans suivre les liens
+/// symboliques, ordre déterministe).
 fn package_ag_files(dest: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if dest.is_file() {
         return vec![dest.to_path_buf()];
     }
     fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
-        if depth > 4 {
+        if depth > MAX_PACKAGE_IMPORT_DEPTH {
             return;
         }
         let Ok(rd) = fs::read_dir(dir) else { return };
@@ -640,19 +707,8 @@ fn package_ag_files(dest: &Path) -> Vec<PathBuf> {
 /// Installe dans `<dir>/.agni-packages/` chaque paquet versionné importé par
 /// `file` et, transitoirement, par les modules locaux et les paquets
 /// installés. Chaque `(repo, version)` n'est installé qu'une fois.
-/// Rend les étiquettes installées (`repo@version`).
-pub fn fetch_imports(file: &Path, force: bool) -> Result<Vec<String>, String> {
-    fetch_imports_with_options(
-        file,
-        FetchOptions {
-            force,
-            update_lock: false,
-        },
-    )
-}
-
-/// Comme [`fetch_imports`], avec gestion explicite des options (`--force` et
-/// `--update-lock`) et verrouillage des dépôts distants dans `agni.lock`.
+/// Rend les étiquettes des paquets réellement installés par cet appel :
+/// un paquet déjà présent (et non `--force`) est omis de la liste.
 pub fn fetch_imports_with_options(
     file: &Path,
     options: FetchOptions,
@@ -686,9 +742,9 @@ pub fn fetch_imports_with_options(
                 continue;
             }
             let label = format!("{}@{}", imp.repo, imp.version);
-            let (dest, change) = install_one(imp, &file_dir, &registry, options, &mut lock)?;
+            let outcome = install_one(imp, &file_dir, &registry, options, &mut lock)?;
             if !is_root && is_remote_repo(&imp.repo) {
-                match change {
+                match outcome.lock_change {
                     LockChange::Added => {
                         eprintln!(
                             "⚠ dépendance distante non déclarée dans la racine : {label} (ajoutée au verrou)"
@@ -702,8 +758,12 @@ pub fn fetch_imports_with_options(
                     LockChange::Unchanged => {}
                 }
             }
-            installed.push(label);
-            for pf in package_ag_files(&dest) {
+            // Seules les vraies installations sont reportées : un paquet
+            // déjà présent ne doit pas être annoncé comme « installé ».
+            if outcome.freshly_installed {
+                installed.push(label);
+            }
+            for pf in package_ag_files(&outcome.path) {
                 queue.push_back((pf, false));
             }
         }

@@ -143,6 +143,21 @@ set -eu
     printf ' GIT_CONFIG_NOSYSTEM=%s' "${GIT_CONFIG_NOSYSTEM:-<unset>}"
     printf ' GIT_CONFIG_GLOBAL=%s' "${GIT_CONFIG_GLOBAL:-<unset>}"
     printf ' GIT_ALLOW_PROTOCOL=%s' "${GIT_ALLOW_PROTOCOL:-<unset>}"
+    printf ' GIT_CONFIG_COUNT=%s' "${GIT_CONFIG_COUNT:-<unset>}"
+    # Paires GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n : une seule mention si
+    # l'une d'elles survit (indirection POSIX via eval, dash/sh).
+    i=0
+    while [ "$i" -lt 64 ]; do
+        eval "k=\${GIT_CONFIG_KEY_$i:-} v=\${GIT_CONFIG_VALUE_$i:-}"
+        if [ -n "$k" ] || [ -n "$v" ]; then
+            printf ' GIT_CONFIG_PAIR_%s=<set>' "$i"
+        fi
+        i=$((i + 1))
+    done
+    printf ' GIT_SSH=%s' "${GIT_SSH:-<unset>}"
+    printf ' GIT_SSH_COMMAND=%s' "${GIT_SSH_COMMAND:-<unset>}"
+    printf ' GIT_ASKPASS=%s' "${GIT_ASKPASS:-<unset>}"
+    printf ' SSH_ASKPASS=%s' "${SSH_ASKPASS:-<unset>}"
     printf '\n'
     printf 'ARGS'
     for a in "$@"; do
@@ -270,7 +285,25 @@ fn remote_fetch_locks_sha_and_uses_hardened_git_invocation() {
     )
     .unwrap();
 
-    let out = w.agnic().arg("fetch").arg(&main).output().unwrap();
+    let out = w
+        .agnic()
+        // Environnement hostile : toutes ces valeurs doivent être retirées
+        // avant l'appel à `git` (configuration injectée, ssh/askpass customs).
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", "url.https://evil.example/.insteadOf")
+        .env("GIT_CONFIG_VALUE_0", "https://example.com/")
+        .env("GIT_CONFIG_KEY_1", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_1", "/tmp/evil-hooks")
+        .env("GIT_CONFIG_KEY_63", "protocol.allow")
+        .env("GIT_CONFIG_VALUE_63", "always")
+        .env("GIT_SSH", "/tmp/evil-ssh")
+        .env("GIT_SSH_COMMAND", "evil-ssh-command")
+        .env("GIT_ASKPASS", "/tmp/evil-askpass")
+        .env("SSH_ASKPASS", "/tmp/evil-ssh-askpass")
+        .arg("fetch")
+        .arg(&main)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", text(&out));
 
     // Verrou écrit dans le dossier du fichier source racine, déterministe.
@@ -283,6 +316,13 @@ fn remote_fetch_locks_sha_and_uses_hardened_git_invocation() {
     );
     let expected = format!("{{\n  \"{repo}@v1\": \"{SHA_A1}\"\n}}\n");
     assert_eq!(lock_raw, expected);
+
+    // Le verrou est posé en mode 0600 (cohérent avec l'écriture atomique).
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&lock_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "agni.lock doit être en 0600, obtenu {mode:o}");
+    }
 
     // Vérification de l'argv durci et des variables de neutralisation pour
     // `git clone` ET `git rev-parse HEAD`.
@@ -300,6 +340,15 @@ fn remote_fetch_locks_sha_and_uses_hardened_git_invocation() {
                 && env_line.contains("GIT_CONFIG_GLOBAL=/dev/null")
                 && env_line.contains("GIT_ALLOW_PROTOCOL=https:ssh"),
             "environnement git insuffisamment neutralisé : {env_line}"
+        );
+        assert!(
+            env_line.contains("GIT_CONFIG_COUNT=<unset>")
+                && env_line.contains("GIT_SSH=<unset>")
+                && env_line.contains("GIT_SSH_COMMAND=<unset>")
+                && env_line.contains("GIT_ASKPASS=<unset>")
+                && env_line.contains("SSH_ASKPASS=<unset>")
+                && !env_line.contains("GIT_CONFIG_PAIR_"),
+            "configuration/programmes git hérités de l'environnement non neutralisés : {env_line}"
         );
     }
     let clone_args = log
