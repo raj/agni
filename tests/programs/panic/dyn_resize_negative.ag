@@ -1,8 +1,11 @@
 // Revue du 21/12 (C2) — même garde pour la voie `T[..]` (capacité
-// runtime) : `resize` négatif empoisonnait l'en-tête puis les `push`
-// écrivaient hors du stockage sans panic.
+// runtime, DynBoundedArray) : `resize` négatif empoisonnait l'en-tête
+// puis les `push` écrivaient hors du stockage sans panic. Attention :
+// `T[..k]` (capacité littérale) parse en tableau borné statique — pour
+// exercer la voie dyn il faut `T[..]`, construit depuis un borné.
 karyam mukhyam() -> purnanka {
-    parivartya b: purnanka[..6] = [4, 5] ;
+    parivartya src: purnanka[..6] = [4, 5] ;
+    mana b: purnanka[..] = src ;
     b.resize(-2) ;
     mudraya("%ld\n", b.dairghyam()) ;
     pratigaccha 0 ;

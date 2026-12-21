@@ -7136,7 +7136,10 @@ impl CodeGen {
         let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
         let (old_len, new_ptr) = if dyn_bounded {
             // Dyn-borné : en-tête en place, jamais de recopie ; panic si
-            // la longueur atteint la capacité runtime.
+            // la longueur atteint la capacité runtime. Défense identique à
+            // la voie bornée statique ci-dessous : le GEP d'écriture n'est
+            // pas vérifié, un en-tête incohérent (`len` négatif) deviendrait
+            // une écriture arbitraire.
             let len = self.new_reg();
             out.push_str(&format!(
                 "  {} = call i64 @agni_array_len(i64* {})\n",
@@ -7145,8 +7148,12 @@ impl CodeGen {
             let cap = self.dyn_header_cap(&obj_val, out);
             let over = self.new_reg();
             out.push_str(&format!("  {} = icmp sge i64 {}, {}\n", over, len, cap));
+            let neg = self.new_reg();
+            out.push_str(&format!("  {} = icmp slt i64 {}, 0\n", neg, len));
+            let bad = self.new_reg();
+            out.push_str(&format!("  {} = or i1 {}, {}\n", bad, over, neg));
             self.emit_panic_if(
-                &over,
+                &bad,
                 "push (योजय) : capacité du tableau borné dépassée",
                 out,
             );
