@@ -3126,25 +3126,30 @@ impl CodeGen {
         }
     }
 
-    fn emit_condition(&mut self, val: String, ty: &Type, out: &mut String) -> String {
+    fn emit_condition(&mut self, val: String, ty: &Type, out: &mut String) -> Result<String, Diag> {
         // Accès transparent (étape 9) : une référence est déréférencée.
         let (val, ty_owned) = self.deref_if_ref(val, ty, out);
         let ty = &ty_owned;
         let r = self.new_reg();
         match ty {
-            Type::Satyam => val,
+            Type::Satyam => Ok(val),
             Type::Float(f) => {
                 out.push_str(&format!("  {} = fcmp one {} {}, 0.0\n", r, f.llvm(), val));
-                r
+                Ok(r)
             }
             Type::Int(k) => {
                 out.push_str(&format!("  {} = icmp ne {} {}, 0\n", r, k.llvm(), val));
-                r
+                Ok(r)
             }
-            _ => {
-                out.push_str(&format!("  {} = icmp ne i64 {}, 0\n", r, val));
-                r
-            }
+            // Inatteignable pour un programme bien typé (le typeur refuse
+            // toute condition qui n'est pas scalaire) : ne surtout pas émettre
+            // un `icmp ne i64` générique — sur un type dont la représentation
+            // LLVM n'est pas un scalaire i64 (poignée de tableau, vidhi…),
+            // ce serait un IR mal typé et un crash `llc` illisible.
+            other => Err(Diag::error(format!(
+                "Erreur interne : condition de type '{}' non scalaire (le typeur aurait dû la refuser)",
+                other
+            ))),
         }
     }
 
@@ -4901,7 +4906,7 @@ impl CodeGen {
                 // Condition vraie : on saute le bloc else ; fausse : on l'exécute
                 // (il sort toujours, vérifié par le typeur).
                 let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
-                let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
+                let cond_bool = self.emit_condition(cond_val, &cond_ty, out)?;
                 let else_lbl = self.new_label("guard.else");
                 let end_lbl = self.new_label("guard.end");
                 out.push_str(&format!(
@@ -4936,7 +4941,7 @@ impl CodeGen {
                 out.push_str(&format!("  br label %{}\n", cond_lbl));
                 out.push_str(&format!("{}:\n", cond_lbl));
                 let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
-                let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
+                let cond_bool = self.emit_condition(cond_val, &cond_ty, out)?;
                 out.push_str(&format!(
                     "  br i1 {}, label %{}, label %{}\n",
                     cond_bool, body_lbl, end_lbl
@@ -4990,7 +4995,7 @@ impl CodeGen {
             }
             StatementKind::Assert { cond, line, col } => {
                 let (val, ty) = self.generate_expr(cond, locals, out)?;
-                let cond_bool = self.emit_condition(val, &ty, out);
+                let cond_bool = self.emit_condition(val, &ty, out)?;
                 let panic_lbl = self.new_label("assert.panic");
                 let cont_lbl = self.new_label("assert.cont");
                 out.push_str(&format!(
@@ -6598,7 +6603,7 @@ impl CodeGen {
         out: &mut String,
     ) -> Result<(String, Type), Diag> {
         let (cond_val, cond_ty) = self.generate_expr(cond, locals, out)?;
-        let cond_bool = self.emit_condition(cond_val, &cond_ty, out);
+        let cond_bool = self.emit_condition(cond_val, &cond_ty, out)?;
 
         let then_lbl = self.new_label("then");
         let else_lbl = self.new_label("else");
@@ -8190,7 +8195,7 @@ impl CodeGen {
                 let is_and = matches!(op, BinOp::And);
                 let slot = self.alloca(&Type::Satyam);
                 let (l_val, l_ty) = self.generate_expr(left, locals, out)?;
-                let l_bool = self.emit_condition(l_val, &l_ty, out);
+                let l_bool = self.emit_condition(l_val, &l_ty, out)?;
                 out.push_str(&format!("  store i1 {}, i1* {}, align 1\n", l_bool, slot));
                 let rhs_lbl = self.new_label(if is_and { "and.rhs" } else { "or.rhs" });
                 let end_lbl = self.new_label(if is_and { "and.end" } else { "or.end" });
@@ -8205,7 +8210,7 @@ impl CodeGen {
                 ));
                 out.push_str(&format!("{}:\n", rhs_lbl));
                 let (r_val, r_ty) = self.generate_expr(right, locals, out)?;
-                let r_bool = self.emit_condition(r_val, &r_ty, out);
+                let r_bool = self.emit_condition(r_val, &r_ty, out)?;
                 out.push_str(&format!("  store i1 {}, i1* {}, align 1\n", r_bool, slot));
                 out.push_str(&format!("  br label %{}\n{}:\n", end_lbl, end_lbl));
                 let res = self.new_reg();
