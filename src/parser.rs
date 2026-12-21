@@ -675,16 +675,14 @@ impl Parser {
                     // La visibilité précède la déclaration ; le jeton suivant
                     // décide de l'analyseur (chacun relit le préfixe).
                     let next_kind = self.tokens.get(self.pos + 1).map(|t| t.kind.clone());
-                    let next_is_extern = matches!(&next_kind, Some(TokenKind::Bahyam))
-                        || matches!(&next_kind, Some(TokenKind::Ident(s)) if s == "extern" || s == "bahyam");
+                    let next_is_extern =
+                        matches!(next_kind, Some(TokenKind::Bahyam)) || self.extern_latin_at(1);
                     match next_kind {
                         Some(TokenKind::Rupam) => structs.push(self.parse_struct()?),
                         Some(TokenKind::Jati) => enums.push(self.parse_enum()?),
                         Some(TokenKind::Dharma) => traits.push(self.parse_trait()?),
                         Some(TokenKind::Karyam) => functions.push(self.parse_function()?),
-                        Some(TokenKind::Ident(s))
-                            if s == "recursive" || s == "export" || s == "checkfree" =>
-                        {
+                        Some(TokenKind::Ident(s)) if Self::is_fn_marker(&s) => {
                             functions.push(self.parse_function()?);
                         }
                         Some(TokenKind::Ident(s)) if s == "casefn" => {
@@ -743,7 +741,7 @@ impl Parser {
                 TokenKind::Ident(s) if s == "casefn" => {
                     functions.push(self.parse_case_function()?);
                 }
-                TokenKind::Ident(s) if s == "recursive" || s == "export" || s == "checkfree" => {
+                TokenKind::Ident(s) if Self::is_fn_marker(s) => {
                     functions.push(self.parse_function()?);
                 }
                 TokenKind::Ident(_) => {
@@ -1455,16 +1453,12 @@ impl Parser {
         let mut checkfree = false;
         loop {
             match self.peek().kind.clone() {
-                TokenKind::Ident(s) if s == "recursive" => {
-                    recursive = true;
-                    self.advance();
-                }
-                TokenKind::Ident(s) if s == "export" => {
-                    exported = true;
-                    self.advance();
-                }
-                TokenKind::Ident(s) if s == "checkfree" => {
-                    checkfree = true;
+                TokenKind::Ident(s) if Self::is_fn_marker(&s) => {
+                    match s.as_str() {
+                        "recursive" => recursive = true,
+                        "export" => exported = true,
+                        _ => checkfree = true,
+                    }
                     self.advance();
                 }
                 _ => break,
@@ -1562,19 +1556,15 @@ impl Parser {
             &TokenKind::LBrace,
             "attendu '{' pour ouvrir les bras de la fonction 'case'",
         )?;
-        let saved_loop_depth = self.loop_depth;
-        self.loop_depth = 0;
         let mut arms = Vec::new();
-        let arms_result = (|| -> Result<(), Diag> {
-            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-                arms.push(self.parse_match_arm()?);
-                self.match_token(&TokenKind::Comma);
-                self.match_token(&TokenKind::Semicolon);
+        self.without_loops(|p| {
+            while !p.check(&TokenKind::RBrace) && !p.check(&TokenKind::Eof) {
+                arms.push(p.parse_match_arm()?);
+                p.match_token(&TokenKind::Comma);
+                p.match_token(&TokenKind::Semicolon);
             }
             Ok(())
-        })();
-        self.loop_depth = saved_loop_depth;
-        arms_result?;
+        })?;
         let end_span = self.expect(
             &TokenKind::RBrace,
             "attendu '}' fermant les bras de la fonction 'case'",
@@ -1620,6 +1610,41 @@ impl Parser {
             }
             _ => false,
         }
+    }
+
+    /// Les trois marqueurs contextuels de fonction (P3) : `recursive`,
+    /// `export`, `checkfree` — identifiants latins, dans tout ordre avant
+    /// `कार्यम्`. Source de vérité unique du dispatch de déclaration et de
+    /// la boucle de consommation de [`Self::parse_function`].
+    fn is_fn_marker(s: &str) -> bool {
+        s == "recursive" || s == "export" || s == "checkfree"
+    }
+
+    /// Exécute `f` avec `loop_depth` à zéro : les corps abaissés dans une
+    /// fonction séparée (bra de परीक्ष, tâche असमकालिक, स्थगितम्, fonction
+    /// case) n'ont pas de boucle englobante — un 'त्यज' / 'पुनः' y serait un
+    /// branchement hors de portée et est rejeté à la parse. Le compteur est
+    /// restauré en sortie (erreur `?` comprise, cf. [`Self::nested`]).
+    fn without_loops<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, Diag>,
+    ) -> Result<T, Diag> {
+        let saved = self.loop_depth;
+        self.loop_depth = 0;
+        let result = f(self);
+        self.loop_depth = saved;
+        result
+    }
+
+    /// Vrai si le jeton à `offset` du courant est la forme latine du mot
+    /// d'extern (`extern` / `bahyam`) — pour les sites qui regardent le
+    /// jeton SUIVANT (après un préfixe de visibilité déjà consommé).
+    /// Source de vérité unique des quatre sites de dispatch de déclaration.
+    fn extern_latin_at(&self, offset: usize) -> bool {
+        matches!(
+            self.tokens.get(self.pos + offset).map(|t| &t.kind),
+            Some(TokenKind::Ident(s)) if s == "extern" || s == "bahyam"
+        )
     }
 
     /// Déclaration(s) externe(s) (FFI vague 1) : `extern fn nom(sig) -> R ;`
@@ -2557,18 +2582,14 @@ impl Parser {
         // Sécurité IR : les bras d'un परीक्ष sont abaissés comme blocs séparés
         // (switch + merge) — 'त्यज' / 'पुनः' y référenceraient des labels hors
         // de portée ; on les rejette à la parse avec un message clair.
-        let saved_loop_depth = self.loop_depth;
-        self.loop_depth = 0;
-        let arms_result = (|| -> Result<(), Diag> {
-            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-                let arm = self.parse_match_arm()?;
+        self.without_loops(|p| {
+            while !p.check(&TokenKind::RBrace) && !p.check(&TokenKind::Eof) {
+                let arm = p.parse_match_arm()?;
                 arms.push(arm);
-                self.match_token(&TokenKind::Comma);
+                p.match_token(&TokenKind::Comma);
             }
             Ok(())
-        })();
-        self.loop_depth = saved_loop_depth;
-        arms_result?;
+        })?;
         self.expect(&TokenKind::RBrace, "attendu '}' pour fermer le bloc परीक्ष")?;
         Ok(Expr::new(
             ExprKind::Match {
@@ -2898,16 +2919,12 @@ impl Parser {
         // Sécurité IR : le corps d'un 'असमकालिक' est abaissé dans une fonction
         // séparée — un 'त्यज' / 'पुनः' y serait un branchement vers un label
         // d'une autre fonction ; on le rejette à la parse avec un message clair.
-        let saved_loop_depth = self.loop_depth;
-        self.loop_depth = 0;
-        let body_result = (|| -> Result<(), Diag> {
-            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-                body.push(self.parse_statement()?);
+        self.without_loops(|p| {
+            while !p.check(&TokenKind::RBrace) && !p.check(&TokenKind::Eof) {
+                body.push(p.parse_statement()?);
             }
             Ok(())
-        })();
-        self.loop_depth = saved_loop_depth;
-        body_result?;
+        })?;
         self.expect(&TokenKind::RBrace, "attendu '}' fermant le bloc 'असमकालिक'")?;
         self.match_token(&TokenKind::Semicolon);
         Ok(StatementKind::Async {
@@ -3264,23 +3281,13 @@ impl Parser {
     fn parse_defer(&mut self) -> Result<StatementKind, Diag> {
         self.advance(); // consume 'स्थगितम्' / 'defer'
         self.expect(&TokenKind::LBrace, "attendu '{' après 'स्थगितम्' (defer)")?;
-        let saved_loop_depth = self.loop_depth;
-        self.loop_depth = 0;
         let mut body = Vec::new();
-        let mut err = None;
-        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-            match self.parse_statement() {
-                Ok(s) => body.push(s),
-                Result::Err(e) => {
-                    err = Some(e);
-                    break;
-                }
+        self.without_loops(|p| {
+            while !p.check(&TokenKind::RBrace) && !p.check(&TokenKind::Eof) {
+                body.push(p.parse_statement()?);
             }
-        }
-        self.loop_depth = saved_loop_depth;
-        if let Some(e) = err {
-            return Err(e);
-        }
+            Ok(())
+        })?;
         self.expect(
             &TokenKind::RBrace,
             "attendu '}' fermant le bloc 'स्थगितम्' (defer)",

@@ -9696,7 +9696,12 @@ impl TypeChecker {
                 let result = self.check_method_call(object, method, args, expr.span, env, cx);
                 // Une méthode peut muter les champs de son receveur : les
                 // lieux prouvés enracinés là tombent (P2 vague 2, D4).
+                // Exception (miroir de `check_method_call`) : `len`/`cap`
+                // sont des lectures pures — invalider leur receveur
+                // effaçait les preuves de bornes d'un `nishchayam` récent.
                 if result.is_ok()
+                    && !is_len_method(method)
+                    && !is_cap_method(method)
                     && let Some(root) = Self::place_root(object)
                 {
                     env.invalidate_root(&root);

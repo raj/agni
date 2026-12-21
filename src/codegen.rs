@@ -3085,48 +3085,90 @@ impl CodeGen {
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                 // Motif save/restore : cf. `relref_to_ptr` (un `?` du match
-                // ne doit pas laisser la suppression BCE armée).
-                let saved_suppress = self.suppress_bounds;
-                self.suppress_bounds = self.bound_proven(expr.span);
-                let result = match &arr_ty {
-                    Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
-                        let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, elem_ty, out);
-                        Ok((ptr, (**elem_ty).clone()))
-                    }
-                    Type::FixedArray(elem_ty, _) => {
-                        let ptr = self.emit_fixed_gep(&arr_val, &arr_ty, &idx_val, true, out);
-                        Ok((ptr, (**elem_ty).clone()))
-                    }
-                    Type::Slice(elem_ty) => {
-                        let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
-                        self.emit_bounds_check(&idx_val, &len, out);
-                        let ptr = self.emit_elem_gep(&base, &idx_val, elem_ty, out);
-                        Ok((ptr, (**elem_ty).clone()))
-                    }
-                    Type::BoundedArray(elem_ty, _) => {
-                        let ptr = self.bounded_elem_ptr(&arr_val, &arr_ty, elem_ty, &idx_val, out);
-                        Ok((ptr, (**elem_ty).clone()))
-                    }
-                    Type::DynBoundedArray(elem_ty) => {
-                        let ptr = self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out);
-                        Ok((ptr, (**elem_ty).clone()))
-                    }
-                    Type::VarintArray(elem_ty) => {
-                        let ptr = self.varint_elem_ptr(&arr_val, &idx_val, elem_ty, out)?;
-                        Ok((ptr, (**elem_ty).clone()))
-                    }
-                    other => Err(format!(
-                        "Référence (`&`) sur un élément : conteneur non-tableau, trouvé {}",
-                        other
-                    )),
-                };
-                self.suppress_bounds = saved_suppress;
+                // ne doit pas laisser la suppression BCE armée). Le
+                // `let_and_return` est voulu : la restauration doit
+                // s'exécuter entre le `let` et le retour.
+                #[allow(clippy::let_and_return)]
+                let result = (|| -> Result<(String, Type), Diag> {
+                    let saved_suppress = self.suppress_bounds;
+                    self.suppress_bounds = self.bound_proven(expr.span);
+                    let result = match &arr_ty {
+                        Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
+                            let ptr = self.emit_array_element_ptr(&arr_val, &idx_val, elem_ty, out);
+                            Ok((ptr, (**elem_ty).clone()))
+                        }
+                        Type::FixedArray(elem_ty, _) => {
+                            let ptr = self.emit_fixed_gep(&arr_val, &arr_ty, &idx_val, true, out);
+                            Ok((ptr, (**elem_ty).clone()))
+                        }
+                        Type::Slice(elem_ty) => {
+                            let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
+                            self.emit_bounds_check(&idx_val, &len, out);
+                            let ptr = self.emit_elem_gep(&base, &idx_val, elem_ty, out);
+                            Ok((ptr, (**elem_ty).clone()))
+                        }
+                        Type::BoundedArray(elem_ty, _) => {
+                            let ptr =
+                                self.bounded_elem_ptr(&arr_val, &arr_ty, elem_ty, &idx_val, out);
+                            Ok((ptr, (**elem_ty).clone()))
+                        }
+                        Type::DynBoundedArray(elem_ty) => {
+                            let ptr = self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out);
+                            Ok((ptr, (**elem_ty).clone()))
+                        }
+                        Type::VarintArray(elem_ty) => {
+                            let ptr = self.varint_elem_ptr(&arr_val, &idx_val, elem_ty, out)?;
+                            Ok((ptr, (**elem_ty).clone()))
+                        }
+                        other => Err(format!(
+                            "Référence (`&`) sur un élément : conteneur non-tableau, trouvé {}",
+                            other
+                        )),
+                    };
+                    self.suppress_bounds = saved_suppress;
+                    result
+                })();
                 result
             }
             other => Err(format!(
                 "`&` (référence) exige un emplacement (variable, champ ou élément), pas {:?}",
                 other
             )),
+        }
+    }
+
+    /// Adresse d'un élément indexé, unique source de vérité du dispatch
+    /// par famille de conteneur (elle était quadrupliquée : référence sur
+    /// élément, RefAssign, IndexAssign/IndexAssignOp, génération
+    /// d'expression — chaque divergence entre copies était un futur bug).
+    /// `container` : `Some(ct)` quand le type fixe le conteneur (éléments
+    /// en ligne), `None` pour une poignée de tableau. Appelée avec
+    /// `suppress_bounds` armé quand la borne est prouvée.
+    fn indexed_elem_ptr(
+        &mut self,
+        container: Option<&Type>,
+        arr_val: &str,
+        idx_val: &str,
+        elem_ty: &Type,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        match container {
+            Some(ct) => match ct {
+                Type::Slice(ct_elem) => {
+                    let (base, len) = self.slice_field_ptrs(arr_val, ct_elem, out);
+                    self.emit_bounds_check(idx_val, &len, out);
+                    Ok(self.emit_elem_gep(&base, idx_val, ct_elem, out))
+                }
+                Type::BoundedArray(ct_elem, _) => {
+                    Ok(self.bounded_elem_ptr(arr_val, ct, ct_elem, idx_val, out))
+                }
+                Type::DynBoundedArray(ct_elem) => {
+                    Ok(self.dyn_elem_ptr(arr_val, idx_val, ct_elem, out))
+                }
+                Type::VarintArray(_) => self.varint_elem_ptr(arr_val, idx_val, elem_ty, out),
+                _ => Ok(self.emit_fixed_gep(arr_val, ct, idx_val, true, out)),
+            },
+            None => Ok(self.emit_array_element_ptr(arr_val, idx_val, elem_ty, out)),
         }
     }
 
@@ -4794,35 +4836,22 @@ impl CodeGen {
                             .emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                         let (val, _) =
                             self.generate_expr_for_target(expr, &elem_ty, locals, out)?;
-                        // Motif save/restore : un `?` dans le match (erreur
-                        // de layout) ne doit pas laisser la suppression BCE
-                        // armée (cf. `relref_to_ptr`).
-                        let saved_suppress = self.suppress_bounds;
-                        self.suppress_bounds = self.bound_proven(index.span);
-                        let ptr = match &fixed_container {
-                            Some(ct) => match ct {
-                                Type::Slice(elem_ty) => {
-                                    let (base, len) =
-                                        self.slice_field_ptrs(&arr_val, elem_ty, out);
-                                    self.emit_bounds_check(&idx_val, &len, out);
-                                    self.emit_elem_gep(&base, &idx_val, elem_ty, out)
-                                }
-                                Type::BoundedArray(elem_ty, _) => {
-                                    self.bounded_elem_ptr(&arr_val, ct, elem_ty, &idx_val, out)
-                                }
-                                Type::DynBoundedArray(elem_ty) => {
-                                    self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
-                                }
-                                Type::VarintArray(_) => {
-                                    self.varint_elem_ptr(&arr_val, &idx_val, &elem_ty, out)?
-                                }
-                                _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
-                            },
-                            None => {
-                                self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out)
-                            }
-                        };
-                        self.suppress_bounds = saved_suppress;
+                        // Motif save/restore : un `?` (erreur de layout)
+                        // ne doit pas laisser la suppression BCE armée
+                        // (cf. `relref_to_ptr`).
+                        let ptr = {
+                            let saved_suppress = self.suppress_bounds;
+                            self.suppress_bounds = self.bound_proven(index.span);
+                            let r = self.indexed_elem_ptr(
+                                fixed_container.as_ref(),
+                                &arr_val,
+                                &idx_val,
+                                &elem_ty,
+                                out,
+                            );
+                            self.suppress_bounds = saved_suppress;
+                            r
+                        }?;
                         self.store_value(&elem_ty, &val, &ptr, out)?;
                         return Ok(false);
                     }
@@ -5234,27 +5263,19 @@ impl CodeGen {
                 };
                 let (val, _) = self.generate_expr_for_target(expr, &store_ty, locals, out)?;
                 // Motif save/restore : cf. le site RefAssign ci-dessus.
-                let saved_suppress = self.suppress_bounds;
-                self.suppress_bounds = self.bound_proven(index.span);
-                let ptr = match &fixed_container {
-                    Some(ct) => match ct {
-                        Type::Slice(elem_ty) => {
-                            let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
-                            self.emit_bounds_check(&idx_val, &len, out);
-                            self.emit_elem_gep(&base, &idx_val, elem_ty, out)
-                        }
-                        Type::BoundedArray(elem_ty, _) => {
-                            self.bounded_elem_ptr(&arr_val, ct, elem_ty, &idx_val, out)
-                        }
-                        Type::DynBoundedArray(elem_ty) => {
-                            self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
-                        }
-                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, &elem_ty, out)?,
-                        _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
-                    },
-                    None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
-                };
-                self.suppress_bounds = saved_suppress;
+                let ptr = {
+                    let saved_suppress = self.suppress_bounds;
+                    self.suppress_bounds = self.bound_proven(index.span);
+                    let r = self.indexed_elem_ptr(
+                        fixed_container.as_ref(),
+                        &arr_val,
+                        &idx_val,
+                        &elem_ty,
+                        out,
+                    );
+                    self.suppress_bounds = saved_suppress;
+                    r
+                }?;
                 let dst = if through_ref {
                     self.load_value(&elem_ty, &ptr, out)
                 } else {
@@ -5352,24 +5373,13 @@ impl CodeGen {
                 };
                 let elem_ty_str = self.llvm_type(&op_ty);
                 let elem_align = llvm_align(&op_ty);
-                let ptr = match &fixed_container {
-                    Some(ct) => match ct {
-                        Type::Slice(elem_ty) => {
-                            let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
-                            self.emit_bounds_check(&idx_val, &len, out);
-                            self.emit_elem_gep(&base, &idx_val, elem_ty, out)
-                        }
-                        Type::BoundedArray(elem_ty, _) => {
-                            self.bounded_elem_ptr(&arr_val, ct, elem_ty, &idx_val, out)
-                        }
-                        Type::DynBoundedArray(elem_ty) => {
-                            self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
-                        }
-                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, &elem_ty, out)?,
-                        _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
-                    },
-                    None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
-                };
+                let ptr = self.indexed_elem_ptr(
+                    fixed_container.as_ref(),
+                    &arr_val,
+                    &idx_val,
+                    &elem_ty,
+                    out,
+                )?;
                 // Référence : charger le pointeur désigné, sinon l'élément lui-même.
                 let slot = match &ref_ptr_ty {
                     Some(pt) => {
@@ -8384,27 +8394,19 @@ impl CodeGen {
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                 // Motif save/restore : cf. `relref_to_ptr`.
-                let saved_suppress = self.suppress_bounds;
-                self.suppress_bounds = self.bound_proven(expr.span);
-                let ptr = match &fixed_container {
-                    Some(ct) => match ct {
-                        Type::Slice(elem_ty) => {
-                            let (base, len) = self.slice_field_ptrs(&arr_val, elem_ty, out);
-                            self.emit_bounds_check(&idx_val, &len, out);
-                            self.emit_elem_gep(&base, &idx_val, elem_ty, out)
-                        }
-                        Type::BoundedArray(elem_ty, _) => {
-                            self.bounded_elem_ptr(&arr_val, ct, elem_ty, &idx_val, out)
-                        }
-                        Type::DynBoundedArray(elem_ty) => {
-                            self.dyn_elem_ptr(&arr_val, &idx_val, elem_ty, out)
-                        }
-                        Type::VarintArray(_) => self.varint_elem_ptr(&arr_val, &idx_val, &elem_ty, out)?,
-                        _ => self.emit_fixed_gep(&arr_val, ct, &idx_val, true, out),
-                    },
-                    None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
-                };
-                self.suppress_bounds = saved_suppress;
+                let ptr = {
+                    let saved_suppress = self.suppress_bounds;
+                    self.suppress_bounds = self.bound_proven(expr.span);
+                    let r = self.indexed_elem_ptr(
+                        fixed_container.as_ref(),
+                        &arr_val,
+                        &idx_val,
+                        &elem_ty,
+                        out,
+                    );
+                    self.suppress_bounds = saved_suppress;
+                    r
+                }?;
                 // Pour une रूपम् / जाति / tableau fixe / tranche, on retourne
                 // l'adresse de l'élément (pointeur), pas la valeur chargée.
                 if matches!(
