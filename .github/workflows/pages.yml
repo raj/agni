@@ -1,11 +1,17 @@
-# Publication de la référence du langage (docs/reference.html) sur GitHub Pages.
+# Publication sur GitHub Pages : la référence du langage et les trois
+# éditions du livre (français, anglais, hindi).
 #
 # Prérequis (une seule fois, côté mainteneur) : Settings → Pages →
 # Build and deployment → Source : GitHub Actions. Le dépôt doit être public
 # (TODO.md, Phase 9 — prérequis avant de rendre le dépôt public).
 #
-# Le site ne contient que `docs/` : les liens de la référence vers le README,
-# le TODO et les exemples pointent vers le dépôt GitHub (URL absolues).
+# Structure du site :
+#   /                → page d'accueil multilingue (choix de l'édition)
+#   /fr/  /en/  /hi/ → les trois livres (mdbook, sorties de book/)
+#   /reference.html  → la référence exhaustive du langage
+#
+# Les liens de la référence vers le README, le TODO et les exemples
+# pointent vers le dépôt GitHub (URL absolues).
 
 name: Pages
 
@@ -34,13 +40,33 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
-      # Site minimal : la référence en page d'accueil. Les brouillons
-      # (docs/PLAN_*.md, CORRECTIONS.md, lancement/, tutoriel.md…)
-      # ne sont pas publiés.
-      - name: Préparer le site
+
+      # mdbook épinglé : version + sha256 du tarball officiel (le workflow
+      # n'utilise pas d'action tierce pour l'outil lui-même).
+      - name: Installer mdbook
         run: |
-          mkdir _site
-          cp docs/reference.html _site/index.html
+          curl -sSL -o /tmp/mdbook.tar.gz \
+            https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz
+          echo "c0b903f01dd8f4edc644372ad2b80b1fdddd12552d37b6a098657cbd8eddd768  /tmp/mdbook.tar.gz" | sha256sum --check
+          mkdir -p "$HOME/.local/bin"
+          tar xzf /tmp/mdbook.tar.gz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Construire les trois livres
+        run: |
+          mdbook build book
+          mdbook build book/en
+          mdbook build book/hi
+
+      - name: Assembler le site
+        run: |
+          mkdir -p _site/fr _site/en _site/hi
+          cp -r book/book/*        _site/fr/
+          cp -r book/en/book/*     _site/en/
+          cp -r book/hi/book/*     _site/hi/
+          cp docs/reference.html   _site/reference.html
+          cp .github/pages/index.html _site/index.html
+
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _site

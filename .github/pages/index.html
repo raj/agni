@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agni (अग्नि) — Documentation</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-height: 100vh; display: flex;
+    align-items: center; justify-content: center;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: #fff7ed; color: #1c1917;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #1c1917; color: #f5f5f4; }
+  }
+  main { max-width: 42rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 2.2rem; margin-bottom: 0.2rem; }
+  .deva { color: #c2410c; }
+  p.tag { margin-top: 0; opacity: 0.8; }
+  .langs { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; margin: 2rem 0; }
+  a.card {
+    display: block; padding: 1.2rem 1.8rem; text-decoration: none;
+    border: 2px solid #c2410c; border-radius: 0.6rem; color: inherit;
+    min-width: 9rem;
+  }
+  a.card:hover { background: #c2410c; color: #fff7ed; }
+  @media (prefers-color-scheme: dark) {
+    a.card:hover { color: #1c1917; }
+  }
+  a.card .lang { font-size: 1.4rem; font-weight: 600; display: block; }
+  a.card .name { font-size: 0.95rem; opacity: 0.75; }
+  footer { font-size: 0.9rem; opacity: 0.75; }
+  footer a { color: #c2410c; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agni <span class="deva">अग्नि</span></h1>
+  <p class="tag">Langage compilé bilingue devanāgarī/latin, mémoire à piles de données, concurrence structurée.</p>
+
+  <div class="langs">
+    <a class="card" href="fr/" hreflang="fr">
+      <span class="lang">Français</span>
+      <span class="name">Le livre Agni</span>
+    </a>
+    <a class="card" href="en/" hreflang="en">
+      <span class="lang">English</span>
+      <span class="name">The Agni Book</span>
+    </a>
+    <a class="card" href="hi/" hreflang="hi">
+      <span class="lang">हिन्दी</span>
+      <span class="name">अग्नि पुस्तक</span>
+    </a>
+  </div>
+
+  <footer>
+    Référence exhaustive du langage :
+    <a href="reference.html">docs/reference.html</a> ·
+    <a href="https://github.com/raj/agni">dépôt</a>
+  </footer>
+</main>
+</body>
+</html>
