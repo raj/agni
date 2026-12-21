@@ -440,6 +440,24 @@ impl Compiler {
         )?;
         let lli = find_jit_tool("AGNI_LLI", &["lli", "lli-21"])?;
         let mut cmd = Command::new(&lli);
+        // macOS / LLVM récent : le TLS du runtime peut être abaissé en TLS
+        // émulé (`___emutls_get_address`, abaissé par clang sur Mach-O même
+        // avec -fno-emulated-tls selon les versions). Ce symbole vit dans
+        // l'archive compiler-rt du clang utilisé : on la charge au mieux.
+        // Sans archive trouvée, on tente sans (les LLVM plus anciens
+        // abaissent en TLS natif, résolu par le dyld hôte).
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(clang) = find_jit_tool("AGNI_CLANG", &["clang", "clang-21"]) {
+                let resource_dir = cached_tool_output(&clang, "-print-resource-dir");
+                let dir = resource_dir.trim().to_string();
+                if !dir.is_empty() {
+                    if let Some(builtins) = find_builtins_archive(Path::new(&dir)) {
+                        cmd.arg(format!("--extra-archive={}", builtins.display()));
+                    }
+                }
+            }
+        }
         // Bibliothèques des blocs `extern "lib"` : chargées avant le module,
         // comme `-l<lib>` au lien natif (validation identique à `build`).
         let mut libs: Vec<&str> = Vec::new();
@@ -481,6 +499,23 @@ impl Compiler {
             .status()
             .map_err(|e| Diag::error(format!("Erreur lors de l'exécution JIT (lli) : {}", e)))
     }
+}
+
+/// Archive compiler-rt (builtins) du répertoire de ressources clang : elle
+/// porte `___emutls_get_address`, requis quand le TLS du runtime a été
+/// abaissé en TLS émulé sur Mach-O. Nommage variable selon les versions
+/// (`libclang_rt.builtins-<arch>.a` / `libclang_rt.builtins_<arch>.a`).
+#[cfg(target_os = "macos")]
+fn find_builtins_archive(resource_dir: &Path) -> Option<PathBuf> {
+    let lib = resource_dir.join("lib").join("darwin");
+    let Ok(entries) = fs::read_dir(&lib) else {
+        return None;
+    };
+    entries.flatten().map(|e| e.path()).find(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("libclang_rt.builtins") && n.ends_with(".a"))
+    })
 }
 
 /// Chemin réel d'un objet partagé pour `lli --dlopen` : candidat direct,

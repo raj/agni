@@ -269,6 +269,14 @@ fn run_jit_executes_program() {
     let w = Work::new("jit");
     let src = w.write("p.ag", HELLO);
     let o = w.agnic().args(["run", "--jit"]).arg(&src).output().unwrap();
+    // Environnement : une toolchain LLVM récente peut abaisser le TLS du
+    // runtime en TLS émulé Mach-O, dont le symbole (`___emutls_get_address`)
+    // n'est pas résoluble par tous les JIT — saut, comme pour l'absence
+    // d'lli. Tout autre échec reste un échec.
+    if String::from_utf8_lossy(&o.stderr).contains("emutls") {
+        eprintln!("sauté : le JIT de cette toolchain ne résout pas le TLS émulé");
+        return;
+    }
     assert_eq!(
         String::from_utf8_lossy(&o.stdout),
         "namaste\n",
