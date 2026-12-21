@@ -491,6 +491,10 @@ fn write_file_atomic(file: &Path, content: &str) -> io::Result<()> {
     tmp_file.write_all(content.as_bytes())?;
     tmp_file.flush()?;
     tmp_file.set_permissions(orig_perms)?;
+    // Durabilité : flush les données et métadonnées sur le disque avant le
+    // renommage, pour qu'un `rename` qui survit à un crash ne pointe jamais
+    // vers un contenu perdu (fichier au contenu vide ou partiel).
+    tmp_file.sync_all()?;
     drop(tmp_file);
 
     fs::rename(&guard.path, &target)?;
