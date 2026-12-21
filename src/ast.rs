@@ -207,8 +207,9 @@ impl std::fmt::Display for Type {
             } => {
                 if *is_const {
                     write!(f, "const {}", pointee)?;
+                } else {
+                    write!(f, "{}", pointee)?;
                 }
-                write!(f, "{}", pointee)?;
                 if *optional {
                     write!(f, "?")
                 } else {
@@ -798,4 +799,18 @@ pub struct TypeAlias {
     pub name: String,
     pub ty: Type,
     pub namespace: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_ref_prints_pointee_exactly_once() {
+        let pt = || Box::new(Type::Custom("Pt".to_string()));
+        assert_eq!(Type::Ref { pointee: pt(), is_const: true, optional: false }.to_string(), "const Pt&");
+        assert_eq!(Type::Ref { pointee: pt(), is_const: false, optional: false }.to_string(), "Pt&");
+        assert_eq!(Type::Ref { pointee: pt(), is_const: true, optional: true }.to_string(), "const Pt?");
+        assert_eq!(Type::Ref { pointee: pt(), is_const: false, optional: true }.to_string(), "Pt?");
+    }
 }
