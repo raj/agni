@@ -6,6 +6,9 @@ pub struct Lexer<'a> {
     pos: usize,
     line: usize,
     col: usize,
+    /// Dernier caractère consommé : distingue '\r\n' (une ligne) d'un
+    /// '\r' isolé (une ligne quand même, mais pas deux).
+    last_char: Option<char>,
     _source: &'a str,
     /// Fichier enregistré pour les diagnostics ([`crate::diag`]).
     file: FileId,
@@ -26,6 +29,7 @@ impl<'a> Lexer<'a> {
             pos: 0,
             line: 1,
             col: 1,
+            last_char: None,
             _source: source,
             file: intern_source(name, source),
         }
@@ -83,12 +87,25 @@ impl<'a> Lexer<'a> {
     fn advance(&mut self) -> Option<char> {
         if let Some(&(_, c)) = self.chars.get(self.pos) {
             self.pos += 1;
-            if c == '\n' {
+            // Fins de ligne reconnues : '\n' (toujours — si elle suit
+            // '\r', c'est elle qui compte, le '\r' n'ayant pas compté),
+            // '\r' isolé (fichiers à fins CR, sauf suivi de '\n') et
+            // séparateurs Unicode U+2028/U+2029 — sinon un fichier
+            // entier serait rapporté en « ligne 1 » avec des colonnes
+            // géantes.
+            let new_line = match c {
+                '\n' => true,
+                '\r' => self.peek_char() != Some('\n'),
+                '\u{2028}' | '\u{2029}' => true,
+                _ => false,
+            };
+            if new_line {
                 self.line += 1;
                 self.col = 1;
             } else {
                 self.col += 1;
             }
+            self.last_char = Some(c);
             Some(c)
         } else {
             None
@@ -142,6 +159,13 @@ impl<'a> Lexer<'a> {
     pub fn tokenize(&mut self) -> Result<Vec<Token>, Diag> {
         let mut tokens = Vec::new();
 
+        // BOM UTF-8 (U+FEFF) en tête de fichier : courant sous Windows,
+        // silencieusement ignoré (comme rustc/clang) — ailleurs qu'en tête,
+        // il reste un « caractère non reconnu » légitime.
+        if self.peek_char() == Some('\u{FEFF}') {
+            self.advance();
+        }
+
         loop {
             self.skip_whitespace_and_comments()
                 .map_err(|(pos, e)| self.at(pos, e))?;
@@ -166,7 +190,11 @@ impl<'a> Lexer<'a> {
 
             // Hexadécimal : 0xFF, 0XAA_BC
             if c == '0' && matches!(self.peek_next_char(), Some('x') | Some('X')) {
-                let value = self.read_hex_number(token_line, token_col)?;
+                // Span porté comme pour les nombres (sans lui, l'erreur
+                // n'était pas soulignée côté LSP).
+                let value = self
+                    .read_hex_number(token_line, token_col)
+                    .map_err(|e| self.at(token_start, e))?;
                 let kind = integer_token(value);
                 self.push(&mut tokens, kind, token_line, token_col, token_start);
                 continue;
@@ -174,7 +202,9 @@ impl<'a> Lexer<'a> {
 
             // Littéral caractère : 'a', '\n', '\x1B' (constante entière)
             if c == '\'' {
-                let value = self.read_char_literal(token_line, token_col)?;
+                let value = self
+                    .read_char_literal(token_line, token_col)
+                    .map_err(|e| self.at(token_start, e))?;
                 self.push(
                     &mut tokens,
                     TokenKind::IntLit(i64::from(value)),
@@ -641,8 +671,11 @@ impl<'a> Lexer<'a> {
     fn read_string(&mut self) -> Result<String, String> {
         self.advance(); // consume opening '"'
         let mut s = String::new();
+        // Position du guillemet d'ouverture (consommé juste au-dessus) :
+        // le message « chaîne non fermée » doit pointer le guillemet,
+        // pas le caractère suivant.
         let start_line = self.line;
-        let start_col = self.col;
+        let start_col = self.col - 1;
 
         while let Some(c) = self.peek_char() {
             if c == '"' {
@@ -747,7 +780,13 @@ fn is_danda(c: char) -> bool {
 fn is_ident_start(c: char) -> bool {
     !is_danda(c)
         && !c.is_numeric()
-        && (c.is_alphabetic() || c == '_' || ('\u{0900}'..='\u{0DFF}').contains(&c))
+        && (c.is_alphabetic()
+            || c == '_'
+            || ('\u{0900}'..='\u{0DFF}').contains(&c)
+            // Extensions devanāgarī hors bloc de base : signes védiques,
+            // Extended-A (tons védiques, danda védiques, om, marques Gūjaraī).
+            || ('\u{1CD0}'..='\u{1C4F}').contains(&c)
+            || ('\u{11B00}'..='\u{11B5F}').contains(&c))
 }
 
 fn is_ident_continue(c: char) -> bool {
@@ -756,6 +795,9 @@ fn is_ident_continue(c: char) -> bool {
             || c == '_'
             || ('\u{0900}'..='\u{0DFF}').contains(&c)
             || ('\u{A8E0}'..='\u{A8FF}').contains(&c) // Devanagari Extended
+            // Extensions devanāgarī (miroir d'`is_ident_start`) :
+            || ('\u{1CD0}'..='\u{1C4F}').contains(&c)
+            || ('\u{11B00}'..='\u{11B5F}').contains(&c)
             // Marques combinantes (normalisées ensuite en NFC) :
             || crate::unicode_nfc::combining_class(c) != 0
             || ('\u{0300}'..='\u{036F}').contains(&c)
@@ -1271,6 +1313,87 @@ mod tests {
 
     fn ident(s: &str) -> TokenKind {
         TokenKind::Ident(s.to_string())
+    }
+
+    // --- Revue du 21/12 : finition du lexer ---
+
+    #[test]
+    fn test_hex_and_char_errors_carry_a_span() {
+        // Avant le fix, les erreurs hex/littéral-caractère étaient
+        // construites sans Span : pas de soulignement côté LSP.
+        for src in ["0x", "0x_1", "'\\x'", "'ab'", "'"] {
+            let e = match Lexer::new(src).tokenize() {
+                Err(e) => e,
+                Ok(_) => panic!("erreur attendue pour {:?}", src),
+            };
+            let span = e
+                .labels
+                .iter()
+                .map(|(s, _)| *s)
+                .find(|s| s.start != s.end)
+                .unwrap_or_else(|| panic!("span primaire non vide attendu pour {:?}", src));
+            assert_ne!(span.start, span.end, "span vide pour {:?}", src);
+        }
+    }
+
+    #[test]
+    fn test_unterminated_string_message_points_at_quote() {
+        // Le message doit pointer le guillemet d'ouverture (1:1), pas le
+        // caractère suivant (1:2).
+        let e = lex_err("\"abc");
+        assert!(e.contains("débutant à 1:1"), "{}", e);
+    }
+
+    #[test]
+    fn test_cr_lone_and_unicode_line_separators_count_lines() {
+        // '\r' isolé (fins CR), U+2028/U+2029 : chaque fin de ligne
+        // incrémente la ligne. "\r\n" compte pour UNE seule ligne.
+        for (src, expected_line) in [
+            ("a\rb", 2usize),
+            ("a\u{2028}b", 2),
+            ("a\u{2029}b", 2),
+            ("a\r\nb", 2),
+            ("a\nb", 2),
+        ] {
+            let toks = Lexer::new(src).tokenize().unwrap();
+            let line_b = toks
+                .iter()
+                .find(|t| matches!(t.kind, TokenKind::Ident(ref s) if s == "b"))
+                .map(|t| t.line)
+                .unwrap_or_else(|| panic!("ident 'b' attendu dans {:?}", src));
+            assert_eq!(line_b, expected_line, "source {:?}", src);
+        }
+    }
+
+    #[test]
+    fn test_bom_is_skipped_at_file_start() {
+        let toks = Lexer::new("\u{FEFF}karyam").tokenize().unwrap();
+        assert_eq!(kinds("\u{FEFF}karyam"), kinds("karyam"));
+        let _ = toks;
+        // Hors tête de fichier, le BOM reste une erreur légitime :
+        assert!(Lexer::new("a \u{FEFF} b").tokenize().is_err());
+    }
+
+    #[test]
+    fn test_extended_devanagari_identifiers() {
+        // Signes védiques (U+1CD0..) et Devanagari Extended-A (U+11B00..) :
+        // partie d'un identifiant, pas « caractère non reconnu ».
+        assert_eq!(
+            kinds("क\u{1CD0}"),
+            vec![ident("क\u{1CD0}"), TokenKind::Eof],
+            "svarita védique dans un identifiant"
+        );
+        assert_eq!(
+            kinds("mana क\u{11B00} = 1 ;"),
+            vec![
+                TokenKind::Mana,
+                ident("क\u{11B00}"),
+                TokenKind::Equal,
+                TokenKind::IntLit(1),
+                TokenKind::Semicolon,
+                TokenKind::Eof
+            ]
+        );
     }
 
     // --- 1. Danda ---
