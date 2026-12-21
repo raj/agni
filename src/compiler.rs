@@ -1334,7 +1334,8 @@ fn build(
     // Une étape nommée `.agnic-link-<pid>-<seq>.tmp` survit à un SIGKILL
     // entre gcc et le rename : on balaie celles dont le pid porteur est mort
     // (un pid vivant appartient peut-être à un build concurrent, on n'y
-    // touche pas).
+    // touche pas). Runtime non porté sous Windows : pas d'étapes à purger.
+    #[cfg(unix)]
     purge_dead_link_stages(out_parent);
     let staged_bin = out_parent.join(format!(
         ".agnic-link-{}-{}.tmp",
