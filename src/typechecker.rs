@@ -9697,13 +9697,14 @@ impl TypeChecker {
                 // Une méthode peut muter les champs de son receveur : les
                 // lieux prouvés enracinés là tombent (P2 vague 2, D4).
                 // Exception (miroir de `check_method_call`) : `len`/`cap`
-                // sont des lectures pures — invalider leur receveur
-                // effaçait les preuves de bornes d'un `nishchayam` récent.
-                if result.is_ok()
-                    && !is_len_method(method)
-                    && !is_cap_method(method)
-                    && let Some(root) = Self::place_root(object)
-                {
+                // sur une FAMILLE INTÉGRÉE sont des lectures pures (early-
+                // returns sans résumé) — invalider leur receveur effaçait
+                // les preuves de bornes d'un `nishchayam` récent. L'exemp-
+                // tion est pilotée par le TYPE du receveur, pas son nom :
+                // une méthode utilisateur homonyme (`len`) peut muter.
+                let len_cap_pure = (is_len_method(method) || is_cap_method(method))
+                    && self.pure_len_cap_receiver(object, env);
+                if result.is_ok() && !len_cap_pure && let Some(root) = Self::place_root(object) {
                     env.invalidate_root(&root);
                 }
                 result
@@ -10999,6 +11000,32 @@ ExprKind::ArrayLit(elements) => {
         Ok((sig.return_type.clone(), prov))
     }
 
+    /// Le receveur est-il une famille intégrée dont `len`/`cap` sont des
+    /// lectures pures (early-return sans résumé dans
+    /// `check_method_call_inner`) ? Une méthode utilisateur homonyme peut
+    /// muter son receveur : l'exemption « lecture pure » doit être pilotée
+    /// par le TYPE, pas le nom. Résolu via la racine du lieu dans
+    /// `env.vars` — une référence ne qualifie pas (son pointé peut être
+    /// une रूपम् avec une méthode `len` utilisateur), ni un receveur
+    /// composé (champ, élément, इदम्) : prudence par défaut.
+    fn pure_len_cap_receiver(&self, object: &Expr, env: &Env) -> bool {
+        Self::place_root(object)
+            .and_then(|root| env.vars.get(&root))
+            .is_some_and(|info| {
+                matches!(
+                    info.ty,
+                    Type::Shreni(_)
+                        | Type::FrozenArray(_)
+                        | Type::DynBoundedArray(_)
+                        | Type::VarintArray(_)
+                        | Type::GrowShrinkArray(_)
+                        | Type::BoundedArray(_, _)
+                        | Type::FixedArray(_, _)
+                        | Type::Slice(_)
+                )
+            })
+    }
+
     fn check_method_call(
         &self,
         object: &Expr,
@@ -11022,7 +11049,13 @@ ExprKind::ArrayLit(elements) => {
             _ => false,
         };
         let result = self.check_method_call_inner(object, method, args, call_span, env, cx);
-        if result.is_ok() && !is_len_method(method) && !is_cap_method(method) {
+        // Exemption « lecture pure » pilotée par le type (voir
+        // `pure_len_cap_receiver`) : une méthode utilisateur homonyme
+        // (`len`) peut muter son receveur.
+        if result.is_ok()
+            && !((is_len_method(method) || is_cap_method(method))
+                && self.pure_len_cap_receiver(object, env))
+        {
             if receiver_escaped {
                 self.invalidate_escaped_args(env, std::slice::from_ref(object));
             }
@@ -13776,6 +13809,60 @@ mod tests {
             "message &G scalaire immuable : {}",
             konst_err
         );
+    }
+
+    /// Revue du 21/12 : l'exemption « lecture pure » de `len`/`cap` doit
+    /// être pilotée par le TYPE du receveur. Une méthode utilisateur
+    /// homonyme `len` qui mute le receveur (`idam.r .= null`) doit
+    /// invalider le fait nonnull du champ, pas le préserver — sinon un
+    /// programme avec référence nulle déréférencée compile (segfault à
+    /// l'exécution, prouvé par la revue).
+    #[test]
+    fn test_user_len_method_mutating_receiver_is_not_exempted() {
+        // Déréférencer une optionnelle possiblement nulle après un appel
+        // de méthode utilisateur `len` qui l'a nulle : refusé.
+        let refused = parse_and_check(
+            r#"
+        rupam B { r: purnanka? }
+        sadhayati B {
+            karyam len() -> purnanka {
+                idam.r .= null ;
+                pratigaccha 1 ;
+            }
+        }
+        karyam mukhyam() -> purnanka {
+            parivartya b = B { r: null } ;
+            parivartya x: purnanka = 42 ;
+            b.r .= &x ;
+            mana lb = b.len() ;
+            pratigaccha lb + b.r ;
+        }
+        "#,
+        );
+        let err = refused.expect_err("méthode utilisateur len() mutante non invalidée");
+        assert!(
+            err.to_string().contains("possiblement nulle"),
+            "message attendu (nonnull) : {}",
+            err
+        );
+
+        // Contrôle : `len` natif sur une श्रेणी reste exempté — une preuve
+        // de bornes prise AVANT la lecture ne doit pas être perdue (pas de
+        // diagnostic, pas de re-check).
+        let ok = parse_and_check(
+            r#"
+        karyam mukhyam() -> purnanka {
+            parivartya a: shreni[purnanka] = [1, 2, 3] ;
+            nishchayam (a.dairghyam() > 0) ;
+            mana x = a[0] ;
+            mana n = a.dairghyam() ;
+            pratigaccha x + n ;
+        }
+        "#,
+        );
+        assert!(ok.is_ok(), "{}", ok.unwrap_err());
+        let warnings = crate::diag::take_warnings();
+        assert!(warnings.is_empty(), "warnings inattendus : {:?}", warnings);
     }
 
     #[test]

@@ -1637,9 +1637,9 @@ impl Parser {
     }
 
     /// Vrai si le jeton à `offset` du courant est la forme latine du mot
-    /// d'extern (`extern` / `bahyam`) — pour les sites qui regardent le
-    /// jeton SUIVANT (après un préfixe de visibilité déjà consommé).
-    /// Source de vérité unique des quatre sites de dispatch de déclaration.
+    /// d'extern (`extern` / `bahyam`) — pour le site qui regarde le jeton
+    /// SUIVANT (après un préfixe de visibilité déjà consommé). Le jeton
+    /// devanāgarī `बाह्यम्` est géré par le dispatch directement.
     fn extern_latin_at(&self, offset: usize) -> bool {
         matches!(
             self.tokens.get(self.pos + offset).map(|t| &t.kind),
