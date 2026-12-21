@@ -403,6 +403,10 @@ struct Mono {
     current_ret_type: Option<Type>,
     /// Compteur des lambdas soulevées (`agni_lambda_N`).
     lambda_counter: usize,
+    /// Noms pris par des fonctions/méthodes sources : `agni_lambda_N` est un
+    /// identifiant latin légal, et un homonyme ferait un `define` dupliqué
+    /// (rejet tardif par `llc`, voire remplacement silencieux).
+    lambda_reserved: HashSet<String>,
 }
 
 /// Monomorphise le programme et retourne un [`Program`] purement concret.
@@ -429,6 +433,7 @@ pub fn monomorphize(program: &Program) -> Result<Program, Diag> {
         in_progress_fns: HashSet::new(),
         in_progress_methods: HashSet::new(),
         lambda_counter: 0,
+        lambda_reserved: HashSet::new(),
         current_namespace: None,
         current_ret_type: None,
     };
@@ -628,6 +633,16 @@ impl Mono {
     }
 
     fn register_templates(&mut self, program: &Program) -> Result<(), Diag> {
+        // Réserve les noms sources pour l'élévation des lambdas (`agni_lambda_N`
+        // est un identifiant latin légal) : noms nus + clés qualifiés.
+        for f in &program.functions {
+            self.lambda_reserved.insert(f.name.clone());
+        }
+        for impl_block in &program.impls {
+            for m in &impl_block.methods {
+                self.lambda_reserved.insert(m.name.clone());
+            }
+        }
         for s in &program.structs {
             let key = qname(s.namespace.as_deref(), &s.name);
             if self.struct_templates.contains_key(&key) {
@@ -2447,8 +2462,18 @@ impl Mono {
                         ty,
                     });
                 }
-                let synth = format!("agni_lambda_{}", self.lambda_counter);
-                self.lambda_counter += 1;
+                let synth = {
+                    let mut name = format!("agni_lambda_{}", self.lambda_counter);
+                    self.lambda_counter += 1;
+                    while self.lambda_reserved.contains(&name)
+                        || self.concrete_fns.contains_key(&name)
+                        || self.fn_templates.contains_key(&name)
+                    {
+                        name = format!("agni_lambda_{}", self.lambda_counter);
+                        self.lambda_counter += 1;
+                    }
+                    name
+                };
                 let saved_ret = self.current_ret_type.clone();
                 let mut lenv = LocalEnv::new();
                 for p in &resolved_params {
@@ -3716,6 +3741,34 @@ mod tests {
             "des génériques subsistent après monomorphisation"
         );
         conc
+    }
+
+    #[test]
+    fn test_lambda_lifting_avoids_source_function_collision() {
+        // Revue du 21/12 (m3) : `agni_lambda_0` est un identifiant latin
+        // légal ; l'élévation d'une lambda doit choisir un nom libre.
+        let conc = mono_ok(
+            "karyam agni_lambda_0(x: purnanka) -> purnanka { pratigaccha x + 1 ; }\
+             karyam mukhyam() -> purnanka {\
+                 mana f = (x: purnanka) => x * 2 ;\
+                 pratigaccha f(5) + agni_lambda_0(1) ;\
+             }",
+        );
+        let names: Vec<&str> = conc.functions.iter().map(|f| f.name.as_str()).collect();
+        assert!(
+            names.iter().any(|n| *n == "agni_lambda_0"),
+            "la fonction source doit rester : {:?}",
+            names
+        );
+        let lifted = names
+            .iter()
+            .filter(|n| n.starts_with("agni_lambda"))
+            .count();
+        assert_eq!(
+            lifted, 2,
+            "la lambda élevée doit avoir un autre nom : {:?}",
+            names
+        );
     }
 
     fn mono_err(src: &str) -> String {

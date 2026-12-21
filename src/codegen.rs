@@ -1629,6 +1629,7 @@ impl CodeGen {
             | Type::BoundedArray(e, _)
             | Type::FrozenArray(e)
             | Type::DynBoundedArray(e)
+            | Type::GrowShrinkArray(e)
             | Type::VarintArray(e) => (**e).clone(),
             other => {
                 let _ = other;
@@ -3083,6 +3084,9 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
+                // Motif save/restore : cf. `relref_to_ptr` (un `?` du match
+                // ne doit pas laisser la suppression BCE armée).
+                let saved_suppress = self.suppress_bounds;
                 self.suppress_bounds = self.bound_proven(expr.span);
                 let result = match &arr_ty {
                     Type::Shreni(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
@@ -3116,7 +3120,7 @@ impl CodeGen {
                         other
                     )),
                 };
-                self.suppress_bounds = false;
+                self.suppress_bounds = saved_suppress;
                 result
             }
             other => Err(format!(
@@ -4085,45 +4089,56 @@ impl CodeGen {
         self.promote_helpers.insert(key, fn_name.clone());
 
         let ty_llvm = self.llvm_type(ty);
+        // Motif save/restore : le FnCtx neuf n'est pas laissé en place si
+        // l'émission du corps échoue (les erreurs de layout sont fatales
+        // aujourd'hui, mais le motif reste correct si elles deviennent
+        // récupérables).
         let saved_ctx = std::mem::replace(&mut self.ctx, FnCtx::new(FnKind::Normal, Type::Shunyam));
         let mut body = String::new();
-
-        match ty {
-            Type::Shreni(elem_ty) | Type::FrozenArray(elem_ty) | Type::GrowShrinkArray(elem_ty) => {
-                self.emit_promote_shreni_body(elem_ty, &mut body)?
-            }
-            Type::DynBoundedArray(elem_ty) => self.emit_promote_dyn_body(elem_ty, &mut body)?,
-            Type::VarintArray(elem) => self.emit_promote_varint_body(elem, &mut body)?,
-            Type::FixedArray(elem_ty, k) => {
-                self.emit_promote_fixed_body(&ty_llvm, elem_ty, *k, &mut body)?
-            }
-            Type::BoundedArray(elem_ty, k) => {
-                self.emit_promote_bounded_body(&ty_llvm, elem_ty, *k, &mut body)?
-            }
-            Type::Tuple(ts) => {
-                for (i, t) in ts.clone().iter().enumerate() {
-                    self.emit_promote_member(&ty_llvm, "%arg.ptr", i, t, &mut body)?;
+        let emitted = (|| -> Result<(), Diag> {
+            match ty {
+                Type::Shreni(elem_ty)
+                | Type::FrozenArray(elem_ty)
+                | Type::GrowShrinkArray(elem_ty) => {
+                    self.emit_promote_shreni_body(elem_ty, &mut body)?
                 }
-                body.push_str("  ret void\n");
-            }
-            Type::Custom(name) => {
-                if let Some(s) = self.struct_map.get(name).cloned() {
-                    for (i, (_, f_ty)) in s.fields.iter().enumerate() {
-                        let llvm_idx = s.llvm_index.get(i).copied().unwrap_or(i);
-                        self.emit_promote_member(&ty_llvm, "%arg.ptr", llvm_idx, f_ty, &mut body)?;
+                Type::DynBoundedArray(elem_ty) => self.emit_promote_dyn_body(elem_ty, &mut body)?,
+                Type::VarintArray(elem) => self.emit_promote_varint_body(elem, &mut body)?,
+                Type::FixedArray(elem_ty, k) => {
+                    self.emit_promote_fixed_body(&ty_llvm, elem_ty, *k, &mut body)?
+                }
+                Type::BoundedArray(elem_ty, k) => {
+                    self.emit_promote_bounded_body(&ty_llvm, elem_ty, *k, &mut body)?
+                }
+                Type::Tuple(ts) => {
+                    for (i, t) in ts.clone().iter().enumerate() {
+                        self.emit_promote_member(&ty_llvm, "%arg.ptr", i, t, &mut body)?;
                     }
                     body.push_str("  ret void\n");
-                } else if let Some(e) = self.enum_map.get(name).cloned() {
-                    self.emit_promote_enum_body(name, &ty_llvm, &e, &mut body)?;
-                } else {
-                    body.push_str("  ret void\n");
                 }
+                Type::Custom(name) => {
+                    if let Some(s) = self.struct_map.get(name).cloned() {
+                        for (i, (_, f_ty)) in s.fields.iter().enumerate() {
+                            let llvm_idx = s.llvm_index.get(i).copied().unwrap_or(i);
+                            self.emit_promote_member(
+                                &ty_llvm, "%arg.ptr", llvm_idx, f_ty, &mut body,
+                            )?;
+                        }
+                        body.push_str("  ret void\n");
+                    } else if let Some(e) = self.enum_map.get(name).cloned() {
+                        self.emit_promote_enum_body(name, &ty_llvm, &e, &mut body)?;
+                    } else {
+                        body.push_str("  ret void\n");
+                    }
+                }
+                _ => body.push_str("  ret void\n"),
             }
-            _ => body.push_str("  ret void\n"),
-        }
+            Ok(())
+        })();
 
         let allocas: String = self.ctx.pending_allocas.concat();
         self.ctx = saved_ctx;
+        emitted?;
         self.aux_functions.push_str(&format!(
             "define internal void {}({}* %arg.ptr, i64 %arg.entry_top, i64 %arg.delta) {{\nentry:\n{}{}}}\n\n",
             fn_name, ty_llvm, allocas, body
@@ -4159,8 +4174,10 @@ impl CodeGen {
     /// Promotion d'un `T[..]` : clone runtime préservant len+cap
     /// (`agni_promote_clone_dyn`), puis promotion récursive des éléments
     /// à décalage 16.
-    /// Promotion d'un `u8[varint]` : clone runtime (`10 + len` octets,
-    /// longueur décodée), aucun élément composite à promouvoir (u8).
+    /// Promotion d'un `T[varint]` : clone runtime (`AGNI_VARINT_HDR + len`,
+    /// longueur LEB128 décodée), puis promotion récursive des éléments
+    /// composites à décalage 16 (les éléments sont plats au sens référence,
+    /// mais peuvent porter des poignées de tableau).
     fn emit_promote_varint_body(&mut self, elem_ty: &Type, body: &mut String) -> Result<(), Diag> {
         let (elem_size, _) = self.layout_size_and_align(elem_ty)?;
         let arr = self.new_reg();
@@ -4777,6 +4794,10 @@ impl CodeGen {
                             .emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
                         let (val, _) =
                             self.generate_expr_for_target(expr, &elem_ty, locals, out)?;
+                        // Motif save/restore : un `?` dans le match (erreur
+                        // de layout) ne doit pas laisser la suppression BCE
+                        // armée (cf. `relref_to_ptr`).
+                        let saved_suppress = self.suppress_bounds;
                         self.suppress_bounds = self.bound_proven(index.span);
                         let ptr = match &fixed_container {
                             Some(ct) => match ct {
@@ -4801,7 +4822,7 @@ impl CodeGen {
                                 self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out)
                             }
                         };
-                        self.suppress_bounds = false;
+                        self.suppress_bounds = saved_suppress;
                         self.store_value(&elem_ty, &val, &ptr, out)?;
                         return Ok(false);
                     }
@@ -5212,6 +5233,8 @@ impl CodeGen {
                     t => t.clone(),
                 };
                 let (val, _) = self.generate_expr_for_target(expr, &store_ty, locals, out)?;
+                // Motif save/restore : cf. le site RefAssign ci-dessus.
+                let saved_suppress = self.suppress_bounds;
                 self.suppress_bounds = self.bound_proven(index.span);
                 let ptr = match &fixed_container {
                     Some(ct) => match ct {
@@ -5231,7 +5254,7 @@ impl CodeGen {
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
-                self.suppress_bounds = false;
+                self.suppress_bounds = saved_suppress;
                 let dst = if through_ref {
                     self.load_value(&elem_ty, &ptr, out)
                 } else {
@@ -8360,6 +8383,8 @@ impl CodeGen {
                 let (idx_val, idx_ty) = self.generate_expr(index, locals, out)?;
                 let idx_val =
                     self.emit_convert(&idx_val, &idx_ty, &Type::Int(IntKind::I64), out)?;
+                // Motif save/restore : cf. `relref_to_ptr`.
+                let saved_suppress = self.suppress_bounds;
                 self.suppress_bounds = self.bound_proven(expr.span);
                 let ptr = match &fixed_container {
                     Some(ct) => match ct {
@@ -8379,7 +8404,7 @@ impl CodeGen {
                     },
                     None => self.emit_array_element_ptr(&arr_val, &idx_val, &elem_ty, out),
                 };
-                self.suppress_bounds = false;
+                self.suppress_bounds = saved_suppress;
                 // Pour une रूपम् / जाति / tableau fixe / tranche, on retourne
                 // l'adresse de l'élément (pointeur), pas la valeur chargée.
                 if matches!(
