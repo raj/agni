@@ -448,14 +448,15 @@ impl Compiler {
         // abaissent en TLS natif, résolu par le dyld hôte).
         #[cfg(target_os = "macos")]
         {
-            if let Ok(clang) = find_jit_tool("AGNI_CLANG", &["clang", "clang-21"]) {
-                let resource_dir = cached_tool_output(&clang, "-print-resource-dir");
-                let dir = resource_dir.trim().to_string();
-                if !dir.is_empty() {
-                    if let Some(builtins) = find_builtins_archive(Path::new(&dir)) {
-                        cmd.arg(format!("--extra-archive={}", builtins.display()));
-                    }
-                }
+            let resource_dir = find_jit_tool("AGNI_CLANG", &["clang", "clang-21"])
+                .ok()
+                .map(|clang| cached_tool_output(&clang, "-print-resource-dir"))
+                .map(|s| s.trim().to_string())
+                .filter(|d| !d.is_empty());
+            if let Some(dir) = resource_dir
+                && let Some(builtins) = find_builtins_archive(Path::new(&dir))
+            {
+                cmd.arg(format!("--extra-archive={}", builtins.display()));
             }
         }
         // Bibliothèques des blocs `extern "lib"` : chargées avant le module,
