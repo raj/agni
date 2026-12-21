@@ -1417,6 +1417,24 @@ fn expr_has_task_launch(e: &Expr) -> bool {
             start.as_deref().is_some_and(expr_has_task_launch)
                 || end.as_deref().is_some_and(expr_has_task_launch)
         }
+        // `const yadi` (choix statique) et `pariksha` à bras constante :
+        // la branche retenue peut contenir un lancement de tâche, même si
+        // les sous-expressions gardées ici ne le montrent pas. Sans ce
+        // bras, la garde « pas de tâche dans les valeurs par défaut de
+        // champs » était contournable via `const yadi`.
+        ExprKind::ConstIf {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_has_task_launch(cond)
+                || expr_has_task_launch(then_branch)
+                || else_branch.as_deref().is_some_and(expr_has_task_launch)
+        }
+        ExprKind::Lambda { params: _, body } => expr_has_task_launch(body),
+        ExprKind::CallValue { callee, args } => {
+            expr_has_task_launch(callee) || args.iter().any(expr_has_task_launch)
+        }
         _ => false,
     }
 }
@@ -2154,7 +2172,10 @@ impl TypeChecker {
             | Type::GrowShrinkArray(elem)
             | Type::Queue(elem) => self.validate_type(elem, TypePos::Element, ctx),
             Type::VarintArray(elem) => {
-                // `T[varint]` (P3) : tout élément plat (en-tête = nombre d'éléments).
+                // `T[varint]` (P3) : en-tête LEB128 = nombre d'éléments,
+                // données à +16. Les éléments peuvent porter des poignées
+                // (ex. `shreni[purnanka][varint]`) : le codegen sait les
+                // recopier à la capture d'une tâche (`emit_ds_handle_clone`).
                 self.validate_type(elem, TypePos::Element, ctx)?;
                 self.check_header_alignment(
                     elem,

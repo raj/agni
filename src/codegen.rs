@@ -6647,17 +6647,22 @@ impl CodeGen {
     /// scalaires, pointeurs et agrégats (रूपम् / जाति / tranche / tableau fixe)
     /// sont copiés en ligne dans cet environnement tas puis recopiés dans les
     /// allocas de la tâche avant libération immédiate via `agni_env_free`.
-    /// Les प्रतिज्ञा ne sont jamais capturées. Les poignées de tableau à pile
-    /// (श्रेणी, `T[..]`, varint, `T[>..<]`, ou un agrégat qui en porte) sont
-    /// RECOPIÉES à la capture (clone de la pile, [`Self::emit_capture_value`])
-    /// : une copie de poignée partagerait l'en-tête (longueur) entre le
-    /// parent et la tâche, et un `योजय` du parent pendant la tâche serait
-    /// une course de données sur cet `i64`.
-    /// Le type porte-t-il une poignée de tableau à pile (श्रेणी, `T[..]`,
-    /// varint, `T[>..<]`) directement, dans un champ, un payload, un élément
-    /// ou un tuple ? Les tranches (vue de deux mots) et les tableaux figés
-    /// (immuables) n'ont pas d'en-tête mutable à protéger ; les références
-    /// sont refusées à la capture par la règle shared-nothing du typeur.
+    /// Les प्रतिज्ञा ne sont jamais capturées. Les poignées de tableau à
+    /// stockage partagé mutable (श्रेणी, `T[..]`, varint, `T[>..<]`, `T[]`
+    /// figé à contenu mutable, ou un agrégat qui en porte) sont RECOPIÉES
+    /// à la capture (clone de la pile, [`Self::emit_capture_value`]) :
+    /// une copie de poignée partagerait stockage et en-tête (longueur)
+    /// entre le parent et la tâche, et un `योजय` du parent (ou une écriture
+    /// d'élément du parent dans un `T[]`) pendant la tâche serait une
+    /// course de données. Le varint se clone via `agni_varint_clone_sized`
+    /// et ses éléments (pouvant porter des poignées, ex.
+    /// `shreni[purnanka][varint]`) sont reclonés à +16, longueur LEB128.
+    /// Le type porte-t-il un stockage partagé mutable derrière une poignée
+    /// (श्रेणी, `T[..]`, varint, `T[>..<]`, ou tableau figé `T[]` dont le
+    /// CONTENU reste mutable) directement, dans un champ, un payload, un
+    /// élément ou un tuple ? Les tranches (vue de deux mots) n'ont pas de
+    /// stockage propre ; les références sont refusées à la capture par la
+    /// règle shared-nothing du typeur.
     fn type_holds_mutable_ds(&self, ty: &Type) -> bool {
         self.type_holds_mutable_ds_rec(ty, &mut HashSet::new())
     }
@@ -6667,7 +6672,8 @@ impl CodeGen {
             Type::Shreni(_)
             | Type::DynBoundedArray(_)
             | Type::VarintArray(_)
-            | Type::GrowShrinkArray(_) => true,
+            | Type::GrowShrinkArray(_)
+            | Type::FrozenArray(_) => true,
             // Éléments en ligne : la capture copie le bloc entier, mais des
             // poignées imbriquées resteraient partagées avec le parent.
             Type::FixedArray(elem, k) | Type::BoundedArray(elem, k) => {
@@ -6724,7 +6730,8 @@ impl CodeGen {
             Type::Shreni(_)
             | Type::GrowShrinkArray(_)
             | Type::DynBoundedArray(_)
-            | Type::VarintArray(_) => {
+            | Type::VarintArray(_)
+            | Type::FrozenArray(_) => {
                 let src = self.load_value(ty, addr, out);
                 self.emit_ds_handle_clone(ty, &src, out)
             }
@@ -6751,13 +6758,15 @@ impl CodeGen {
             Type::Shreni(e)
             | Type::GrowShrinkArray(e)
             | Type::DynBoundedArray(e)
-            | Type::VarintArray(e) => (**e).clone(),
+            | Type::VarintArray(e)
+            | Type::FrozenArray(e) => (**e).clone(),
             _ => return Ok(src.to_string()),
         };
         let (elem_size, _) = self.layout_size_and_align(&elem_ty)?;
         let clone = match ty {
-            // Varint : éléments plats garantis par le typeur (`validate_type`),
-            // le clone du runtime suffit.
+            // Varint : clone runtime (en-tête LEB128 recopié), puis
+            // reclone des éléments porteurs de poignée plus bas (accès
+            // données à +16, longueur décodée).
             Type::VarintArray(_) => {
                 let r = self.new_reg();
                 out.push_str(&format!(
@@ -6774,6 +6783,7 @@ impl CodeGen {
                 ));
                 r
             }
+            // श्रेणी, `T[>..<]` et `T[]` partagent le layout [len][éléments].
             _ => {
                 let r = self.new_reg();
                 out.push_str(&format!(
@@ -6784,20 +6794,47 @@ impl CodeGen {
             }
         };
         if self.type_holds_mutable_ds(&elem_ty) {
-            let len = self.new_reg();
-            out.push_str(&format!(
-                "  {} = call i64 @agni_array_len(i64* {})\n",
-                len, clone
-            ));
-            let elem_c = elem_ty.clone();
-            let clone_c = clone.clone();
-            self.emit_counted_loop(&len, out, &mut |cg, idx, out| {
-                let elem_ptr = match ty {
-                    Type::DynBoundedArray(_) => {
-                        cg.dyn_elem_ptr_unchecked(&clone_c, idx, &elem_c, out)
-                    }
-                    _ => cg.emit_array_element_ptr_unchecked(&clone_c, idx, &elem_c, out),
+            // (base des éléments, longueur) selon la famille : en-tête à
+            // +16 et longueur LEB128 pour le varint, [len][éléments] sinon.
+            let (data, len) = if matches!(ty, Type::VarintArray(_)) {
+                self.varint_parts(&clone, out)
+            } else {
+                let len = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64 @agni_array_len(i64* {})\n",
+                    len, clone
+                ));
+                let bytes = self.new_reg();
+                out.push_str(&format!("  {} = bitcast i64* {} to i8*\n", bytes, clone));
+                let off = if matches!(ty, Type::DynBoundedArray(_)) {
+                    16
+                } else {
+                    8
                 };
+                let data = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds i8, i8* {}, i64 {}\n",
+                    data, bytes, off
+                ));
+                (data, len)
+            };
+            let elem_c = elem_ty.clone();
+            // `data : i8*` → `elem*` : GEP à stride `elem_size` depuis la
+            // base des éléments.
+            let elem_str = self.llvm_type(&elem_ty);
+            let typed = self.new_reg();
+            out.push_str(&format!(
+                "  {} = bitcast i8* {} to {}*\n",
+                typed, data, elem_str
+            ));
+            let elem_str_c = elem_str.clone();
+            let typed_c = typed;
+            self.emit_counted_loop(&len, out, &mut |cg, idx, out| {
+                let elem_ptr = cg.new_reg();
+                out.push_str(&format!(
+                    "  {} = getelementptr inbounds {}, {}* {}, i64 {}\n",
+                    elem_ptr, elem_str_c, elem_str_c, typed_c, idx
+                ));
                 cg.emit_inplace_ds_clone(&elem_c, &elem_ptr, out)?;
                 Ok(())
             })?;
@@ -6821,7 +6858,8 @@ impl CodeGen {
             Type::Shreni(_)
             | Type::GrowShrinkArray(_)
             | Type::DynBoundedArray(_)
-            | Type::VarintArray(_) => {
+            | Type::VarintArray(_)
+            | Type::FrozenArray(_) => {
                 let src = self.load_value(ty, slot, out);
                 let dst = self.emit_ds_handle_clone(ty, &src, out)?;
                 self.store_value(ty, &dst, slot, out)?;
