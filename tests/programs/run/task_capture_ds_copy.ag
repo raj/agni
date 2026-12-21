@@ -1,0 +1,24 @@
+// Revue du 21/12 (M1) — les poignées de tableau à pile capturées par une
+// tâche असमकालिक sont RECOPIÉES à la capture (clone de pile) : la tâche
+// voit l'état du tableau au moment du lancement, et un `योजय` du parent
+// pendant la tâche n'est plus une course de données sur l'en-tête partagé.
+// Avant le fix, la capture copiait la poignée {pointeur, longueur} et les
+// deux fils partageaient le même en-tête (lecture/écriture non atomique).
+karyam mukhyam() -> purnanka {
+    parivartya tab: shreni[purnanka] = [1, 2, 3] ;
+    mana t: pratijna<purnanka> = asamakalika {
+        parivartya s = 0 ;
+        parivartya i = 0 ;
+        yavat (i < tab.dairghyam()) {
+            s = s + tab[i] ;
+            i = i + 1 ;
+        }
+        pratigaccha s ;
+    } ;
+    // Le parent étend SA copie pendant que la tâche s'exécute : la tâche
+    // parcourt sa copie figée à 3 éléments.
+    parivartya j = 0 ;
+    yavat (j < 50) { tab.yojaya(j) ; j = j + 1 ; }
+    mudraya("%ld %ld\n", pratikshasva(t), tab.dairghyam()) ;
+    pratigaccha 0 ;
+}

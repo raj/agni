@@ -992,6 +992,45 @@ int64_t* agni_array_from_bytes_dyn(const uint8_t* p, int64_t len, int64_t cap, u
     return arr;
 }
 
+// Clone (recopie de la pile) d'une श्रेणी / `T[>..<]` : nouvelle pile de
+// capacité exacte sur la pile courante, en-tête recopié, éléments memcpy.
+// Les éléments porteurs de poignées de tableau sont reclonés par le code
+// généré (récursion à la compilation, voir `emit_capture_value`).
+int64_t* agni_array_clone(int64_t* src, uint64_t elem_size) {
+    if (!src) {
+        agni_panic("Clone d'un tableau nul");
+    }
+    int64_t len = src[0];
+    if (len < 0 || elem_size == 0
+        || (uint64_t)len > (UINT64_MAX - 8) / elem_size) {
+        agni_panic("Clone de श्रेणी : taille invalide");
+    }
+    int64_t* dst = agni_array_new(len, elem_size);
+    if (len > 0) {
+        memcpy(dst + 1, src + 1, (size_t)len * elem_size);
+    }
+    return dst;
+}
+
+// Clone d'un tableau dyn-borné `T[..]` : len et cap recopiés, éléments memcpy
+// (toute la capacité, comme la construction depuis un borné).
+int64_t* agni_array_clone_dyn(int64_t* src, uint64_t elem_size) {
+    if (!src) {
+        agni_panic("Clone d'un tableau nul");
+    }
+    int64_t len = src[0];
+    int64_t cap = src[1];
+    if (len < 0 || cap < len || elem_size == 0
+        || (uint64_t)cap > (UINT64_MAX - 16) / elem_size) {
+        agni_panic("Clone de T[..] : taille invalide");
+    }
+    int64_t* dst = agni_array_new_dyn(len, cap, elem_size);
+    if (cap > 0) {
+        memcpy(dst + 2, src + 2, (size_t)cap * elem_size);
+    }
+    return dst;
+}
+
 // Longueurs varint `T[varint]` : en-tête LEB128 non signé (1 à 10 octets)
 // dans une zone réservée de 16 octets, données à +16 — ainsi chaque élément
 // reste aligné sur son alignement naturel (8 au plus) malgré l'en-tête.

@@ -6642,7 +6642,230 @@ impl CodeGen {
     /// scalaires, pointeurs et agrégats (रूपम् / जाति / tranche / tableau fixe)
     /// sont copiés en ligne dans cet environnement tas puis recopiés dans les
     /// allocas de la tâche avant libération immédiate via `agni_env_free`.
-    /// Les प्रतिज्ञा ne sont jamais capturées.
+    /// Les प्रतिज्ञा ne sont jamais capturées. Les poignées de tableau à pile
+    /// (श्रेणी, `T[..]`, varint, `T[>..<]`, ou un agrégat qui en porte) sont
+    /// RECOPIÉES à la capture (clone de la pile, [`Self::emit_capture_value`])
+    /// : une copie de poignée partagerait l'en-tête (longueur) entre le
+    /// parent et la tâche, et un `योजय` du parent pendant la tâche serait
+    /// une course de données sur cet `i64`.
+    /// Le type porte-t-il une poignée de tableau à pile (श्रेणी, `T[..]`,
+    /// varint, `T[>..<]`) directement, dans un champ, un payload, un élément
+    /// ou un tuple ? Les tranches (vue de deux mots) et les tableaux figés
+    /// (immuables) n'ont pas d'en-tête mutable à protéger ; les références
+    /// sont refusées à la capture par la règle shared-nothing du typeur.
+    fn type_holds_mutable_ds(&self, ty: &Type) -> bool {
+        self.type_holds_mutable_ds_rec(ty, &mut HashSet::new())
+    }
+
+    fn type_holds_mutable_ds_rec(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {
+        match ty {
+            Type::Shreni(_)
+            | Type::DynBoundedArray(_)
+            | Type::VarintArray(_)
+            | Type::GrowShrinkArray(_) => true,
+            // Éléments en ligne : la capture copie le bloc entier, mais des
+            // poignées imbriquées resteraient partagées avec le parent.
+            Type::FixedArray(elem, k) | Type::BoundedArray(elem, k) => {
+                *k > 0 && self.type_holds_mutable_ds_rec(elem, visiting)
+            }
+            Type::Tuple(types) => types
+                .iter()
+                .any(|t| self.type_holds_mutable_ds_rec(t, visiting)),
+            Type::Custom(name) => {
+                if let Some(info) = self.struct_map.get(name) {
+                    if !visiting.insert(name.clone()) {
+                        return false;
+                    }
+                    let res = info
+                        .fields
+                        .iter()
+                        .any(|(_, f)| self.type_holds_mutable_ds_rec(f, visiting));
+                    visiting.remove(name);
+                    return res;
+                }
+                if let Some(e) = self.enum_map.get(name) {
+                    if !visiting.insert(name.clone()) {
+                        return false;
+                    }
+                    let res = e.variants.iter().any(|v| {
+                        v.payload_ty
+                            .as_ref()
+                            .is_some_and(|t| self.type_holds_mutable_ds_rec(t, visiting))
+                    });
+                    visiting.remove(name);
+                    return res;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Valeur capturée pour l'environnement d'une tâche (`addr` : slot du
+    /// parent) : simple lecture pour tout ce qui est déjà une vraie copie ;
+    /// clone de pile pour les poignées de tableau à pile ; copie en ligne
+    /// suivie du clonage des poignées internes pour les agrégats qui en
+    /// portent. Voir [`Self::generate_async`].
+    fn emit_capture_value(
+        &mut self,
+        ty: &Type,
+        addr: &str,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        if !self.type_holds_mutable_ds(ty) {
+            return Ok(self.load_value(ty, addr, out));
+        }
+        match ty {
+            Type::Shreni(_)
+            | Type::GrowShrinkArray(_)
+            | Type::DynBoundedArray(_)
+            | Type::VarintArray(_) => {
+                let src = self.load_value(ty, addr, out);
+                self.emit_ds_handle_clone(ty, &src, out)
+            }
+            Type::Custom(_) | Type::FixedArray(_, _) | Type::BoundedArray(_, _) => {
+                let val = self.load_value(ty, addr, out);
+                let slot = self.alloca(ty);
+                self.store_value(ty, &val, &slot, out)?;
+                self.emit_inplace_ds_clone(ty, &slot, out)?;
+                Ok(self.load_value(ty, &slot, out))
+            }
+            _ => Ok(self.load_value(ty, addr, out)),
+        }
+    }
+
+    /// Clone la pile désignée par la poignée `src` (valeur `i64*`) du type
+    /// `ty`, puis reclone récursivement les éléments porteurs de poignées.
+    fn emit_ds_handle_clone(
+        &mut self,
+        ty: &Type,
+        src: &str,
+        out: &mut String,
+    ) -> Result<String, Diag> {
+        let elem_ty = match ty {
+            Type::Shreni(e)
+            | Type::GrowShrinkArray(e)
+            | Type::DynBoundedArray(e)
+            | Type::VarintArray(e) => (**e).clone(),
+            _ => return Ok(src.to_string()),
+        };
+        let (elem_size, _) = self.layout_size_and_align(&elem_ty)?;
+        let clone = match ty {
+            // Varint : éléments plats garantis par le typeur (`validate_type`),
+            // le clone du runtime suffit.
+            Type::VarintArray(_) => {
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_varint_clone_sized(i64* {}, i64 {})\n",
+                    r, src, elem_size
+                ));
+                r
+            }
+            Type::DynBoundedArray(_) => {
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_clone_dyn(i64* {}, i64 {})\n",
+                    r, src, elem_size
+                ));
+                r
+            }
+            _ => {
+                let r = self.new_reg();
+                out.push_str(&format!(
+                    "  {} = call i64* @agni_array_clone(i64* {}, i64 {})\n",
+                    r, src, elem_size
+                ));
+                r
+            }
+        };
+        if self.type_holds_mutable_ds(&elem_ty) {
+            let len = self.new_reg();
+            out.push_str(&format!(
+                "  {} = call i64 @agni_array_len(i64* {})\n",
+                len, clone
+            ));
+            let elem_c = elem_ty.clone();
+            let clone_c = clone.clone();
+            self.emit_counted_loop(&len, out, &mut |cg, idx, out| {
+                let elem_ptr = match ty {
+                    Type::DynBoundedArray(_) => {
+                        cg.dyn_elem_ptr_unchecked(&clone_c, idx, &elem_c, out)
+                    }
+                    _ => cg.emit_array_element_ptr_unchecked(&clone_c, idx, &elem_c, out),
+                };
+                cg.emit_inplace_ds_clone(&elem_c, &elem_ptr, out)?;
+                Ok(())
+            })?;
+        }
+        Ok(clone)
+    }
+
+    /// Clone en place les poignées de tableau à pile contenues dans
+    /// l'agrégat pointé par `slot` (champ de रूपम्, élément de tableau
+    /// fixe/borné) : poignée rechargée, pile reclonée, poignée neuve rangée.
+    fn emit_inplace_ds_clone(
+        &mut self,
+        ty: &Type,
+        slot: &str,
+        out: &mut String,
+    ) -> Result<(), Diag> {
+        if !self.type_holds_mutable_ds(ty) {
+            return Ok(());
+        }
+        match ty {
+            Type::Shreni(_)
+            | Type::GrowShrinkArray(_)
+            | Type::DynBoundedArray(_)
+            | Type::VarintArray(_) => {
+                let src = self.load_value(ty, slot, out);
+                let dst = self.emit_ds_handle_clone(ty, &src, out)?;
+                self.store_value(ty, &dst, slot, out)?;
+                Ok(())
+            }
+            Type::Custom(name) => {
+                if self.enum_map.contains_key(name) {
+                    return Err(format!(
+                        "Capture d'une जाति '{}' portant un tableau à pile dans une tâche असमकालिक non prise en charge : recopiez le tableau dans une variable locale avant le lancement",
+                        name
+                    ));
+                }
+                let Some(info) = self.struct_map.get(name).cloned() else {
+                    return Ok(());
+                };
+                for (fname, fty) in &info.fields {
+                    if !self.type_holds_mutable_ds(fty) {
+                        continue;
+                    }
+                    let (fptr, _) = self.field_ptr(slot, name, fname, out)?;
+                    self.emit_inplace_ds_clone(fty, &fptr, out)?;
+                }
+                Ok(())
+            }
+            Type::FixedArray(elem, k) => {
+                let elem_c = (**elem).clone();
+                for i in 0..*k {
+                    let ptr = self.emit_fixed_gep(slot, ty, &i.to_string(), false, out);
+                    self.emit_inplace_ds_clone(&elem_c, &ptr, out)?;
+                }
+                Ok(())
+            }
+            Type::BoundedArray(elem, _) => {
+                let elem_c = (**elem).clone();
+                let len = self.bounded_header_len(slot, ty, out);
+                let slot_c = slot.to_string();
+                self.emit_counted_loop(&len, out, &mut |cg, idx, out| {
+                    let ptr = cg.emit_array_element_ptr_unchecked(&slot_c, idx, &elem_c, out);
+                    cg.emit_inplace_ds_clone(&elem_c, &ptr, out)?;
+                    Ok(())
+                })
+            }
+            // Un tuple n'est jamais une variable capturable (déstructuré à
+            // la déclaration) ; les tranches/tableaux figés n'ont pas
+            // d'en-tête mutable, les autres types n'ont pas de poignée.
+            _ => Ok(()),
+        }
+    }
+
     fn generate_async(
         &mut self,
         task_var: Option<&str>,
@@ -6719,7 +6942,7 @@ impl CodeGen {
                 env_typed, env_raw, env_ty
             ));
             for (i, (addr, ty)) in slots.iter().enumerate() {
-                let val = self.load_value(ty, addr, out);
+                let val = self.emit_capture_value(ty, addr, out)?;
                 let field_ptr = self.new_reg();
                 out.push_str(&format!(
                     "  {} = getelementptr inbounds {}, {}* {}, i32 0, i32 {}\n",
@@ -10469,6 +10692,8 @@ declare i64* @agni_bytes_concat(i8*, i64, i8*, i64)
 declare i64 @agni_bytes_cmp(i8*, i64, i8*, i64)
 declare i64 @agni_bytes_contains(i8*, i64, i8*, i64)
 declare i64* @agni_array_new(i64, i64)
+declare i64* @agni_array_clone(i64*, i64)
+declare i64* @agni_array_clone_dyn(i64*, i64)
 declare i64 @agni_array_len(i64*)
 declare i64* @agni_array_push(i64*, i64)
 declare i64 @agni_stack_top_id(i64)
@@ -12268,6 +12493,44 @@ mod tests {
             "{}",
             task
         );
+        assert_registers_local(&ir);
+    }
+
+    #[test]
+    fn test_async_captures_ds_handles_by_deep_copy() {
+        // Revue du 21/12 (M1) : une श्रेणी capturée doit être clonée à
+        // l'instanciation de l'environnement (`agni_array_clone`), pas
+        // partagée par poignée avec le parent ; un रूपम् portant une
+        // श्रेणî est copié en ligne puis ses poignées clonées en place.
+        let ir = ir_of(
+            r#"
+        rupam Sac { refs: shreni[purnanka], tag: purnanka }
+        karyam mukhyam() -> purnanka {
+            parivartya tab: shreni[purnanka] = [1, 2, 3] ;
+            parivartya s = Sac { refs: [7], tag: 1 } ;
+            mana t: pratijna<purnanka> = asamakalika {
+                pratigaccha tab.dairghyam() + s.refs.dairghyam() ;
+            } ;
+            tab.yojaya(4) ;
+            mudraya("%ld\n", pratikshasva(t)) ;
+            pratigaccha 0 ;
+        }
+        "#,
+        );
+        let main = function_body(&ir, "@main(");
+        assert!(
+            main.contains("call i64* @agni_array_clone(i64*"),
+            "la श्रेणी capturée doit être clonée :\n{}",
+            main
+        );
+        // Deux clones : la poignée directe + le champ de la रूपम् copiée en ligne.
+        assert_eq!(
+            main.matches("call i64* @agni_array_clone(i64*").count(),
+            2,
+            "poignée directe et champ de रूपम् doivent être clonés :\n{}",
+            main
+        );
+        assert!(ir.contains("declare i64* @agni_array_clone(i64*, i64)"));
         assert_registers_local(&ir);
     }
 

@@ -7890,7 +7890,11 @@ impl TypeChecker {
                 }
                 // Corps de tâche : fonction séparée ; toutes les variables
                 // visibles sont capturées par valeur, en lecture seule, et
-                // référencent des objets EXTERNES à la tâche.
+                // référencent des objets EXTERNES à la tâche. Les poignées
+                // de tableau à pile sont RECOPIÉES à la capture (clone
+                // profond côté codegen, `emit_capture_value`) : l'en-tête
+                // n'est pas partagé avec le parent, un `योजय` du parent
+                // pendant la tâche n'est pas une course de données.
                 let vars = env
                     .vars
                     .iter()
