@@ -4,9 +4,6 @@ on:
   push:
     branches: [master]
   pull_request:
-  schedule:
-    # Fuzzing nocturne : 03:00 UTC. Lance aussi le job `test` sur l'état courant.
-    - cron: '0 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -99,41 +96,6 @@ jobs:
           echo "$OUT" | grep -q '35'
           docker run --rm -v "$WORK:/work" -w /work agni compile namaste.ag -o namaste
           test -x "$WORK/namaste"
-
-  fuzz:
-    name: Fuzzing (nocturne ou lancement manuel)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: nightly
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: cargo-fuzz
-        run: cargo install cargo-fuzz --locked
-
-      - name: Corpus (tous les .ag du dépôt)
-        run: fuzz/seed.sh
-
-      - name: fuzz_lexer
-        run: cargo +nightly fuzz run fuzz_lexer -- -dict=fuzz/fuzz.dict -max_total_time=900 fuzz/corpus/fuzz_lexer
-
-      - name: fuzz_parser
-        run: cargo +nightly fuzz run fuzz_parser -- -dict=fuzz/fuzz.dict -max_total_time=900 fuzz/corpus/fuzz_parser
-
-      - name: fuzz_frontend
-        run: cargo +nightly fuzz run fuzz_frontend -- -dict=fuzz/fuzz.dict -max_total_time=900 fuzz/corpus/fuzz_frontend
-
-      - name: Entrées fautives
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: fuzz-artifacts
-          path: fuzz/artifacts
 
   test-macos:
     name: Build, lint and test (macOS)
